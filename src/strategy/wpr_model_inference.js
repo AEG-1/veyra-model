@@ -1500,6 +1500,82 @@ function validateSourceResponseEvidence(value) {
   });
 }
 
+const WPR_NON_PUBLIC_FEATURE_FIELD_PREFIXES = Object.freeze([
+  'private.',
+  'private_',
+  'skill_inventory.',
+  'actor_skill.',
+  'observed_combat_stat.',
+  'latent_profile.'
+]);
+
+function isWprNonPublicFeatureField(field) {
+  return WPR_NON_PUBLIC_FEATURE_FIELD_PREFIXES.some(prefix => field.startsWith(prefix));
+}
+
+function isWprNonDecisionTemporalScope(scope) {
+  return typeof scope === 'string' && (
+    scope === 'current_same_response_actor_inventory'
+    || scope === 'current_same_response_roster_display_only'
+    || scope === 'current_profile_unresolved'
+    || scope.startsWith('conditional_')
+    || scope.startsWith('event_transition_')
+  );
+}
+
+function isWprExchangeScopedFeature(row) {
+  return row.field.startsWith('exchange_')
+    || row.field.startsWith('exchange.')
+    || row.temporalScope === 'this_exchange_only';
+}
+
+function isWprDecisionIneligibleFeature(row) {
+  return row.decisionEligible === false
+    || isWprNonPublicFeatureField(row.field)
+    || isWprNonDecisionTemporalScope(row.temporalScope);
+}
+
+function validateWprFeatureProjectionRows(features) {
+  for (const row of features) {
+    const nonPublicField = isWprNonPublicFeatureField(row.field);
+    const exchangeScoped = isWprExchangeScopedFeature(row);
+    const nonDecisionScope = isWprNonDecisionTemporalScope(row.temporalScope);
+    if (row.decisionEligible === true && (nonPublicField || exchangeScoped || nonDecisionScope)) {
+      fail('private, exchange-scoped, conditional or display-only rows cannot be marked WPR decision eligible',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+
+    if (typeof row.temporalScope === 'string' && row.temporalScope.startsWith('conditional_')) {
+      const chronologyValid = !Object.prototype.hasOwnProperty.call(row, 'sourceEventChronologyAuthenticated')
+        || row.sourceEventChronologyAuthenticated === false;
+      const probabilityValid = !Object.prototype.hasOwnProperty.call(row, 'probability')
+        || row.probability === null;
+      const probabilityStatusValid = !Object.prototype.hasOwnProperty.call(row, 'probabilityStatus')
+        || row.probabilityStatus === 'uncalibrated_not_assigned';
+      if (row.evidenceClass !== 'simulator_assumption'
+          || !['conditional_hypothesis', 'conditional_exchange_hypothesis'].includes(row.knownness)
+          || !chronologyValid || !probabilityValid || !probabilityStatusValid) {
+        fail('conditional world/profile features must remain simulator assumptions without chronology or assigned probabilities',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+    }
+
+    if (row.alternativeKind === 'conditional_exchange_snapshot_profile'
+        && (typeof row.field !== 'string' || !row.field.startsWith('latent_profile.')
+          || row.value !== null
+          || row.knownness !== 'conditional_hypothesis'
+          || row.evidenceClass !== 'simulator_assumption'
+          || row.temporalScope !== 'conditional_single_exchange_profile'
+          || row.decisionEligible !== false
+          || row.sourceEventChronologyAuthenticated !== false
+          || row.probability !== null
+          || row.probabilityStatus !== 'uncalibrated_not_assigned')) {
+      fail('single-exchange profile alternatives must retain their non-decision, unweighted provenance contract',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+  }
+}
+
 /**
  * Run the population-bound WPR models directly over #823's maintained
  * decision-time world projection. The callback remains the exact R273-trained
@@ -1765,10 +1841,13 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
         || observation.features.some(row => !isRecord(row)
           || typeof row.field !== 'string' || !row.field.trim()
           || (Object.prototype.hasOwnProperty.call(row, 'decisionEligible')
-            && typeof row.decisionEligible !== 'boolean'))) {
+            && typeof row.decisionEligible !== 'boolean')
+          || (Object.prototype.hasOwnProperty.call(row, 'temporalScope')
+            && typeof row.temporalScope !== 'string'))) {
       fail('world feature projection must contain typed rows and Boolean decisionEligible flags when supplied',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    validateWprFeatureProjectionRows(observation.features);
     // R246's latest-exchange profile is a composite, chronology-unverified
     // hypothesis. It must remain diagnostic-only until source-authenticated
     // event ordering and a decision cutoff exist; never admit a relabelled or
@@ -1776,8 +1855,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     for (const row of observation.features) {
       const isConditionalLatestExchangeProfile =
         row.field === 'latent_profile.conditional-latest-exchange-profile'
-        || row.alternativeKind === 'conditional_latest_exchange_profile'
-        || row.temporalScope === 'conditional_composite_exchange_profile';
+        || row.alternativeKind === 'conditional_latest_exchange_profile';
       if (isConditionalLatestExchangeProfile
           && (row.field !== 'latent_profile.conditional-latest-exchange-profile'
             || row.alternativeKind !== 'conditional_latest_exchange_profile'
@@ -1796,13 +1874,10 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     // Exchange-only observations and explicitly decision-ineligible hypotheses
     // are preserved upstream for diagnostics, but must never reach a trained
     // WPR feature provider as current decision-time inputs.
-    const exchangeScopedFeatures = observation.features.filter(row =>
-      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only');
-    const decisionIneligibleFeatures = observation.features.filter(row =>
-      row.decisionEligible === false);
+    const exchangeScopedFeatures = observation.features.filter(isWprExchangeScopedFeature);
+    const decisionIneligibleFeatures = observation.features.filter(isWprDecisionIneligibleFeature);
     const decisionEligibleFeatures = observation.features.filter(row =>
-      !(/^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')
-      && row.decisionEligible !== false);
+      !isWprExchangeScopedFeature(row) && !isWprDecisionIneligibleFeature(row));
     const excludedExchangeFeatureRowCount = exchangeScopedFeatures.length;
     const excludedDecisionIneligibleFeatureRowCount = decisionIneligibleFeatures.length;
     const sanitizedObservation = immutableSnapshot({
