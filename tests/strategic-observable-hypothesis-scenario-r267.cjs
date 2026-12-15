@@ -14,7 +14,127 @@ const {
 const effects = require('../src/core/effects.js');
 const policyRuntime = require('../src/strategy/policy_runtime.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+
+// Actor-observable roster construction must not execute enumerable
+// mechanic-state accessors or promote inherited values into current knowledge.
+// R246 typed fields are captured from own data descriptors only; fields that
+// are not in the public observation allowlist remain private.
+{
+  const actor = {
+    id: 'actor',
+    side: 'ally',
+    position: 1,
+    hp: 100,
+    maxHP: 100,
+    alive: true
+  };
+  const typedMechanicFields = [
+    'chaosMarks', 'stunTurns', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending'
+  ];
+  let getterCalls = 0;
+  const accessorTarget = {
+    id: 'target-accessor',
+    side: 'enemy',
+    position: 1,
+    hp: 75,
+    maxHP: 100,
+    alive: true
+  };
+  for (const field of typedMechanicFields) {
+    Object.defineProperty(accessorTarget, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'burnDamagePenaltyActive' || field === 'burnActionPending' ? true : 3;
+      }
+    });
+  }
+  const buildSelector = target => StrategicObservation.buildActorObservableSelectorInput({
+    roster: [actor, target],
+    actorId: 'actor',
+    legalActions: [{
+      actorId: 'actor',
+      skill: 'Slash',
+      kind: 'attack',
+      targetId: target.id
+    }],
+    perspectiveSide: 'ally',
+    ply: 1
+  });
+  const accessorInput = buildSelector(accessorTarget);
+  const accessorPublic = accessorInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  assert.equal(getterCalls, 0,
+    'all five own accessor-backed R246 mechanic fields must remain uninvoked at the actor-observation boundary');
+  for (const field of typedMechanicFields) {
+    assert.equal(Object.hasOwn(accessorPublic, field), false,
+      field + ' must not be promoted from an accessor-backed status');
+  }
+
+  const inheritedTarget = {
+    id: 'target-inherited',
+    side: 'enemy',
+    position: 1,
+    hp: 75,
+    maxHP: 100,
+    alive: true
+  };
+  Object.setPrototypeOf(inheritedTarget, {
+    stunTurns: 4,
+    burnTurns: 2,
+    chaosMarks: 3,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  const inheritedInput = buildSelector(inheritedTarget);
+  const inheritedPublic = inheritedInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  for (const field of typedMechanicFields) {
+    assert.equal(Object.hasOwn(inheritedPublic, field), false,
+      field + ' must not be promoted from an inherited mechanic status');
+  }
+
+  const validTarget = {
+    id: 'target-data',
+    side: 'enemy',
+    position: 1,
+    hp: 75,
+    maxHP: 100,
+    alive: true,
+    stunTurns: 2,
+    burnTurns: 1,
+    chaosMarks: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  };
+  const validInput = buildSelector(validTarget);
+  const validPublic = validInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  assert.equal(validPublic.stunTurns, 2,
+    'a valid own-data positive stun counter remains available to R376/R382');
+  assert.equal(validPublic.burnTurns, 1);
+  assert.equal(Object.hasOwn(validPublic, 'chaosMarks'), false);
+  assert.equal(Object.hasOwn(validPublic, 'burnDamagePenaltyActive'), false);
+  assert.equal(Object.hasOwn(validPublic, 'burnActionPending'), false);
+
+  const malformedTarget = {
+    id: 'target-malformed',
+    side: 'enemy',
+    position: 1,
+    hp: 75,
+    maxHP: 100,
+    alive: true,
+    stunTurns: 1.5,
+    burnTurns: '2'
+  };
+  const malformedInput = buildSelector(malformedTarget);
+  const malformedPublic = malformedInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  assert.equal(Object.hasOwn(malformedPublic, 'stunTurns'), false,
+    'fractional mechanic counters are unknown at the actor-observation boundary');
+  assert.equal(Object.hasOwn(malformedPublic, 'burnTurns'), false,
+    'coercible string mechanic counters are unknown at the actor-observation boundary');
+}
 
 const baseline = {
   scenarioId: 'observed-aegis-decision',

@@ -383,6 +383,124 @@ function deepFreezeSelectorInput(value) {
   return value;
 }
 
+const SELECTOR_MECHANIC_FIELD_VALIDATORS = Object.freeze({
+  chaosMarks: value => Number.isSafeInteger(value) && value >= 0,
+  stunTurns: value => Number.isSafeInteger(value) && value >= 0,
+  burnTurns: value => Number.isSafeInteger(value) && value >= 0,
+  burnDamagePenaltyActive: value => typeof value === 'boolean',
+  burnActionPending: value => typeof value === 'boolean'
+});
+
+function selectorOwnDataDescriptor(record, field, enumerableOnly = true) {
+  if (!isRecord(record)) return null;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch (_) {
+    return null;
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || (enumerableOnly && descriptor.enumerable !== true)) {
+    return null;
+  }
+  return descriptor;
+}
+
+function snapshotSelectorArray(value, allowedFields, { allowStrings = false, requireField = null } = {}) {
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_) {
+    return null;
+  }
+  if (!isArray) return null;
+  const length = selectorOwnDataDescriptor(value, 'length', false)?.value;
+  if (!Number.isSafeInteger(length) || length < 0 || length > 128) return null;
+  const output = [];
+  for (let index = 0; index < length; index += 1) {
+    const slot = selectorOwnDataDescriptor(value, String(index));
+    if (!slot) return null;
+    const entry = slot.value;
+    if (allowStrings && typeof entry === 'string') {
+      output.push(entry);
+      continue;
+    }
+    if (!isRecord(entry)) return null;
+    const row = {};
+    for (const field of allowedFields) {
+      const descriptor = selectorOwnDataDescriptor(entry, field);
+      if (!descriptor) continue;
+      const scalar = safeScalar(descriptor.value);
+      if (scalar !== undefined) row[field] = scalar;
+    }
+    if (requireField && !Object.prototype.hasOwnProperty.call(row, requireField)) return null;
+    output.push(row);
+  }
+  return output;
+}
+
+// Build only the fields consumed by the observation projection. A full
+// structuredClone of a combatant invokes enumerable getters and turns their
+// results into ordinary data properties; that destroys the distinction
+// between observed own values and absent/accessor/inherited mechanic state.
+// Every scalar is therefore admitted from an own data descriptor, and the
+// nested public effect arrays are projected through the same descriptor rule.
+function snapshotSelectorCombatant(unit, index) {
+  if (!isRecord(unit)) throw new TypeError(`roster[${index}] must be a combatant record`);
+  const idDescriptor = selectorOwnDataDescriptor(unit, 'id', false);
+  const sideDescriptor = selectorOwnDataDescriptor(unit, 'side', false);
+  const id = idDescriptor?.value;
+  const side = sideDescriptor?.value;
+  if (!((typeof id === 'string' && id.trim())
+      || (typeof id === 'number' && Number.isFinite(id)))
+      || typeof side !== 'string' || !side.trim()) {
+    throw new TypeError(`roster[${index}] requires own data id and side values`);
+  }
+  const snapshot = { id, side };
+  for (const field of ['position', 'slot']) {
+    const descriptor = selectorOwnDataDescriptor(unit, field, false);
+    if (descriptor && Number.isInteger(descriptor.value)) snapshot[field] = descriptor.value;
+  }
+  for (const field of PUBLIC_UNIT_FIELDS) {
+    const descriptor = selectorOwnDataDescriptor(unit, field);
+    if (!descriptor) continue;
+    const value = descriptor.value;
+    if (field === 'effects') {
+      const effects = snapshotSelectorArray(value,
+        ['kind', 'name', 'key', 'stacks', 'turns', 'turnsLeft', 'remainingTurns'],
+        { allowStrings: true });
+      if (effects) snapshot.effects = effects;
+      continue;
+    }
+    if (field === 'frostfireEffects') {
+      const frostfire = snapshotSelectorArray(value, ['remainingDamage'], {
+        requireField: 'remainingDamage'
+      });
+      if (frostfire) snapshot.frostfireEffects = frostfire;
+      continue;
+    }
+    const validator = SELECTOR_MECHANIC_FIELD_VALIDATORS[field];
+    if (validator) {
+      if (validator(value)) snapshot[field] = value;
+      continue;
+    }
+    const scalar = safeScalar(value);
+    if (scalar !== undefined) snapshot[field] = scalar;
+  }
+  for (const [field, validator] of Object.entries(SELECTOR_MECHANIC_FIELD_VALIDATORS)) {
+    if (Object.prototype.hasOwnProperty.call(snapshot, field)) continue;
+    const descriptor = selectorOwnDataDescriptor(unit, field);
+    if (descriptor && validator(descriptor.value)) snapshot[field] = descriptor.value;
+  }
+  for (const field of ACTOR_PRIVATE_STAT_FIELDS) {
+    const descriptor = selectorOwnDataDescriptor(unit, field);
+    if (!descriptor) continue;
+    const scalar = safeScalar(descriptor.value);
+    if (scalar !== undefined) snapshot[field] = scalar;
+  }
+  return snapshot;
+}
+
 // The selector boundary is shared by counterfactual training and the live
 // decision path. Native identities/action metadata are replaced by structural
 // refs/handles before any learned feature callback is invoked.
@@ -391,14 +509,16 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const sideCounts = new Map();
   const idMap = new Map();
   const safeRoster = roster.map((unit, index) => {
-    const side = String(unit.side) === String(perspectiveSide) ? 'self' : 'opponent';
+    const snapshot = snapshotSelectorCombatant(unit, index);
+    const sourceId = snapshot.id;
+    const side = String(snapshot.side) === String(perspectiveSide) ? 'self' : 'opponent';
     const preceding = sideCounts.get(side) || 0;
-    const explicitPosition = Number.isInteger(unit.position) ? unit.position
-      : Number.isInteger(unit.slot) ? unit.slot : null;
+    const explicitPosition = Number.isInteger(snapshot.position) ? snapshot.position
+      : Number.isInteger(snapshot.slot) ? snapshot.slot : null;
     sideCounts.set(side, preceding + 1);
     const safeId = `r266_unit_${index}`;
-    idMap.set(String(unit.id), safeId);
-    return { ...structuredClone(unit), id: safeId, side,
+    idMap.set(String(sourceId), safeId);
+    return { ...snapshot, id: safeId, side,
       position: explicitPosition == null ? preceding + 1 : explicitPosition };
   });
   const safeActorId = idMap.get(String(actorId));
