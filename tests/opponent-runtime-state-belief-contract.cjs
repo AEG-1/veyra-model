@@ -343,14 +343,26 @@ function makeBelief(source, options = {}) {
   assert.equal(e2Exchange.channels.defenseCore.value, 44);
   assert.equal(e2Exchange.channels.petDefenseRaw.value, 8);
 
-  assert.deepEqual(e1.latentAlternatives.map(row => row.kind),
-    ['unknown_current_profile']);
+  assert.deepEqual(e1.latentAlternatives.map(row => row.kind), [
+    'unknown_current_profile',
+    'conditional_latest_exchange_profile'
+  ]);
   assert.equal(e1.latentAlternatives[0].evidenceClass, 'unknown');
   assert.equal(e1.latentAlternatives[0].profileValues.attackCore, undefined);
   assert.ok(e1.latentAlternatives[0].missingEngineFields.includes('petAttackContribution'));
   assert.equal(e1.latentAlternatives[0].simulatable, false);
   assert.equal(e1.latentAlternatives[0].probability, null);
   assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
+  const conditionalLatest = e1.latentAlternatives[1];
+  assert.equal(conditionalLatest.evidenceClass, 'simulator_assumption');
+  assert.equal(conditionalLatest.selectionBasis,
+    'highest_log_id_per_missing_field_with_role_lexicographic_tiebreak_not_authenticated_event_order');
+  assert.equal(conditionalLatest.sourceEventChronologyAuthenticated, false);
+  assert.equal(conditionalLatest.decisionEligible, false);
+  assert.equal(conditionalLatest.probability, null);
+  assert.equal(conditionalLatest.probabilityStatus, 'uncalibrated_not_assigned');
+  assert.ok(conditionalLatest.selectedLogIds.length > 0);
+  assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.4.0');
