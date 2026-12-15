@@ -592,6 +592,7 @@ function makeEngineUnit(id, side, className) {
 {
   const rawSaint = makeEngineUnit('divine-direct-proxy-saint', 'ally', 'Saint');
   const rawSentinel = makeEngineUnit('divine-direct-proxy-sentinel', 'enemy', 'Warrior');
+  const rawSentinelHpBefore = rawSentinel.hp;
   const protectedReads = new Set([
     'id', 'side', 'alive', 'hp', 'maxHP', 'class', 'advancedClassName',
     'advanced_class_name', 'role', 'shield', 'manaShieldTurns',
@@ -630,7 +631,7 @@ function makeEngineUnit(id, side, className) {
   assert.equal(rawSaint.divineBarrierLayer.remaining, 20);
   assert.equal(getTrapExecutions, 0,
     'direct Divine Barrier grant must write through the original recipient without reading its shield ledger');
-  assert.equal(rawSentinel.hp, 100000,
+  assert.equal(rawSentinel.hp, rawSentinelHpBefore,
     'the hostile Proxy get trap must not mutate another combatant');
 }
 
