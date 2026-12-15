@@ -169,14 +169,22 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
  assert.equal(getTrapCalls, 0);
 }
 
-// Proxies can report a cyclic prototype chain; reject it rather than loop.
+// Proxies can report a cyclic prototype chain; reject it without invoking
+// [[HasProperty]] or walking the same prototype repeatedly.
 {
+ let prototypeReads = 0;
+ let hasTrapCalls = 0;
  const cycle = new Proxy({}, {
   getPrototypeOf() {
+   prototypeReads += 1;
    return cycle;
   }
  });
  const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
   getPrototypeOf() {
    return cycle;
   }
@@ -187,7 +195,41 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
   options,
   'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
   'incomingDamage'
-);
+ );
+ assert.equal(prototypeReads, 2,
+  'a repeated prototype should be rejected on the first cycle');
+ assert.equal(hasTrapCalls, 0,
+  'cycle validation must not invoke the options Proxy has trap');
+}
+
+// A Proxy that cannot reveal the options object's prototype must fail
+// closed with a typed context error before the Cleric recipient can be healed.
+{
+ const defender = makeCombatant('passive-proxy-prototype-failure', 'ally', 'Cleric');
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const options = new Proxy({ incomingDamage: 10 }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  },
+  getPrototypeOf() {
+   throw new Error('Cleric Passive prototype reflection unavailable');
+  }
+ });
+ expectContextError(
+  defender,
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'mirror'
+ );
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
 }
 
 // Explicit negative trigger contexts are valid observations, but do not heal.
