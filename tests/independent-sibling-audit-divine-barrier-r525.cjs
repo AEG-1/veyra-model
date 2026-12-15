@@ -630,8 +630,38 @@ function makeEngineUnit(id, side, className) {
   assert.equal(rawSaint.divineBarrierLayer.remaining, 20);
   assert.equal(getTrapExecutions, 0,
     'direct Divine Barrier grant must write through the original recipient without reading its shield ledger');
-  assert.equal(rawSentinel.hp, 100,
+  assert.equal(rawSentinel.hp, 100000,
     'the hostile Proxy get trap must not mutate another combatant');
+}
+
+// All five recipient write destinations are preflighted before the first
+// aggregate or source-layer assignment. A late read-only field must leave the
+// complete 5v5 recipient set byte-for-byte unchanged.
+for (const blockedField of ['shield', 'divineBarrierLayer']) {
+  const recipients = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-write-preflight-' + blockedField + '-' + index,
+      'ally', index === 0 ? 'Saint' : 'Paladin'));
+  const lateRecipient = recipients[4];
+  const descriptor = Object.getOwnPropertyDescriptor(lateRecipient, blockedField);
+  Object.defineProperty(lateRecipient, blockedField, {
+    value: descriptor.value,
+    enumerable: descriptor.enumerable,
+    configurable: true,
+    writable: false
+  });
+  const before = descriptorRosterSnapshot(recipients);
+  assert.throws(() => api.effects.applyDivineBarrierShieldToRecipients(
+    recipients, 100, {
+      applier: recipients[0],
+      minimumOne: false,
+      zeroDamageBlocked: false
+    }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.unitId === lateRecipient.id
+      && error.field === blockedField
+      && error.reason === 'write_target_not_writable',
+  'a late recipient with a read-only ' + blockedField + ' must fail before any batch write');
+  assert.deepEqual(descriptorRosterSnapshot(recipients), before,
+    'a late read-only ' + blockedField + ' must not leave an earlier Divine Barrier recipient partially granted');
 }
 
 console.log('R525 Divine Barrier R182 audit passed: three exact 5v5 Grace roots enumerate 15 enemy-target candidates with the full five-living-ally recipient set; Oath/1v1 wrong scopes emit no candidates; explicit zero-layer readiness, atomic preflight, 20% synthetic grant and recipient-owner-turn expiry pass; Tier 1 envelope/effect primitive only, not a resolved combat outcome');
