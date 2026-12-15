@@ -709,15 +709,6 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   return [event];
 }
 
-/**
- * Create a native V4 action transition callback for chooseStrategicMoveStochastic.
- *
- * Attack actions run through resolveAttack (including sampled crit, retaliation
- * crit, evasion and explicitly supplied procs). `procCatalogComplete: true` is
- * mandatory: an empty proc list is not treated as proof that no proc was
- * eligible. Tokens are debited/gained only from the explicit tokenTransition
- * record. Non-attack actions require injected capture-backed resolvers.
- */
 function readNativeActionRiderOutcomes(action) {
   const fail = reason => {
     const error = new TypeError(
@@ -772,6 +763,15 @@ function readNativeActionRiderOutcomes(action) {
   return {};
 }
 
+/**
+ * Create a native V4 action transition callback for chooseStrategicMoveStochastic.
+ *
+ * Attack actions run through resolveAttack (including sampled crit, retaliation
+ * crit, evasion and explicitly supplied procs). `procCatalogComplete: true` is
+ * mandatory: an empty proc list is not treated as proof that no proc was
+ * eligible. Tokens are debited/gained only from the explicit tokenTransition
+ * record. Non-attack actions require injected capture-backed resolvers.
+ */
 function createNativeActionTransition({ actionResolvers, publicEventProjector = defaultPublicOutcome } = {}) {
   if (typeof publicEventProjector !== 'function') throw new TypeError('publicEventProjector must be a function');
   // Match the live R245 boundary: capture-backed defaults plus validated
