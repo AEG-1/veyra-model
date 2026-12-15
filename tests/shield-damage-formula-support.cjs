@@ -698,6 +698,45 @@ async function main() {
     }
   }
 
+  // Direct grant helpers retain their explicit Revive-overlap dispositions.
+  // The shared descriptor snapshot captures the amount and duration before the
+  // grant helper rejects; neither the aggregate nor the source layer is written.
+  {
+    const cases = [
+      {
+        label: 'Runic Momentum / positive Revive overlap',
+        code: 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / positive Revive overlap',
+        code: 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('positive-revive-overlap-' + row.label, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      owner.reviveShieldAmount = 7;
+      owner.reviveShieldTurns = 1;
+      const before = structuredClone(owner);
+      assert.throws(() => row.grant(owner), error =>
+        error.code === row.code && error.layers.includes('revive'),
+        row.label + ' must reject the captured positive Revive amount');
+      assert.deepEqual(owner, before,
+        row.label + ' must not write aggregate shield or a source layer');
+    }
+  }
+
   // Complete, explicitly empty ledgers retain the existing supported grant
   // outcomes and formulas for both direct Engine primitives.
   {
