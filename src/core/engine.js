@@ -122,6 +122,16 @@ const PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES = Object.freeze([
   'not_applied_recipient_unavailable'
 ]);
 
+// Deterministic preview must send only explicitly non-sampled or
+// unregistered effects through resolveAttack so its typed unresolved outcome
+// reaches the shared policy consumer. Other non-certain registered procs stay
+// deferred for the separate luck/sampling path.
+function requiresNonSampledProcResolution(effect) {
+  if (typeof effect !== 'string' || !effect.trim()) return true;
+  return !Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
+    || Object.prototype.hasOwnProperty.call(NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS, effect);
+}
+
 function collectProcResolutionUncertainty(procResults) {
   if (!Array.isArray(procResults)) return [];
   const uncertainty = [];
@@ -2463,5 +2473,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution };
 
