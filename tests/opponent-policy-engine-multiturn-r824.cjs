@@ -753,7 +753,7 @@ function runCacheRevision(revisedWorlds, label) {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 32,
-    maxCells: 6,
+    maxCells: 4,
     maxTotalBranches: 256,
     enableCellResultCache: true,
     cellResultCacheMaxEntries: 8,
@@ -3428,7 +3428,7 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 32,
-    maxCells: 4,
+    maxCells: 6,
     maxTotalBranches: 256
   });
 } finally {
@@ -3442,7 +3442,7 @@ assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === r382PreparedRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true
       && row.completedPlies >= 2 && row.continuationReceipt)),
-  'R382 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
+  R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell);
 assert.equal(r382CapturedRuns.length, 6);
 for (const cell of r382EngineComparison.evaluation.worldCells) {
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
