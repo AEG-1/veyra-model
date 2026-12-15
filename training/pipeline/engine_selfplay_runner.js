@@ -27,7 +27,7 @@ const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
   exportName: 'buildCandidateContinuationFeatures',
   id: 'veyra-candidate-continuation-public-sequence-features',
   version: '6.0.0',
-  sourceSha256: 'da7b8581ac50d2a4046e1d3fa74364997957dd9531fb95fe2f77d07f3534578a'
+  sourceSha256: 'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b'
 });
 
 const clone = value => structuredClone(value);
