@@ -88,14 +88,22 @@
   }
 
   const locationRef = root.location;
+  // Capture page-shared URL APIs as own data properties at bootstrap. A page
+  // can replace globals between installation and an explicit Start click;
+  // the session must keep using the constructors validated at installation.
+  const URLCtor = ownDataGlobal('URL');
+  const URLSearchParamsCtor = ownDataGlobal('URLSearchParams');
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
-    : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
-      : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
-        : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
+    // Never defer URL resolution to a page-controlled getter after install.
+    : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
+      ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
+      : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+        : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
+          : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
   if (bootstrapFailureCode) {
     try { showBootstrapFailure(bootstrapFailureCode); } catch (_) { /* best-effort static startup diagnostic */ }
@@ -173,7 +181,7 @@
   function pinnedPageMatchId() {
     let page;
     try {
-      page = new root.URL(locationRef.href);
+      page = new URLCtor(locationRef.href);
     } catch {
       throw contextError('VEYRA_BROWSER_PAGE_URL_INVALID', 'Unsupported battle page URL');
     }
@@ -240,6 +248,8 @@
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
       locationRef,
+      URLCtor,
+      URLSearchParamsCtor,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
