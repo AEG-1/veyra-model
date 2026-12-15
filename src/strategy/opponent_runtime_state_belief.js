@@ -865,6 +865,22 @@ function effectEventKnownnessForDigest(observations) {
   }));
 }
 
+function eventParticipantMatchesRawDetails(projectedParticipant, rawParticipant) {
+  const projectedIsRecord = isRecord(projectedParticipant);
+  const rawIsRecord = isRecord(rawParticipant);
+  if (projectedIsRecord !== rawIsRecord) return false;
+  if (!projectedIsRecord) return projectedParticipant === null && rawParticipant === null;
+  for (const field of ['key', 'side']) {
+    const projected = ownField(projectedParticipant, field);
+    const raw = ownField(rawParticipant, field);
+    if (!projected.present || projected.status !== 'present') return false;
+    const expected = raw.present && raw.status === 'present' && raw.value != null
+      ? raw.value : null;
+    if (projected.value !== expected) return false;
+  }
+  return true;
+}
+
 function normalizeActorSupportEventObservations({
   identity, matchId, observationBatch, batchCursor, rosterByKey
 } = {}) {
@@ -904,14 +920,26 @@ function normalizeActorSupportEventObservations({
         || sourceLogKind.value !== kind.value
         || !hasDetails.present || hasDetails.status !== 'present' || hasDetails.value !== true) continue;
 
+    const rawDetailsRead = ownField(sourceLog, 'rawDetailsSnapshot');
+    if (!rawDetailsRead.present || rawDetailsRead.status !== 'present'
+        || !isRecord(rawDetailsRead.value)) continue;
+    const rawActorRead = ownField(rawDetailsRead.value, 'actor');
+    const rawTargetRead = ownField(rawDetailsRead.value, 'target');
+    const rawActor = rawActorRead.present && rawActorRead.status === 'present'
+      && isRecord(rawActorRead.value) ? rawActorRead.value : null;
+    const rawTarget = rawTargetRead.present && rawTargetRead.status === 'present'
+      && isRecord(rawTargetRead.value) ? rawTargetRead.value : null;
+
     // This consumer deliberately ignores formula, skill, display text and
-    // rawDetailsSnapshot. It records only source-labelled log participation.
+    // rawDetailsSnapshot after verifying the projected participant identity.
     const actorRead = ownField(row, 'actor');
     const targetRead = ownField(row, 'target');
-    const actor = actorRead.present && actorRead.status === 'present' && isRecord(actorRead.value)
-      ? actorRead.value : null;
-    const target = targetRead.present && targetRead.status === 'present' && isRecord(targetRead.value)
-      ? targetRead.value : null;
+    if (!actorRead.present || actorRead.status !== 'present'
+        || !targetRead.present || targetRead.status !== 'present') continue;
+    const actor = isRecord(actorRead.value) ? actorRead.value : null;
+    const target = isRecord(targetRead.value) ? targetRead.value : null;
+    if (!eventParticipantMatchesRawDetails(actor, rawActor)
+        || !eventParticipantMatchesRawDetails(target, rawTarget)) continue;
     const participants = [
       { role: 'actor', source: actor, other: target },
       { role: 'target', source: target, other: actor }
