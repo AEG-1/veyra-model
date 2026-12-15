@@ -238,17 +238,17 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     const enemyHealth = alternateHealthWorld
       ? [
         null,
-        { hp: 10000, maxHP: 20000 },
-        { hp: 18000, maxHP: 40000 },
-        { hp: 12000, maxHP: 20000 },
-        { hp: 24000, maxHP: 50000 }
+        { hp: 180000, maxHP: 250000 },
+        { hp: 180000, maxHP: 400000 },
+        { hp: 150000, maxHP: 300000 },
+        { hp: 240000, maxHP: 500000 }
       ]
       : [
         null,
-        { hp: 12000, maxHP: 20000 },
-        { hp: 18000, maxHP: 40000 },
-        { hp: 10000, maxHP: 20000 },
-        { hp: 24000, maxHP: 50000 }
+        { hp: 170000, maxHP: 250000 },
+        { hp: 180000, maxHP: 400000 },
+        { hp: 150000, maxHP: 300000 },
+        { hp: 240000, maxHP: 500000 }
       ];
     for (let position = 1; position <= 5; position += 1) {
       const allyId = position === 1
@@ -257,10 +257,10 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         ? R380_ENGINE_HEALER_ID : 'r380-engine-enemy-paladin-' + position;
       const ally = makeR380EngineCombatant({
         id: allyId, side: 'ally', className: 'Paladin', position,
-        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 8000
+        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 100000
       });
       const enemyStats = position === 1
-        ? { hp: 20000, maxHP: 20000 }
+        ? { hp: 200000, maxHP: 200000 }
         : enemyHealth[position - 1];
       const enemy = makeR380EngineCombatant({
         id: enemyId,
