@@ -43,7 +43,6 @@ function makeCombatant({
   // Explicit neutral status is required by the maintained R173 Heal contract.
   // These values are synthetic fixture state, not inferred live data.
   unit.poisonTurns = 0;
-  unit.poisoned = false;
   unit.miracleThreadHealCut = 0;
   unit.reviveShieldAmount = 0;
   unit.reviveShieldTurns = 0;
