@@ -582,7 +582,38 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
  const candidates=[{actionId:'slash-a',actorId:'paladin-1',targetId:'enemy-1',skill:{name:'Slash'}},{actionId:'slash-b',actorId:'paladin-1',targetId:'enemy-2',skill:{name:'Slash'}}];
  const before=JSON.stringify(candidates);
  const ranking=scoreLiveCandidatesAcrossHypotheses({
-  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet,coverage:{
+  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet},
+  actorId:'paladin-1',legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(JSON.stringify(candidates),before);
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.coverage.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(ranking.status,'conditional_live_analysis');
+ assert.equal(ranking.candidateSetUnchangedAcrossWorlds,true);
+ assert.equal(ranking.worldCount,11);
+ assert.equal(ranking.hiddenStateSet.complete,false);
+ assert.equal(ranking.probabilitiesAssigned,false);
+ assert.equal(ranking.recommendation.status,'conditional_live_candidate_in_incomplete_hypothesis_set');
+ assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(ranking.recommendation.hypothesisSetComplete,false);
+ assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(ranking.liveSubmissionAuthorized,false);
+
+ // The coverage-aware consumer must not promote the minimum over these eleven
+ // historical alternatives to a global worst case while the current actor
+ // Frostfire rate remains unauthenticated.
+ const coverageRanking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{
+   scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),
+   hiddenStateSet:{
+    schema:'veyra.research.hidden_state_completion_set.r267.v1',
+    complete:false,
+    probabilitiesAssigned:false,
+    evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+   },
+   coverage:{
     truncated:false,
     generatedScenarioCount:worlds.scenarios.length,
     theoreticalScenarioCount:worlds.scenarios.length,
@@ -592,31 +623,31 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
      mechanic:'Frostfire current actor rate',
      recipientId:'ally-2',
      disposition:'current_actor_loadout_not_authenticated',
-     rationale:'Historical cohort rates are sensitivity alternatives only; the exact current actor/loadout is not authenticated.',
+     rationale:'The historical cohort rates are sensitivity alternatives only; exact current actor/loadout is not authenticated.',
      evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
     }]
-   }},
-  actorId:'paladin-1',legalActions:candidates,
+   }
+  },
+  actorId:'paladin-1',
+  legalActions:candidates,
   scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
  });
- assert.equal(JSON.stringify(candidates),before);
- assert.equal(ranking.status,'conditional_live_analysis');
- assert.equal(ranking.candidateSetUnchangedAcrossWorlds,true);
- assert.equal(ranking.worldCount,11);
- assert.equal(ranking.hypothesisSet.scenarioCoverage.complete,true);
- assert.equal(ranking.hypothesisSet.mechanicCoverage.complete,false);
- assert.equal(ranking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
- assert.equal(ranking.hypothesisSet.mechanicCoverage.unmodeledMechanics.length,1);
- assert.equal(ranking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
- assert.equal(ranking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
- assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
- assert.equal(ranking.recommendation.mechanicCoverageComplete,false);
- assert.equal(ranking.recommendation.modeledWorldCount,11);
- assert.equal(Number.isFinite(ranking.recommendation.conditionalModeledScore),true);
- assert.equal(Object.hasOwn(ranking.recommendation,'worstCaseScore'),false);
- assert.equal(ranking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
- assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
- assert.equal(ranking.liveSubmissionAuthorized,false);
+ assert.equal(coverageRanking.status,'conditional_live_analysis');
+ assert.equal(coverageRanking.worldCount,11);
+ assert.equal(coverageRanking.hypothesisSet.scenarioCoverage.complete,true);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.complete,false);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
+ assert.equal(coverageRanking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
+ assert.equal(coverageRanking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(coverageRanking.recommendation.mechanicCoverageComplete,false);
+ assert.equal(coverageRanking.recommendation.modeledWorldCount,11);
+ assert.equal(coverageRanking.recommendation.conditionalModeledScore,1);
+ assert.equal(Object.hasOwn(coverageRanking.recommendation,'worstCaseScore'),false);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>Number.isFinite(row.evaluatedMinimumScore)),true);
+ assert.equal(coverageRanking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(coverageRanking.liveSubmissionAuthorized,false);
  for(const world of worlds.scenarios){
   const targetState=world.initialState.find(unit=>unit.id==='ally-2');
   const unit=effects.makeCombatant({id:'ally-2',side:'ally',maxHP:10000,hp:10000,shield:0,resource:0,resourceMax:100,tokens:40,tokensMax:40});
