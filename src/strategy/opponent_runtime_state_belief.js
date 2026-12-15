@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.8.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.9.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -3274,12 +3274,14 @@ function projectOpponentRuntimeStateFeatures(belief) {
   if (belief.perspective.bindingVerified !== true) {
     throw new TypeError('public opponent features require a normalizer-bound current-viewer perspective');
   }
-  if (!isRecord(belief.controlledActor) || !Array.isArray(belief.opponents)) {
-    throw new TypeError('a bound opponent runtime-state belief requires controlled actor and opponent rows');
+  if (!isRecord(belief.controlledActor) || !Array.isArray(belief.teammates)
+      || !Array.isArray(belief.opponents)) {
+    throw new TypeError('a bound opponent runtime-state belief requires controlled actor, teammate and opponent rows');
   }
   const features = [];
   const actorRows = [
     { actor: belief.controlledActor, actorRole: 'controlled_actor' },
+    ...belief.teammates.map(actor => ({ actor, actorRole: 'teammate' })),
     ...belief.opponents.map(actor => ({ actor, actorRole: 'opponent' }))
   ];
   for (const { actor, actorRole } of actorRows) {
@@ -3405,7 +3407,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
         actorRole,
         field: 'private_skill_inventory.status',
         value: null,
-        knownness: 'not_observed_private_opponent_inventory',
+        knownness: actorRole === 'teammate'
+          ? 'not_observed_private_teammate_inventory'
+          : 'not_observed_private_opponent_inventory',
         evidenceClass: 'unknown',
         temporalScope: 'current_decision_state'
       });
