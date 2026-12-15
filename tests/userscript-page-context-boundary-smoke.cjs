@@ -8,6 +8,48 @@ const { URL, URLSearchParams } = require('node:url');
 const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
 
+class TestAbortSignal {
+  constructor() {
+    this.aborted = false;
+    this.reason = undefined;
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener, options = {}) {
+    if (type !== 'abort' || typeof listener !== 'function') return;
+    if (this.aborted) {
+      listener.call(this, { type: 'abort', target: this });
+      return;
+    }
+    this.listeners.set(listener, options?.once === true);
+  }
+
+  removeEventListener(type, listener) {
+    if (type === 'abort') this.listeners.delete(listener);
+  }
+
+  dispatchAbort(reason) {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason;
+    const event = { type: 'abort', target: this };
+    for (const listener of this.listeners.keys()) {
+      listener.call(this, event);
+    }
+    this.listeners.clear();
+  }
+}
+
+class TestAbortController {
+  constructor() {
+    this.signal = new TestAbortSignal();
+  }
+
+  abort(reason) {
+    this.signal.dispatchAbort(reason);
+  }
+}
+
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'dist/veyra-shadow-controller-r508.user.js');
 execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')], {
@@ -74,7 +116,7 @@ function exerciseInvalidStart({ label, href, code }) {
     URL,
     URLSearchParams,
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), method: options.method || 'GET' });
@@ -202,7 +244,7 @@ const invalidContexts = [
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('sentinel conflict must not issue a request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -227,7 +269,7 @@ function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async (...args) => {
       fetchCalls.push(args);
@@ -286,7 +328,7 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('URL API accessor must fail before any request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -326,7 +368,7 @@ function exerciseFetchAccessorRejectedAtBootstrap() {
     URL,
     URLSearchParams,
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     setInterval: () => 1,
     clearInterval: () => {},
@@ -367,7 +409,7 @@ function exerciseTimerApiAccessorRejectedAtBootstrap(globalName) {
     URL,
     URLSearchParams,
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('timer accessor must fail before any request'); },
     setTimeout: () => 1,
@@ -410,7 +452,7 @@ function exerciseMissingSchedulerRejectedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('missing scheduler must stop before requests'); },
     clearTimeout() {},
@@ -517,7 +559,7 @@ function exerciseReflectApplyAccessorRejectedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     fetch: async () => { throw new Error('unavailable apply must stop bootstrap'); },
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -559,7 +601,7 @@ function exerciseInheritedFetchAccessorRejected() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -613,7 +655,7 @@ function exerciseFetchPrototypeWalkIsBounded() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -683,7 +725,7 @@ function exerciseLifecyclePrototypeWalkStopsOnCycle() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -760,7 +802,7 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -862,7 +904,7 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     }
   };
   let abortControllerConstructions = 0;
-  class PinnedAbortController extends AbortController {
+  class PinnedAbortController extends TestAbortController {
     constructor() {
       super();
       abortControllerConstructions += 1;
@@ -896,7 +938,7 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: PinnedAbortController,
+    AbortController: PinnedAbortController: TestAbortController,
     performance: performanceObject,
     __VEYRA_ORIGINAL_PERFORMANCE: performanceObject,
     VEYRA_DECISION_KERNEL_R508: {},
@@ -1081,10 +1123,10 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     'the page-replaced fetch accessor is never invoked after bootstrap');
   assert.equal(hostOptions.nowImpl(), 4321,
     'the clock uses the exact performance.now function captured before page replacement');
-  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController,
+  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController: TestAbortController,
     'the host receives the exact AbortController constructor captured at bootstrap');
   const pinnedAbortController = new hostOptions.AbortControllerImpl();
-  assert(pinnedAbortController instanceof PinnedAbortController,
+  assert(pinnedAbortController instanceof PinnedAbortController: TestAbortController,
     'the captured AbortController constructor remains callable after global replacement');
   assert.equal(abortControllerConstructions, 1);
   assert.equal(context.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS, undefined,
@@ -1156,7 +1198,7 @@ function exercisePagehideStopsShadowSession() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -1278,7 +1320,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -1382,7 +1424,7 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
     URLSearchParams,
     fetch: async () => ({ ok: true }),
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => {
       testState.fetchCalls += 1;
