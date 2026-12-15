@@ -14,6 +14,7 @@ const { buildPublicStateValueObservation, terminalWinProbability, validateObserv
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
+const WprModelInference = __require("src/strategy/wpr_model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { sha256Hex } = __require("src/core/sha256.js");
 
@@ -2968,20 +2969,39 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
-              // There is not yet a canonical R419 continuation prediction
-              // schema/validator that binds a returned value to the registered
-              // model, calibration, feature provider and population. A caller
-              // injected object is therefore not an authenticated forecast:
-              // retain only its disposition, never its values or "available"
-              // status. This keeps an ad-hoc probability from being mistaken
-              // for calibrated WPR while the dedicated model remains gated.
-              candidateContinuationWprRows.push({
-                candidateHandle: handle,
-                worldId,
-                opponentPolicyIdentity: policy,
-                status: 'unvalidated_evaluator_output',
-                reasonCode: 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
-              });
+              const forecastIsBound = WprModelInference.isValidatedCandidateContinuationForecast(forecast)
+                && forecast.candidateHandle === handle
+                && forecast.worldId === worldId
+                && forecast.rootActionSha256 === expectedContinuationBindings.rootActionSha256
+                && forecast.verifiedRootActionSha256 === expectedContinuationBindings.verifiedRootActionSha256
+                && stableSerialize(forecast.opponentPolicyIdentity) === stableSerialize(policy)
+                && stableSerialize(forecast.sourceWorldIdentity) === stableSerialize(expectedSourceWorldIdentity)
+                && stableSerialize(forecast.rootDecisionPointIdentity) === stableSerialize(point);
+              if (!forecastIsBound) {
+                // An arbitrary callback result, clone, or receipt-mismatched
+                // prediction is not an authenticated R419 forecast. Retain only
+                // the rejection disposition and never its caller values.
+                candidateContinuationWprRows.push({
+                  candidateHandle: handle,
+                  worldId,
+                  opponentPolicyIdentity: policy,
+                  status: 'unvalidated_evaluator_output',
+                  reasonCode: 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
+                });
+              } else {
+                candidateContinuationWprRows.push({
+                  candidateHandle: handle,
+                  worldId,
+                  opponentPolicyIdentity: policy,
+                  status: 'available',
+                  probability: forecast.probability,
+                  rawProbability: forecast.rawProbability,
+                  modelSha256: forecast.modelSha256,
+                  calibrationSha256: forecast.calibrationSha256,
+                  calibrationKind: forecast.calibrationKind,
+                  populationContractSha256: forecast.populationContractSha256
+                });
+              }
             } catch (error) {
               if (error?.code !== 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE') throw error;
               candidateContinuationWprRows.push({
@@ -3132,20 +3152,30 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     const continuationWprRows = candidateContinuationWprRows.filter(
       row => row.candidateHandle === `candidate:${candidateIndex}`
     );
+    const availableContinuationRows = continuationWprRows.filter(row => row.status === 'available');
+    const completeContinuationForecast = candidateContinuationWprEvaluator !== null
+      && continuationWprRows.length === cells.length
+      && availableContinuationRows.length === cells.length;
+    const minimumContinuationProbability = completeContinuationForecast
+      ? Math.min(...availableContinuationRows.map(row => row.probability)) : null;
     const candidateContinuationWpr = candidateContinuationWprEvaluator === null
-      ? { status: 'not_requested', evaluatedReceiptCount: 0 }
+      ? { status: 'not_requested', evaluatedReceiptCount: 0, minimumProbabilityOverEnumeratedCells: null }
       : {
         status: continuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
           ? 'unvalidated_evaluator_output'
-          : (continuationWprRows.some(row => row.status === 'available')
-            ? 'partially_available'
-            : (continuationWprRows.some(row => row.status === 'model_unavailable')
-              ? 'model_unavailable' : 'no_authentic_receipts_available')),
+          : (completeContinuationForecast
+            ? 'available'
+            : (availableContinuationRows.length > 0
+              ? 'partially_available'
+              : (continuationWprRows.some(row => row.status === 'model_unavailable')
+                ? 'model_unavailable' : 'no_authentic_receipts_available'))),
         evaluatedReceiptCount: continuationWprRows.filter(row =>
           row.status === 'available'
           || row.status === 'model_unavailable'
           || row.status === 'unvalidated_evaluator_output').length,
-        availableForecastCount: continuationWprRows.filter(row => row.status === 'available').length,
+        expectedReceiptCount: cells.length,
+        availableForecastCount: availableContinuationRows.length,
+        minimumProbabilityOverEnumeratedCells: minimumContinuationProbability,
         modelUnavailableCount: continuationWprRows.filter(row => row.status === 'model_unavailable').length,
         unvalidatedEvaluatorOutputCount: continuationWprRows.filter(row =>
           row.status === 'unvalidated_evaluator_output').length,
@@ -3167,12 +3197,27 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
     || a.worstCaseRegret - b.worstCaseRegret
     || a.rankRange.worst - b.rankRange.worst
+    // Calibrated R419 continuation WPR is a conservative tie-break only. It
+    // cannot override a strictly better rollout utility/regret/rank result,
+    // and both candidates need complete authenticated cell coverage.
+    || (a.candidateContinuationWpr.status === 'available'
+      && b.candidateContinuationWpr.status === 'available'
+      ? b.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
+        - a.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
+      : 0)
     || a.candidateIndex - b.candidateIndex);
   const first = rankedCandidates[0];
   const second = rankedCandidates[1];
-  const uniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
-    || first.worstCaseRegret !== second.worstCaseRegret
-    || first.rankRange.worst !== second.rankRange.worst;
+  const baseRobustMetricsTie = Boolean(second)
+    && first.worstCaseUtility === second.worstCaseUtility
+    && first.worstCaseRegret === second.worstCaseRegret
+    && first.rankRange.worst === second.rankRange.worst;
+  const continuationWprTieBreakUsed = baseRobustMetricsTie
+    && first.candidateContinuationWpr.status === 'available'
+    && second.candidateContinuationWpr.status === 'available'
+    && first.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
+      !== second.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells;
+  const uniqueLeader = !second || !baseRobustMetricsTie || continuationWprTieBreakUsed;
   return {
     rankedCandidates,
     chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
@@ -3189,6 +3234,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       } : null,
       chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+      continuationWprTieBreak: 'minimum_calibrated_candidate_continuation_probability_only_after_exact_robust_rollout_ties',
+      continuationWprTieBreakUsed,
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
       stateWorldCount: worldById.size,
@@ -3208,11 +3255,15 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
         status: candidateContinuationWprEvaluator === null ? 'not_requested'
           : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
             ? 'unvalidated_evaluator_output'
-            : (candidateContinuationWprRows.some(row => row.status === 'available')
-              ? 'partially_available'
-              : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
-                ? 'model_unavailable' : 'no_authentic_receipts_available'))),
+            : (candidateContinuationWprRows.length === point.candidateCount * cells.length
+                && candidateContinuationWprRows.every(row => row.status === 'available')
+              ? 'complete_calibrated_forecast_grid'
+              : (candidateContinuationWprRows.some(row => row.status === 'available')
+                ? 'partially_available'
+                : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
+                  ? 'model_unavailable' : 'no_authentic_receipts_available')))),
         evaluatorInvoked: candidateContinuationWprEvaluator !== null,
+        expectedForecastCount: point.candidateCount * cells.length,
         evaluatedReceiptCount: candidateContinuationWprRows.filter(row =>
           row.status === 'available'
           || row.status === 'model_unavailable'
