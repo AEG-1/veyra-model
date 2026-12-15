@@ -13,7 +13,43 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const DIGEST = value => String(value).repeat(64);
+
+const R376_TARGET_TYPES = [
+  'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
+];
+function makeR376TargetPosteriorPolicy(targetPosterior) {
+  return GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r376-target-posterior-validation',
+    version: 'r376-target-posterior-validation-v1',
+    seed: 82401,
+    profiles: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  });
+}
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy({ st_low: 0.7, st_high: 0.3 }),
+  'a finite sparse weight override remains supported and unspecified target types retain the documented legacy prior');
+for (const [label, invalidPosterior] of [
+  ['NaN', { st_low: Number.NaN }],
+  ['positive infinity', { st_low: Number.POSITIVE_INFINITY }],
+  ['negative weight', { st_low: -0.1 }],
+  ['non-numeric weight', { st_low: '0.5' }],
+  ['null weight', { st_low: null }],
+  ['unknown target key', { st_typo: 1 }],
+  ['zero effective mass', Object.fromEntries(R376_TARGET_TYPES.map(type => [type, 0]))]
+]) {
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(invalidPosterior),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'R376 must reject invalid targetPosterior configuration: ' + label
+  );
+}
+
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
   actorId: 'controlled-actor',
