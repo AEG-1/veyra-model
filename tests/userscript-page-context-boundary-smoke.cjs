@@ -489,13 +489,17 @@ function exerciseAbortControllerAccessorRejectedAtBootstrap() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   let getterCalls = 0;
+  let fetchCalls = 0;
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
     performance: { now: () => 1000 },
-    fetch: async () => { throw new Error('AbortController accessor must fail before fetch'); },
+    fetch: async () => {
+      fetchCalls += 1;
+      throw new Error('AbortController accessor must fail before fetch');
+    },
     setTimeout: () => 1,
     clearTimeout: () => {},
     setInterval: () => 1,
@@ -511,8 +515,10 @@ function exerciseAbortControllerAccessorRejectedAtBootstrap() {
   const context = vm.createContext(sandbox);
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(getterCalls, 0, 'the AbortController accessor is rejected by descriptor inspection');
+  assert.equal(fetchCalls, 0, 'an accessor-backed AbortController cannot start a state GET');
   assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  assert.equal(fetchCalls, 0, 'a missing AbortController cannot start a state GET');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.equal(installed.getStatus().bootstrapErrorCode,
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
@@ -526,13 +532,17 @@ exerciseAbortControllerAccessorRejectedAtBootstrap();
 function exerciseMissingAbortControllerRejectedAtBootstrap() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
+  let fetchCalls = 0;
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
     performance: { now: () => 1000 },
-    fetch: async () => { throw new Error('missing AbortController must fail before fetch'); },
+    fetch: async () => {
+      fetchCalls += 1;
+      throw new Error('missing AbortController must fail before fetch');
+    },
     setTimeout: () => 1,
     clearTimeout: () => {},
     setInterval: () => 1,
