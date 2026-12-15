@@ -1210,6 +1210,27 @@ assert.equal(pagedResult.evaluation.continuationReceiptCoverage.expectedReceiptC
   4 * rootCandidates.length);
 assert.equal(pagedResult.diagnostics.performance.pageCount, 2);
 assert.equal(pagedResult.diagnostics.performance.schedule.exhausted, true);
+// The consumer's paged diagnostics must preserve the producer's complete
+// attempted/completed/omitted latency distributions instead of reporting only
+// successful cells or flattening away the failure sample counts.
+assert.equal(pagedResult.diagnostics.performance.pageWorkloads.length, 2);
+for (const [pageIndex, sourcePage] of [pageOne, pageTwo].entries()) {
+  const assembledPage = pagedResult.diagnostics.performance.pageWorkloads[pageIndex];
+  const sourceLatency = sourcePage.diagnostics.performance.latencyMs;
+  const sourceSchedule = sourcePage.diagnostics.performance.schedule;
+  const sourceWorkload = sourcePage.diagnostics.performance.workload;
+  assert.deepEqual(assembledPage.latencyMs, sourceLatency,
+    'page assembly preserves the exact producer latency profile for page ' + pageIndex);
+  assert.equal(sourceLatency.attemptedSampleCount, sourceSchedule.attemptedCellCount);
+  assert.equal(sourceLatency.attemptedSampleCount,
+    sourceLatency.completedSampleCount + sourceLatency.omittedSampleCount);
+  assert.equal(sourceLatency.completedSampleCount, sourceWorkload.completedCellCount);
+  assert.equal(sourceLatency.omittedSampleCount, sourceWorkload.omittedCellCount);
+  assert.equal(assembledPage.schedule.attemptedCellCount, sourceLatency.attemptedSampleCount);
+}
+assert.ok(pagedResult.diagnostics.performance.pageWorkloads.some(page =>
+  page.latencyMs.omittedSampleCount > 0),
+'consumer page diagnostics retain an omitted-cell latency sample rather than hiding failed work');
 const pageReceipt = pageOne.evaluation.worldCells
   .flatMap(cell => cell.candidateOutcomes)
   .find(row => row.continuationReceiptStatus === 'issued')?.continuationReceipt;
