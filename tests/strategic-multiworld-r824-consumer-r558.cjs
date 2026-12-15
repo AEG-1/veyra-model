@@ -16,6 +16,7 @@ const R419Population = global.__require('training/wpr/engine_selfplay_wpr_popula
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const ModelInference = require('../src/strategy/model_inference.js');
 const WprInference = require('../src/strategy/wpr_model_inference.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
@@ -906,6 +907,99 @@ assert.deepEqual(
   })),
   'an unvalidated caller forecast is diagnostic-only and cannot change strategic utility, regret, ranking or action identity'
 );
+
+// Even a same-process branded development-calibrated forecast remains
+// diagnostic-only until untouched Stage D WPR confirmation/qualification.
+// Deliberately give the robustly losing candidate a much higher probability;
+// it must not change the chosen action, robust ordering or decision metrics.
+const robustWinnerIndex = rootCandidates.findIndex(action =>
+  action.actionId === consumerDecisionWithoutContinuationWpr.chosenAction.actionId
+);
+assert.notEqual(robustWinnerIndex, -1);
+let brandedDiagnosticCalls = 0;
+const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: Ensemble
+  },
+  candidateContinuationWprEvaluator: ({ receipt, expectedBindings }) => {
+    brandedDiagnosticCalls += 1;
+    const candidateIndex = Number(expectedBindings.candidateHandle.slice('candidate:'.length));
+    const probability = candidateIndex === robustWinnerIndex ? 0.01 : 0.99;
+    return ModelInference.brandValidatedCandidateContinuationForecast(Object.freeze({
+      schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
+      evaluatorId: 'synthetic-test-only-calibrated-diagnostic',
+      target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+      probability,
+      rawProbability: probability,
+      calibrationKind: 'cluster_weighted_platt',
+      modelSha256: DIGEST('a'),
+      calibrationSha256: DIGEST('b'),
+      populationContractSha256: DIGEST('c'),
+      featureProviderIdentity: {
+        schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+        id: 'synthetic-test-provider', version: 'v5',
+        configSha256: DIGEST('d'), sourceSha256: DIGEST('e')
+      },
+      featureProviderIdentitySha256: DIGEST('f'),
+      rolloutConfigurationSha256: DIGEST('1'),
+      simulatorIdentity: expectedBindings.simulatorIdentity,
+      policyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
+      opponentPolicyIdentity: expectedBindings.opponentPolicyIdentity,
+      worldId: expectedBindings.sourceWorldIdentity.worldId,
+      knownnessSha256: expectedBindings.sourceWorldIdentity.knownnessSha256,
+      candidateHandle: expectedBindings.candidateHandle,
+      rootActionSha256: expectedBindings.rootActionSha256,
+      verifiedRootActionSha256: expectedBindings.verifiedRootActionSha256,
+      rootDecisionPointIdentity: expectedBindings.rootDecisionPointIdentity,
+      sourceWorldIdentity: expectedBindings.sourceWorldIdentity,
+      continuationPolicyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
+      continuationDecisionPointIdentity: receipt.continuation.decisionPointIdentity,
+      continuationCursor: receipt.continuation.cursor,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      syntheticOnly: false,
+      liveSubmissionAuthorized: false,
+      decisionInfluenceAuthorized: false,
+      qualification: 'development_calibration_only_not_qualified'
+    }));
+  }
+});
+assert.equal(brandedDiagnosticCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
+assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprUse,
+  'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification');
+assert.equal(brandedDevelopmentDiagnosticDecision.chosenAction.actionId,
+  consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
+assert.deepEqual(
+  brandedDevelopmentDiagnosticDecision.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  consumerDecisionWithoutContinuationWpr.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  'development-calibrated candidate WPR must not break robust ties or alter action order before independent confirmation'
+);
+for (const row of brandedDevelopmentDiagnosticDecision.rankedActions) {
+  assert.equal(row.multiWorld.candidateContinuationWpr.decisionInfluenceAuthorized, false);
+  assert.ok([
+    'calibrated_diagnostic_only_unqualified',
+    'partial_calibrated_diagnostic_only_unqualified',
+    'no_authentic_receipts_available'
+  ].includes(row.multiWorld.candidateContinuationWpr.status));
+}
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
