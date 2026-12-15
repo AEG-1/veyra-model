@@ -786,6 +786,176 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(JSON.stringify(baseline), baselineBefore,
     'rejected Burn hypotheses must not mutate the caller source baseline');
 
+  // The Engine permits a zero-clock final-action latch with an inactive
+  // damage penalty. Preserve it as a positive adapter control: the last
+  // action can still be cleansed after the DOT clock has expired.
+  const finalActionPendingSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-zero-clock-final-action-pending',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-final-action-pending',
+      rationale: 'The maintained Engine allows a pending final-action latch after the Burn clock reaches zero and the outgoing penalty is inactive.',
+      evidenceRefs: ['src/core/effects.js#cleanseBurnDamagePenalty', 'tests/burn-counter-own-data-contract.cjs#burn-cleanse-pending-final-action'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Retain all three unobserved Burn fields as absent.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'zero-clock-final-action-pending',
+          assumption: 'Engine-derived positive control: the final-action latch remains pending while the zero-duration damage clock and penalty are inactive.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(finalActionPendingSet.scenarios.length, 2);
+  assert.equal(finalActionPendingSet.coverage.rejectedCombinations.length, 0);
+  assert.equal(finalActionPendingSet.hiddenStateSet.complete, false);
+  const finalActionPendingWorld = finalActionPendingSet.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'zero-clock-final-action-pending');
+  assert.deepEqual(
+    Object.fromEntries(['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+      .map(field => [field, finalActionPendingWorld.initialState
+        .find(unit => unit.id === 'ally-2')[field]])),
+    { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true }
+  );
+  const finalActionOwner = effects.makeCombatant({
+    id: 'r267-burn-final-action-cleanse-control',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  });
+  const finalActionCleanse = effects.cleanseBurnDamagePenalty(finalActionOwner, {
+    source: 'R267 final-action-pending positive control'
+  });
+  assert.equal(finalActionCleanse.removed, true);
+  assert.equal(finalActionCleanse.burnTurnsRemaining, 0);
+  assert.equal(finalActionOwner.burnTurns, 0);
+  assert.equal(finalActionOwner.burnDamagePenaltyActive, false);
+  assert.equal(finalActionOwner.burnActionPending, false);
+
+  // Source provenance must be own-data, not inherited or accessor-backed.
+  // These checks run against the original baseline before structuredClone,
+  // proving that an accessor is rejected without executing its getter.
+  function buildBurnProvenanceProbe(probeBaseline, suffix) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-burn-provenance-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'burn-source-provenance',
+        rationale: 'A Burn hypothesis cannot promote inherited or accessor-backed source provenance into an explicit absence claim.',
+        evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#validateBurnSourceProvenance'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the existing source state.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'candidate-burn-state',
+            assumption: 'A candidate Burn tuple is permitted only when its source provenance is safe.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'ally-2',
+              path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+              op: 'set',
+              value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+            }]
+          }
+        ]
+      }]
+    });
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return {}; }
+    });
+    assert.throws(() => buildBurnProvenanceProbe(probe, 'own-source-ledger-accessor'),
+      /cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance/);
+    assert.equal(getterCalls, 0, 'own sourceFieldStates accessor must never execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'sourceFieldStates', {
+      configurable: true,
+      get() { getterCalls += 1; return {}; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(() => buildBurnProvenanceProbe(probe, 'inherited-source-ledger-accessor'),
+      /cannot trust inherited sourceFieldStates provenance/);
+    assert.equal(getterCalls, 0, 'inherited sourceFieldStates accessor must never execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledgerPrototype = Object.create(null);
+    Object.defineProperty(ledgerPrototype, 'burnTurns', {
+      configurable: true,
+      enumerable: true,
+      value: 'absent'
+    });
+    const ledger = Object.create(ledgerPrototype);
+    Object.defineProperty(ledger, 'burnDamagePenaltyActive', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(ledger, 'burnActionPending', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    assert.throws(() => buildBurnProvenanceProbe(probe, 'inherited-burn-state-provenance'),
+      /cannot trust inherited Burn provenance for burnTurns/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledger = Object.create(null);
+    let getterCalls = 0;
+    Object.defineProperty(ledger, 'burnTurns', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 'absent'; }
+    });
+    Object.defineProperty(ledger, 'burnDamagePenaltyActive', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(ledger, 'burnActionPending', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    assert.throws(() => buildBurnProvenanceProbe(probe, 'accessor-burn-state-provenance'),
+      /cannot inspect accessor-backed or non-enumerable Burn provenance for burnTurns/);
+    assert.equal(getterCalls, 0, 'nested Burn status provenance accessor must never execute');
+  }
+
   const maximumBurnSet = buildHypothesisCompletionSetR267({
     hypothesisSetId: 'r267-burn-maximum-safe-integer-contract',
     baselineScenario: baseline,
