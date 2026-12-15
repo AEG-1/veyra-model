@@ -611,9 +611,143 @@ function snapshotAttackModifiers(modifiers) {
   return Object.freeze(snapshot);
 }
 
+const ATTACKER_PROBE_FIELDS = Object.freeze([
+  'id', 'side', 'alive', 'slotVacant', 'chaosMarks',
+  'class', 'advanced_class_name', 'advancedClassName', 'role',
+  'advanced_resource_name', 'advancedResourceName',
+  'resource', 'advancedResource', 'advanced_resource',
+  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+  'sourceFieldStates'
+]);
+
+const ATTACKER_FORMULA_FIELDS = Object.freeze([
+  ...ATTACKER_PROBE_FIELDS,
+  'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
+  'petAttackContribution', 'defenseCore', 'defenseEquipment',
+  'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
+  'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
+  'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
+  'stunTurns', 'poisonTurns', 'poisoned', 'burnTurns',
+  'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
+  'effects', 'targetMarks',
+  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+  'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+]);
+
+function attackCombatantSnapshotFailure(field, reason) {
+  const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
+  error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function snapshotAttackEffectRows(value, field) {
+  if (!Array.isArray(value)) return value;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure');
+  }
+  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+      || lengthDescriptor.value > 4096) {
+    attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length');
+  }
+  const rows = new Array(lengthDescriptor.value);
+  const effectFields = ['key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind'];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure');
+    }
+    if (!slot) continue;
+    if (!Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor');
+    }
+    const row = slot.value;
+    if (!row || typeof row !== 'object') {
+      rows[index] = row;
+      continue;
+    }
+    const detached = Object.create(null);
+    for (const name of effectFields) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(row, name);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure');
+      }
+      if (!descriptor) continue;
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor');
+      }
+      Object.defineProperty(detached, name, {
+        value: descriptor.value, enumerable: true, writable: false, configurable: false
+      });
+    }
+    rows[index] = Object.freeze(detached);
+  }
+  return Object.freeze(rows);
+}
+
+function snapshotAttackResourceSourceStates(value) {
+  if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
+  const snapshot = Object.create(null);
+  for (const field of ['advanced_resource', 'advanced_resource_max']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'own_accessor');
+    }
+    Object.defineProperty(snapshot, field, {
+      value: descriptor.value, enumerable: true, writable: false, configurable: false
+    });
+  }
+  return Object.freeze(snapshot);
+}
+
+function snapshotAttackCombatantFields(unit, fields) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    attackCombatantSnapshotFailure('combatant', 'object_required');
+  }
+  const snapshot = Object.create(null);
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure(field, 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      attackCombatantSnapshotFailure(field, 'own_accessor');
+    }
+    let value = descriptor.value;
+    if (field === 'effects') value = snapshotAttackEffectRows(value, field);
+    if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value);
+    Object.defineProperty(snapshot, field, {
+      value, enumerable: true, writable: false, configurable: false
+    });
+  }
+  return Object.freeze(snapshot);
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  const skillName = skill.name;
+  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   procConfig = snapshotStatusProcConfig(procConfig);
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
@@ -705,24 +839,24 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     stunProcInputs.set(proc, input);
   }
-  if (attacker.slotVacant === true || defender.slotVacant === true) {
+  if (attackerProbe.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
     throw error;
   }
   // Validate the acting owner's counter before any action can mutate HP,
   // shields, status or resources. Missing/malformed counters must fail atomic.
-  if (!Object.prototype.hasOwnProperty.call(attacker, 'chaosMarks')
-      || typeof attacker.chaosMarks !== 'number' || !Number.isSafeInteger(attacker.chaosMarks)
-      || attacker.chaosMarks < 0) {
+  if (!Object.prototype.hasOwnProperty.call(attackerProbe, 'chaosMarks')
+      || typeof attackerProbe.chaosMarks !== 'number' || !Number.isSafeInteger(attackerProbe.chaosMarks)
+      || attackerProbe.chaosMarks < 0) {
     const error = new TypeError('attacker.chaosMarks must be an explicit nonnegative safe integer');
     error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
-    error.unitId = attacker.id == null ? null : String(attacker.id);
-    error.value = attacker.chaosMarks;
+    error.unitId = attackerProbe.id == null ? null : String(attackerProbe.id);
+    error.value = attackerProbe.chaosMarks;
     throw error;
   }
   if (!(rng instanceof RandomStream)) throw new TypeError('rng must be RandomStream');
-  if (resourceTransition != null && attacker.alive === false) {
+  if (resourceTransition != null && attackerProbe.alive === false) {
     const error = new Error('Cannot resolve a resource-bearing action for an actor who was already dead');
     error.code = 'ACTION_ACTOR_NOT_ALIVE';
     throw error;
@@ -734,21 +868,29 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   // Validate the optional action-level resource ledger before mutating HP, shields,
   // or effects. A bad captured row must not leave a half-applied action behind.
-  let attackerResourceState = null;
+  const attackerResourceState = readAdvancedResource(attackerProbe);
   const resourcePreview = resourceTransition != null
-    ? (() => {
-      // Only the resource reducer's operands belong in its preview. Spreading
-      // the full combatant executes unrelated shield-ledger getters before the
-      // Runic/Runebound descriptor-safe preflight later in this entry point.
-      attackerResourceState = readAdvancedResource(attacker);
-      return applyResourceTransition({
-        resource: attackerResourceState.value,
-        resourceMax: attackerResourceState.max,
-        alive: attacker.alive
-      }, resourceTransition);
-    })()
+    ? applyResourceTransition({
+      resource: attackerResourceState.value,
+      resourceMax: attackerResourceState.max,
+      alive: attackerProbe.alive
+    }, resourceTransition)
     : null;
-  const skillName = skill.name;
+  const fullResource = attackerResourceState.value >= attackerResourceState.max;
+  const runicResourceName = attackerProbe.advanced_resource_name ?? attackerProbe.advancedResourceName ?? null;
+  const isRunicMomentumAction = resolveCombatClass(attackerProbe) === 'Magic Knight'
+    && runicResourceName === 'Runic Energy' && fullResource;
+  const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
+  const attackerFormulaSnapshot = requiresShieldFormulaSnapshot
+    ? snapshotAttackCombatantFields(attacker, ATTACKER_FORMULA_FIELDS)
+    : null;
+  const completeShieldPreflight = requiresShieldFormulaSnapshot
+    ? validateCompleteShieldLedgerState(attackerFormulaSnapshot, { deferReviveOverlap: true })
+    : null;
+  const attackerRead = requiresShieldFormulaSnapshot
+    ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
+    : attacker;
+  const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
   const skillOverrides = snapshotSkillOverrides(skill);
   const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
@@ -805,7 +947,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
       && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
       && new Set(allCombatants.map(unit => String(unit.side))).size === 2
-      && String(attacker.side) !== String(defender.side)
+      && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
@@ -816,10 +958,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
         && Number.isFinite(row.appliedAmount) && row.appliedAmount > 0
         && allCombatants.some(unit => String(unit.id) === row.recipientId
-          && String(unit.side) === String(attacker.side) && unit.alive === true && Number(unit.hp) > 0));
+          && String(unit.side) === String(attackerRead.side) && unit.alive === true && Number(unit.hp) > 0));
     const soloHealValid = allCombatants.length !== 2
       || (Array.isArray(healRows) && healRows.length <= 1
-        && (healRows.length === 0 || healIds[0] === String(attacker.id)));
+        && (healRows.length === 0 || healIds[0] === String(attackerRead.id)));
     let cleanseRecipient = null;
     let cleanseValid = cleanse === null;
     if (cleanse !== null && cleanse !== undefined) {
@@ -836,30 +978,30 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         && typeof cleanse.recipientId === 'string' && !!cleanse.recipientId.trim()
         && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName)
         && fullFiveRoster && !!cleanseRecipient && cleanseRecipient !== attacker
-        && String(cleanseRecipient.side) === String(attacker.side)
+        && String(cleanseRecipient.side) === String(attackerRead.side)
         && cleanseRecipient.alive === true && Number(cleanseRecipient.hp) > 0
         && cleanseRecipient.slotVacant !== true;
     }
-    if (sk.name !== 'Blessed Recovery' || resolveCombatClass(attacker) !== 'Saint'
+    if (sk.name !== 'Blessed Recovery' || resolveCombatClass(attackerRead) !== 'Saint'
         || Object.keys(riderOutcomes).sort().join('|') !== 'blessedRecovery'
         || keys.join('|') !== 'cleanse|evidence|recipientHeals'
         || typeof blessedRecoveryOutcome.evidence !== 'string' || !blessedRecoveryOutcome.evidence.trim()
         || !rosterShapeValid || !healRowsValid || !soloHealValid || !cleanseValid) {
       const error = new Error('R453 Blessed Recovery requires a Saint, complete 1v1/5v5 roster, explicit cleanse null-or-recipient/status, explicit applied heal rows (including an empty array when none occurred), and event-time evidence');
       error.code = 'STRATEGY_BLESSED_RECOVERY_OUTCOME_INVALID';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       error.skill = sk.name;
       throw error;
     }
     if (cleanseRecipient) {
       // Preflight the existing native cleanse reducer on a clone so validation
       // cannot leave a partially-mutated event-time roster.
-      applyBlessedRecoveryCleanseOutcome(attacker, structuredClone(cleanseRecipient), cleanse.effectName);
+      applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(cleanseRecipient), cleanse.effectName);
     }
   } else if (sk.name === 'Blessed Recovery' && !hasBlessedRecoveryCleanse) {
     const error = new Error('Blessed Recovery requires an explicit R453 event-time outcome; the cleanse trigger and any applied heal amount are not inferred');
     error.code = 'STRATEGY_BLESSED_RECOVERY_OUTCOME_UNRESOLVED';
-    error.unitId = attacker.id;
+    error.unitId = attackerRead.id;
     throw error;
   } else if (sk.name !== 'Blessed Recovery' && hasBlessedRecoveryOutcome) {
     const error = new Error('Blessed Recovery outcome cannot be attached to another skill');
@@ -869,7 +1011,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (hasSpellbreakerCutOutcome || sk.name === 'Spellbreaker Cut') {
     const outcomeKeys = spellbreakerCutOutcome && typeof spellbreakerCutOutcome === 'object' && !Array.isArray(spellbreakerCutOutcome)
       ? Object.keys(spellbreakerCutOutcome).sort() : [];
-    if (sk.name !== 'Spellbreaker Cut' || resolveCombatClass(attacker) !== 'Magic Knight'
+    if (sk.name !== 'Spellbreaker Cut' || resolveCombatClass(attackerRead) !== 'Magic Knight'
         || Object.keys(riderOutcomes).sort().join('|') !== 'spellbreakerCut'
         || outcomeKeys.join('|') !== 'bonusApplied|evidence'
         || typeof spellbreakerCutOutcome.bonusApplied !== 'boolean'
@@ -877,7 +1019,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         || !Number.isFinite(riders.bonusWhenBuffRemoved) || riders.bonusWhenBuffRemoved <= 0) {
       const error = new Error('Spellbreaker Cut requires a Magic Knight and an explicit event-time bonusApplied boolean with evidence; the unknown trigger rule is never inferred');
       error.code = 'STRATEGY_SPELLBREAKER_CUT_OUTCOME_INVALID';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       throw error;
     }
   }
@@ -892,23 +1034,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
       && new Set(rosterIds).size === 10 && sideCounts.size === 2
       && [...sideCounts.values()].every(count => count === 5)
-      && String(attacker.side) !== String(defender.side);
+      && String(attackerRead.side) !== String(defender.side);
     const recipientId = blessedRecoveryCleanse?.recipientId;
     const recipients = typeof recipientId === 'string'
       ? allCombatants.filter(unit => String(unit.id) === recipientId) : [];
     blessedRecoveryRecipient = recipients.length === 1 ? recipients[0] : null;
-    if (sk.name !== 'Blessed Recovery' || resolveCombatClass(attacker) !== 'Saint'
+    if (sk.name !== 'Blessed Recovery' || resolveCombatClass(attackerRead) !== 'Saint'
         || Object.keys(riderOutcomes).sort().join('|') !== 'blessedRecoveryCleanse'
         || outcomeKeys.join('|') !== 'effectName|recipientId'
         || typeof recipientId !== 'string' || !recipientId.trim()
         || !['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(blessedRecoveryCleanse.effectName)
         || !fullFiveRoster || !blessedRecoveryRecipient || blessedRecoveryRecipient === attacker
-        || String(blessedRecoveryRecipient.side) !== String(attacker.side)
+        || String(blessedRecoveryRecipient.side) !== String(attackerRead.side)
         || blessedRecoveryRecipient.alive !== true || !(Number(blessedRecoveryRecipient.hp) > 0)
         || blessedRecoveryRecipient.slotVacant === true) {
       const error = new Error('Blessed Recovery cleanse requires a Saint, a complete 5v5 roster, and one explicit living same-side non-actor recipient with a supported named status; no recipient selection is inferred');
       error.code = 'STRATEGY_BLESSED_RECOVERY_CLEANSE_OUTCOME_INVALID';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       error.skill = sk.name;
       error.recipientId = typeof recipientId === 'string' ? recipientId : null;
       throw error;
@@ -916,7 +1058,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Run the existing transition against a deep copy before any HP, shield,
     // resource, or status mutation. This proves that the exact named status is
     // present and safely removable in the event-time recipient snapshot.
-    applyBlessedRecoveryCleanseOutcome(attacker, structuredClone(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
+    applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
   }
   const heavenMercyOutcome = riderOutcomes.heavenMercy ?? null;
   if (heavenMercyOutcome != null) {
@@ -928,7 +1070,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
       && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
       && new Set(allCombatants.map(unit => String(unit.side))).size === 2
-      && String(attacker.side) !== String(defender.side)
+      && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
@@ -940,16 +1082,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
         && Number.isFinite(row.appliedAmount) && row.appliedAmount > 0
         && allCombatants.some(unit => String(unit.id) === row.recipientId
-          && String(unit.side) === String(attacker.side) && unit.alive === true && Number(unit.hp) > 0));
+          && String(unit.side) === String(attackerRead.side) && unit.alive === true && Number(unit.hp) > 0));
     const soloRecipientValid = allCombatants.length !== 2
-      || (recipientRows.length === 1 && recipientIds[0] === String(attacker.id));
-    if (sk.name !== 'Heaven Mercy' || resolveCombatClass(attacker) !== 'Saint' || !rosterShapeValid
+      || (recipientRows.length === 1 && recipientIds[0] === String(attackerRead.id));
+    if (sk.name !== 'Heaven Mercy' || resolveCombatClass(attackerRead) !== 'Saint' || !rosterShapeValid
         || outcomeKeys.join('|') !== 'casterHealApplied|recipientHeals'
         || !Number.isFinite(heavenMercyOutcome.casterHealApplied) || heavenMercyOutcome.casterHealApplied <= 0
         || !Array.isArray(heavenMercyOutcome.recipientHeals) || !recipientRowsValid || !soloRecipientValid) {
       const error = new Error('Heaven Mercy requires a Saint on a complete 1v1 or 5v5 roster, an explicit applied caster-heal amount, and zero to five unique living same-side recipient IDs with explicit applied amounts; recipient selection and heal formula remain caller-owned');
       error.code = 'STRATEGY_HEAVEN_MERCY_OUTCOME_UNRESOLVED';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       error.skill = sk.name;
       throw error;
     }
@@ -988,7 +1130,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (sk.name !== 'Radiant Guard' || !radiantGuardReduction || typeof radiantGuardReduction !== 'object'
         || Array.isArray(radiantGuardReduction)
         || keys.length !== 2 || keys[0] !== 'recipientId' || keys[1] !== 'reductionPct'
-        || String(radiantGuardReduction.recipientId) !== String(attacker.id)
+        || String(radiantGuardReduction.recipientId) !== String(attackerRead.id)
         || radiantGuardReduction.reductionPct !== 30) {
       const error = new Error('Radiant Guard reduction requires an explicit 30% outcome naming the acting Radiant Guard user as recipient');
       error.code = 'STRATEGY_RADIANT_GUARD_REDUCTION_OUTCOME_UNRESOLVED';
@@ -1002,7 +1144,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const exactSoloRoster = Array.isArray(combatants) && combatants.length === 2 && allCombatants.length === 2
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
       && new Set(ids).size === 2 && new Set(allCombatants.map(unit => String(unit?.side))).size === 2
-      && String(attacker.side) !== String(defender.side);
+      && String(attackerRead.side) !== String(defender.side);
     const rosterIds = Array.isArray(combatants) ? combatants.map(unit => String(unit?.id)) : [];
     const sideCounts = new Map();
     for (const unit of allCombatants) sideCounts.set(String(unit.side), (sideCounts.get(String(unit.side)) || 0) + 1);
@@ -1010,14 +1152,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
       && new Set(ids).size === 10 && new Set(rosterIds).size === 10
       && sideCounts.size === 2 && [...sideCounts.values()].every(count => count === 5)
-      && String(attacker.side) !== String(defender.side);
+      && String(attackerRead.side) !== String(defender.side);
     const isSoloOutcome = keys.length === 1 && keys[0] === 'recipientId'
-      && String(divineBarrierShield?.recipientId) === String(attacker.id);
+      && String(divineBarrierShield?.recipientId) === String(attackerRead.id);
     const isTeamOutcome = keys.length === 1 && keys[0] === 'recipientIds'
       && Array.isArray(divineBarrierShield?.recipientIds)
       && divineBarrierShield.recipientIds.length >= 1 && divineBarrierShield.recipientIds.length <= 5;
     if (sk.name !== 'Divine Barrier' || !divineBarrierShield || typeof divineBarrierShield !== 'object'
-        || Array.isArray(divineBarrierShield) || resolveCombatClass(attacker) !== 'Saint'
+        || Array.isArray(divineBarrierShield) || resolveCombatClass(attackerRead) !== 'Saint'
         || !(exactSoloRoster && isSoloOutcome) && !(exactFiveRoster && isTeamOutcome)) {
       const error = new Error('Divine Barrier requires an explicit self-recipient 1v1 outcome or explicit 1-5 recipientIds in a complete 5v5 roster, with a Saint caster');
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED';
@@ -1032,7 +1174,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       }
       const byId = new Map(allCombatants.map(unit => [String(unit.id), unit]));
       divineBarrierRecipients = recipientIds.map(id => byId.get(id));
-      if (divineBarrierRecipients.some(unit => !unit || String(unit.side) !== String(attacker.side)
+      if (divineBarrierRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
           || unit.alive !== true || !(unit.hp > 0) || !Number.isFinite(unit.hp))) {
         const error = new Error('Every explicit Divine Barrier recipient must be a living member of the Saint caster team');
         error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
@@ -1041,7 +1183,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       divineBarrierRecipients = [attacker];
     }
     for (const recipient of divineBarrierRecipients) assertDivineBarrierGrantReady(recipient);
-    if (!Number.isFinite(attacker.hp) || !(attacker.hp > 0) || attacker.alive !== true) {
+    if (!Number.isFinite(attackerRead.hp) || !(attackerRead.hp > 0) || attackerRead.alive !== true) {
       const error = new Error('Divine Barrier caster must be alive with explicit HP');
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED'; throw error;
     }
@@ -1049,7 +1191,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     divineBarrierRecipientIds = recipientIds;
     const mayAddCompetingShield = (procConfig || []).some(proc => proc
       && proc.effect === 'mana_shield' && proc.recipient === 'attacker'
-      && recipientIds.has(String(attacker.id)));
+      && recipientIds.has(String(attackerRead.id)));
     const hasUnresolvedTeamProcInventory = divineBarrierTeamOutcome && (procConfig || []).length > 0;
     if (mayAddCompetingShield || hasUnresolvedTeamProcInventory) {
       const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
@@ -1065,11 +1207,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       ? Object.keys(outcome).sort() : [];
     if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)
         || keys.length !== 1 || keys[0] !== 'recipientId'
-        || String(outcome.recipientId) !== String(attacker.id)
-        || resolveCombatClass(attacker) !== 'Paladin'
+        || String(outcome.recipientId) !== String(attackerRead.id)
+        || resolveCombatClass(attackerRead) !== 'Paladin'
         || (skillRequired && sk.name !== skillRequired)) {
       const error = new Error(`${outcomeName} requires an explicit self-recipient Paladin outcome${skillRequired ? ` on ${skillRequired}` : ''}`);
-      error.code = expectedCode; error.unitId = attacker.id; error.skill = sk.name; throw error;
+      error.code = expectedCode; error.unitId = attackerRead.id; error.skill = sk.name; throw error;
     }
   }
   let aegisRecipients = null;
@@ -1081,28 +1223,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         || keys.length !== 1 || keys[0] !== 'recipientIds'
         || !Array.isArray(aegisProtection.recipientIds)
         || aegisProtection.recipientIds.length < 1 || aegisProtection.recipientIds.length > 2
-        || resolveCombatClass(attacker) !== 'Paladin'
+        || resolveCombatClass(attackerRead) !== 'Paladin'
         || !Array.isArray(combatants)) {
       const error = new Error('Aegis Intervention requires a Paladin caster, the full combatant roster, and an explicit 1–2 member recipientIds list');
       error.code = 'STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED';
-      error.skill = sk.name; error.unitId = attacker.id; throw error;
+      error.skill = sk.name; error.unitId = attackerRead.id; throw error;
     }
     const recipientIds = aegisProtection.recipientIds.map(id => String(id));
-    if (recipientIds.some(id => !id || id === 'undefined' || id === String(attacker.id))
+    if (recipientIds.some(id => !id || id === 'undefined' || id === String(attackerRead.id))
         || new Set(recipientIds).size !== recipientIds.length) {
       const error = new Error('Aegis recipientIds must be unique, nonempty IDs and cannot include the protector');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
     const rosterById = new Map(allCombatants.map(unit => [String(unit.id), unit]));
     aegisRecipients = recipientIds.map(id => rosterById.get(id));
-    if (aegisRecipients.some(unit => !unit || String(unit.side) !== String(attacker.side)
+    if (aegisRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
       const error = new Error('Every Aegis recipient must be a living member of the Paladin caster team in the supplied roster');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
     // Preflight original recipient ledgers and write destinations before this
     // exchange can mutate HP, shields, resources or recipient state.
-    aegisProtectionBatchPlan = prepareAegisProtectionBatch(aegisRecipients, attacker, {
+    aegisProtectionBatchPlan = prepareAegisProtectionBatch(aegisRecipients, attackerRead, {
       sacredOathExtended: sacredOathShield != null
     });
   }
@@ -1110,26 +1252,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // any later combatant projection spreads the original attacker. A spread
   // would execute unrelated own shield-ledger accessors before the shared
   // validator could reject them.
-  const attackerResource = attackerResourceState || readAdvancedResource(attacker);
-  const fullResource = attackerResource.value >= attackerResource.max;
-  const runicResourceName = attacker.advanced_resource_name ?? attacker.advancedResourceName ?? null;
-  const isRunicMomentumAction = resolveCombatClass(attacker) === 'Magic Knight'
-    && runicResourceName === 'Runic Energy' && fullResource;
-  // The ordinary expiry validators below predate the complete grant snapshot
-  // and read source properties directly. For either direct Runic/Runebound
-  // action, validate and detach the full ledger first, then run those existing
-  // source-specific checks against only that detached own-data projection.
-  const completeShieldPreflight = isRunicMomentumAction || sk.name === 'Runebound Slash'
-    ? validateCompleteShieldLedgerState(attacker, { deferReviveOverlap: true })
-    : null;
-  const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attacker;
-  const attackerCurrent = { ...attacker,
-    attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
-    attackEquipment: (attacker.attackEquipment || 0) * activeModifier(attacker, 'attack_equipment'),
-    petAttackContribution: (attacker.petAttackContribution || 0) * activeModifier(attacker, 'pet_attack'),
-    defenseCore: (attacker.defenseCore || 0) * activeModifier(attacker, 'defense_core'),
-    defenseEquipment: (attacker.defenseEquipment || 0) * activeModifier(attacker, 'defense_equipment'),
-    petDefenseContribution: (attacker.petDefenseContribution || 0) * activeModifier(attacker, 'pet_defense') };
+  const attackerCurrent = { ...attackerRead,
+    attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
+    attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
+    petAttackContribution: (attackerRead.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
+    defenseCore: (attackerRead.defenseCore || 0) * activeModifier(attackerRead, 'defense_core'),
+    defenseEquipment: (attackerRead.defenseEquipment || 0) * activeModifier(attackerRead, 'defense_equipment'),
+    petDefenseContribution: (attackerRead.petDefenseContribution || 0) * activeModifier(attackerRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
@@ -1145,10 +1274,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const attackModifiers = snapshotAttackModifiers(modifiers);
   const pen = effectivePenetration({
     skillName: sk.name,
-    backStabBase: attacker.backStabPenetration || 0,
+    backStabBase: attackerRead.backStabPenetration || 0,
     poisoned: isPoisonActive(defender),
-    armorPenBuff: (attacker.armorPenBuff || 0) + (attackModifiers.armorPenBuff || 0)
-      + activeAdditiveModifier(attacker, 'armor_penetration')
+    armorPenBuff: (attackerRead.armorPenBuff || 0) + (attackModifiers.armorPenBuff || 0)
+      + activeAdditiveModifier(attackerRead, 'armor_penetration')
   });
   const defenderPetRaw = (defender.petDefenseRaw != null
     ? defender.petDefenseRaw
@@ -1169,44 +1298,44 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (currentRadiantGuardLayer && currentRadiantGuardLayer.remaining > 0) {
     const error = new Error('Radiant Guard shield residual reached a new owner action while its expiry clock remains unresolved');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = attacker.id; error.remaining = currentRadiantGuardLayer.remaining; throw error;
+    error.unitId = attackerRead.id; error.remaining = currentRadiantGuardLayer.remaining; throw error;
   }
   if (currentSupportShieldBundle && currentSupportShieldBundle.remaining > 0) {
     const error = new Error('Radiant Guard/Sacred Oath composite residual reached a new owner action while component allocation and expiry remain unresolved');
     error.code = 'STRATEGY_SUPPORT_SHIELD_BUNDLE_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = attacker.id; error.remaining = currentSupportShieldBundle.remaining; throw error;
+    error.unitId = attackerRead.id; error.remaining = currentSupportShieldBundle.remaining; throw error;
   }
   if (currentSacredOathLayer && currentSacredOathLayer.remaining > 0) {
     const error = new Error('Sacred Oath shield remains at the next owner action; native owner-turn preparation must first resolve its one-owner-turn expiry');
     error.code = 'STRATEGY_SACRED_OATH_OWNER_START_EXPIRY_REQUIRED';
-    error.unitId = attacker.id; error.remaining = currentSacredOathLayer.remaining; throw error;
+    error.unitId = attackerRead.id; error.remaining = currentSacredOathLayer.remaining; throw error;
   }
   if (currentRunicSkillBundle && currentRunicSkillBundle.remaining > 0) {
     const error = new Error('Runic/skill co-grant shield residual has unresolved component allocation and expiry at the next attack boundary');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = attacker.id; error.remaining = currentRunicSkillBundle.remaining; error.kind = currentRunicSkillBundle.kind;
+    error.unitId = attackerRead.id; error.remaining = currentRunicSkillBundle.remaining; error.kind = currentRunicSkillBundle.kind;
     throw error;
   }
   if (currentRuneboundLayer && currentRuneboundLayer.remaining > 0) {
     const error = new Error('Runebound Slash shield residual has unresolved expiry timing at the next attack boundary');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = attacker.id; error.remaining = currentRuneboundLayer.remaining;
+    error.unitId = attackerRead.id; error.remaining = currentRuneboundLayer.remaining;
     throw error;
   }
   if (currentRunicLayer && currentRunicLayer.remaining > 0) {
     const error = new Error('A Magic Knight cannot take its next action while a Runic Momentum shield residual remains; its owner-turn expiry is unresolved');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = attacker.id; error.remaining = currentRunicLayer.remaining; throw error;
+    error.unitId = attackerRead.id; error.remaining = currentRunicLayer.remaining; throw error;
   }
   if (isRunicMomentumAction && (!resourcePreview || resourcePreview.consumedBeforeGain !== true)) {
     const error = new Error('Runic Momentum requires explicit full Runic Energy consumption before the +25 post-action gain');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_RESOURCE_TRANSITION_UNRESOLVED';
-    error.unitId = attacker.id; error.resourcePreview = resourcePreview; throw error;
+    error.unitId = attackerRead.id; error.resourcePreview = resourcePreview; throw error;
   }
-  const classBar = barFactor({ unit: attacker, skill: sk, fullResource });
+  const classBar = barFactor({ unit: attackerRead, skill: sk, fullResource });
   const powerSlashMultiplier = sk.name === 'Power Slash'
     ? (sk.powerSlashMultiplier || 12) : (sk.powerSlashMultiplier || 1);
-  const unroundedRetalBase = (defender.stunTurns > 0 || (resolveCombatClass(attacker) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
+  const unroundedRetalBase = (defender.stunTurns > 0 || (resolveCombatClass(attackerRead) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
   // Captured attack formulas expose exchange_self_damage_base as an integer
   // before armor/global/owner-taken multipliers. Preserve that stage boundary:
   // rounding only after those multipliers creates one-point residuals (for
@@ -1230,17 +1359,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // caller-resolved at event time and is never inferred from the target's buffs.
     skillRiderMultiplier *= 1 + riders.bonusWhenBuffRemoved;
   }
-  if (riders.selfShieldDamageMultiplier && Number(attacker.shield || 0) > 0) skillRiderMultiplier *= riders.selfShieldDamageMultiplier;
+  if (riders.selfShieldDamageMultiplier && Number(attackerRead.shield || 0) > 0) skillRiderMultiplier *= riders.selfShieldDamageMultiplier;
   if (riders.damageVsShieldMultiplier && Number(defender.shield || 0) > 0) skillRiderMultiplier *= riders.damageVsShieldMultiplier;
   if (riders.damageVsBuffMultiplier && hasBuff) skillRiderMultiplier *= riders.damageVsBuffMultiplier;
   if (riders.baseDamageMultiplier) skillRiderMultiplier *= riders.baseDamageMultiplier;
   if (riders.perDebuffMultiplier) {
     let countedDebuffs = Math.min(riders.maxDebuffStacks || 3, debuffCount);
-    const ownCondemn = (defender.targetMarks || []).some(m => m.applierId === attacker.id && m.source === 'Condemn');
-    if (resolveCombatClass(attacker) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
+    const ownCondemn = (defender.targetMarks || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
+    if (resolveCombatClass(attackerRead) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
     skillRiderMultiplier *= 1 + riders.perDebuffMultiplier * countedDebuffs;
   }
-  if (attacker.exploitTrait === true && debuffCount >= 2) skillRiderMultiplier *= 1 + Math.min(0.15, 0.05 * debuffCount);
+  if (attackerRead.exploitTrait === true && debuffCount >= 2) skillRiderMultiplier *= 1 + Math.min(0.15, 0.05 * debuffCount);
   if (riders.targetMaxHpDamage != null) {
     targetBaseForSkill = 0; skillMultiplier = 1;
     skillExtraDamage = defender.maxHP * (poisonedTarget ? (riders.poisonedTargetMaxHpDamage || riders.targetMaxHpDamage) : riders.targetMaxHpDamage);
@@ -1248,22 +1377,22 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Resolve every active outgoing status in one source-agnostic combat lane.
   // Burn and timed outgoing_damage effects compete in that lane; source names,
   // duplicate applications and effect clocks do not create separate products.
-  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attacker);
+  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attackerRead);
   // Equipment/passive outgoing contribution is a separate additive rate lane.
   // Example from capture: status lane 0.90 + Kuraihong +0.0875 = 0.9875.
-  let outgoingMultiplier = attacker.outgoingMultiplier ?? attackModifiers.outgoingMultiplier ?? 1;
+  let outgoingMultiplier = attackerRead.outgoingMultiplier ?? attackModifiers.outgoingMultiplier ?? 1;
   const explicitOutgoingSkillMultiplier = attackModifiers.outgoingSkillMultiplier ?? 1;
   if (!Number.isFinite(explicitOutgoingSkillMultiplier) || explicitOutgoingSkillMultiplier < 0) {
     throw new TypeError('modifiers.outgoingSkillMultiplier must be a finite nonnegative number');
   }
-  const hpBeforeCost = Number(attacker.hp || attacker.maxHP || 0);
+  const hpBeforeCost = Number(attackerRead.hp || attackerRead.maxHP || 0);
   let outgoingSkillMultiplier = explicitOutgoingSkillMultiplier;
   let ragnarokHpCost = 0;
-  if (riders.preCostHpRamp && attacker.maxHP > 0) {
-    outgoingSkillMultiplier *= 2 - hpBeforeCost / attacker.maxHP;
+  if (riders.preCostHpRamp && attackerRead.maxHP > 0) {
+    outgoingSkillMultiplier *= 2 - hpBeforeCost / attackerRead.maxHP;
   }
 
-  const currentMarks = (defender.targetMarks || []).filter(m => m.applierId === attacker.id && m.turns > 0);
+  const currentMarks = (defender.targetMarks || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
   const markMultiplier = currentMarks.reduce((v, m) => v * (m.multiplier || 1), 1);
 
   const damage = deterministicDamage({
@@ -1278,28 +1407,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     turnBonusMultiplier: turnBonus,
     powerSlashMultiplier,
     globalDamageMultiplier: attackModifiers.globalDamageMultiplier == null ? 0.5 : attackModifiers.globalDamageMultiplier,
-    actorExchangeMultiplier: (attacker.exchangeDamageMultiplier || 1) * activeModifier(attacker, 'exchange_damage'),
+    actorExchangeMultiplier: (attackerRead.exchangeDamageMultiplier || 1) * activeModifier(attackerRead, 'exchange_damage'),
     targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
-    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defender, 'damage_taken') * activeModifierFrom(defender, 'source_damage_taken', attacker.id),
+    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defender, 'damage_taken') * activeModifierFrom(defender, 'source_damage_taken', attackerRead.id),
     postGlobalTargetMultiplier: (attackModifiers.postGlobalTargetMultiplier || 1) * markMultiplier,
     targetGuardMultiplier: attackModifiers.targetGuardMultiplier || 1,
     retaliationTokenMultiplier: sk.retaliationMultiplier || 1,
-    attackerTakenMultiplier: (attacker.damageTakenMultiplier || 1) * activeModifier(attacker, 'damage_taken') * activeModifierFrom(attacker, 'source_damage_taken', defender.id),
+    attackerTakenMultiplier: (attackerRead.damageTakenMultiplier || 1) * activeModifier(attackerRead, 'damage_taken') * activeModifierFrom(attackerRead, 'source_damage_taken', defender.id),
     retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
     armorPenetration: pen,
     targetShield: defender.shield || 0,
-    attackerShield: attacker.shield || 0,
+    attackerShield: attackerRead.shield || 0,
     targetShieldPierce: !!sk.pierce
   });
 
   // The retaliation crit is the defender's own retaliation probability and
   // multiplier, not the attacker's critical profile.
-  let critChanceInput = attacker.critChance == null ? null : Number(attacker.critChance);
+  let critChanceInput = attackerRead.critChance == null ? null : Number(attackerRead.critChance);
   if (riders.forceCrit) critChanceInput = 1;
   if (critChanceInput != null) {
     let riderCritBonus = Number(riders.critChanceBonus || 0);
     if (riders.focusScaling) riderCritBonus += attackerResource.value / 500;
-    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attacker, 'crit_chance') + activeAdditiveModifier(attacker, 'crit_chance_add')));
+    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerRead, 'crit_chance') + activeAdditiveModifier(attackerRead, 'crit_chance_add')));
     if (riders.forceCrit) critChanceInput = 1;
   }
   const crit = trigger(rng.fork(`${eventKey}:crit`), critChanceInput, 'critical');
@@ -1312,7 +1441,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     : (resolveCombatClass(defender) ? 0 : defender.evadeChance);
   const evade = trigger(rng.fork(`${eventKey}:evade`), evadeChance, 'evasion');
   const conditionalCritDamage = Number(riders.critDamageBonus || 0) + (poisonedTarget ? Number(riders.poisonedCritDamageBonus || 0) : 0) + (riders.focusScaling ? attackerResource.value / 100 : 0);
-  const targetCritMultiplier = Math.max(1, ((attacker.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attacker, 'crit_damage') + activeAdditiveModifier(attacker, 'crit_damage_add'));
+  const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerRead, 'crit_damage') + activeAdditiveModifier(attackerRead, 'crit_damage_add'));
   const targetCritDamage = resolveCrit(damage.stages.preCritTarget, crit.triggered === true, targetCritMultiplier);
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
@@ -1331,7 +1460,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if ((hasBlessedRecoveryCleanse || blessedRecoveryHasAppliedOutcome) && evade.triggered !== false) {
     const error = new Error('Blessed Recovery cannot commit an observed cleanse/heal unless the attack is explicitly resolved as non-evaded');
     error.code = 'STRATEGY_BLESSED_RECOVERY_CLEANSE_EVADE_OR_HIT_UNRESOLVED';
-    error.unitId = attacker.id;
+    error.unitId = attackerRead.id;
     error.recipientId = String(blessedRecoveryRecipient.id);
     throw error;
   }
@@ -1339,21 +1468,21 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (!evaded && heavenMercyOutcome == null) {
       const error = new Error('A connected Heaven Mercy action requires explicit captured applied heal amounts; no universal heal formula is inferred');
       error.code = 'STRATEGY_HEAVEN_MERCY_OUTCOME_UNRESOLVED';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       throw error;
     }
     if (evaded && heavenMercyOutcome != null) {
       const error = new Error('An evaded Heaven Mercy action cannot carry observed heal outcomes');
       error.code = 'STRATEGY_HEAVEN_MERCY_EVADED_OUTCOME_INVALID';
-      error.unitId = attacker.id;
+      error.unitId = attackerRead.id;
       throw error;
     }
   }
-  if (evade.triggered === false && attacker.chaosMarks >= Number.MAX_SAFE_INTEGER) {
+  if (evade.triggered === false && attackerRead.chaosMarks >= Number.MAX_SAFE_INTEGER) {
     const error = new RangeError('attacker.chaosMarks cannot be incremented beyond the safe integer range');
     error.code = 'STRATEGY_CHAOS_MARK_OVERFLOW';
-    error.unitId = attacker.id == null ? null : String(attacker.id);
-    error.value = attacker.chaosMarks;
+    error.unitId = attackerRead.id == null ? null : String(attackerRead.id);
+    error.value = attackerRead.chaosMarks;
     throw error;
   }
 
@@ -1361,7 +1490,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // resource state changes. This prevents a later unresolved shield layer from
   // leaving a half-resolved attack exchange.
   if (!sk.pierce && !evaded && targetCritDamage > 0) assertShieldDamageResolvable(defender);
-  if (retaliationCritDamage > 0) assertShieldDamageResolvable(attacker);
+  if (retaliationCritDamage > 0) assertShieldDamageResolvable(attackerRead);
   if (riders.shieldStripRate && defender.shield > 0) {
     if (evaded) {
       const error = new Error('Mana Collapse shield-strip behavior on an evaded attack with a positive target shield is not capture-resolved');
@@ -1429,7 +1558,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
-          { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
+          { source: attackerRead.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
       }
     }
   }
@@ -1471,7 +1600,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy is not combined with a same-exchange Miracle Thread revival and its heal cut',
         { recipientId: String(defender.id), primaryRecipientResult: incomingAegisPreview.recipientResult });
     }
-    const retaliationPreviewTarget = structuredClone(attacker);
+    const retaliationPreviewTarget = structuredClone(attackerRead);
     const retaliationPreview = applyDamage(retaliationPreviewTarget, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -1501,7 +1630,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (proc.recipient === 'attacker') return true;
     if (proc.rate != null) return false;
     if (proc.useObservedProfile !== true) return true;
-    return runtimeFrostfireRate(proc.unitId ?? attacker.id).status !== 'resolved';
+    return runtimeFrostfireRate(proc.unitId ?? attackerRead.id).status !== 'resolved';
   });
   const aegisRunicSkillSpec = runicSkillCoGrantSpec(sk.name);
   const aegisPositiveAggregateDamage = incomingAegis && incomingAegisPreview?.dealtTotal > 0;
@@ -1523,7 +1652,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_AEGIS_DAMAGE_RIDER_INTERACTION_UNRESOLVED';
     error.skill = sk.name; error.unitId = String(defender.id); throw error;
   }
-  const secondaryAegisTargets = allCombatants.filter(unit => unit.side !== attacker.side
+  const secondaryAegisTargets = allCombatants.filter(unit => unit.side !== attackerRead.side
     && unit.alive === true && String(unit.id) !== String(defender.id)
     && validateAegisProtectionState(unit).some(link => link.actionsRemaining > 0));
   if (secondaryAegisTargets.length && (riders.splashRate || riders.splashSkillDamageMultiplier || riders.rainRate)) {
@@ -1536,14 +1665,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Simulate retaliation against a clone so shields/layers count toward
     // survival. A raw HP-vs-damage comparison incorrectly rejects protected
     // Paladins whose own shields absorb the retaliation.
-    const retaliationPreview = structuredClone(attacker);
+    const retaliationPreview = structuredClone(attackerRead);
     applyDamage(retaliationPreview, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
-    if (attacker.alive !== true || retaliationPreview.alive !== true) {
+    if (attackerRead.alive !== true || retaliationPreview.alive !== true) {
       const error = new Error('Aegis caster must survive the complete retaliation exchange for its protection links to activate');
       error.code = 'STRATEGY_AEGIS_PROTECTOR_SURVIVAL_UNRESOLVED';
-      error.unitId = attacker.id; error.retaliationCritDamage = retaliationCritDamage;
+      error.unitId = attackerRead.id; error.retaliationCritDamage = retaliationCritDamage;
       error.predictedHP = retaliationPreview.hp; error.predictedShield = retaliationPreview.shield; throw error;
     }
   }
@@ -1584,13 +1713,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
       ignoreShield: !!sk.pierce,
-      source: attacker.id || 'attacker',
+      source: attackerRead.id || 'attacker',
       tag: sk.name || 'attack_preflight'
     });
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(attacker)
-    : structuredClone(attacker);
+    ? cloneAegisEngineOwnedCombatants(attackerRead)
+    : structuredClone(attackerRead);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(allCombatants)
@@ -1708,7 +1837,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     addPoison(previewDefender, riders.poisonAllEnemiesTurns);
   }
   if (riders.rainRate && previewDefender.alive === true
-      && previewDefender.side !== attacker.side) {
+      && previewDefender.side !== attackerRead.side) {
     addRain(previewAttackerAfterExchange, previewDefender,
       damage.stages.preCritTarget * riders.rainRate, {
         turns: riders.rainOwnerTurns || 2,
@@ -1733,7 +1862,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const procTargetAlive = proc.recipient === 'attacker'
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
     const recipient = previewById.get(input.recipientId);
-    if (procTargetAlive && recipient && recipient.side === attacker.side) {
+    if (procTargetAlive && recipient && recipient.side === attackerRead.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
   }
@@ -1746,7 +1875,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
 
   if (runicMomentumCandidate) {
-    if (attacker.alive !== true || !(attacker.hp > retaliationCritDamage)) {
+    if (attackerRead.alive !== true || !(attackerRead.hp > retaliationCritDamage)) {
       const error = new Error('Runic Momentum shield grant requires the Magic Knight to survive the captured retaliation exchange');
       error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
     }
@@ -1758,12 +1887,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         || runicPreflightState.runeboundSlashLayer !== null || runicPreflightState.coGrantShieldBundle !== null
         || completeShieldPreflight.reviveShieldAmount !== 0 || completeShieldPreflight.reviveShieldTurns !== 0) {
       const error = new Error('Runic Momentum shield grant requires zero pre-existing aggregate shield and no active tracked shield source');
-      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id;
+      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attackerRead.id;
       throw error;
     }
     if (riders.shieldRate && !runicSkillCoGrantCandidate) {
       const error = new Error('Runic Momentum cannot be combined with an unrecognized same-action skill shield grant');
-      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id;
+      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attackerRead.id;
       error.layers = ['runic_momentum', sk.name || 'skill_shield']; throw error;
     }
     if (runicSkillCoGrantCandidate && Number(riders.shieldRate) !== runicSkillSpec.skillRate) {
@@ -1774,11 +1903,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
-        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
+        && stunProcInputs.get(proc)?.recipientId === String(attackerRead.id))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runic Momentum cannot be combined with a same-exchange shield proc until source overlap is established');
-      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id;
+      error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attackerRead.id;
       throw error;
     }
   }
@@ -1788,19 +1917,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; error.skill = sk.name;
       error.shieldRate = riders.shieldRate; throw error;
     }
-    if (attacker.alive !== true || !(attacker.hp > retaliationCritDamage)) {
+    if (attackerRead.alive !== true || !(attackerRead.hp > retaliationCritDamage)) {
       const error = new Error('Runebound Slash shield grant requires the Magic Knight to survive the captured retaliation exchange');
       error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
     }
-    assertRuneboundSlashGrantReady(attacker);
+    assertRuneboundSlashGrantReady(attackerRead);
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
-        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
+        && stunProcInputs.get(proc)?.recipientId === String(attackerRead.id))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runebound Slash cannot be combined with another same-exchange shield proc until source overlap is established');
-      error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id;
+      error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attackerRead.id;
       throw error;
     }
   }
@@ -1818,7 +1947,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const zeroDamageWithoutCapturedBlock = divineBarrierTeamOutcome && predictedPrimaryDamageDealt === 0
       && !divineBarrierZeroDamageBlocked;
     if ((!divineBarrierTeamOutcome && !(predictedShieldGrant > 0))
-        || zeroDamageWithoutCapturedBlock || attacker.hp <= retaliationCritDamage) {
+        || zeroDamageWithoutCapturedBlock || attackerRead.hp <= retaliationCritDamage) {
       const error = new Error('Divine Barrier grant requires a supported positive 1v1 grant or a 5v5 zero-HP-damage outcome fully blocked by an existing shield, and a caster who survives retaliation');
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED';
       error.predictedTargetDealt = predictedTargetDealt;
@@ -1832,35 +1961,35 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let supportShieldConnected = false;
   if (supportShieldOutcome) {
     supportShieldConnected = !evaded && (predictedTargetDealt > 0 || predictedTargetBlocked > 0);
-    const hpCostAfterAction = riders.hpCostRate && attacker.maxHP > 0
-      ? Math.max(1, attacker.hp - attacker.maxHP * riders.hpCostRate) : attacker.hp;
-    if (!supportShieldConnected || attacker.alive !== true || !Number.isFinite(hpCostAfterAction)
+    const hpCostAfterAction = riders.hpCostRate && attackerRead.maxHP > 0
+      ? Math.max(1, attackerRead.hp - attackerRead.maxHP * riders.hpCostRate) : attackerRead.hp;
+    if (!supportShieldConnected || attackerRead.alive !== true || !Number.isFinite(hpCostAfterAction)
         || !(hpCostAfterAction > retaliationCritDamage)) {
       const error = new Error('Radiant Guard/Sacred Oath shield grant requires a connected non-evaded hit and a Paladin who survives the complete retaliation exchange');
       error.code = 'STRATEGY_SUPPORT_SHIELD_OUTCOME_UNRESOLVED';
-      error.unitId = attacker.id; error.predictedTargetDealt = predictedTargetDealt;
+      error.unitId = attackerRead.id; error.predictedTargetDealt = predictedTargetDealt;
       error.predictedTargetBlocked = predictedTargetBlocked; error.retaliationCritDamage = retaliationCritDamage;
       throw error;
     }
-    assertSupportShieldGrantReady(attacker, 'Radiant Guard/Sacred Oath');
+    assertSupportShieldGrantReady(attackerRead, 'Radiant Guard/Sacred Oath');
     const competingShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
-        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
+        && stunProcInputs.get(proc)?.recipientId === String(attackerRead.id))
     ));
     if (competingShieldProc) {
       const error = new Error('Radiant Guard/Sacred Oath cannot be combined with a same-exchange shield proc until source overlap is established');
-      error.code = 'STRATEGY_SUPPORT_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id; throw error;
+      error.code = 'STRATEGY_SUPPORT_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attackerRead.id; throw error;
     }
   }
-  if (riders.shieldRate && predictedPrimaryDamageDealt > 0 && attacker.alive) {
-    assertNoActiveReviveShieldLayer(attacker, sk.name || 'skill_damage_shield');
+  if (riders.shieldRate && predictedPrimaryDamageDealt > 0 && attackerRead.alive) {
+    assertNoActiveReviveShieldLayer(attackerRead, sk.name || 'skill_damage_shield');
   }
 
   // Advance the clone graph through source-owned expiry and remaining
   // pre-proc support transitions before validating Oathshield. The shield
   // grants themselves were replayed earlier in their real action order.
-  advanceApplierAction(previewCombatants, attacker.id);
+  advanceApplierAction(previewCombatants, attackerRead.id);
   if (aegisRecipients && previewAttackerAfterExchange.alive === true) {
     applyAegisProtectionToRecipients(
       aegisRecipients.map(recipient => previewById.get(String(recipient.id))),
@@ -1883,15 +2012,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   for (const proc of effectiveStunOathshieldProcs) {
     const input = stunProcInputs.get(proc);
     const recipient = previewById.get(input.recipientId);
-    if (!recipient || recipient.side !== attacker.side) continue;
+    if (!recipient || recipient.side !== attackerRead.side) continue;
     oathshieldOnStun(previewAttackerAfterExchange, recipient, input.oathshieldRate, 3, {
       balanceProfile: input.balanceProfile,
       maxLevel: input.maxLevel
     });
   }
 
-  if (riders.hpCostRate && attacker.maxHP > 0) {
-    const before = Number(attacker.hp || 0); const after = Math.max(1, before - attacker.maxHP * riders.hpCostRate);
+  if (riders.hpCostRate && attackerRead.maxHP > 0) {
+    const before = Number(attackerRead.hp || 0); const after = Math.max(1, before - attackerRead.maxHP * riders.hpCostRate);
     attacker.hp = after; attacker.alive = after > 0; ragnarokHpCost = before - after;
   }
   const riderEvents = [];
