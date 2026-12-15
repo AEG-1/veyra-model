@@ -55,6 +55,7 @@ function battlePayload(effects, { present = true } = {}) {
     season_match: { id: 7001 },
     match_id: 7001,
     match: { match_id: 7001, turn_no: 4, ended: false },
+    last_log_id: 0,
     me: {
       user_id: 'viewer-1',
       in_match: true,
@@ -76,6 +77,17 @@ function normalize(payload) {
     myBattleSide: 'ally',
     pageUserId: 'viewer-1'
   }).teams.ally[0];
+}
+// A roster can still be structurally normalizable when the response omits
+// its log watermark, but that state is not eligible for an opaque R244
+// same-response identity. The Native bridge must not mint a replacement.
+{
+  const unboundPayload = battlePayload([]);
+  delete unboundPayload.last_log_id;
+  assert.throws(() => buildGameClientNativeEngineInput({
+    payload: unboundPayload, pageUserId: 'viewer-1', myBattleSide: 'ally'
+  }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISSING',
+  'Native roster construction must fail closed without the exact R244 source-response identity');
 }
 
 const expectedObservedEffect = {
