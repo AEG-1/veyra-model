@@ -477,6 +477,9 @@ try {
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
   assert.equal(result.diagnostics.performance.cellResultCache, undefined,
     'the result cache must not change the default producer output shape');
+  assert.ok(result.diagnostics.cells.every(row =>
+    !Object.prototype.hasOwnProperty.call(row, 'cacheStatus')),
+  'cache-disabled cells must retain the pre-cache diagnostics row shape');
   assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'cachedCellCount'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'computedCellCount'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.throughput, 'computedCellsPerSecond'), false);
