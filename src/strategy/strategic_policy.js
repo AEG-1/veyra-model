@@ -2965,7 +2965,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (forecast && typeof forecast.then === 'function') {
                 throw new TypeError('candidateContinuationWprEvaluator must be synchronous');
               }
-              if (!isRecord(forecast)) {
+              if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
               // There is not yet a canonical R419 continuation prediction
