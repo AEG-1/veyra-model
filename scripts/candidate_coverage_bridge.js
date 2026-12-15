@@ -761,8 +761,13 @@ function createR173LegalActionSetFromR514({
       'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
   }
 
-  const nativeActionTargetCoverage = nativeTargetCoverageRows
+  const nativeActionTargetPartitionAudit = nativeTargetCoverageRows
     .slice().sort((a, b) => a.skillName.localeCompare(b.skillName));
+  // R173's execution contract intentionally reserves nativeActionTargetCoverage
+  // for Heal. Other native recipient partitions are verified by R550 and exposed
+  // as an audit ledger without changing the maintained R173 coverage schema.
+  const nativeActionTargetCoverage = nativeActionTargetPartitionAudit
+    .filter(row => row.skillName === 'Heal');
 
   const candidateAudit = {
     schema: 'veyra.r550.r173_candidate_coverage_bridge.v1',
@@ -805,7 +810,7 @@ function createR173LegalActionSetFromR514({
       nativeActionNames: activeNativeNames,
       excludedNativeActions,
       unresolvedNativeActions,
-      nativeActionTargetCoverage,
+      nativeActionTargetCoverage,      nativeActionTargetPartitionAudit,
       unresolvedAvailabilityGateCount: 0,
       partiallyRestrictedSkills: [],
       actionSetCompleteness,

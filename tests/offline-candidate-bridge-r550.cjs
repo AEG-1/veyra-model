@@ -674,9 +674,12 @@ assert.equal(clericCandidates.complete, true);
 assert.deepEqual(clericCandidates.actions.map(row =>
   typeof row.skill === 'string' ? row.skill : row.skill?.name), ['Revive']);
 assert.ok(clericCandidates.coverage.nativeActionNames.includes('Revive'));
-const reviveTargetCoverage = clericCandidates.coverage.nativeActionTargetCoverage
+const reviveTargetCoverage = clericCandidates.coverage.nativeActionTargetPartitionAudit
   .find(row => row.skillName === 'Revive');
-assert.ok(reviveTargetCoverage, 'an emitted Revive candidate set must carry target coverage');
+assert.ok(reviveTargetCoverage, 'an emitted Revive candidate set must carry its R550 target-partition audit');
+assert.equal(clericCandidates.coverage.nativeActionTargetCoverage.some(row =>
+  row.skillName === 'Revive'), false,
+  'R173 nativeActionTargetCoverage remains Heal-only; Revive coverage is carried by the R550 audit ledger');
 assert.equal(reviveTargetCoverage.evaluatedUnitIds.length, clericRoster.length);
 assert.deepEqual(reviveTargetCoverage.eligibleUnitIds, ['ally-cleric-2']);
 assert.equal(reviveTargetCoverage.excludedUnits.length, clericRoster.length - 1);
