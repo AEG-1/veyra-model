@@ -228,7 +228,8 @@ assertUnknownWithoutMutation({
   }
   const options = new Proxy({
     retaliationBase: 200,
-    retaliationRate: 0.25
+    retaliationRate: 0.25,
+    targetDamageTakenMultiplier: 1
   }, {
     has() { hasCalls += 1; throw new Error('has trap must not run'); },
     get() { getCalls += 1; throw new Error('get trap must not run'); },
