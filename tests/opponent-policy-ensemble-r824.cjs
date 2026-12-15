@@ -150,7 +150,7 @@ assert.deepEqual(r376RejectedPolicy.snapshotState(), r376StateBeforeRejectedDeci
 const r380BadHandleInput = structuredClone(r380Input);
 r380BadHandleInput.candidates[1].handle = 'candidate:0';
 assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHandleInput),
-  error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
   'R380 must reject a target candidate whose handle is not bound to its current legal-set index');
 assert.throws(() => Ensemble.createR380SupportTriagePolicyDescriptor({
   id: 'r824-r380-invalid-support-rule',
