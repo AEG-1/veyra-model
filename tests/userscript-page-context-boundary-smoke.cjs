@@ -402,6 +402,46 @@ for (const globalName of ['setTimeout', 'clearTimeout', 'setInterval', 'clearInt
   exerciseTimerApiAccessorRejectedAtBootstrap(globalName);
 }
 
+function exerciseMissingSchedulerRejectedAtBootstrap() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('missing scheduler must stop before requests'); },
+    clearTimeout() {},
+    setInterval() {},
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: {},
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        throw new Error('host must not be created without the full scheduler pair');
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() {
+        throw new Error('panel must not be mounted without the full scheduler pair');
+      }
+    }
+  });
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(body.children.length, 1,
+    'a missing timeout scheduler produces one static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode,
+    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseMissingSchedulerRejectedAtBootstrap();
+
 function exerciseReflectApplyAccessorRejectedAtBootstrap() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
