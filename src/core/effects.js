@@ -3230,6 +3230,25 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   };
 }
 
+function assertShieldGrantWriteDestinations(owner, fields) {
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(owner, field);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure');
+    }
+    if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing');
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      shieldLedgerInputFailure(owner, field, 'write_target_accessor');
+    }
+    if (descriptor.writable !== true) {
+      shieldLedgerInputFailure(owner, field, 'write_target_not_writable');
+    }
+  }
+  return true;
+}
+
 function assertDivineBarrierGrantReady(recipient, validatedState = null) {
   if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
     throw new TypeError('Divine Barrier grant requires a recipient combatant');
@@ -3284,6 +3303,7 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
     recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start'
   };
+  assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
   recipient.shield = amount;
   recipient.divineBarrierLayer = layer;
   return { shieldAdded: amount, shieldAfter: amount,
@@ -3379,6 +3399,9 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
       expiryClock: 'recipient_owner_turn_start'
     }
   }));
+  for (const { recipient } of plans) {
+    assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
+  }
   for (const { recipient, layer } of plans) {
     recipient.shield = amount;
     recipient.divineBarrierLayer = layer;
@@ -3513,6 +3536,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
   const amount = runicMomentumShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer']);
   owner.shield = amount;
   owner.runicMomentumLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount,
@@ -3619,6 +3643,7 @@ function applyRuneboundSlashShield(owner, targetDamageDealt, {
   const amount = runeboundSlashShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer']);
   owner.shield = amount;
   owner.runeboundSlashLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount, targetDamageDealt,
