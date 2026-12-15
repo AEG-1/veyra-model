@@ -744,7 +744,30 @@ function snapshotTargetProviderResult(value, skillName) {
   const maxDepth = 32;
   const maxArrayLength = 10000;
 
+  function identityErrorCode(path) {
+    if (/\\.targetId$|\\.targetIds\\[\\d+\\]$/.test(path)) {
+      return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    }
+    if (/\\.coverage\\.(evaluatedUnitIds|eligibleUnitIds)\\[\\d+\\]$/
+        .test(path)
+        || /\\.coverage\\.excludedUnits\\[\\d+\\]\\.unitId$/.test(path)) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (/\\.metadata\\.aegisRecipientIds\\[\\d+\\]$/.test(path)) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
   function snapshot(node, path, depth) {
+    const identityCode = identityErrorCode(path);
+    if (identityCode) {
+      if (node == null || node === undefined) return node;
+      if (typeof node === 'string' && node.trim()) return node;
+      if (typeof node === 'number' && Number.isSafeInteger(node)) return node;
+      fail(identityCode,
+        path + ' must be a nonempty primitive string or safe-integer numeric identity');
+    }
     if (node === null || typeof node === 'string' || typeof node === 'boolean') return node;
     if (typeof node === 'number' && Number.isFinite(node)) return node;
     if (typeof node !== 'object') failResult(path, 'must contain only JSON-safe primitive values and own-data records/arrays');
