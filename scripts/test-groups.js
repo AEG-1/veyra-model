@@ -73,13 +73,13 @@ const TEST_GROUPS = Object.freeze({
     'tests/current-viewer-token-cost-evidence.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',
     'tests/opponent-runtime-state-belief-contract.cjs',
+    'tests/strategic-public-history-branch-contract.cjs',
     'tests/game-client-log-observation-r246-contract.cjs',
     'tests/plan07-turn-cycle-observer-r439-contract.cjs',
     'tests/live-combat-resolution-r246-contract.cjs',
     'tests/live-hypothesis-decision-contract.cjs',
     'tests/live-mechanics-hypothesis-provider-contract.cjs',
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
-    'tests/strategic-public-history-branch-contract.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/game-client-state-roster-own-data-contract.cjs',
@@ -125,7 +125,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-model-selection-readiness-r494.cjs'
   ]),
   'historical-data': Object.freeze([
-    'tests/raw-event-actor-target-skill-crosswalk.cjs'
+    'tests/raw-event-actor-target-skill-crosswalk.cjs',
+    'tests/capture-manifest-loadout-evidence-r247-r439.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',
