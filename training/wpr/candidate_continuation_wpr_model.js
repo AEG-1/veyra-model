@@ -21,6 +21,12 @@ const MODEL_SELECTION_POLICY_VERSION = '2.2.0';
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
+const DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA =
+  'veyra.wpr.candidate_continuation_interaction_basis.r419.v1';
+const DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM =
+  'identity_plus_domain_pairwise_interactions_v1';
+const DOMAIN_PAIRWISE_INTERACTION_PROJECTION =
+  'append_pair_products_in_frozen_declared_order';
 const DOMAIN_PAIRWISE_INTERACTION_PAIRS = Object.freeze([
   Object.freeze(['self_hp_fraction', 'sequence_lag_1_damage_per_self_max_hp']),
   Object.freeze(['self_hp_fraction', 'sequence_lag_1_heal_per_self_max_hp']),
@@ -392,7 +398,7 @@ function validateModelFamilyTransform(modelFamily, featureTransform, label) {
     || (modelFamily === 'quadratic_logistic'
       && featureTransform === 'identity_plus_elementwise_squares_v1')
     || (modelFamily === 'interaction_logistic'
-      && featureTransform === 'identity_plus_domain_pairwise_interactions_v1');
+      && featureTransform === DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM);
   if (!valid) {
     fail(label + ' has an unsupported model-family/feature-transform pair',
       'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -421,7 +427,16 @@ function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet(
     drawTreatment: DRAW_TREATMENT,
     minimumDecisiveRows: MINIMUM_MODEL_SELECTION_ROWS,
     minimumDecisiveMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS,
-    minimumQuadraticRowsPerParameter: MINIMUM_FAMILY_ROWS_PER_PARAMETER
+    minimumNonlinearRowsPerParameter: MINIMUM_FAMILY_ROWS_PER_PARAMETER,
+    minimumNonlinearTrainingMatchClusters: MINIMUM_DECISIVE_MATCH_CLUSTERS,
+    minimumNonlinearSelectionMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS,
+    interactionBasis: {
+      schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
+      featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
+      projection: DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
+      pairs: DOMAIN_PAIRWISE_INTERACTION_PAIRS,
+      pairsSha256: sha(DOMAIN_PAIRWISE_INTERACTION_PAIRS)
+    }
   };
   return Object.freeze({
     id: MODEL_SELECTION_POLICY_ID,
@@ -1619,7 +1634,17 @@ module.exports = Object.freeze({
   projectCandidateContinuationVector,
   selectCandidateContinuationTrainer,
   validateSelectedCandidateCoefficients,
+  DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
+  DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
+  DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
   DOMAIN_PAIRWISE_INTERACTION_PAIRS,
+  MODEL_SELECTION_POLICY_SCHEMA,
+  MODEL_SELECTION_POLICY_ID,
+  MODEL_SELECTION_POLICY_VERSION,
+  MODEL_SELECTION_METRIC,
+  MODEL_SELECTION_TIE_BREAK,
+  modelSelectionCandidateSet,
+  modelSelectionPolicyIdentity,
   minimumModelFamilyRows,
   activeModelSelectionCandidates,
   fitCandidateContinuationWprModel,

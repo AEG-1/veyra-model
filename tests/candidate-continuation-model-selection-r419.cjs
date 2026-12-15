@@ -81,11 +81,54 @@ const expectedLagFeatureNames = Array.from(
   )
 ).flat();
 const interactionMinimumRows = ContinuationModel.minimumModelFamilyRows(
-  providerFeatureNames, 'identity_plus_domain_pairwise_interactions_v1'
+  providerFeatureNames, ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM
 );
 const quadraticMinimumRows = ContinuationModel.minimumModelFamilyRows(
   providerFeatureNames, 'identity_plus_elementwise_squares_v1'
 );
+const identityEligibleCandidates = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: providerFeatureNames,
+  trainingDecisiveRowCount: interactionMinimumRows,
+  selectionDecisiveRowCount: interactionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 5
+});
+const identityCandidateSet = ContinuationModel.modelSelectionCandidateSet(identityEligibleCandidates);
+const interactionPolicyIdentity = ContinuationModel.modelSelectionPolicyIdentity(identityCandidateSet);
+function canonicalPolicyValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalPolicyValue);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key =>
+      [key, canonicalPolicyValue(value[key])]));
+  }
+  return value;
+}
+const expectedInteractionPolicyCore = {
+  schema: ContinuationModel.MODEL_SELECTION_POLICY_SCHEMA,
+  id: ContinuationModel.MODEL_SELECTION_POLICY_ID,
+  version: ContinuationModel.MODEL_SELECTION_POLICY_VERSION,
+  metric: ContinuationModel.MODEL_SELECTION_METRIC,
+  tieBreak: ContinuationModel.MODEL_SELECTION_TIE_BREAK,
+  candidateSet: identityCandidateSet,
+  weighting: 'equal_total_weight_per_source_match_cluster',
+  drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+  minimumDecisiveRows: 20,
+  minimumDecisiveMatchClusters: 5,
+  minimumNonlinearRowsPerParameter: 3,
+  minimumNonlinearTrainingMatchClusters: 5,
+  minimumNonlinearSelectionMatchClusters: 5,
+  interactionBasis: {
+    schema: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
+    featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
+    projection: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
+    pairs: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS,
+    pairsSha256: Learning.digest(canonicalPolicyValue(
+      ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS))
+  }
+};
+assert.equal(interactionPolicyIdentity.configSha256,
+  Learning.digest(canonicalPolicyValue(expectedInteractionPolicyCore)),
+  'model-selection policy digest binds the exact ordered interaction basis and nonlinear-family support rules');
 assert.equal(interactionMinimumRows,
   3 * (providerFeatureNames.length + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS.length + 1));
 assert.ok(interactionMinimumRows < quadraticMinimumRows,
