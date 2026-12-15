@@ -3112,7 +3112,7 @@ function snapshotShieldLedgerComponents(value, fieldPath) {
 // bundle getter can execute while a grant preflights a possibly unhit recipient.
 // Keep each source validator in its established order so malformed typed layers
 // retain their source-specific error codes.
-function validateCompleteShieldLedgerState(unit) {
+function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
@@ -3173,7 +3173,30 @@ function validateCompleteShieldLedgerState(unit) {
   validateSacredOathShieldLayerState(snapshot, { allowAbsent: false });
   validateRadiantGuardSacredOathBundleState(snapshot, { allowAbsent: false });
   validateRunicSkillCoGrantBundleState(snapshot, { allowAbsent: false });
-  return inspectShieldLedger(snapshot);
+  const reviveShieldAmount = snapshot.reviveShieldAmount == null ? 0 : snapshot.reviveShieldAmount;
+  const reviveShieldTurns = snapshot.reviveShieldTurns == null ? 0 : snapshot.reviveShieldTurns;
+  let ledgerSnapshot = snapshot;
+  if (deferReviveOverlap && typeof reviveShieldAmount === 'number'
+      && Number.isFinite(reviveShieldAmount) && reviveShieldAmount > SHIELD_EPSILON) {
+    // The direct Runic grants have an explicit Revive-overlap disposition.
+    // Keep that source-specific rejection based on the captured scalar instead
+    // of letting generic aggregate reconciliation replace it with another
+    // error before the grant helper can reject the overlap.
+    ledgerSnapshot = Object.assign(Object.create(null), snapshot);
+    Object.defineProperty(ledgerSnapshot, 'reviveShieldAmount', {
+      value: 0, enumerable: true, writable: true, configurable: true
+    });
+    if (Object.prototype.hasOwnProperty.call(ledgerSnapshot, 'reviveShieldTurns')) {
+      Object.defineProperty(ledgerSnapshot, 'reviveShieldTurns', {
+        value: 0, enumerable: true, writable: true, configurable: true
+      });
+    }
+  }
+  return {
+    ...inspectShieldLedger(ledgerSnapshot),
+    reviveShieldAmount,
+    reviveShieldTurns
+  };
 }
 
 function assertDivineBarrierGrantReady(recipient) {
@@ -3382,7 +3405,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
   if (owner.runeboundSlashLayer !== null) {
     const error = new Error('Runic Momentum cannot overlap an active Runebound Slash layer');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id; throw error;
@@ -3395,7 +3418,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
       || owner.divineBarrierLayer !== null || owner.runeboundSlashLayer !== null
       || owner.coGrantShieldBundle !== null || owner.radiantGuardShieldLayer !== null
       || owner.sacredOathShieldLayer !== null || owner.radiantGuardSacredOathBundle !== null
-      || Number(owner.reviveShieldAmount || 0) !== 0 || Number(owner.reviveShieldTurns || 0) !== 0) {
+      || shieldLedger.reviveShieldAmount !== 0 || shieldLedger.reviveShieldTurns !== 0) {
     const error = new Error('Runic Momentum shield grant requires zero pre-existing aggregate shield and no other active shield source');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id;
     throw error;
@@ -3463,7 +3486,14 @@ function assertRuneboundSlashGrantReady(owner) {
     error.unitId = owner?.id;
     throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
+  if (shieldLedger.reviveShieldAmount > SHIELD_EPSILON) {
+    const error = new Error('Runebound Slash shield grant cannot overlap a positive Revive shield amount');
+    error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED';
+    error.unitId = owner.id;
+    error.layers = ['runebound_slash', 'revive'];
+    throw error;
+  }
   if (!Object.prototype.hasOwnProperty.call(owner, 'shield') || shieldLedger.aggregate !== 0) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = owner?.id; throw error;
