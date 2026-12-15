@@ -196,7 +196,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.33.0');
+  assert.equal(belief.provider.version, '1.34.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1280,7 +1280,9 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   Object.assign(source.teams.ally.players_by_num['1'], {
     poisonTurns: 0, poisoned: false,
     bleedStacks: 0, bleedTurns: 0,
-    reviveShieldAmount: 0, reviveShieldTurns: 0
+    reviveShieldAmount: 0, reviveShieldTurns: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
   });
   source.teams.ally.players_by_num['2'] = {
     key: 'ally-key-2',
@@ -1299,21 +1301,76 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     effects: [],
     poisonTurns: 2, poisoned: true,
     bleedStacks: 1, bleedTurns: 3,
-    reviveShieldAmount: 12.5, reviveShieldTurns: 2
+    reviveShieldAmount: 12.5, reviveShieldTurns: 2,
+    chaosMarks: 4, stunTurns: 2, burnTurns: 3,
+    burnDamagePenaltyActive: true, burnActionPending: false
   };
   Object.assign(source.teams.enemy.players_by_num['1'], {
     poisonTurns: 3, poisoned: true,
     bleedStacks: 0, bleedTurns: 0,
-    reviveShieldAmount: 18, reviveShieldTurns: 1
+    reviveShieldAmount: 18, reviveShieldTurns: 1,
+    chaosMarks: 7, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
   });
 
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.33.0');
+  assert.equal(belief.provider.version, '1.34.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
+
+  const mechanic = actor => new Map(actor.mechanicStateObservations.map(row => [row.field, row]));
+  const allyMechanics = mechanic(belief.controlledActor);
+  const teammateActor = belief.teammates.find(actor => actor.ref === 'ally:2');
+  const enemyActor = belief.opponents.find(actor => actor.ref === 'enemy:1');
+  const unknownEnemy = belief.opponents.find(actor => actor.ref === 'enemy:2');
+  assert.deepEqual([...allyMechanics.values()].map(row => row.field), [
+    'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+  ]);
+  assert.deepEqual([...allyMechanics.values()].map(row => row.value), [0, 0, 0, false, true]);
+  assert.equal(allyMechanics.get('burnTurns').sourcePath,
+    'teams.ally.players_by_num.1.burnTurns');
+  assert.equal(allyMechanics.get('burnActionPending').knownness, 'observed_boolean_true');
+  assert.equal(belief.controlledActor.engineRosterProjection.mechanicStateCoverage.complete, true);
+  assert.equal(belief.controlledActor.engineRosterProjection.engineStatusFields.chaosMarks, 0);
+  assert.equal(belief.controlledActor.engineRosterProjection.engineStatusFields.stunTurns, 0);
+  assert.equal(belief.controlledActor.engineRosterProjection.engineStatusFields.burnTurns, 0);
+  assert.equal(belief.controlledActor.engineRosterProjection.engineStatusFields.burnDamagePenaltyActive, false);
+  assert.equal(belief.controlledActor.engineRosterProjection.engineStatusFields.burnActionPending, true);
+  for (const actor of [belief.controlledActor, teammateActor, enemyActor]) {
+    assert.equal(actor.mechanicStateObservations.length, 5);
+    assert.match(actor.mechanicStateEvidenceRevision, /^[0-9a-f]{64}$/);
+    assert.equal(actor.engineRosterProjection.mechanicStateCoverage.complete, true);
+    assert.deepEqual(actor.engineRosterProjection.mechanicStateCoverage.missingFields, []);
+    assert.equal(actor.engineRosterProjection.missingRequiredFields.some(field =>
+      ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field)), false);
+  }
+  assert.deepEqual(
+    belief.worlds[0].worldState.controlledActorObservation.mechanicStateObservations,
+    belief.controlledActor.mechanicStateObservations);
+  assert.equal(belief.worlds[0].worldState.controlledActorObservation.mechanicStateEvidenceRevision,
+    belief.controlledActor.mechanicStateEvidenceRevision);
+  assert.equal(belief.worlds[0].knownnessMap.controlledActorMechanicState.length, 5);
+  assert.equal(belief.worlds[0].knownnessMap.teammates.find(row =>
+    row.unitRef === 'ally:2').mechanicState.length, 5);
+  assert.equal(belief.worlds[0].knownnessMap.opponents.find(row =>
+    row.unitRef === 'enemy:1').mechanicState.length, 5);
+  const worldEnemy = belief.worlds[0].worldState.opponentObservations.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations);
+  assert.ok(belief.sourceEvidence.evidenceRefs.some(ref =>
+    ref.includes(':roster-mechanic-state:ally:1:')));
+  const unknownMechanics = mechanic(unknownEnemy);
+  assert.equal(unknownMechanics.get('chaosMarks').knownness, 'absent');
+  assert.equal(unknownMechanics.get('chaosMarks').value, null);
+  assert.equal(unknownMechanics.get('burnActionPending').knownness, 'absent');
+  assert.equal(unknownEnemy.engineRosterProjection.mechanicStateCoverage.complete, false);
+  assert.deepEqual(unknownEnemy.engineRosterProjection.mechanicStateCoverage.missingFields, [
+    'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+  ]);
+  assert.equal(projected.features.some(row => row.field.startsWith('mechanic_state.')), false,
+    'mechanic state must not enter the public WPR feature namespace');
 
   const statusRows = projected.features.filter(row => row.field.startsWith('current_status.'));
   assert.equal(statusRows.length, 4 * 6,
@@ -1768,7 +1825,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.33.0');
+  assert.equal(belief.provider.version, '1.34.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
