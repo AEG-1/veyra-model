@@ -436,7 +436,16 @@ function targetPosteriorError(message) {
 }
 function normalizeTargetPosterior(value) {
   if (value == null) return null;
-  if (!isRecord(value)) {
+  // Array.isArray() throws for a revoked Proxy. Keep classification inside the
+  // same typed boundary as prototype/key/descriptor reflection so no raw
+  // host exception escapes before targetPosteriorError() can normalize it.
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_error) {
+    throw targetPosteriorError('targetPosterior could not be safely classified');
+  }
+  if (typeof value !== 'object' || isArray) {
     throw targetPosteriorError('targetPosterior must be an object keyed by supported target types');
   }
   let prototype;
