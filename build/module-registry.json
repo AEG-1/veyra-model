@@ -222,7 +222,7 @@
       "oldId": "src/native_action_catalog.js",
       "type": "js",
       "bytes": 151395,
-      "sha256": "59bf375de0b4c4c2927bcccb878eb35745a9ca7ce06cd36623b5728ccb0ad3c5"
+      "sha256": "59bf375de0b4c4c2927ccbcb878eb35745a9ca7ce06cd36623b5728ccb0ad3c5"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -291,8 +291,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 85691,
-      "sha256": "23cd6186cff6ec9dd108e1783d23b0e3670a0746f09296ca1103e1d97bbb82cb"
+      "bytes": 107272,
+      "sha256": "520bcc37965e81e979e74c311a4993ab984d96db502224df1db5eba57909e23b"
     },
     {
       "id": "src/core/random_triggers.js",
@@ -320,7 +320,7 @@
       "oldId": "src/shield_ledger.js",
       "type": "js",
       "bytes": 11030,
-      "sha256": "0a7088eeae2e1d2850a233de82803a58ea93c08d75c67bce1ef13dd7b4d5ccd5"
+      "sha256": "0a7088eeae2e1d2850a233de82803a58ea93c08d75c67bce1ef4f8a93b1d4"
     },
     {
       "id": "src/core/skill_rules.js",
@@ -365,27 +365,6 @@
       "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35"
     },
     {
-      "id": "src/strategy/candidate_continuation_feature_provider.js",
-      "oldId": "training/wpr/candidate_continuation_feature_provider.js",
-      "type": "js",
-      "bytes": 37609,
-      "sha256": "caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b"
-    },
-    {
-      "id": "src/strategy/candidate_continuation_receipt_capability.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 5634,
-      "sha256": "c40438839a1547009a1490d1c2292d9abcee7de128dffe1f910eec8c61a343c2"
-    },
-    {
-      "id": "src/strategy/candidate_continuation_receipt_verifier.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 9022,
-      "sha256": "c16d0e01cb3a2a76508fbe5f4765e003e28a1f1c67f1322abcfd06ed7e0a9e15"
-    },
-    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
@@ -417,15 +396,15 @@
       "id": "src/strategy/model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 5208,
-      "sha256": "a05a6e7dbde75673d31219049a55af80f96816624c75c8b7c392fe18933a3c6f"
+      "bytes": 5206,
+      "sha256": "0571ad52e8ec47f53409d0f855af456e9642cdb8e7cdaf9293b2657bddaee0d7"
     },
     {
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 120439,
-      "sha256": "83abf56a810365e385a6ce84422415fb8d5e1c6ef766b24c23feec6ceeeb28c2"
+      "bytes": 125865,
+      "sha256": "4be4120e5a2c74a456a10aedd7b05b9224f42c5d68d7968cf7b7e4133c54c6bb"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -459,8 +438,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 254320,
-      "sha256": "1df6bd4982ad0dca7d201fb1a8fb46ce6ce62b6ad204feb9ee87f870762a83bc"
+      "bytes": 114191,
+      "sha256": "e27e865070755ec3e88f7f5b041b13b9bf93c608f743557a35f8d3baf496b9c7"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -487,8 +466,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 119157,
-      "sha256": "dd4e4ae12da815db7a03ea83bf307d59201fa97db010bc80ae98e0760f7c8f07"
+      "bytes": 77181,
+      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",
@@ -543,22 +522,22 @@
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js",
-      "bytes": 200275,
-      "sha256": "9e682fdc1e13d669153252fc10bdb809c2fa57806a52f963622b9618f6e20a9e"
+      "bytes": 197144,
+      "sha256": "4a12a9c75c06e764f83018723d8579c514f58344775be6f0dd30f5429e1965e5"
     },
     {
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js",
-      "bytes": 83362,
-      "sha256": "fafadfabfab69cc47f51e1410e45ba818c23efa9b162c974a67f9080ea5c52f0"
+      "bytes": 78604,
+      "sha256": "53fe9d89491e447e13c05e0511754d0c5c171e791608ef5a99e915322f69a817"
     },
     {
       "id": "training/pipeline/engine_selfplay_runner.js",
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 76463,
-      "sha256": "3f774ecfd644f8b10c7c85504fead8eebe27e0452d366e168913be389e6ce5cb"
+      "bytes": 73979,
+      "sha256": "fdb71c7170f971863d97dfb47eabf7aaeb3fe98bb7dde631dac9ab8479c02059"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
@@ -575,25 +554,11 @@
       "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1"
     },
     {
-      "id": "training/wpr/candidate_continuation_training_rows.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 15081,
-      "sha256": "e6dbc15d4a3eb47236795b4bc2833de4c63a9a0460b7a7657b29adadd1c4a2ee"
-    },
-    {
-      "id": "training/wpr/candidate_continuation_wpr_model.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 105803,
-      "sha256": "8dadde99aae64d1a1c6ef7371feb33b67613ed0cd50955e3ff05f828e3a60532"
-    },
-    {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 181237,
-      "sha256": "5f20909fec6e1bad8bbd229820c2fd534fa232e8b50a5ea7d29e430525d868b5"
+      "bytes": 123033,
+      "sha256": "2bfa717b5597065c58d13ad55809e932e4ac97f27161b6f49a4a1e13322c086a"
     },
     {
       "id": "training/wpr/policy_win_features.js",
