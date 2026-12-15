@@ -265,7 +265,7 @@ const actorObservableContinuationPolicy = Ensemble.createR376OpponentPolicyDescr
   defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
 });
 
-const result = Ensemble.runOpponentPolicyEnsemble({
+const resultEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds,
   opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
   legalActionsProvider,
@@ -282,6 +282,7 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256
 });
+const result = resultEnvelope.output;
 
 
 
@@ -759,10 +760,7 @@ const consumerDecisionWithoutContinuationWpr = StrategicPolicy.chooseStrategicMo
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics
-  }
+  multiWorldEvaluation: resultEnvelope
 });
 let continuationWprEvaluatorCalls = 0;
 const candidateContinuationWprEvaluator = ({ receipt, expectedBindings }) => {
@@ -777,10 +775,7 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-  },
+  multiWorldEvaluation: resultEnvelope,
   candidateContinuationWprEvaluator
 });
 assert.equal(continuationWprEvaluatorCalls, 0,
@@ -1041,10 +1036,7 @@ const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics
-  },
+  multiWorldEvaluation: resultEnvelope,
   candidateContinuationWprEvaluator: () => {
     fabricatedEvaluatorCalls += 1;
     return fabricatedContinuationForecast;
@@ -1137,10 +1129,7 @@ const untrustedCallbackDecision = StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics
-  },
+  multiWorldEvaluation: resultEnvelope,
   candidateContinuationWprEvaluator: () => {
     untrustedEvaluatorCalls += 1;
     throw new Error('untrusted evaluator callbacks must not execute inside the strategy consumer');
@@ -1200,10 +1189,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics
-  },
+  multiWorldEvaluation: resultEnvelope,
   candidateContinuationWprEvaluator: []
 }), /candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function/,
 'non-function evaluator values are rejected before any receipt work');
@@ -1233,10 +1219,7 @@ const ignoredEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: {
-    evaluation: result.evaluation,
-    diagnostics: result.diagnostics
-  },
+  multiWorldEvaluation: resultEnvelope,
   candidateContinuationWprEvaluator: () => {
     ignoredEvaluatorCalls += 1;
     const error = new Error('simulated receipt binding failure');
