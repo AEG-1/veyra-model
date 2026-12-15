@@ -1866,5 +1866,7 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     'redistribute_overflow_to_other_participant');
   assert.equal(finalWishSpillBurst?.aegisRedirect?.reconciled, true);
 
+}
+
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
 console.log(JSON.stringify(report, null, 2));

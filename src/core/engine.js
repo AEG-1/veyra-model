@@ -1578,7 +1578,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         incomingAegisPreview = applyAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
           { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
-            overkillPolicy: aegisOverkillPolicy });
+        overkillPolicy: aegisOverkillPolicy });
       }
     }
   }
