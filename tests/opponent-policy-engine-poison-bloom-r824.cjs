@@ -428,7 +428,26 @@ for (const comparison of capturedComparisons) {
         event.type === 'owner_turn_end' && event.actorId === enemyId
       );
       assert.equal(ownerEnds.length, expectedPoisonTickCount - 1,
-        enemyId + ' must finalize every nonlethal poisoned owner turn and skip the lethal owner-start');
+        enemyId + ' owner-turn diagnostic: ' + JSON.stringify({
+          rootTargetId: rootEvent.targetId,
+          poisonOwnerStarts: poisonOwnerStarts.map(event => ({
+            skip: event.skip,
+            skipReason: event.skipReason,
+            ownerTurnFinalized: event.ownerTurnFinalized,
+            tick: event.statusEvents.find(status => status.source === 'poison' && status.tag === 'poison_tick'),
+            poisonTurnsAfter: event.stateAfterSnapshot.find(unit => String(unit.id) === enemyId)?.poisonTurns
+          })),
+          ownerEnds: ownerEnds.map(event => ({
+            before: event.ownerTurnEnd.dotDurationBefore,
+            after: event.ownerTurnEnd.dotDurationAfter
+          })),
+          actions: events.filter(event => event.type === 'attack_action' && event.actorId === enemyId)
+            .map(event => ({
+              skill: event.skill,
+              hpBefore: event.stateBeforeSnapshot.find(unit => String(unit.id) === enemyId)?.hp,
+              hpAfter: event.stateAfterSnapshot.find(unit => String(unit.id) === enemyId)?.hp
+            }))
+        }));
       const expectedOwnerEndTransitions = expectedPoisonTickCount === 2
         ? [[3, 2]]
         : [[3, 2], [2, 1]];
