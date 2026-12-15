@@ -11,6 +11,7 @@ global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const Effects = require('../src/core/effects.js');
 
 const baselineState = [
   { id: 'actor', side: 'ally', position: 1, hp: 100, alive: true },
@@ -136,6 +137,172 @@ const legalActions = [
   { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
   { actionId: 'power-slash', actorId: 'actor', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy' }
 ];
+
+// Only two explicitly supported Engine allocation policies may cross a live
+// hypothesis boundary. The scorer receives the validated policy object and can
+// feed it to the maintained Aegis redirect helper; this remains a conditional,
+// probability-free simulator comparison, not evidence for live overkill rules.
+{
+  const allocationGroup = [{
+    id: 'aegis-redirect-overkill-allocation',
+    rationale: 'The active Aegis ledger is known; simultaneous-lethal allocation remains unresolved.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'cap-at-each-participant-hp',
+        assumption: 'Cap each participant share at its HP.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: ['live-response:7001:log:41'],
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+      },
+      {
+        id: 'redistribute-overflow-to-other-participant',
+        assumption: 'Redistribute overkill to the other participant.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: ['live-response:7001:log:41'],
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+      }
+    ]
+  }];
+  const allocationSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: allocationGroup
+  });
+  assert.equal(allocationSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(allocationSet.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(allocationSet.scenarios.map(row =>
+    row.simulationPolicies.aegisOverkillPolicy), [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ]);
+  let scoredAllocationWorlds = 0;
+  const allocationOutcomes = [];
+  const allocationRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: allocationSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ scenario, simulationPolicies, legalActions: candidates }) {
+      scoredAllocationWorlds += 1;
+      assert.deepEqual(simulationPolicies, scenario.simulationPolicies);
+      assert.deepEqual(candidates, legalActions,
+        'allocation-policy comparison must preserve the same verified own candidate set');
+      const pair = {
+        recipient: Effects.makeCombatant({
+          id: 'recipient', side: 'ally', maxHP: 100,
+          hp: 4, shield: 0, resource: 0, resourceMax: 100
+        }),
+        protector: Effects.makeCombatant({
+          id: 'actor', side: 'ally', maxHP: 100,
+          hp: 100, shield: 0, resource: 0, resourceMax: 100
+        })
+      };
+      const result = Effects.applyAegisInterventionRedirect(
+        pair.recipient, pair.protector, 11,
+        { overkillPolicy: simulationPolicies.aegisOverkillPolicy }
+      );
+      allocationOutcomes.push({
+        policy: simulationPolicies.aegisOverkillPolicy,
+        protectorHp: pair.protector.hp,
+        wastedDamage: result.wastedDamage,
+        reconciled: result.reconciled,
+        conserved: result.blockedTotal + result.dealtTotal + result.wastedDamage
+      });
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action, decisionScore: index === 0 ? 0.6 : 0.4
+        }))
+      };
+    }
+  });
+  assert.equal(scoredAllocationWorlds, 2);
+  assert.deepEqual(allocationOutcomes, [
+    {
+      policy: 'cap_at_each_participant_hp',
+      protectorHp: 94,
+      wastedDamage: 1,
+      reconciled: true,
+      conserved: 11
+    },
+    {
+      policy: 'redistribute_overflow_to_other_participant',
+      protectorHp: 93,
+      wastedDamage: 0,
+      reconciled: true,
+      conserved: 11
+    }
+  ]);
+  assert.equal(allocationRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(allocationRanking.probabilitiesAssigned, false);
+  assert.equal(allocationRanking.recommendation.liveSubmissionAuthorized, false);
+
+  const invalidPolicyGroup = allocationGroup.map(group => ({
+    ...group,
+    options: group.options.map(option => ({
+      ...option,
+      simulationPolicies: { aegisOverkillPolicy: 'sample_a_proc_or_invent_a_rule' }
+    }))
+  }));
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState, sourceCursor,
+    hypothesisGroups: invalidPolicyGroup
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+  'unsupported Engine simulation policies must fail closed');
+
+  let accessorPolicyReads = 0;
+  const accessorPolicyOption = {
+    id: 'accessor-policy',
+    assumption: 'must reject',
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:41'],
+    patches: []
+  };
+  Object.defineProperty(accessorPolicyOption, 'simulationPolicies', {
+    enumerable: true,
+    get() {
+      accessorPolicyReads += 1;
+      return { aegisOverkillPolicy: 'cap_at_each_participant_hp' };
+    }
+  });
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [{ ...allocationGroup[0], options: [accessorPolicyOption, allocationGroup[0].options[1]] }]
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID');
+  assert.equal(accessorPolicyReads, 0,
+    'accessor-backed simulation policies must be rejected without executing their getter');
+
+  let forgedScenarioScorerCalls = 0;
+  const forgedAllocationSet = {
+    ...allocationSet,
+    scenarios: allocationSet.scenarios.map(scenario => ({
+      ...scenario,
+      simulationPolicies: { aegisOverkillPolicy: 'unsupported_override' }
+    }))
+  };
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: forgedAllocationSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario() {
+      forgedScenarioScorerCalls += 1;
+      return { rankedActions: [] };
+    }
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID');
+  assert.equal(forgedScenarioScorerCalls, 0,
+    'a caller-forged scenario policy must be rejected before scorer invocation');
+}
+
 let scoredWorlds = 0;
 const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: set,
