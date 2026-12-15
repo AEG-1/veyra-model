@@ -534,14 +534,20 @@ const browserReceiptVerifier = global.__require(
 const browserStrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 assert.equal(browserDecisionKernel.wprModelInference, inference);
 assert.deepEqual(Object.keys(browserReceiptVerifier).sort(), [
+  'assertSimulatorCreatedCandidateSetBindingReceipt',
   'assertSimulatorCreatedContinuationReceipt',
+  'isSimulatorCreatedCandidateSetBindingReceipt',
   'isSimulatorCreatedContinuationReceipt',
   'validateSimulatorCreatedContinuationReceipt'
 ]);
 assert.equal(Object.hasOwn(browserReceiptVerifier,
   'createCandidateContinuationReceiptIssuer'), false);
+assert.equal(Object.hasOwn(browserReceiptVerifier,
+  'createCandidateSetBindingReceiptIssuer'), false);
 assert.equal(Object.hasOwn(browserStrategicPolicy,
   'createCandidateContinuationReceiptIssuer'), false);
+assert.equal(Object.hasOwn(browserStrategicPolicy,
+  'createCandidateSetBindingReceiptIssuer'), false);
 const wprSource = require('node:fs').readFileSync(
   require.resolve('../src/strategy/wpr_model_inference.js'), 'utf8'
 );
