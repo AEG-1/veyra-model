@@ -4303,7 +4303,6 @@ async function main() {
       'provider token objects must be rejected without invoking coercion hooks');
 
     const csrfDeadlineTimers = createManualTimerHarness();
-    const csrfDeadlineTimers = createManualTimerHarness();
     let csrfTimeoutSignal = null;
     const csrfTimeoutTransport = actionTransport.createGameClientActionTransport({
       fetchImpl: async (url, options) => {
