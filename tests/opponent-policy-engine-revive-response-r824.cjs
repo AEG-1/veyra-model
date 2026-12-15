@@ -209,16 +209,18 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
     .map(makeExcludedSkill);
 
   const declaredNativeActionNames = declaredNativeSkills(actor.class);
-  const reviveTargetIds = roster
-    .filter(unit => unit.slotVacant !== true
-      && String(unit.side) === String(actor.side)
-      && unit.alive === false
-      && unit.hp === 0
-      && Number(unit.shield) === 0
-      && Number(unit.reviveShieldAmount) === 0
-      && Number(unit.reviveShieldTurns) === 0)
-    .map(unit => String(unit.id))
-    .sort();
+  const reviveTargetIds = declaredNativeActionNames.includes('Revive')
+    ? roster
+      .filter(unit => unit.slotVacant !== true
+        && String(unit.side) === String(actor.side)
+        && unit.alive === false
+        && unit.hp === 0
+        && Number(unit.shield) === 0
+        && Number(unit.reviveShieldAmount) === 0
+        && Number(unit.reviveShieldTurns) === 0)
+      .map(unit => String(unit.id))
+      .sort()
+    : [];
   const nativeActionNames = actor.class === 'Cleric' && reviveTargetIds.length > 0
     ? ['Revive'] : [];
   const nativeActionSet = new Set(nativeActionNames);
