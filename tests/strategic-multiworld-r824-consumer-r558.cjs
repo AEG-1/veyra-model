@@ -807,6 +807,7 @@ const fabricatedContinuationForecast = {
   modelSha256: DIGEST('f'),
   calibrationSha256: DIGEST('e')
 };
+let fabricatedEvaluatorCalls = 0;
 const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
@@ -817,20 +818,42 @@ const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
     diagnostics: result.diagnostics,
     receiptIssuer: Ensemble
   },
-  candidateContinuationWprEvaluator: () => fabricatedContinuationForecast
+  candidateContinuationWprEvaluator: () => {
+    fabricatedEvaluatorCalls += 1;
+    return fabricatedContinuationForecast;
+  }
 });
-const unvalidatedWpr = unvalidatedEvaluatorDecision.multiWorldPlanner.candidateContinuationWpr;
-assert.equal(unvalidatedWpr.status, 'unvalidated_evaluator_output');
-assert.equal(unvalidatedWpr.evaluatedReceiptCount,
-  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
-assert.equal(unvalidatedWpr.availableForecastCount, 0);
-assert.equal(unvalidatedWpr.unvalidatedEvaluatorOutputCount,
-  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
-assert.ok(unvalidatedWpr.dispositions.every(row =>
-  row.status === 'unvalidated_evaluator_output'
-    && row.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
-    && !Object.hasOwn(row, 'forecast')),
-'a caller-provided probability must be discarded rather than exposed as an authenticated forecast');
+assert.equal(fabricatedEvaluatorCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  'the injected evaluator is invoked only for authenticated continuation receipts');
+let unvalidatedCandidateCount = 0;
+for (const row of unvalidatedEvaluatorDecision.rankedActions) {
+  const expectedIssuedCount = issuedReceiptCountByCandidate.get(row.multiWorld.candidateHandle);
+  assert.notEqual(expectedIssuedCount, undefined);
+  const candidateWpr = row.multiWorld.candidateContinuationWpr;
+  if (expectedIssuedCount > 0) {
+    unvalidatedCandidateCount += 1;
+    assert.equal(candidateWpr.status, 'unvalidated_evaluator_output');
+    assert.equal(candidateWpr.evaluatedReceiptCount, expectedIssuedCount);
+    assert.equal(candidateWpr.availableForecastCount, 0);
+    assert.equal(candidateWpr.unvalidatedEvaluatorOutputCount, expectedIssuedCount);
+    assert.ok(candidateWpr.dispositions.every(disposition =>
+      disposition.status === 'unvalidated_evaluator_output'
+        && disposition.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
+        && !Object.hasOwn(disposition, 'forecast')),
+    'a caller-provided probability must be discarded rather than exposed as an authenticated forecast');
+  } else {
+    assert.equal(candidateWpr.status, 'no_authentic_receipts_available');
+    assert.equal(candidateWpr.evaluatedReceiptCount, 0);
+    assert.equal(candidateWpr.receiptUnavailableCount, result.evaluation.worldCells.length);
+  }
+}
+assert.ok(unvalidatedCandidateCount > 0,
+  'the fabricated-output quarantine must cover at least one candidate with authentic receipts');
+assert.equal(
+  unvalidatedEvaluatorDecision.rankedActions.reduce((sum, row) =>
+    sum + row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0),
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount
+);
 assert.equal(unvalidatedEvaluatorDecision.chosenAction.actionId,
   consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
 assert.deepEqual(
