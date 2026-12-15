@@ -498,7 +498,7 @@ const interactionTrainingLabels = interactionTrainingRows.map(row =>
 const interactionTrainingWeights = interactionTrainingRows.map(() => 1 / interactionFamilyValues.length ** 2);
 const interactionBaselineOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.01 };
 const interactionLinearOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.01 };
-const interactionModelOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.1 };
+const interactionModelOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.01 };
 const interactionBaselineFit = ContinuationModel.fitWeightedBinaryLogistic({
   featureVectors: interactionTrainingRows.map(() => [0]),
   labels: interactionTrainingLabels,
