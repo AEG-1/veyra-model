@@ -158,6 +158,28 @@ function projectedOpponent(input) {
     'a mismatched source-state tag cannot authorize the copied value');
 }
 
+// A getter inside the own-data sourceFieldStates map is untrusted too.
+// It must not be executed or silently ignored as though no source tag existed.
+{
+  let stateGetterCalls = 0;
+  const sourceFieldStates = {};
+  Object.defineProperty(sourceFieldStates, 'stunTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_zero';
+    }
+  });
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1, stunTurns: 0, sourceFieldStates
+  });
+  const input = build([makeRoster()[0], target]);
+  assert.equal(stateGetterCalls, 0);
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'stunTurns'), false,
+    'an accessor-backed sidecar tag cannot authorize the raw status value');
+}
+
 // A nested display effect accessor is omitted from the safe snapshot too;
 // the descriptor-safe graph clone never delegates raw nested objects to
 // structuredClone().

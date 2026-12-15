@@ -221,9 +221,13 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   const fields = Object.create(null);
   for (const field of Object.keys(descriptors)) {
     const fieldDescriptor = descriptors[field];
-    if (!fieldDescriptor.enumerable || !Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
-        || typeof fieldDescriptor.value !== 'string') continue;
-    fields[field] = fieldDescriptor.value;
+    if (!Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) {
+      fields[field] = 'source_state_accessor';
+    } else if (typeof fieldDescriptor.value !== 'string') {
+      fields[field] = 'source_state_malformed';
+    } else {
+      fields[field] = fieldDescriptor.value;
+    }
   }
   return { status: 'present', fields };
 }
