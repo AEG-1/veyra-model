@@ -953,7 +953,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Validate the optional action-level resource ledger before mutating HP, shields,
   // or effects. A bad captured row must not leave a half-applied action behind.
   const resourcePreview = resourceTransition != null
-    ? applyResourceTransition({ ...attacker }, resourceTransition)
+    ? applyResourceTransition(cloneCombatantSnapshot(attacker), resourceTransition)
     : null;
   const skillName = skill.name;
   const skillOverrides = snapshotSkillOverrides(skill);
@@ -1313,7 +1313,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       sacredOathExtended: sacredOathShield != null
     });
   }
-  const attackerCurrent = { ...attacker,
+  const attackerCurrent = { ...cloneCombatantSnapshot(attacker),
     attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
     attackEquipment: (attacker.attackEquipment || 0) * activeModifier(attacker, 'attack_equipment'),
     petAttackContribution: (attacker.petAttackContribution || 0) * activeModifier(attacker, 'pet_attack'),
@@ -1323,7 +1323,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...defender,
+  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
     defenseCore: (defender.defenseCore || 0) * activeModifier(defender, 'defense_core'),
     defenseEquipment: (defender.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
     petDefenseContribution: (defender.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
