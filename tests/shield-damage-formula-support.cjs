@@ -1136,6 +1136,76 @@ async function main() {
     }
   }
 
+  // Direct grant helpers must preflight both own writable destinations.
+  // A read-only second destination cannot be discovered after the aggregate
+  // shield has already been committed.
+  for (const row of [
+    {
+      label: 'Divine Barrier',
+      className: 'Saint',
+      layerField: 'divineBarrierLayer',
+      grant(owner) {
+        return api.effects.applyDivineBarrierShield(owner, 100, { applierId: owner.id });
+      }
+    },
+    {
+      label: 'Runic Momentum',
+      className: 'Magic Knight',
+      layerField: 'runicMomentumLayer',
+      grant(owner) {
+        return api.effects.applyRunicMomentumShield(owner, 100, {
+          applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+        });
+      }
+    },
+    {
+      label: 'Runebound Slash',
+      className: 'Magic Knight',
+      layerField: 'runeboundSlashLayer',
+      grant(owner) {
+        return api.effects.applyRuneboundSlashShield(owner, 100, {
+          applierId: owner.id, connectedHit: true
+        });
+      }
+    }
+  ]) {
+    for (const blockedField of ['shield', row.layerField]) {
+      const owner = makeCombatant('read-only-grant-' + row.label + '-' + blockedField, {
+        className: row.className, hp: 100, maxHP: 100, shield: 0
+      });
+      const descriptor = Object.getOwnPropertyDescriptor(owner, blockedField);
+      assert.ok(descriptor, row.label + ' fixture must own ' + blockedField);
+      Object.defineProperty(owner, blockedField, {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        configurable: true,
+        writable: false
+      });
+      const before = Reflect.ownKeys(owner).map(key => {
+        const current = Object.getOwnPropertyDescriptor(owner, key);
+        return Object.prototype.hasOwnProperty.call(current, 'value')
+          ? [key, 'data', current.enumerable, current.writable,
+            current.configurable, structuredClone(current.value)]
+          : [key, 'accessor', current.enumerable, current.configurable,
+            current.get, current.set];
+      });
+      assert.throws(() => row.grant(owner), error =>
+        error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+          && error.unitId === owner.id
+          && error.field === blockedField
+          && error.reason === 'write_target_not_writable',
+        row.label + ' must reject read-only ' + blockedField + ' before any grant write');
+      assert.deepEqual(Reflect.ownKeys(owner).map(key => {
+        const current = Object.getOwnPropertyDescriptor(owner, key);
+        return Object.prototype.hasOwnProperty.call(current, 'value')
+          ? [key, 'data', current.enumerable, current.writable,
+            current.configurable, structuredClone(current.value)]
+          : [key, 'accessor', current.enumerable, current.configurable,
+            current.get, current.set];
+      }), before, row.label + ' must leave all owner descriptors and values unchanged');
+    }
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
