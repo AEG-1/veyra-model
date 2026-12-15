@@ -356,7 +356,7 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
   version: 'r376-native-revive-response-v1',
   seed: 82471,
   defaultProfile: {
-    rotationSlots: ['Revive'],
+    rotationSlots: ['Revive', 'Judgment Bash'],
     targetType: 'st_low'
   }
 });
