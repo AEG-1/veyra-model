@@ -279,6 +279,43 @@ function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
 exerciseInjectedGlobalAccessor('VEYRA_DECISION_KERNEL_R508', 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE');
 exerciseInjectedGlobalAccessor('__VEYRA_BROWSER_SHADOW_HOST_R508', 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE');
 exerciseInjectedGlobalAccessor('__VEYRA_STATUS_PANEL_R508', 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE');
+function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL, URLSearchParams, TextEncoder, AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('URL API accessor must fail before any request'); },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  };
+  Object.defineProperty(sandbox, globalName, {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error(globalName + ' accessor must not execute during bootstrap');
+    }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0,
+    globalName + ': bootstrap rejects the accessor by inspecting its descriptor');
+  assert.equal(body.children.length, 1,
+    globalName + ': unsupported URL API produces one static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode, 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseUrlApiAccessorRejectedAtBootstrap('URL');
+exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
 
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
@@ -323,6 +360,7 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -401,6 +439,81 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
 }
 exerciseBootstrapIdentityOwnDataBoundary();
 
+// Start must use the URL APIs captured from own data descriptors during
+// bootstrap, not page-replaced globals that may change before the user clicks.
+function exerciseUrlConstructorsPinnedAtBootstrap() {
+  let client;
+  let hostOptions;
+  let observedStartContext;
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const browserHostApi = {
+    createVeyraBrowserShadowHost(options) {
+      hostOptions = options;
+      return {
+        startShadow(pin) {
+          observedStartContext = options.getStartContext(pin);
+          return true;
+        },
+        stop() { return true; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+        tickNow() { return true; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return { refresh() { return true; }, destroy() {} };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    VEYRA_DECISION_KERNEL_R508: {},
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.ok(client, 'the maintained entry mounts a client after capturing its URL APIs');
+  assert.strictEqual(hostOptions.URLCtor, URL,
+    'the browser host receives the exact URL constructor captured during bootstrap');
+  assert.strictEqual(hostOptions.URLSearchParamsCtor, URLSearchParams,
+    'the browser host receives the exact URLSearchParams constructor captured during bootstrap');
+
+  vm.runInContext(`
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      get() {
+        globalThis.__VEYRA_TEST_REPLACED_URL_GETS =
+          (globalThis.__VEYRA_TEST_REPLACED_URL_GETS || 0) + 1;
+        throw new Error('page URL accessor must not execute after bootstrap');
+      }
+    });
+    Object.defineProperty(globalThis, 'URLSearchParams', {
+      configurable: true,
+      get() {
+        globalThis.__VEYRA_TEST_REPLACED_URL_SEARCH_PARAMS_GETS =
+          (globalThis.__VEYRA_TEST_REPLACED_URL_SEARCH_PARAMS_GETS || 0) + 1;
+        throw new Error('page URLSearchParams accessor must not execute after bootstrap');
+      }
+    });
+  `, context);
+  assert.equal(client.startShadow({ pageUserId: '4401', myBattleSide: 'ally' }), true,
+    'explicit Start uses the constructors pinned at bootstrap');
+  assert.equal(observedStartContext.matchId, 7001,
+    'the pinned constructor parses the exact supported match URL');
+  assert.equal(context.__VEYRA_TEST_REPLACED_URL_GETS, undefined,
+    'Start never reads the page-replaced URL accessor');
+  assert.equal(context.__VEYRA_TEST_REPLACED_URL_SEARCH_PARAMS_GETS, undefined,
+    'Start never reads the page-replaced URLSearchParams accessor');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
+}
+exerciseUrlConstructorsPinnedAtBootstrap();
+
 // Navigating away (including entering the back-forward cache) stops the
 // running shadow session immediately. Returning to the page never auto-starts.
 function exercisePagehideStopsShadowSession() {
@@ -432,6 +545,7 @@ function exercisePagehideStopsShadowSession() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -482,6 +596,7 @@ function exerciseLifecycleMethodAccessorBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: {
       createVeyraBrowserShadowHost() {
@@ -543,6 +658,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -589,6 +705,7 @@ function exerciseRemoveLifecycleMethodAccessorBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: {
       createVeyraBrowserShadowHost() {
@@ -757,4 +874,4 @@ for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length
-    + ' URL fail-closed cases + 4 getter-safety cases)\n');
+    + ' URL fail-closed cases + 6 getter-safety cases)\n');
