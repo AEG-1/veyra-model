@@ -33,7 +33,12 @@ function log(id, actor, target, formula, skillName = 'Synthetic Strike') {
   }};
 }
 
-function payload({ changed = false } = {}) {
+function payload({ changed = false, skillInventory = [
+  { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
+    resource_cost: 0, requires_full_resource: false, advanced_skill_id: 0 },
+  { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
+    resource_cost: 12, requires_full_resource: true, advanced_skill_id: 22 }
+]} = {}) {
   const ally = { key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage', effects: [] };
@@ -51,12 +56,7 @@ function payload({ changed = false } = {}) {
       user_id: 'controlled-user',
       in_match: true,
       alive: true,
-      skills: [
-        { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
-          resource_cost: 0, requires_full_resource: false, advanced_skill_id: 0 },
-        { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
-          resource_cost: 12, requires_full_resource: true, advanced_skill_id: 22 }
-      ],
+      skills: skillInventory,
       tokens: 0,
       advanced_resource: 20,
       advanced_resource_max: 100
@@ -142,10 +142,12 @@ function makeActorSkillInventory() {
 }
 
 function makeBelief(source, options = {}) {
+  const { includeSkillInventory = true, ...beliefOptions } = options;
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const r244NormalizedState = GameClientState.normalizeGameClientBattleState(source, {
     myBattleSide: 'ally',
-    pageUserId: 'controlled-user'
+    pageUserId: 'controlled-user',
+    includeSkillInventory
   });
   const r244ViewerBinding = GameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
   assert.ok(r244ViewerBinding,
@@ -160,7 +162,7 @@ function makeBelief(source, options = {}) {
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
-    ...options
+    ...beliefOptions
   });
 }
 
@@ -503,43 +505,36 @@ function makeBelief(source, options = {}) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
-  const emptySkillBelief = buildOpponentRuntimeStateBelief({
-    matchId: 7001,
-    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: { ...makeActorSkillInventory(), skills: [] }
-    },
-    observationBatch: batch,
-    providerSourceSha256: providerRow.sha256
-  });
+  const emptySkillBelief = makeBelief(payload({ skillInventory: [] }));
   assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
-  const missingSkillBelief = buildOpponentRuntimeStateBelief({
-    matchId: 7001,
-    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
-    },
-    observationBatch: batch,
-    providerSourceSha256: providerRow.sha256
-  });
+  const missingSkillBelief = makeBelief(payload(), { includeSkillInventory: false });
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
-  assert.throws(() => buildOpponentRuntimeStateBelief({
+
+  // A caller-supplied inventory object is not an R244 capability. It must
+  // remain ignored unless the exact response's normalizer-issued state is
+  // provided, even when the forged sidecar contains plausible source labels.
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const forgedInventoryBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      unitKey: 'ally-key-1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
       skillInventoryObservation: { ...makeActorSkillInventory(), matchId: 7002 }
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
-  }), /same R244 response, match, turn, log watermark, actor and side/);
+  });
+  assert.equal(forgedInventoryBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.equal(forgedInventoryBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+  assert.equal(forgedInventoryBelief.callerAssertedDecisionContext.status,
+    'unbound_current_viewer_context');
 }
 
 {
