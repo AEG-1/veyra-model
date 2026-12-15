@@ -565,12 +565,20 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
       version: base.version,
       configSha256: base.configSha256,
       selectAction(input) {
-        const selectedHandle = base.selectAction(input);
-        const selected = input.candidates.find(row => row?.handle === selectedHandle);
-        if (selected && String(selected.kind).toLowerCase() === 'heal') {
-          return selectR380HealRecipient(input, selected);
+        const beforeSelection = base.snapshotState();
+        try {
+          const selectedHandle = base.selectAction(input);
+          const selected = input.candidates.find(row => row?.handle === selectedHandle);
+          if (selected && String(selected.kind).toLowerCase() === 'heal') {
+            return selectR380HealRecipient(input, selected);
+          }
+          return selectedHandle;
+        } catch (error) {
+          // A rejected support-target decision must not consume an actor's
+          // stateful R376 rotation slot.
+          base.restoreState(beforeSelection);
+          throw error;
         }
-        return selectedHandle;
       },
       snapshotState: () => base.snapshotState(),
       restoreState: snapshot => base.restoreState(snapshot),
