@@ -1675,6 +1675,28 @@ assert.equal(fallbackRootProviderCalls.preflight, 1);
 assert.equal(fallbackRootProviderCalls.forcedRootSimulation, 3,
   'default-off control must retain one branch-local root provider validation per forced candidate');
 
+// The optimization is an explicit boolean contract, not a truthy setting.
+// Reject malformed values before any cell or branch work is scheduled.
+assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider: fallbackLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 1,
+  maxTotalBranches: 10000,
+  reusePrevalidatedRootActionSet: 'true'
+}), error => error instanceof TypeError
+  && error.message.includes('reusePrevalidatedRootActionSet must be a boolean'),
+'non-boolean root reuse settings must fail closed before simulation');
+
 // A caller may opt in only when the post-owner-start prepared roster is
 // identical. Make the explicit Chaos Eruption input provider return different
 // captured damage inputs for preflight and every forced branch. The resulting
