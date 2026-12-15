@@ -493,8 +493,8 @@
       "id": "src/strategy/strategic_public_history_branch.js",
       "oldId": "src/strategic_public_history_branch.js",
       "type": "js",
-      "bytes": 9585,
-      "sha256": "e618289a568ce7a65a60d7f320689df10332791f2a2139187daf752a5ce1238d"
+      "bytes": 10039,
+      "sha256": "020bb87cbad4a2d1fbb58d815568033619574501ecde7a44b8b9b97b131d2b27"
     },
     {
       "id": "src/strategy/strategic_value_features.js",
