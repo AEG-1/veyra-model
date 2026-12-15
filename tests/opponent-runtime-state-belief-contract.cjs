@@ -199,6 +199,10 @@ function makeBelief(source, options = {}) {
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
   assert.equal(belief.perspective.actorId, 'game-client:ally:1');
+  assert.equal(belief.perspective.binding,
+    'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping');
+  assert.equal(belief.perspective.bindingVerified, true);
+  assert.equal(belief.perspective.decisionEligible, true);
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
@@ -369,6 +373,7 @@ function makeBelief(source, options = {}) {
   assert.equal(beforeFeature.value, 22);
   assert.equal(afterFeature.value, 23,
     'same-actor runtime feature values update when the exact same-response field changes');
+
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
@@ -869,6 +874,87 @@ function makeBelief(source, options = {}) {
     'not_exposed_in_current_source_contract');
 }
 
+
+
+// Unknown level/equipment/pet-shaped payload members stay outside the source
+// allow-list. This synthetic decoy verifies non-inference only; it does not
+// assert that these attributes are exposed by the live response contract.
+{
+  const baseline = makeBelief(payload());
+  const source = payload();
+  const privateDecoy = {
+    level: 97,
+    character_level: 97,
+    base_stats: { attack: 777, defense: 666 },
+    equipment: {
+      item_level: 999,
+      upgrades: [{ slot: 'weapon', level: 12 }],
+      affixes: [{ key: 'synthetic', value: 321 }],
+      set_effects: [{ key: 'synthetic-set', count: 4 }]
+    },
+    equipment_item_level: 999,
+    equipment_upgrades: [{ slot: 'armor', level: 11 }],
+    equipment_affixes: [{ key: 'synthetic-flat-attack', value: 123 }],
+    equipment_set_effects: [{ key: 'synthetic-set-bonus', value: 456 }],
+    pet: {
+      id: 'synthetic-pet-only',
+      level: 44,
+      traits: [{ key: 'synthetic-trait' }],
+      passives: [{ key: 'synthetic-passive' }]
+    },
+    pet_id: 'synthetic-pet-only',
+    pet_level: 44,
+    pet_traits: [{ key: 'synthetic-trait' }],
+    pet_passives: [{ key: 'synthetic-passive' }]
+  };
+  Object.assign(source.me, structuredClone(privateDecoy));
+  for (const side of ['ally', 'enemy']) {
+    for (const row of Object.values(source.teams[side].players_by_num)) {
+      Object.assign(row, structuredClone(privateDecoy));
+    }
+  }
+
+  const withUnmodeledFields = makeBelief(source);
+  const baselineActors = [
+    baseline.controlledActor,
+    ...baseline.teammates,
+    ...baseline.opponents
+  ];
+  const decoyActors = [
+    withUnmodeledFields.controlledActor,
+    ...withUnmodeledFields.teammates,
+    ...withUnmodeledFields.opponents
+  ];
+  assert.equal(decoyActors.length, baselineActors.length);
+  for (let index = 0; index < baselineActors.length; index += 1) {
+    const before = baselineActors[index];
+    const after = decoyActors[index];
+    assert.equal(after.ref, before.ref);
+    assert.deepEqual(after.currentPrivateProfile, before.currentPrivateProfile,
+      'unmodeled profile-shaped payload keys must not change a current profile');
+    assert.deepEqual(after.unobservedPrivateDimensions, before.unobservedPrivateDimensions,
+      'extra payload keys must not upgrade unknown level/equipment/pet dimensions');
+    for (const key of [
+      'level', 'characterLevel', 'baseStats', 'equipment', 'equipmentItemLevel',
+      'equipmentUpgrades', 'equipmentAffixes', 'equipmentSetEffects',
+      'pet', 'petId', 'petLevel', 'petTraits', 'petPassives'
+    ]) {
+      assert.equal(Object.prototype.hasOwnProperty.call(after.publicState, key), false,
+        'unmodeled private field must not leak into public state: ' + key);
+    }
+  }
+  assert.deepEqual(
+    withUnmodeledFields.controlledActor.actorSkillInventory,
+    baseline.controlledActor.actorSkillInventory,
+    'unrelated extra me fields must not alter the separately bound same-response skill inventory'
+  );
+  assert.equal(withUnmodeledFields.worlds[0].worldStateSha256,
+    baseline.worlds[0].worldStateSha256,
+    'unmodeled private payload keys must not mutate the modeled world state');
+  assert.equal(withUnmodeledFields.worlds[0].knownnessSha256,
+    baseline.worlds[0].knownnessSha256,
+    'unmodeled private payload keys must not change the source knownness mask');
+}
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
