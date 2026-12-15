@@ -747,6 +747,31 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   );
 }
 
+// Reject an over-limit ordinary array from its own length descriptor
+// before asking a Proxy to materialize the full own-key list.
+{
+  const oversized = Array.from({ length: 1025 }, (_, index) => 'Skill' + index);
+  let ownKeysCalls = 0;
+  let lengthDescriptorCalls = 0;
+  const skillNames = new Proxy(oversized, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('over-limit skill inventory length preflight',
+    { complete: true, evidence: 'synthetic over-limit reader', skillNames },
+    'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+  assert.equal(lengthDescriptorCalls, 1,
+    'the own length descriptor is inspected exactly once');
+  assert.equal(ownKeysCalls, 0,
+    'an over-limit inventory must be rejected before own-key enumeration');
+}
+
 // The configured decision-bound reader result is a separate source trust
 // boundary from caller context.actorSkillInventory. Snapshot it with own
 // descriptors only, including the nested dense skillNames array.
