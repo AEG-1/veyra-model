@@ -2042,6 +2042,31 @@ function makeHistoricalManifestLedger({
   assert.equal(changedHistoricalWorld.knownnessSha256, originalHistoricalWorld.knownnessSha256,
     'historical numeric value changes must not alter value-independent knownness when field states are unchanged');
 
+  const currentBaseSource = payload();
+  currentBaseSource.teams.enemy.players_by_num['1'].attack_core_base = 125;
+  const equalComparisonBelief = makeBelief(currentBaseSource, {
+    historicalManifestLoadoutLedger: ledger
+  });
+  const differingComparisonBelief = makeBelief(currentBaseSource, {
+    historicalManifestLoadoutLedger: changedHistoricalLedger
+  });
+  const equalComparisonWorld = equalComparisonBelief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  const differingComparisonWorld = differingComparisonBelief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(equalComparisonWorld && differingComparisonWorld);
+  const equalComparisonStatus = equalComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .selectedAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status;
+  const differingComparisonStatus = differingComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .selectedAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status;
+  assert.equal(equalComparisonStatus, 'numeric_values_equal');
+  assert.equal(differingComparisonStatus, 'numeric_values_differ');
+  assert.notEqual(differingComparisonWorld.worldStateSha256, equalComparisonWorld.worldStateSha256);
+  assert.equal(differingComparisonWorld.knownnessSha256, equalComparisonWorld.knownnessSha256,
+    'numeric comparison outcomes belong in world evidence, not the field-knownness digest');
+
   const historicalWorld = belief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));

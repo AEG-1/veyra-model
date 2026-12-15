@@ -1925,10 +1925,8 @@ function historicalManifestLoadoutKnownnessForDigest(evidence) {
     }])),
     currentRosterComparison: evidence.currentRosterComparison ? {
       decisionEligible: evidence.currentRosterComparison.decisionEligible,
-      loadoutChangeConclusion: evidence.currentRosterComparison.loadoutChangeConclusion,
       fields: Object.fromEntries(Object.entries(evidence.currentRosterComparison.fields || {})
         .map(([field, item]) => [field, {
-          status: item.status,
           historicalKnownness: item.historicalKnownness,
           currentKnownness: item.currentKnownness,
           currentSourcePath: item.currentSourcePath || null
