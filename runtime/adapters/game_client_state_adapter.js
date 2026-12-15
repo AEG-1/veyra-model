@@ -220,6 +220,18 @@ function inspectOwnStatusSourceField(source, field, path) {
     return { state: 'accessor', hasOwnDataValue: false, value: undefined };
   }
   const value = descriptor.value;
+  // Native status fields have primitive schemas (numeric counters/amounts and
+  // a boolean Poison compatibility flag). Do not inspect or retain an
+  // object-valued field: classifying it with Object.keys() would execute a
+  // nested Proxy ownKeys trap, and retaining it would let a mutable object
+  // escape the descriptor snapshot. Preserve malformed knownness without
+  // carrying an unusable value into the Engine roster.
+  if (value !== null && typeof value === 'object') {
+    return { state: 'malformed_object', hasOwnDataValue: false, value: undefined };
+  }
+  if (typeof value === 'function') {
+    return { state: 'malformed_type', hasOwnDataValue: false, value: undefined };
+  }
   let state;
   try {
     state = classifySourceFieldState({ [field]: value }, field);

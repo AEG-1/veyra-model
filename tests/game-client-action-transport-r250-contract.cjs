@@ -8203,6 +8203,60 @@ async function main() {
     }, 'malformed-object knownness must abstain before submit');
   }
 
+  // A callback may replace a status primitive with a hostile object. R244
+  // preserves the malformed state but must not enumerate/coerce the nested
+  // Proxy value; the transport then rejects the changed state before scoring.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const traps = { get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0 };
+    const hostileStatus = new Proxy({}, {
+      get() { traps.get += 1; throw new Error('status get trap'); },
+      getPrototypeOf() { traps.getPrototypeOf += 1; throw new Error('status prototype trap'); },
+      ownKeys() { traps.ownKeys += 1; throw new Error('status ownKeys trap'); },
+      getOwnPropertyDescriptor() { traps.getOwnPropertyDescriptor += 1; throw new Error('status descriptor trap'); },
+      has() { traps.has += 1; throw new Error('status has trap'); }
+    });
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.poisonTurns = hostileStatus;
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH',
+    'a nested Proxy status value must remain malformed and fail the pre-callback coherence check');
+    assert.deepEqual(traps, {
+      get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0
+    }, 'callback-supplied malformed status data must not execute nested Proxy traps');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'the mutated status must abstain before providers, selection and submission');
+  }
+
   // R244 captures a detached immutable inventory and normalized roster
   // before the page-owned callback. Later mutation of the raw response graph
   // must not be reflected by Native/R420/R385/R423; the decision uses the

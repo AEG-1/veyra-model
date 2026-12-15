@@ -1705,4 +1705,33 @@ for (const [field, inheritedValue] of [
   ], 'a defeated target preserves both missing prior-state blockers');
 }
 
+
+// Object-valued Native status inputs are malformed primitive-schema values.
+// Do not enumerate or coerce them: a nested Proxy must not execute traps and
+// its mutable object reference must not be copied into the Engine roster.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const traps = { get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0 };
+  const malformedStatus = new Proxy({}, {
+    get() { traps.get += 1; throw new Error('malformed status get trap'); },
+    getPrototypeOf() { traps.getPrototypeOf += 1; throw new Error('malformed status prototype trap'); },
+    ownKeys() { traps.ownKeys += 1; throw new Error('malformed status ownKeys trap'); },
+    getOwnPropertyDescriptor() { traps.getOwnPropertyDescriptor += 1; throw new Error('malformed status descriptor trap'); },
+    has() { traps.has += 1; throw new Error('malformed status has trap'); }
+  });
+  enemyRow.bleedStacks = malformedStatus;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.bleedStacks, 'malformed_object');
+  assert.equal(Object.hasOwn(nativeEnemy, 'bleedStacks'), false,
+    'an untrusted object value must not be retained on the Native roster');
+  assert.deepEqual(traps, {
+    get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0
+  }, 'malformed status object classification must not inspect the nested value');
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
