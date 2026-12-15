@@ -249,6 +249,61 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
 }
 
+// Proxy-wrapped arrays still satisfy Array.isArray. The proc snapshot must
+// read the own data "length" descriptor exactly once and never invoke [[Get]].
+// A hostile get trap would otherwise mutate both participants before the
+// descriptor-only entry snapshot has completed.
+{
+  const baseline = runProcProxyEngineAttack(() => [], 'proc-array-proxy-length-get');
+  const counters = { get: 0, lengthDescriptorReads: 0 };
+  const actual = runProcProxyEngineAttack((attacker, defender) => new Proxy([], {
+    get(target, property, receiver) {
+      if (property === 'length') {
+        counters.get += 1;
+        attacker.hp = 1;
+        defender.hp = 1;
+        return 1;
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'length') counters.lengthDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  }), 'proc-array-proxy-length-get');
+  assert.equal(counters.get, 0, 'procConfig length must never use caller Proxy [[Get]]');
+  assert.equal(counters.lengthDescriptorReads, 1,
+    'procConfig length own data descriptor must be captured exactly once');
+  assert.equal(actual.draws, baseline.draws);
+  assert.equal(actual.draws, 0, 'safe array descriptor snapshot must consume no RNG draws');
+  assert.deepEqual(actual.combatants, baseline.combatants,
+    'a hostile array length get trap must not mutate participants');
+
+  const previewCounters = { get: 0, lengthDescriptorReads: 0 };
+  const preview = runProcProxyDeterministicPreview((attacker, defender) => new Proxy([], {
+    get(target, property, receiver) {
+      if (property === 'length') {
+        previewCounters.get += 1;
+        attacker.hp = 1;
+        defender.hp = 1;
+        return 1;
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'length') previewCounters.lengthDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  }), 'preview-proc-array-proxy-length-get');
+  assert.equal(previewCounters.get, 0,
+    'deterministic preview must not invoke caller Proxy [[Get]] for procConfig length');
+  assert.equal(previewCounters.lengthDescriptorReads, 1,
+    'deterministic preview must consume the single captured length descriptor');
+  assert.equal(preview.draws, 0);
+  assert.ok(preview.preview,
+    'deterministic preview must complete from the descriptor-only array snapshot');
+}
+
 // A Proxy around the procConfig array can throw from getPrototypeOf before
 // any proc is inspected. Normalize that reflection failure to the same typed
 // pre-sampling rejection; do not draw RNG or mutate either combatant.
