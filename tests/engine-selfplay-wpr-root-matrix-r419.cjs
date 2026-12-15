@@ -1303,6 +1303,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       rootDecisionPointIdentity: point, rootDecisionPointSha256: pointSha,
       rootCandidateSetIdentity: { candidateSetSha256: point.candidateSetSha256, candidateCount: 2 },
       candidateHandle: 'candidate:' + candidate, rootActionSha256: Learning.digest({ matchId, candidate }),
+      verifiedRootActionSha256: Learning.digest({ verifiedRootAction: matchId, candidate }),
       sourceWorldIdentity: world,
       opponentPolicyIdentity: { id: base.contract.opponentPolicyId, version: base.contract.opponentPolicyVersion,
         configSha256: base.contract.opponentPolicyConfigSha256 },
@@ -1318,6 +1319,18 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   const rows = Array.from({ length: 10 }, (_, i) => rowsForMatch(i)).flat();
   const result = R419.validateCandidateContinuationTrainingRows(rows, contract, { allowSyntheticFixtures: true });
   assert.equal(result.rowCount, 20);
+  const missingVerifiedRootDigest = structuredClone(rows);
+  delete missingVerifiedRootDigest[0].verifiedRootActionSha256;
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    missingVerifiedRootDigest, contract, { allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_CONTRACT_INVALID',
+  'R419 rows must preserve the R824 v3 independently verified root-candidate digest');
+  const malformedVerifiedRootDigest = structuredClone(rows);
+  malformedVerifiedRootDigest[0].verifiedRootActionSha256 = 'not-a-sha256';
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    malformedVerifiedRootDigest, contract, { allowSyntheticFixtures: true }
+  ), /verifiedRootActionSha256 must be a SHA-256 digest/,
+  'R419 validates the preserved root-candidate proof digest instead of only accepting its field name');
   assert.equal(result.sourceMatchClusterCount, 10);
   assert.equal(result.completeWorldPolicyCellCount, 10);
   assert.equal(result.trainingEligible, false);
