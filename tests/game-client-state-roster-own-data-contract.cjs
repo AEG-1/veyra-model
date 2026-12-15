@@ -248,6 +248,96 @@ function coercionSentinel(counter, label) {
     'disabling optional private skill projection preserves the independent exact viewer-turn capability');
 }
 
+
+// R245 must use the same descriptor/value observation made by R244. A
+// mutable Proxy descriptor cannot change a source field's knownness between
+// normalization and Native projection, and the Native bridge must not invoke
+// a second getter/read from the raw response row.
+for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] of [
+  ['hp', 'hp', 'hp', 100, 'number_positive'],
+  ['hp_max', 'hpMax', 'maxHP', 100, 'number_positive'],
+  ['shield', 'shield', 'shield', 7, 'number_positive'],
+  ['tokens', 'tokens', 'tokens', 0, 'number_zero'],
+  ['tokens_max', 'tokensMax', 'tokensMax', 40, 'number_positive'],
+  ['advanced_resource', 'advancedResource', 'resource', 0, 'number_zero'],
+  ['advanced_resource_max', 'advancedResourceMax', 'resourceMax', 100, 'number_positive']
+]) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row[rawField] = sourceValue;
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === rawField) {
+        descriptorReads += 1;
+        if (descriptorReads > 1) {
+          return {
+            configurable: true,
+            enumerable: true,
+            get() {
+              getterReads += 1;
+              return null;
+            }
+          };
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === rawField) {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the raw source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor[nativeField], sourceValue,
+    rawField + ' Native value must derive from the descriptor snapshot');
+  assert.equal(actor.sourceFieldStates[rawField], expectedState,
+    rawField + ' knownness must derive from the same descriptor snapshot');
+  assert.equal(descriptorReads, 1, rawField + ' descriptor must be inspected once');
+  assert.equal(getterReads, 0, rawField + ' raw getter must not execute');
+}
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_class_name = '';
+  row.role = 'Warrior';
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'role') {
+        descriptorReads += 1;
+        if (descriptorReads > 1) return undefined;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'role') {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the role source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(actor.sourceFieldStates.role, 'nonempty_string');
+  assert.equal(descriptorReads, 1, 'fallback role descriptor must be inspected once');
+  assert.equal(getterReads, 0, 'fallback role getter must not execute');
+}
+
 // The native bridge uses role only as a fallback when no advanced class
 // is available. A populated advanced_class_name must prevent role reads in
 // both normalization and source-field provenance construction.
