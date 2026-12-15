@@ -2,7 +2,9 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
-const StrategicPolicy = __require('src/strategy/strategic_policy.js');
+const assertSimulatorCreatedContinuationReceipt = __require(
+  'src/strategy/candidate_continuation_receipt_capability.js'
+).assertSimulatorCreatedContinuationReceipt;
 const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
   sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
 });
@@ -991,7 +993,7 @@ function validateCandidateContinuationReceipt(input = {}) {
     fail('candidate continuation must retain the original R824 receipt object',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
   }
-  StrategicPolicy.assertSimulatorCreatedContinuationReceipt(receipt);
+  assertSimulatorCreatedContinuationReceipt(receipt);
   const receiptSchema = receipt.schema;
   const isReceiptV3 = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
   const expectedBindingFields = [
