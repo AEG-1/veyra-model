@@ -1333,6 +1333,43 @@ assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(tamperedBinding
   decisionPointIdentity: producerDecisionPointIdentity
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
 'candidate-index tampering invalidates the sidecar receipt digest');
+
+function resealCandidateBindingEnvelope(envelope) {
+  const receipt = envelope.receipt;
+  receipt.envelopeSha256 = runner.hashJson({
+    schema: receipt.schema,
+    evaluationSchema: receipt.evaluationSchema,
+    decisionPointSha256: receipt.decisionPointSha256,
+    candidateSetBinding: receipt.candidateSetBinding,
+    cells: receipt.cells
+  });
+}
+const tamperedCellUtilityEnvelope = structuredClone(pageOneEnvelope);
+tamperedCellUtilityEnvelope.output.evaluation.worldCells[0].candidateOutcomes[0].utility += 0.125;
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState, actorId, legalActions: rootCandidates, luckSamples: 0,
+  multiWorldEvaluation: tamperedCellUtilityEnvelope
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'tampering with a candidate utility is rejected by the cell digest before ranking');
+
+const tamperedCellDigestEnvelope = structuredClone(pageOneEnvelope);
+tamperedCellDigestEnvelope.receipt.cells[0].cellSha256 = '0'.repeat(64);
+resealCandidateBindingEnvelope(tamperedCellDigestEnvelope);
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState, actorId, legalActions: rootCandidates, luckSamples: 0,
+  multiWorldEvaluation: tamperedCellDigestEnvelope
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'tampering with a per-cell binding is rejected even when the outer receipt is re-sealed');
+
+const tamperedRowBindingEnvelope = structuredClone(pageOneEnvelope);
+tamperedRowBindingEnvelope.receipt.cells[0].candidateRows[0].candidateOutcomeSha256 = '0'.repeat(64);
+resealCandidateBindingEnvelope(tamperedRowBindingEnvelope);
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState, actorId, legalActions: rootCandidates, luckSamples: 0,
+  multiWorldEvaluation: tamperedRowBindingEnvelope
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'tampering with an ordered candidate-row binding is rejected even when the outer receipt is re-sealed');
+
 assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
   verifiedRootLegalActions: rootCandidates.slice().reverse(),
   decisionPointIdentity: producerDecisionPointIdentity
