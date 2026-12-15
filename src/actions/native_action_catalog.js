@@ -1121,9 +1121,30 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
   };
 }
 
+function cloneRuntimeDecisionContext(context) {
+  const {
+    gameClientState: _sourcePayload,
+    gameClientSourceResponseIdentity,
+    gameClientSkillInventoryObservation,
+    gameClientNormalizedStateSnapshot,
+    ...cloneableContext
+  } = context || {};
+  const cloned = structuredClone(cloneableContext);
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientSourceResponseIdentity')) {
+    cloned.gameClientSourceResponseIdentity = gameClientSourceResponseIdentity;
+  }
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientSkillInventoryObservation')) {
+    cloned.gameClientSkillInventoryObservation = gameClientSkillInventoryObservation;
+  }
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientNormalizedStateSnapshot')) {
+    cloned.gameClientNormalizedStateSnapshot = gameClientNormalizedStateSnapshot;
+  }
+  return cloned;
+}
+
 function providerCallbackContext(decisionContext, callbackBinding) {
   return {
-    ...structuredClone(decisionContext),
+    ...cloneRuntimeDecisionContext(decisionContext),
     runtimeProviderCallbackBinding: structuredClone(callbackBinding)
   };
 }
@@ -1162,18 +1183,289 @@ function withoutDecisionBinding(result) {
   return payload;
 }
 
+
+function snapshotRuntimeSkillInventoryDataGraph(value, path = 'runtimeSkillInventoryProvider result') {
+  const descriptorsByObject = new WeakMap();
+  const seen = new WeakSet();
+  const active = new WeakSet();
+
+  function capture(node, nodePath, depth = 0) {
+    if (node === null || typeof node !== 'object') {
+      if (typeof node === 'function' || typeof node === 'symbol' || typeof node === 'bigint') {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_DATA_INVALID',
+          nodePath + ' contains a non-data source value', { path: nodePath });
+      }
+      return;
+    }
+    if (active.has(node)) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_CYCLE_INVALID',
+        nodePath + ' contains a cyclic source reference', { path: nodePath });
+    }
+    if (seen.has(node)) return;
+    if (depth >= 128) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_DEPTH_LIMIT',
+        nodePath + ' exceeds the bounded source-data depth', { path: nodePath });
+    }
+    seen.add(node);
+    active.add(node);
+
+    let isArray;
+    let prototype;
+    let descriptors;
+    try {
+      isArray = Array.isArray(node);
+      prototype = Object.getPrototypeOf(node);
+      descriptors = Object.getOwnPropertyDescriptors(node);
+    } catch (_) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_REFLECTION_INVALID',
+        nodePath + ' could not be captured through own data descriptors', { path: nodePath });
+    }
+    descriptorsByObject.set(node, descriptors);
+
+    // Cross-realm plain records/arrays are valid browser data. A custom
+    // prototype chain is not: the normalized inventory contract is own-data
+    // only, and projection must never acquire inherited source values.
+    let prototypeDepth = 0;
+    let currentPrototype = prototype;
+    while (currentPrototype !== null) {
+      prototypeDepth += 1;
+      let thenDescriptor;
+      try {
+        thenDescriptor = Object.getOwnPropertyDescriptor(currentPrototype, 'then');
+        currentPrototype = Object.getPrototypeOf(currentPrototype);
+      } catch (_) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_REFLECTION_INVALID',
+          nodePath + ' prototype chain could not be inspected', { path: nodePath });
+      }
+      if (thenDescriptor) {
+        if (!Object.prototype.hasOwnProperty.call(thenDescriptor, 'value')) {
+          fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+            nodePath + '.then must be a data property; accessors are never invoked',
+            { path: nodePath + '.then' });
+        }
+        if (typeof thenDescriptor.value === 'function') {
+          fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+            'runtimeSkillInventoryProvider must return a synchronous own-data result');
+        }
+      }
+    }
+    const maxPrototypeDepth = isArray ? 2 : 1;
+    if (prototypeDepth > maxPrototypeDepth) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROTOTYPE_INVALID',
+        nodePath + ' must be a plain cross-realm JSON record or array', { path: nodePath });
+    }
+
+    if (isArray) {
+      const lengthDescriptor = descriptors.length;
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ARRAY_INVALID',
+          nodePath + ' must have an own safe-integer array length', { path: nodePath });
+      }
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(descriptors, String(index))) {
+          fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ARRAY_SLOT_INVALID',
+            nodePath + '[' + index + '] is a missing array slot',
+            { path: nodePath, index });
+        }
+      }
+    }
+
+    for (const key of Reflect.ownKeys(descriptors)) {
+      if (typeof key === 'symbol') {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_SYMBOL_KEY_INVALID',
+          nodePath + ' contains a symbol-keyed property', { path: nodePath });
+      }
+      if (isArray && key === 'length') continue;
+      const descriptor = descriptors[key];
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+          nodePath + '.' + key + ' must be an own data property; getters/setters are never invoked',
+          { path: nodePath + '.' + key });
+      }
+      if (key === 'then' && typeof descriptor.value === 'function') {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+          'runtimeSkillInventoryProvider must return a synchronous own-data result');
+      }
+      if (!isArray && descriptor.enumerable !== true) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROPERTY_INVALID',
+          nodePath + '.' + key + ' must be enumerable normalized data', { path: nodePath + '.' + key });
+      }
+      if (isArray && (descriptor.enumerable !== true
+          || !/^(0|[1-9][0-9]*)$/.test(key)
+          || Number(key) >= descriptors.length.value)) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ARRAY_PROPERTY_INVALID',
+          nodePath + '.' + key + ' is not a dense array element', { path: nodePath + '.' + key });
+      }
+      capture(descriptor.value, nodePath + '.' + key, depth + 1);
+    }
+    active.delete(node);
+  }
+
+  capture(value, path);
+
+  // Native structuredClone rejects Proxy objects without consulting their get
+  // traps. The descriptor walk above already rejected all source accessors;
+  // materialization below uses only the captured descriptor values.
+  if (typeof structuredClone !== 'function') {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_SNAPSHOT_UNSUPPORTED',
+      'this runtime cannot verify the reader result as ordinary own-data input');
+  }
+  try {
+    structuredClone(value);
+  } catch (_) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROXY_UNSUPPORTED',
+      path + ' contains a Proxy-backed or uncloneable value; no inventory was consumed',
+      { path });
+  }
+
+  const materialized = new WeakMap();
+  function copy(node) {
+    if (node === null || typeof node !== 'object') return node;
+    if (materialized.has(node)) return materialized.get(node);
+    const descriptors = descriptorsByObject.get(node);
+    if (!descriptors) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_SNAPSHOT_INVALID',
+        'a reader source object was not present in the captured descriptor graph');
+    }
+    const isArray = Array.isArray(node);
+    const output = isArray ? [] : Object.create(null);
+    materialized.set(node, output);
+    for (const key of Reflect.ownKeys(descriptors)) {
+      if (isArray && key === 'length') continue;
+      Object.defineProperty(output, key, {
+        value: copy(descriptors[key].value),
+        enumerable: descriptors[key].enumerable,
+        writable: true,
+        configurable: true
+      });
+    }
+    return output;
+  }
+  return copy(value);
+}
+
+function validateR244SkillInventorySourceObservation(observation, skillNames) {
+  if (!observation || typeof observation !== 'object' || Array.isArray(observation)) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_INVALID',
+      'R244 source observation must be a normalized object');
+  }
+  observation = snapshotRuntimeSkillInventoryDataGraph(
+    observation, 'runtimeSkillInventoryProvider result.sourceObservation');
+  const expectedFields = [
+    'schemaVersion', 'source', 'sourceEndpoint', 'sourcePath', 'temporalScope',
+    'bindingStatus', 'matchId', 'turnNo', 'lastLogId', 'actorUnitKey',
+    'actorSide', 'sourceFieldState', 'skills', 'inventoryRevision'
+  ];
+  const keys = Object.keys(observation);
+  const missing = expectedFields.filter(key => !Object.prototype.hasOwnProperty.call(observation, key));
+  const unknown = keys.filter(key => !expectedFields.includes(key));
+  if (missing.length || unknown.length) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_SCHEMA_INVALID',
+      'R244 source observation must contain exactly the versioned response, actor and descriptor fields',
+      { missingFields: missing, unknownFields: unknown.sort() });
+  }
+  if (observation.schemaVersion !== '1.0.0'
+      || observation.source !== 'r244_normalized_me_skills'
+      || observation.sourceEndpoint !== 'pvp_battle_state.php'
+      || observation.sourcePath !== 'me.skills'
+      || observation.temporalScope !== 'current_same_response_actor_inventory'
+      || observation.bindingStatus !== 'r244_current_page_account_living_turn_owner') {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_SOURCE_INVALID',
+      'R244 source observation must identify the exact normalizer-owned current-viewer state path');
+  }
+  if (!Number.isSafeInteger(observation.matchId) || observation.matchId < 1
+      || !Number.isSafeInteger(observation.turnNo) || observation.turnNo < 0
+      || !Number.isSafeInteger(observation.lastLogId) || observation.lastLogId < 0
+      || typeof observation.actorUnitKey !== 'string' || !observation.actorUnitKey.trim()
+      || !['ally', 'enemy'].includes(observation.actorSide)) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_BINDING_INVALID',
+      'R244 source observation requires positive match identity and same-response turn/log/actor/side bindings');
+  }
+  if (!Array.isArray(observation.skills)) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_SKILLS_INVALID',
+      'R244 source observation skills must be an array');
+  }
+  const expectedState = observation.skills.length === 0 ? 'empty_array' : 'nonempty_array';
+  if (observation.sourceFieldState !== expectedState) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_STATE_MISMATCH',
+      'R244 me.skills source-field state must distinguish explicit empty from nonempty inventory');
+  }
+  const ids = new Set();
+  const observedNames = [];
+  for (let index = 0; index < observation.skills.length; index += 1) {
+    const skill = observation.skills[index];
+    if (!skill || typeof skill !== 'object' || Array.isArray(skill)
+        || skill.index !== index
+        || typeof skill.id !== 'string' || !skill.id.trim()
+        || typeof skill.name !== 'string' || !skill.name.trim()
+        || typeof skill.targetType !== 'string' || !skill.targetType.trim()
+        || typeof skill.panel !== 'string' || !skill.panel.trim()
+        || typeof skill.tokenCost !== 'number' || !Number.isFinite(skill.tokenCost) || skill.tokenCost < 0
+        || !(skill.resourceCost === null
+          || (typeof skill.resourceCost === 'number' && Number.isFinite(skill.resourceCost) && skill.resourceCost >= 0))
+        || typeof skill.tokenCostFallbackApplied !== 'boolean'
+        || typeof skill.resourceCostFallbackApplied !== 'boolean'
+        || typeof skill.requiresFullResource !== 'boolean'
+        || typeof skill.advancedSkillId !== 'number' || !Number.isFinite(skill.advancedSkillId)
+        || typeof skill.isAdvanced !== 'boolean'
+        || !skill.costEvidence || typeof skill.costEvidence !== 'object' || Array.isArray(skill.costEvidence)
+        || !skill.descriptorMetadata || typeof skill.descriptorMetadata !== 'object' || Array.isArray(skill.descriptorMetadata)
+        || !skill.sourceFieldsPresent || typeof skill.sourceFieldsPresent !== 'object' || Array.isArray(skill.sourceFieldsPresent)) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_DESCRIPTOR_INVALID',
+        'R244 source observation contains an invalid normalized skill descriptor', { index });
+    }
+    if (ids.has(skill.id)) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_DUPLICATE_ID',
+        'R244 source observation skill IDs must be unique', { index });
+    }
+    ids.add(skill.id);
+    const sourceFields = ['id', 'name', 'target', 'cost', 'resource_cost',
+      'requires_full_resource', 'advanced_skill_id'];
+    const sourceFieldKeys = Object.keys(skill.sourceFieldsPresent);
+    if (sourceFields.some(field => typeof skill.sourceFieldsPresent[field] !== 'boolean')
+        || sourceFieldKeys.length !== sourceFields.length
+        || sourceFieldKeys.some(field => !sourceFields.includes(field))) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_SOURCE_FIELDS_INVALID',
+        'R244 source-field presence map must contain the seven normalized descriptor fields', { index });
+    }
+    observedNames.push(skill.name);
+  }
+  if (observedNames.length !== skillNames.length
+      || observedNames.some((name, index) => name !== skillNames[index])) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_NAME_MISMATCH',
+      'R244 source descriptor names must exactly match the runtime inventory sequence');
+  }
+  if (new Set(observedNames).size !== observedNames.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OBSERVATION_DUPLICATE',
+      'R244 source observation has duplicate skill display names');
+  }
+  const { inventoryRevision, ...sourceObservationCore } = observation;
+  if (typeof inventoryRevision !== 'string' || !/^[0-9a-f]{64}$/i.test(inventoryRevision)
+      || sha256Hex(JSON.stringify(sourceObservationCore)) !== inventoryRevision.toLowerCase()) {
+    fail('STRATEGY_R244_SKILL_INVENTORY_OBSERVATION_REVISION_INVALID',
+      'R244 source observation revision must hash its exact normalized response/descriptor projection');
+  }
+  return structuredClone(observation);
+}
+
 function validateRuntimeSkillInventoryReaderResult(result) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
       'runtimeSkillInventoryProvider must return a synchronous object');
   }
+  result = snapshotRuntimeSkillInventoryDataGraph(
+    result, 'runtimeSkillInventoryProvider result');
   const expected = ['complete', 'evidence', 'skillNames'];
+  const allowed = [...expected, 'sourceObservation'];
   const keys = Object.keys(result);
   const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(result, key));
-  const unknown = keys.filter(key => !expected.includes(key));
+  const unknown = keys.filter(key => !allowed.includes(key));
   if (missing.length || unknown.length) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
-      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames',
+      'runtimeSkillInventoryProvider must return complete, evidence and skillNames with only the optional R244 source observation',
       { missingFields: missing, unknownFields: unknown.sort() });
   }
   if (result.complete !== true) {
@@ -1188,10 +1480,24 @@ function validateRuntimeSkillInventoryReaderResult(result) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an array');
   }
+  const skillNames = result.skillNames.map((name, index) => {
+    if (typeof name !== 'string' || !name.trim()) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILL_NAME_INVALID',
+        'runtimeSkillInventoryProvider skill names must be nonempty strings', { index });
+    }
+    return name.trim();
+  });
+  if (new Set(skillNames).size !== skillNames.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_DUPLICATE_SKILL',
+      'runtimeSkillInventoryProvider skill names must be unique');
+  }
   return {
     complete: true,
     evidence: result.evidence.trim(),
-    skillNames: result.skillNames.slice()
+    skillNames,
+    ...(Object.prototype.hasOwnProperty.call(result, 'sourceObservation')
+      ? { sourceObservation: validateR244SkillInventorySourceObservation(result.sourceObservation, skillNames) }
+      : {})
   };
 }
 
@@ -1227,8 +1533,25 @@ function assertActorKnownSkillsMatchInventory(actorKnownSkills, inventory, actor
 }
 
 function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillNames, required, inventoryOverride = null) {
-  const inventory = inventoryOverride ?? (context && typeof context === 'object' && !Array.isArray(context)
-    ? context.actorSkillInventory : null);
+  let inventoryInput = inventoryOverride;
+  if (inventoryInput == null && context && typeof context === 'object' && !Array.isArray(context)) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(context, 'actorSkillInventory');
+    } catch (_) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_REFLECTION_INVALID',
+        'context.actorSkillInventory could not be inspected through its own property descriptor',
+        { path: 'context.actorSkillInventory' });
+    }
+    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+        'context.actorSkillInventory must be an own data property; getters/setters are never invoked',
+        { path: 'context.actorSkillInventory' });
+    }
+    inventoryInput = descriptor ? descriptor.value : null;
+  }
+  const inventory = inventoryInput == null ? null
+    : snapshotRuntimeSkillInventoryDataGraph(inventoryInput, 'actorSkillInventory');
   if (inventory == null) {
     if (required) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_REQUIRED',
@@ -1244,12 +1567,13 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
   if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INVALID', 'actorSkillInventory must be an object');
   }
-  const allowedFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
+  const requiredFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
+  const allowedFields = [...requiredFields, 'sourceObservation'];
   const unknownFields = Object.keys(inventory).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(inventory, key));
+  const missingFields = requiredFields.filter(key => !Object.prototype.hasOwnProperty.call(inventory, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SCHEMA_INVALID',
-      'actorSkillInventory must contain exactly complete, evidence, actorId, decisionKey and skillNames',
+      'actorSkillInventory must contain complete, evidence, actorId, decisionKey and skillNames, with only the optional R244 source observation',
       { missingFields, unknownFields: unknownFields.sort() });
   }
   if (inventory.complete !== true) {
@@ -1284,21 +1608,121 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
   }
   const classKit = new Set(classKitSkillNames);
-  const unknownSkills = skillNames.filter(name => !classKit.has(name));
-  if (unknownSkills.length) {
+  const outsideClassKitSkillNames = skillNames.filter(name => !classKit.has(name));
+  // The skill-book class kits are reference data for most class/skill pairs.
+  // A normalizer-owned R244 same-response inventory is stronger actor-specific
+  // evidence: retain and evaluate known canonical skills even when that
+  // reference mapping does not list them. Without the R244 source observation,
+  // keep the legacy fail-closed class-kit boundary.
+  const sourceObservation = Object.prototype.hasOwnProperty.call(inventory, 'sourceObservation')
+    ? validateR244SkillInventorySourceObservation(inventory.sourceObservation, skillNames) : null;
+  if (outsideClassKitSkillNames.length && !sourceObservation) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
-      `runtime skill inventory contains skills outside ${actor.class}'s canonical class kit: ${unknownSkills.join(', ')}`,
-      { actorClass: actor.class, unknownSkills });
+      `runtime skill inventory contains skills outside ${actor.class}'s reference class kit without a bound R244 source observation: ${outsideClassKitSkillNames.join(', ')}`,
+      { actorClass: actor.class, unknownSkills: outsideClassKitSkillNames });
   }
+  if (sourceObservation) {
+    const root = context.rootConstruction;
+    const checks = [
+      ['matchId', String(sourceObservation.matchId), String(root?.matchId ?? '')],
+      ['turnNo', sourceObservation.turnNo, Number(root?.turnNo)],
+      ['lastLogId', sourceObservation.lastLogId, Number(root?.lastLogId)],
+      ['actorUnitKey', sourceObservation.actorUnitKey, String(context.gameClientActorBattleKey ?? '')],
+      ['actorSide', sourceObservation.actorSide, String(context.gameClientBattleSide ?? '')],
+      ['rootActorBattleKey', sourceObservation.actorUnitKey, String(root?.actorBattleKey ?? '')],
+      ['rootViewerSide', sourceObservation.actorSide, String(root?.viewerSide ?? '')]
+    ];
+    const mismatched = checks.filter(([, expected, actual]) => expected !== actual)
+      .map(([field]) => field);
+    if (mismatched.length) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_RESPONSE_BINDING_MISMATCH',
+        'R244 source inventory match/turn/log/actor/side must match the exact Native decision root',
+        { mismatchedFields: mismatched });
+    }
+
+    // Transport captures this R420 binding from the normalized response before
+    // invoking the page-owned native-input callback. The callback receives the
+    // raw payload and may mutate it in place while preserving its WeakMap object
+    // identity. Therefore the later R244 inventory must match the entire
+    // pre-callback descriptor sequence, not merely the selected skill or the
+    // same-response object token. This rejects silent omission/reordering of
+    // unselected skills before an incomplete inventory can be marked complete.
+    const suppliedBinding = context.currentViewerSkillDescriptorBinding;
+    if (suppliedBinding == null) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISSING',
+        'R244 Native inventory requires the pre-callback current-viewer descriptor binding');
+    }
+    const descriptorBinding = snapshotRuntimeSkillInventoryDataGraph(
+      suppliedBinding, 'context.currentViewerSkillDescriptorBinding');
+    if (!descriptorBinding || descriptorBinding.schema
+        !== 'veyra.current_viewer_skill_descriptor_binding.r420.v1'
+        || !descriptorBinding.identity || typeof descriptorBinding.identity !== 'object'
+        || Array.isArray(descriptorBinding.identity)
+        || !Array.isArray(descriptorBinding.skills)) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_INVALID',
+        'pre-callback current-viewer descriptor binding must use the exact R420 schema');
+    }
+    const bindingIdentity = descriptorBinding.identity;
+    const identityMismatches = [
+      ['matchId', bindingIdentity.matchId, String(sourceObservation.matchId)],
+      ['lastLogId', bindingIdentity.lastLogId, sourceObservation.lastLogId],
+      ['turnNo', bindingIdentity.turnNo, sourceObservation.turnNo],
+      ['actorBattleKey', bindingIdentity.actorBattleKey, sourceObservation.actorUnitKey],
+      ['viewerUserId', bindingIdentity.viewerUserId, String(context.gameClientActorUserId ?? '')],
+      ['viewerSide', bindingIdentity.viewerSide, sourceObservation.actorSide],
+      ['pageUserId', bindingIdentity.pageUserId, String(context.gameClientPageUserId ?? '')],
+      ['pageUserIdType', bindingIdentity.pageUserIdType, typeof context.gameClientPageUserId]
+    ].filter(([, expected, actual]) => expected !== actual)
+      .map(([field]) => field);
+    if (identityMismatches.length) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_IDENTITY_MISMATCH',
+        'pre-callback R420 inventory binding must match the same R244 viewer/turn identity',
+        { mismatchedFields: identityMismatches });
+    }
+
+    const bindingRows = descriptorBinding.skills;
+    const sourceRows = sourceObservation.skills;
+    const descriptorMismatches = [];
+    if (bindingRows.length !== sourceRows.length) {
+      descriptorMismatches.push('skills.length');
+    }
+    const comparedLength = Math.min(bindingRows.length, sourceRows.length);
+    for (let index = 0; index < comparedLength; index += 1) {
+      const bound = bindingRows[index];
+      const observed = sourceRows[index];
+      if (!bound || typeof bound !== 'object' || Array.isArray(bound)
+          || !observed || typeof observed !== 'object' || Array.isArray(observed)) {
+        descriptorMismatches.push('skills[' + index + '].record');
+        continue;
+      }
+      for (const field of ['id', 'name', 'targetType', 'tokenCost', 'resourceCost', 'requiresFullResource']) {
+        if (bound[field] !== observed[field]) {
+          descriptorMismatches.push('skills[' + index + '].' + field);
+        }
+      }
+      if (JSON.stringify(bound.descriptorMetadata) !== JSON.stringify(observed.descriptorMetadata)) {
+        descriptorMismatches.push('skills[' + index + '].descriptorMetadata');
+      }
+    }
+    if (descriptorMismatches.length) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+        'post-callback R244 inventory must exactly match every pre-callback current-viewer skill descriptor',
+        { mismatchedFields: descriptorMismatches });
+    }
+  }
+  const inventoryEvidence = {
+    complete: true,
+    source: inventory.evidence,
+    actorId: String(actorId),
+    decisionKey: inventory.decisionKey,
+    skillNames: skillNames.slice(),
+    ...(sourceObservation ? { sourceObservation: structuredClone(sourceObservation) } : {})
+  };
   return {
     skillNames,
-    evidence: {
-      complete: true,
-      source: inventory.evidence,
-      actorId: String(actorId),
-      decisionKey: inventory.decisionKey,
-      skillNames: skillNames.slice()
-    },
+    outsideClassKitSkillNames,
+    evidence: inventoryEvidence,
+    sourceObservation: sourceObservation ? structuredClone(sourceObservation) : null,
     mode: 'decision_bound_runtime_inventory'
   };
 }
@@ -1598,20 +2022,31 @@ function createNativeLegalActionProvider({
           'do not combine runtimeSkillInventoryProvider with caller-supplied context.actorSkillInventory');
       }
       runtimeInventoryInvocation += 1;
-      const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
+      // Keep the raw response out of context fingerprints and generic clones.
+      // The pre-callback inventory sidecar and opaque response token are
+      // reattached unchanged, while the raw payload is passed only to the
+      // Native reader for a WeakMap identity check (never nested traversal).
+      const {
+        gameClientState: exactSourceResponsePayload,
+        gameClientSourceResponseIdentity: exactSourceResponseIdentity,
+        gameClientSkillInventoryObservation: exactSourceSkillInventoryObservation,
+        ...cloneableRuntimeInventoryContext
+      } = context;
+      const decisionStateContext = cloneRuntimeDecisionContext(context);
+      const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, decisionStateContext);
       const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
+      const runtimeInventoryContext = cloneRuntimeDecisionContext(context);
+      if (Object.prototype.hasOwnProperty.call(context, 'gameClientState')) {
+        runtimeInventoryContext.gameClientState = exactSourceResponsePayload;
+      }
       const readerResult = runtimeSkillInventoryProvider({
         roster: structuredClone(roster),
         actor: structuredClone(actor),
         actorId: String(actorId),
-        context: structuredClone(context),
+        context: runtimeInventoryContext,
         decisionKey,
         decisionStateSha256
       });
-      if (readerResult && typeof readerResult.then === 'function') {
-        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
-          'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
-      }
       const normalizedReaderResult = validateRuntimeSkillInventoryReaderResult(readerResult);
       inventoryOverride = {
         ...normalizedReaderResult,
@@ -1629,7 +2064,7 @@ function createNativeLegalActionProvider({
       // In strict mode it must echo that binding in its result, preventing a
       // stale cached response from silently crossing decision/branch boundaries.
       decisionContext = {
-        ...structuredClone(context),
+        ...cloneRuntimeDecisionContext(context),
         decisionKey,
         runtimeDecisionBinding: structuredClone(decisionBinding)
       };
@@ -1668,6 +2103,25 @@ function createNativeLegalActionProvider({
     for (const skillName of skillNames) {
       const row = catalogSnapshot.skills[skillName];
       if (!row || !['atk', 'heal', 'revive', 'support'].includes(row.kind)) {
+        if (runtimeInventory.sourceObservation
+            && runtimeInventory.outsideClassKitSkillNames.includes(skillName)) {
+          skillDispositionByName.set(skillName, {
+            skillName,
+            kind: row?.kind || 'unknown',
+            status: 'unresolved',
+            reasonCode: 'runtime_skill_not_in_native_catalog',
+            reason: 'the same-response viewer inventory contains this skill, but the maintained Native catalog has no supported canonical action definition',
+            evidence: {
+              source: 'r244_current_viewer_skill_inventory',
+              inventoryEvidence: structuredClone(runtimeInventory.evidence),
+              referenceClassKitContainsSkill: false,
+              policy: 'preserve_observed_skill_without_emitting_a_native_candidate'
+            },
+            legalActionCount: 0,
+            targetCandidateCountKnown: false
+          });
+          continue;
+        }
         fail('STRATEGY_SKILL_CATALOG_INVALID', `class kit references unknown/unsupported skill ${skillName}`);
       }
       let skill;
@@ -1716,7 +2170,7 @@ function createNativeLegalActionProvider({
         ...availabilityRequest,
         context: availabilityCallbackBinding
           ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
-          : structuredClone(decisionContext)
+          : cloneRuntimeDecisionContext(decisionContext)
       });
       if (requireDecisionBindingEcho) {
         assertDecisionBindingEcho(availabilityResult, availabilityCallbackBinding, 'availabilityProvider', actorId, skillName);
@@ -1789,7 +2243,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -1818,7 +2272,7 @@ function createNativeLegalActionProvider({
       };
       if (skillName === 'Sanctified Breach') {
         const hasCurrentViewerR244Binding = Boolean(decisionContext
-          && decisionContext.gameClientState
+          && decisionContext.gameClientSkillInventoryObservation
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding);
         if (hasCurrentViewerR244Binding) {
@@ -1843,7 +2297,7 @@ function createNativeLegalActionProvider({
             ...targetRequest,
             context: targetCallbackBinding
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
-              : structuredClone(decisionContext)
+              : cloneRuntimeDecisionContext(decisionContext)
           });
           if (requireDecisionBindingEcho) {
             assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -1936,7 +2390,7 @@ function createNativeLegalActionProvider({
         // so a malformed recipient still yields a source-only incomplete
         // diagnostic. Its candidate set is never used on either early return.
         const hasCurrentViewerR244Binding = decisionContext
-          && decisionContext.gameClientState
+          && decisionContext.gameClientSkillInventoryObservation
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding;
         if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
@@ -2074,7 +2528,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -2192,7 +2646,7 @@ function createNativeLegalActionProvider({
           ...envelopeRequest,
           context: envelopeCallbackBinding
             ? providerCallbackContext(decisionContext, envelopeCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);
@@ -2417,10 +2871,16 @@ function createNativeLegalActionProvider({
         providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
         runtimeInventory: Object.freeze({
           skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
+          outsideClassKitSkillNames: Object.freeze((runtimeInventory.outsideClassKitSkillNames || []).slice()),
           evidence: runtimeInventory.evidence ? Object.freeze(structuredClone(runtimeInventory.evidence)) : null,
+          sourceObservation: runtimeInventory.sourceObservation
+            ? Object.freeze(structuredClone(runtimeInventory.sourceObservation)) : null,
           mode: runtimeInventory.mode
         }),
-        skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
+        skillDispositionReport: Object.freeze([
+          ...classKitSkillNames,
+          ...(runtimeInventory.outsideClassKitSkillNames || [])
+        ].map(skillName => {
           const entry = skillDispositionByName.get(skillName);
           if (!entry) {
             return Object.freeze({
@@ -2468,6 +2928,8 @@ function createNativeLegalActionProvider({
         ? {
           skillNames: decisionMetadata.runtimeInventory.skillNames.slice(),
           evidence: decisionMetadata.runtimeInventory.evidence ? structuredClone(decisionMetadata.runtimeInventory.evidence) : null,
+          sourceObservation: decisionMetadata.runtimeInventory.sourceObservation
+            ? structuredClone(decisionMetadata.runtimeInventory.sourceObservation) : null,
           mode: decisionMetadata.runtimeInventory.mode
         }
         : resolveRuntimeSkillInventory(actor, actorId, context, catalogSnapshot.kits[actor.class], requireRuntimeSkillInventory);
@@ -2515,6 +2977,8 @@ function createNativeLegalActionProvider({
         enumeratedDecisionSkillNames: Object.freeze(decisionSkillInventory.skillNames.slice()),
         runtimeSkillInventoryMode: decisionSkillInventory.mode,
         runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? Object.freeze(structuredClone(decisionSkillInventory.evidence)) : null,
+        runtimeSkillInventoryObservation: decisionSkillInventory.sourceObservation
+          ? Object.freeze(structuredClone(decisionSkillInventory.sourceObservation)) : null,
         ...(decisionMetadata?.decisionBinding ? {
           runtimeSkillInventoryDecisionBinding: Object.freeze(structuredClone(decisionMetadata.decisionBinding)),
           runtimeDecisionBinding: Object.freeze(structuredClone(decisionMetadata.decisionBinding)),
