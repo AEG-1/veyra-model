@@ -187,6 +187,12 @@ const triggerNames = [...triggerBlock.matchAll(/^  ([A-Za-z][A-Za-z0-9_-]*):/gm)
 assert.deepEqual(triggerNames, ['workflow_dispatch', 'schedule']);
 assert.match(workflow, /cron:\s*'17 \* \* \* \*'/);
 assert.match(workflow, /issues: write/);
+assert.match(workflow, /pull-requests: read/,
+  'the scheduled job can enumerate open PR conversation threads');
+assert.match(workflow, /cancel-in-progress: false/,
+  'a later schedule/manual dispatch must not cancel a cleanup already in progress');
+assert.match(workflow, /timeout-minutes: 30/);
+
 assert.match(workflow, /VEYRA_COMMENT_RETENTION: apply/);
 assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'6'/);
