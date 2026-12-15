@@ -893,6 +893,35 @@ assert.deepEqual(multiWorldUnresolvedDecision.rankedActions.find(row =>
   'multi-world abstention retains the same hypothesis-only conditional rider trace');
 assert.equal(multiWorldUnresolvedDecision.stateWpr.probability, null);
 
+const unresolvedHealEvidence = {
+  status: 'unresolved',
+  reasonCode: 'heal_multiplier_incomplete',
+  unresolvedInputs: ['eventTimeHealMultiplier'],
+  evidence: 'synthetic contract fixture: event-time Heal multiplier is unavailable'
+};
+const unresolvedHealCandidate = {
+  ...rootCandidates[1],
+  skill: { ...rootCandidates[1].skill, name: 'Heal' },
+  outcomeStatus: 'unresolved',
+  outcomeReasonCode: unresolvedHealEvidence.reasonCode,
+  outcomeUnresolvedInputs: unresolvedHealEvidence.unresolvedInputs.slice(),
+  outcomeEvidence: unresolvedHealEvidence.evidence,
+  legalityEvidence: {
+    ...(rootCandidates[1].legalityEvidence || {}),
+    outcome: unresolvedHealEvidence
+  }
+};
+const healUnresolvedDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [rootCandidates[0], unresolvedHealCandidate],
+  luckSamples: 0
+});
+assert.equal(healUnresolvedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+assert.equal(healUnresolvedDecision.rankedActions.find(row =>
+  row._sourceCandidateIndex === 1).outcomeHypothesis, null,
+'ordinary unresolved outcomes remain valid when they carry no conditional hypothesis payload');
+
 let malformedHypothesisContextCalls = 0;
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
   state: rootState,
