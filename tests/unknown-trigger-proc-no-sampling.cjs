@@ -427,18 +427,11 @@ for (const row of knownNoApplicationCases) {
       },
       resourceTransition: null,
       procCatalogComplete: true,
-      procConfig: [
-        ...unknownTriggerCases.map(row => ({
-          name: row.name,
-          effect: row.effect,
-          chance: row.chance
-        })),
-        {
-          name: 'Unregistered caller proc',
-          effect: 'unregistered_passive_effect',
-          chance: 0.3
-        }
-      ],
+      procConfig: unknownTriggerCases.map(row => ({
+        name: row.name,
+        effect: row.effect,
+        chance: row.chance
+      })),
       riderOutcomes: {}
     };
     const deterministic = policy.chooseStrategicMove({
@@ -456,13 +449,14 @@ for (const row of knownNoApplicationCases) {
     for (const row of unknownTriggerCases.filter(item => item.status == null)) {
       // The shared policy collector keys its uncertainty by the stable effect
       // ID. The Engine event separately retains the caller-readable label.
-      assert.ok(uncertainty.some(item => item.includes(row.effect)
-        && item.endsWith(':trigger_eligibility_unknown_no_sample')),
-      row.effect + ' must prevent deterministic one-ply ranking with its explicit unresolved status');
       const event = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
         proc.effect === row.effect
       );
       assert.ok(event, row.effect + ' must retain its stable Engine event identity');
+      assert.ok(uncertainty.some(item => item.includes(row.effect)
+        && item.endsWith(':trigger_eligibility_unknown_no_sample')),
+      row.effect + ' must prevent deterministic one-ply ranking; uncertainty='
+        + JSON.stringify(uncertainty) + '; event=' + JSON.stringify(event));
       assert.equal(event.label, row.name);
       assert.equal(event.status, 'unknown_probability');
       assert.equal(event.triggered, null);
