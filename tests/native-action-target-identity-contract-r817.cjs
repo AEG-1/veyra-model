@@ -646,8 +646,7 @@ function expectAvailabilityResultRejected(label, result, getterCount = () => 0) 
 }
 
 {
-  expectAvailabilityResultRejected('availability array root record', [],
-    'STRATEGY_SKILL_AVAILABILITY_RESULT_INVALID');
+  expectAvailabilityResultRejected('availability array root record', []);
 }
 {
   const result = validAvailabilityResult();
