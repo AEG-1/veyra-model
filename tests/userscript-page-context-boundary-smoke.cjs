@@ -666,6 +666,62 @@ function exerciseLifecycleMethodAccessorBoundary() {
 }
 exerciseLifecycleMethodAccessorBoundary();
 
+// The lifecycle descriptor resolver shares the bootstrap's bounded,
+// cycle-safe prototype walk. Even inherited methods beyond the 64-level
+// boundary must not be discovered or invoked.
+function exerciseLifecycleMethodPrototypeWalkBounded() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let addCalls = 0;
+  let removeCalls = 0;
+  let prototype = {
+    addEventListener() { addCalls += 1; },
+    removeEventListener() { removeCalls += 1; }
+  };
+  for (let depth = 0; depth < 70; depth += 1) {
+    prototype = Object.create(prototype);
+  }
+  const sandbox = Object.assign(Object.create(prototype), {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    Reflect: { apply: Reflect.apply },
+    AbortController,
+    fetch: async () => { throw new Error('bounded lifecycle fixture must not issue a GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        return {
+          startShadow() { return true; },
+          stop() { return true; },
+          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+          tickNow() { return false; }
+        };
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
+    }
+  });
+  const context = vm.createContext(sandbox);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'bounded lookup does not prevent installation of the safe shadow panel');
+  assert.equal(addCalls, 0,
+    'lifecycle methods beyond the 64-level descriptor bound are not discovered');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
+  assert.equal(removeCalls, 0,
+    'teardown never invokes a lifecycle method outside the bounded prototype walk');
+}
+exerciseLifecycleMethodPrototypeWalkBounded();
+
 
  
 // destroy() removes a still-registered pagehide callback before navigation.
