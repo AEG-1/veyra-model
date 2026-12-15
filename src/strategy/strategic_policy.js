@@ -1931,29 +1931,29 @@ function chooseStrategicMove({
     let report;
     if (unresolvedOutcome) {
       report = {
-      action: actionLineItem(action),
-      deterministic: {
-        status: 'outcome_unresolved',
-        rankingEligible: false,
-        utilityBefore: initial ? initial.score : null,
-        utilityAfter: null,
-        utilityDelta: null,
-        evaluator: initial ? initial.evaluator : evaluatorDescriptor,
-        reasonCode: action.outcomeReasonCode,
-        unresolvedInputs: action.outcomeUnresolvedInputs.slice()
-      },
-      luck: {
-        inputs: null,
-        matchup: null,
-        sampling: { status: 'not_evaluated_unresolved_action_outcome', samples: 0, rankingEligible: false },
-        separatedFromDeterministicUtility: true
-      },
-      outcomeStatus: 'unresolved',
-      outcomeReasonCode: action.outcomeReasonCode,
-      outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
-      outcomeEvidence: action.outcomeEvidence,
-      _afterState: undefined
-
+        action: actionLineItem(action),
+        deterministic: {
+          status: 'outcome_unresolved',
+          rankingEligible: false,
+          utilityBefore: initial ? initial.score : null,
+          utilityAfter: null,
+          utilityDelta: null,
+          evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+          reasonCode: action.outcomeReasonCode,
+          unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+        },
+        luck: {
+          inputs: null,
+          matchup: null,
+          sampling: { status: 'not_evaluated_unresolved_action_outcome', samples: 0, rankingEligible: false },
+          separatedFromDeterministicUtility: true
+        },
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: action.outcomeReasonCode,
+        outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
+        outcomeEvidence: action.outcomeEvidence,
+        _afterState: undefined
+      };
     } else {
       try {
         resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
