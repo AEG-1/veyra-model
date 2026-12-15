@@ -2830,13 +2830,10 @@ function keraunionThunderChain(target, options = {}) {
       return { valid: false };
     }
     if (!descriptor) {
-      let inherited;
-      try {
-        inherited = field in options;
-      } catch (_reflectionError) {
-        return { valid: false };
-      }
-      return inherited ? { valid: false } : { valid: true, value: null };
+      // Missing and inherited operands share the same unresolved disposition.
+      // Do not issue a second reflective query: the Proxy "has" trap would add
+      // caller-controlled behavior without changing the result.
+      return { valid: true, value: null };
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { valid: false };
     return { valid: true, value: descriptor.value };
