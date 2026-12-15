@@ -1989,7 +1989,8 @@ function runOpponentPolicyEnsemble({
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
   weights = {
-  }
+  },
+  reusePrevalidatedRootActionSet = false
 }
 = {
 }) {
@@ -1999,6 +2000,9 @@ function runOpponentPolicyEnsemble({
     throw new TypeError('opponentPolicies must contain at least two independently identified policies');
   }
   if (typeof legalActionsProvider !== 'function')throw new TypeError('legalActionsProvider is required');
+  if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootActionSet must be a boolean caller opt-in');
+  }
   if (! Array.isArray(verifiedRootLegalActions) || verifiedRootLegalActions.length !== point.candidateCount) {
     throw new TypeError('verifiedRootLegalActions must be the exact nonempty independently verified current-viewer candidate set');
   }
@@ -2163,6 +2167,7 @@ function runOpponentPolicyEnsemble({
     maxCandidates,
     maxCells,
     maxTotalBranches,
+    reusePrevalidatedRootActionSet,
     weights
   };
   if (enableCellResultCache) {
@@ -2329,6 +2334,7 @@ function runOpponentPolicyEnsemble({
         maxPlies: horizonPlies,
         maxCandidates,
         maxTotalBranches: remainingBranchBudget,
+        reusePrevalidatedRootActionSet,
         weights
       });
       if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
