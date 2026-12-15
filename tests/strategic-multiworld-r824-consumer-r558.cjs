@@ -862,9 +862,9 @@ assert.deepEqual(singleWorldUnresolvedDecision.rankedActions.find(row =>
   'conditional rider alternatives survive as explicitly hypothesis-only diagnostics without probabilities or ranking influence');
 assert.equal(singleWorldUnresolvedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
 assert.deepEqual(singleWorldUnresolvedDecision.selectionBlockers, [{
-  skillName: 'Slash',
-  reasonCode: 'heal_multiplier_incomplete',
-  unresolvedInputs: ['eventTimeHealMultiplier']
+  skillName: 'Spellbreaker Cut',
+  reasonCode: 'spellbreaker_cut_outcome_unresolved',
+  unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome']
 }]);
 assert.equal(singleWorldUnresolvedDecision.chosenAction, null);
 assert.equal(singleWorldUnresolvedDecision.chosenScore, null);
@@ -903,7 +903,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       legalityEvidence: {
         outcome: {
           ...conditionalRiderOutcomeEvidence,
-          hypotheses: { ...conditionalRiderOutcomeEvidence.hypotheses, probabilitiesAssigned: true }
+          hypotheses: {
+            ...conditionalRiderOutcomeEvidence.hypotheses,
+            options: conditionalRiderOutcomeEvidence.hypotheses.options.map((option, index) =>
+              index === 0 ? { ...option, probabilityWeight: 0.5 } : option)
+          }
         }
       }
     },
