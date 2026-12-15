@@ -716,7 +716,16 @@ function validateNativeRosterIdentitiesBeforeClone(roster) {
 }
 
 function readOwnDataTargetRecord(value, label, code) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
+    fail(code, label + ' must be a plain own-data record');
+  }
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, label + ' must be an inspectable plain own-data record');
+  }
+  if (isArray) {
     fail(code, label + ' must be a plain own-data record');
   }
   let descriptors;
