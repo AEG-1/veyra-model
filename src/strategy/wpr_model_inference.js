@@ -1270,7 +1270,7 @@ function validateCandidateContinuationReceipt(input = {}) {
 }
 
 
-function evaluateCandidateContinuation(input = {}) {
+function evaluateCandidateContinuationReceipt(input = {}) {
   validateCandidateContinuationReceipt(input);
   // A valid receipt binds the root action to a later exclusive pre-action
   // observation. The current R419 artifacts still predict only terminal-match
@@ -1417,10 +1417,7 @@ function createPopulationBoundWprEvaluator(input = {}) {
 
   function evaluateCandidateContinuation(input = {}) {
     exactKeys(input, ['receipt', 'expectedBindings'], 'candidateContinuation');
-    return evaluateCandidateContinuation({
-      receipt: input.receipt,
-      expectedBindings: input.expectedBindings
-    });
+    return evaluateCandidateContinuationReceipt(input);
   }
 
   return Object.freeze({
@@ -2074,7 +2071,7 @@ module.exports = Object.freeze({
   immutableSnapshot,
   validateFeatureProviderIdentity,
   finiteVector,
-  evaluateCandidateContinuation,
+  evaluateCandidateContinuation: evaluateCandidateContinuationReceipt,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,
