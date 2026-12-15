@@ -645,7 +645,7 @@ const nonAttack = R246.extractLiveCombatStatObservationsResearch246(nonAttackPay
 assert.equal(nonAttack.attackObservations.length, 0);
 assert.equal(nonAttack.logRows.length, 1);
 assert.equal(nonAttack.logRows[0].hasFormula, true);
-assert.deepEqual(nonAttack.logRows[0].rawDetailsSnapshot.formula, historicalFormula);
+assert.deepEqual(nonAttack.logRows[0].rawDetails.formula, historicalFormula);
 assert.deepEqual(nonAttackPayload, nonAttackBefore,
   'non-attack extraction must not mutate source formula fields');
 

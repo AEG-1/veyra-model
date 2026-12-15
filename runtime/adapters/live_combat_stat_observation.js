@@ -2,7 +2,6 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
-const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
@@ -17,41 +16,6 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
-const issuedObservationBatches = new WeakMap();
-
-function freezeObservationSnapshot(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
-  seen.add(value);
-  const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
-    fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
-      'R246 issued observation snapshots may contain only plain objects and arrays');
-  }
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== 'string') {
-      fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
-        'R246 issued observation snapshots may not contain symbol-keyed data');
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      fail('R246_OBSERVATION_SNAPSHOT_ACCESSOR',
-        'R246 issued observation snapshots may contain only own data properties');
-    }
-    freezeObservationSnapshot(descriptor.value, seen);
-  }
-  return Object.freeze(value);
-}
-
-function readIssuedObservationR246Batch(observationBatch, normalizedR244State = null) {
-  if (observationBatch === null || typeof observationBatch !== 'object') return null;
-  const issued = issuedObservationBatches.get(observationBatch);
-  if (!issued || issued.snapshot !== observationBatch) return null;
-  if (normalizedR244State !== null
-      && !SourceResponseIdentity.areSameSourceResponse(normalizedR244State, issued.sourcePayload)) {
-    return null;
-  }
-  return issued.snapshot;
-}
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -121,26 +85,6 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
   }
 });
 
-function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
-    const path = [...prefix, component];
-    return typeof source === 'string'
-      ? [{ componentPath: path.join('.'), sourceField: source }]
-      : flattenExchangeComponentFields(source, path);
-  });
-}
-
-const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
-});
-
 const EXCHANGE_FIELDS = Object.freeze({
   attackerScore: 'exchange_attacker_score',
   defenderScore: 'exchange_defender_score',
@@ -205,228 +149,6 @@ function recordAt(value, path) {
   return value;
 }
 
-
-const LOG_GRAPH_PROTOCOL_FIELDS = Object.freeze([
-  'id', 'datetime', 'details', 'content', 'kind', 'formula',
-  'actor', 'target', 'skill', 'auto', 'side', 'key', 'name',
-  'hp_before', 'hp_after', 'shield_before', 'shield_after',
-  'source_name', 'cost', 'is_support_followup', 'attack_notes', 'defense_notes',
-  'effect', 'curse', 'status', 'duration_full_turns', 'duration_turns',
-  'resource', 'before', 'after', 'max', 'consumed_before_gain',
-  'attack_core_base', 'attack_core_before_live_buffs', 'attack_core_legacy_bonus',
-  'attack_slot_buff_pct', 'attack_skill_buff_pct', 'attack_live_bonus', 'attack_core_effective',
-  'equipment_attack_base', 'equipment_attack_legacy_bonus', 'equipment_attack',
-  'pet_attack_raw_total', 'pet_attack_base', 'pet_attack_legacy_bonus_raw',
-  'pet_attack_contribution_base', 'pet_attack_contribution_legacy_bonus', 'pet_attack_contribution',
-  'attacker_defense_core_effective', 'attacker_equipment_defense',
-  'attacker_pet_defense_raw_total', 'defender_attack_core_effective',
-  'defender_equipment_attack', 'defender_pet_attack_raw_total',
-  'defense_core_base', 'defense_core_before_live_buffs', 'defense_core_legacy_bonus',
-  'defense_slot_buff_pct', 'defense_skill_buff_pct', 'defense_live_bonus', 'defense_core_effective',
-  'equipment_defense_base', 'equipment_defense_legacy_bonus', 'equipment_defense',
-  'pet_defense_raw_total', 'pet_defense_base', 'pet_defense_legacy_bonus_raw',
-  'pet_defense_contribution_base', 'pet_defense_contribution_legacy_bonus', 'pet_defense_contribution',
-  'exchange_attacker_score', 'exchange_defender_score', 'exchange_advantage_score',
-  'exchange_winner', 'score_attacker_attack_core', 'score_attacker_equipment_attack',
-  'score_defender_defense_core', 'score_defender_equipment_defense',
-  'exchange_target_damage_base', 'exchange_self_damage_base', 'advanced_damage_base_to_target',
-  'skill_exchange_multiplier', 'skill_extra_damage', 'retaliation_token_multiplier',
-  'clash_retaliation_token_multiplier', 'pre_outgoing_target_damage', 'pre_outgoing_self_damage',
-  'combat_outgoing_multiplier', 'outgoing_multiplier', 'power_slash_multiplier',
-  'turn_bonus_steps', 'turn_bonus_interval', 'turn_bonus_multiplier', 'global_damage_multiplier',
-  'actor_exchange_damage_multiplier', 'target_exchange_damage_multiplier',
-  'target_damage_taken_multiplier', 'actor_damage_taken_multiplier',
-  'pre_critical_target_damage', 'pre_critical_self_damage', 'critical_chance',
-  'critical_triggered', 'critical_multiplier', 'retaliation_critical_chance',
-  'retaliation_critical_triggered', 'retaliation_critical_multiplier',
-  'target_damage_input', 'self_damage_input', 'target_blocked', 'target_damage_dealt',
-  'self_blocked', 'self_damage_dealt'
-]);
-
-// Capture every value in new_logs through one own-data descriptor snapshot per
-// object before interpreting any event. Accessors, inherited protocol fields, cyclic graphs, sparse arrays and
-// unsupported source values fail closed; cross-realm JSON records are accepted.
-function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, active, depth = 0) {
-  if (value === null || typeof value !== 'object') {
-    if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
-      fail('R246_LOG_GRAPH_SOURCE_DATA_INVALID',
-        path + ' is not JSON-compatible source data', { path });
-    }
-    return;
-  }
-  if (active.has(value)) {
-    fail('R246_LOG_GRAPH_CYCLE_INVALID',
-      path + ' contains a cyclic source reference', { path });
-  }
-  if (seen.has(value)) return;
-  if (depth >= 128) {
-    fail('R246_LOG_GRAPH_DEPTH_LIMIT',
-      path + ' exceeds the bounded JSON data depth', { path });
-  }
-  seen.add(value);
-  active.add(value);
-
-  let isArray;
-  let prototype;
-  let descriptors;
-  try {
-    isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
-  } catch (_) {
-    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-      path + ' could not be captured through own data descriptors', { path });
-  }
-
-  descriptorGraph.set(value, descriptors);
-
-  // Browser state can be created in a different JavaScript realm, so native
-  // Object.prototype/Array.prototype identity is not a valid trust test. Walk
-  // the actual prototype chain through descriptors instead. Only own values
-  // are ever materialized; any inherited field the adapter may consume makes
-  // the whole log graph invalid, regardless of the prototype's realm.
-  const inheritedFields = new Set(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
-    !Object.prototype.hasOwnProperty.call(descriptors, field)));
-  const prototypeSeen = new Set([value]);
-  let prototypeDepth = 0;
-  while (prototype !== null) {
-    if (prototypeSeen.has(prototype) || prototypeDepth >= 128) {
-      fail('R246_LOG_GRAPH_PROTOTYPE_INVALID',
-        path + ' has a cyclic or excessively deep prototype chain', { path });
-    }
-    prototypeSeen.add(prototype);
-    prototypeDepth += 1;
-    let prototypeDescriptors;
-    try {
-      prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
-    } catch (_) {
-      fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-        path + ' prototype could not be inspected through own data descriptors', { path });
-    }
-    const inherited = [...inheritedFields].filter(field =>
-      Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
-    if (inherited.length) {
-      fail('R246_LOG_GRAPH_INHERITED_FIELD',
-        path + ' relies on inherited protocol field(s): ' + inherited.join(', '),
-        { path, fields: inherited });
-    }
-    try {
-      prototype = Object.getPrototypeOf(prototype);
-    } catch (_) {
-      fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-        path + ' prototype chain could not be inspected', { path });
-    }
-  }
-
-  if (isArray) {
-    const lengthDescriptor = descriptors.length;
-    if (!lengthDescriptor
-        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(lengthDescriptor.value)
-        || lengthDescriptor.value < 0) {
-      fail('R246_LOG_GRAPH_ARRAY_INVALID',
-        path + ' must have an own safe-integer array length', { path });
-    }
-    for (let index = 0; index < lengthDescriptor.value; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(descriptors, String(index))) {
-        fail('R246_LOG_GRAPH_ARRAY_SLOT_INVALID',
-          path + '[' + index + '] is a missing array slot', { path, index });
-      }
-    }
-  }
-
-  for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key === 'symbol') {
-      fail('R246_LOG_GRAPH_SYMBOL_KEY_INVALID',
-        path + ' contains a symbol-keyed source property', { path });
-    }
-    const descriptor = descriptors[key];
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      fail('R246_LOG_GRAPH_ACCESSOR_INVALID',
-        path + '.' + key + ' must be an own data property; source accessors are never invoked',
-        { path: path + '.' + key, valueType: 'accessor' });
-    }
-    captureLogGraphDescriptorTree(
-      descriptor.value, path + '.' + key, descriptorGraph, seen, active, depth + 1);
-  }
-  active.delete(value);
-}
-
-// Build new data only from the captured descriptor records, never from a source
-// [[Get]]. Fresh ordinary records prevent source prototypes or a literal "__proto__"
-// field from changing the meaning of later projection operations.
-function materializeCapturedLogGraph(value, descriptorGraph, materialized = new WeakMap()) {
-  if (value === null || typeof value !== 'object') return value;
-  if (materialized.has(value)) return materialized.get(value);
-  const descriptors = descriptorGraph.get(value);
-  if (!descriptors) {
-    fail('R246_LOG_GRAPH_SNAPSHOT_INVALID',
-      'a source graph object was not present in the captured descriptor snapshot');
-  }
-  const isArray = Array.isArray(value);
-  const output = isArray ? [] : {};
-  materialized.set(value, output);
-  for (const key of Reflect.ownKeys(descriptors)) {
-    if (isArray && key === 'length') continue;
-    const descriptor = descriptors[key];
-    Object.defineProperty(output, key, {
-      value: materializeCapturedLogGraph(descriptor.value, descriptorGraph, materialized),
-      enumerable: descriptor.enumerable,
-      writable: true,
-      configurable: true
-    });
-  }
-  return output;
-}
-
-function snapshotOwnLogSource(payload) {
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(payload, 'new_logs');
-  } catch (_) {
-    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-      'new_logs could not be inspected through its own property descriptor', { path: 'new_logs' });
-  }
-  if (!descriptor) {
-    fail('R246_NEW_LOGS_REQUIRED',
-      'new_logs must be an own data property containing the response log array');
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    fail('R246_LOG_GRAPH_ACCESSOR_INVALID',
-      'new_logs must be an own data property; its accessor is never invoked',
-      { path: 'new_logs', valueType: 'accessor' });
-  }
-  const rawLogs = descriptor.value;
-  let isArray;
-  try {
-    isArray = Array.isArray(rawLogs);
-  } catch (_) {
-    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-      'new_logs array identity could not be inspected', { path: 'new_logs' });
-  }
-  if (!isArray) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
-
-  const descriptorGraph = new WeakMap();
-  captureLogGraphDescriptorTree(
-    rawLogs, 'new_logs', descriptorGraph, new WeakSet(), new WeakSet());
-
-  // As on the already-established roster boundary, structuredClone is used
-  // only after descriptor capture as a native Proxy detector. The resulting
-  // issued content is materialized exclusively from descriptorGraph above.
-  if (typeof structuredClone !== 'function') {
-    fail('R246_LOG_GRAPH_SNAPSHOT_UNSUPPORTED',
-      'this runtime cannot verify the new_logs graph as ordinary JSON data');
-  }
-  try {
-    structuredClone(rawLogs);
-  } catch (_) {
-    fail('R246_LOG_GRAPH_PROXY_UNSUPPORTED',
-      'new_logs contains a Proxy-backed or uncloneable source object; no observations were emitted',
-      { path: 'new_logs' });
-  }
-  return materializeCapturedLogGraph(rawLogs, descriptorGraph);
-}
-
 function integerAt(value, path, min = 0) {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < min) {
@@ -470,264 +192,6 @@ function copyNestedMappedFields(source, mapping) {
   return output;
 }
 
-function classifyCapturedRosterFieldValue(field, value) {
-  if (value !== null && typeof value === 'object') {
-    let isArray;
-    try {
-      isArray = Array.isArray(value);
-    } catch (_) {
-      return 'reflection_error';
-    }
-    if (isArray) {
-      let lengthDescriptor;
-      try {
-        lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-      } catch (_) {
-        return 'reflection_error';
-      }
-      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
-        return 'reflection_error';
-      }
-      return lengthDescriptor.value === 0 ? 'empty_array' : 'nonempty_array';
-    }
-    let keys;
-    try {
-      keys = Object.keys(value);
-    } catch (_) {
-      return 'reflection_error';
-    }
-    return keys.length === 0 ? 'empty_object' : 'nonempty_object';
-  }
-  const capturedSource = Object.create(null);
-  Object.defineProperty(capturedSource, field, {
-    value, enumerable: true, configurable: true
-  });
-  try {
-    return classifySourceFieldState(capturedSource, field);
-  } catch (_) {
-    return 'reflection_error';
-  }
-}
-
-const CURRENT_STATUS_FIELDS = Object.freeze([
-  { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
-  { field: 'poisoned', valueType: 'boolean' },
-  { field: 'bleedStacks', valueType: 'nonnegative_safe_integer' },
-  { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' },
-  { field: 'reviveShieldAmount', valueType: 'nonnegative_finite_number' },
-  { field: 'reviveShieldTurns', valueType: 'nonnegative_safe_integer' }
-]);
-
-const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
-  username: 'username',
-  role: 'role',
-  hp: 'hp',
-  hpMax: 'hp_max',
-  alive: 'alive',
-  shield: 'shield',
-  tokens: 'tokens',
-  tokensMax: 'tokens_max',
-  advancedClassName: 'advanced_class_name',
-  advancedClassSlug: 'advanced_class_slug',
-  advancedResourceName: 'advanced_resource_name',
-  advancedResource: 'advanced_resource',
-  advancedResourceMax: 'advanced_resource_max',
-  effects: 'effects'
-});
-
-const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
-  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS,
-  // Actor identity is intentionally captured last. A hostile key descriptor
-  // trap cannot mutate any public/status/combat field that remains to be read.
-  'key'
-])]);
-
-// Capture the row's own descriptors once, before deriving any actor, public,
-// status, token or combat-stat projection. Proxy descriptor/prototype traps may
-// re-enter and mutate the source row; every output below comes only from this
-// one captured own-descriptor map, never a later rawUnit read.
-// Capture the complete own-data descriptor graph before building a roster row.
-// This rejects accessors without invoking them and records the root's descriptors
-// exactly once. The subsequent native structured-clone check is a trust-boundary
-// guard: native structured clone rejects Proxy objects before calling their traps.
-// A Proxy trap can mutate a later field while descriptors are being enumerated;
-// the clone guard rejects that row rather than publishing a mixed-version snapshot.
-function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, seen, depth = 0) {
-  if (value === null || typeof value !== 'object') return;
-  if (seen.has(value)) return;
-  if (depth >= 128) {
-    fail('R246_ROSTER_ROW_DESCRIPTOR_DEPTH_LIMIT',
-      path + ' exceeds the bounded JSON data depth', { path });
-  }
-  seen.add(value);
-
-  let descriptors;
-  try {
-    descriptors = Object.getOwnPropertyDescriptors(value);
-  } catch (_) {
-    fail('R246_ROSTER_ROW_REFLECTION_INVALID',
-      path + ' could not be captured through own data descriptors', { path });
-  }
-  descriptorGraph.set(value, descriptors);
-
-  for (const key of Reflect.ownKeys(descriptors)) {
-    const descriptor = descriptors[key];
-    const property = typeof key === 'symbol' ? key.toString() : key;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      const code = value === root && key === 'key'
-        ? 'R246_ROSTER_UNIT_KEY_INVALID' : 'R246_ROSTER_ROW_ACCESSOR_INVALID';
-      fail(code,
-        path + '.' + property + ' must be a data property; accessors are never invoked',
-        { path: path + '.' + property, valueType: 'accessor' });
-    }
-    if (typeof descriptor.value === 'function' || typeof descriptor.value === 'symbol') {
-      fail('R246_ROSTER_ROW_SOURCE_DATA_INVALID',
-        path + '.' + property + ' is not JSON-compatible source data',
-        { path: path + '.' + property });
-    }
-    if (descriptor.value !== null && typeof descriptor.value === 'object') {
-      captureOwnRosterDescriptorGraph(
-        descriptor.value, path + '.' + property, root, descriptorGraph, seen, depth + 1);
-    }
-  }
-}
-
-function snapshotOwnRosterFields(rawUnit, rowPath) {
-  const descriptorGraph = new WeakMap();
-  captureOwnRosterDescriptorGraph(
-    rawUnit, rowPath, rawUnit, descriptorGraph, new WeakSet());
-
-  // Descriptor traps have already had their one opportunity to run. For a
-  // genuine JSON.parse/Response.json object this succeeds without getters. For
-  // a Proxy anywhere in the row graph, native structuredClone throws a
-  // DataCloneError; fail closed before any actor or field state can escape.
-  if (typeof structuredClone !== 'function') {
-    fail('R246_ROSTER_ROW_SNAPSHOT_UNSUPPORTED',
-      rowPath + ' cannot be verified as ordinary JSON data in this runtime', { path: rowPath });
-  }
-  try {
-    structuredClone(rawUnit);
-  } catch (_) {
-    fail('R246_ROSTER_ROW_PROXY_UNSUPPORTED',
-      rowPath + ' is Proxy-backed or not safely cloneable; no roster state was emitted', {
-        path: rowPath
-      });
-  }
-
-  const ownDescriptors = descriptorGraph.get(rawUnit) || Object.create(null);
-  const inheritedFields = new Set();
-  let prototypeFailure = false;
-  let prototype;
-  try {
-    prototype = Object.getPrototypeOf(rawUnit);
-  } catch (_) {
-    prototypeFailure = true;
-    prototype = null;
-  }
-
-  const seen = new Set([rawUnit]);
-  let depth = 0;
-  while (!prototypeFailure && prototype !== null) {
-    if (seen.has(prototype) || depth >= 128) {
-      prototypeFailure = true;
-      break;
-    }
-    seen.add(prototype);
-    depth += 1;
-    let prototypeDescriptors;
-    try {
-      prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
-    } catch (_) {
-      prototypeFailure = true;
-      break;
-    }
-    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
-      if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
-          && !inheritedFields.has(field)
-          && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
-        inheritedFields.add(field);
-      }
-    }
-    try {
-      prototype = Object.getPrototypeOf(prototype);
-    } catch (_) {
-      prototypeFailure = true;
-    }
-  }
-
-  const snapshots = {};
-  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
-    const descriptor = ownDescriptors[field];
-    if (!descriptor) {
-      snapshots[field] = {
-        present: false,
-        state: inheritedFields.has(field) ? 'inherited'
-          : prototypeFailure ? 'reflection_error' : 'absent',
-        value: undefined
-      };
-      continue;
-    }
-    // Accessors are rejected during the graph capture above.
-    snapshots[field] = {
-      present: true,
-      state: classifyCapturedRosterFieldValue(field, descriptor.value),
-      value: descriptor.value
-    };
-  }
-  return snapshots;
-}
-
-function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLogId, turnNo) {
-  const field = spec.field;
-  const captured = rowSnapshot[field] || {
-    present: false, state: 'reflection_error', value: undefined
-  };
-  const base = {
-    field,
-    value: null,
-    knownness: captured.state,
-    sourceFieldState: captured.state,
-    evidenceClass: 'unknown',
-    temporalScope: 'current_same_response_roster',
-    sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
-    matchId, turnNo, observedAtLogId: lastLogId
-  };
-  if (!captured.present || captured.state === 'accessor'
-      || captured.state === 'reflection_error' || captured.state === 'inherited') {
-    return base;
-  }
-
-  const rawValue = captured.value;
-  const typeValid = spec.valueType === 'boolean'
-    ? typeof rawValue === 'boolean'
-    : spec.valueType === 'nonnegative_finite_number'
-      ? typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0
-      : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
-  if (!typeValid) {
-    return {
-      ...base,
-      knownness: rawValue === null ? 'malformed_explicit_null'
-        : rawValue === undefined ? 'malformed_explicit_undefined'
-          : captured.state === 'non_finite_number' ? 'malformed_non_finite_number'
-            : spec.valueType === 'boolean' ? 'malformed_boolean_value'
-              : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
-                : 'malformed_numeric_value'
-    };
-  }
-
-  return {
-    ...base,
-    value: rawValue,
-    knownness: spec.valueType === 'boolean'
-      ? rawValue ? 'observed_boolean_true' : 'observed_boolean_false'
-      : rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive',
-    evidenceClass: 'observed_context'
-  };
-}
-
 function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
   const teams = recordAt(payload.teams, 'teams');
   const units = [];
@@ -736,17 +200,7 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
     const players = recordAt(sidePayload.players_by_num, `teams.${side}.players_by_num`);
     for (const [slot, rawUnitValue] of Object.entries(players)) {
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
-      const rowPath = `teams.${side}.players_by_num.${slot}`;
-      const rowSnapshot = snapshotOwnRosterFields(rawUnit, rowPath);
-      const unitKeySnapshot = rowSnapshot.key;
-      if (!unitKeySnapshot.present || unitKeySnapshot.state === 'accessor'
-          || unitKeySnapshot.state === 'reflection_error') {
-        fail('R246_ROSTER_UNIT_KEY_INVALID',
-          rowPath + '.key must be an own data property so actor identity can be bound without invoking accessors', {
-            path: rowPath + '.key', valueType: unitKeySnapshot.state
-          });
-      }
-      const unitKey = requiredText(unitKeySnapshot.value, rowPath + '.key');
+      const unitKey = requiredText(rawUnit.key, `teams.${side}.players_by_num.${slot}.key`);
       const unit = {
         matchId,
         observedAtLogId: lastLogId,
@@ -754,44 +208,37 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         source: SOURCE,
         observationKind: 'current_roster_display_snapshot',
         unitKey,
-        unitKeyFieldState: unitKeySnapshot.state,
         side,
         slot: String(slot),
-        statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
-          observeCurrentStatusField(rowSnapshot, spec, { side, slot: String(slot) },
-            matchId, lastLogId, turnNo)),
-        // Every public field is captured from one own descriptor. Accessors are
-        // represented in fieldStates and are never evaluated.
-        tokenFieldStates: { tokens: 'not_captured', tokensMax: 'not_captured' },
-        fields: {},
-        fieldStates: {}
+        // Token values and their wire-field states are one same-response,
+        // match/turn/side-scoped observation. These remain diagnostic and do
+        // not establish the lifecycle between roster polls.
+        tokenFieldStates: {
+          tokens: classifySourceFieldState(rawUnit, 'tokens'),
+          tokensMax: classifySourceFieldState(rawUnit, 'tokens_max')
+        },
+        fields: {}
       };
-      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
-        .map(([destination, field]) => [destination, rowSnapshot[field]]));
-      for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
-        unit.fieldStates[destination] = snapshot.state;
-        // The raw effects array is intentionally not projected here. Its
-        // nested members are owned by the exact-response R244 sanitized sidecar.
-        if (destination !== 'effects' && snapshot.present
-            && snapshot.state !== 'accessor' && snapshot.state !== 'reflection_error') {
-          unit.fields[destination] = snapshot.value;
-        }
+      const fields = {
+        username: 'username',
+        role: 'role',
+        hp: 'hp',
+        hpMax: 'hp_max',
+        alive: 'alive',
+        shield: 'shield',
+        tokens: 'tokens',
+        tokensMax: 'tokens_max',
+        advancedClassName: 'advanced_class_name',
+        advancedClassSlug: 'advanced_class_slug',
+        advancedResourceName: 'advanced_resource_name',
+        advancedResource: 'advanced_resource',
+        advancedResourceMax: 'advanced_resource_max',
+        effects: 'effects'
+      };
+      for (const [destination, field] of Object.entries(fields)) {
+        if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
       }
-      unit.tokenFieldStates = {
-        tokens: fieldSnapshots.tokens.state,
-        tokensMax: fieldSnapshots.tokensMax.state
-      };
-      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, rowSnapshot[field]
-      ]));
-      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
-        combatStatSnapshots[field].present);
-      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, combatStatSnapshots[field].state
-      ]));
-      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
-        .filter(field => combatStatSnapshots[field].present)
-        .map(field => [field, combatStatSnapshots[field].value]));
+      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -905,8 +352,8 @@ function buildDetailedEventObservations(logRows, matchId) {
   const resourceObservations = [];
   const supportObservations = [];
   for (const row of logRows) {
-    if (!row.rawDetailsSnapshot) continue;
-    const details = row.rawDetailsSnapshot;
+    if (!row.rawDetails) continue;
+    const details = row.rawDetails;
     const formula = isRecord(details.formula) ? details.formula : {};
     const actor = isRecord(details.actor) ? details.actor : null;
     const target = isRecord(details.target) ? details.target : null;
@@ -921,7 +368,7 @@ function buildDetailedEventObservations(logRows, matchId) {
       target: target ? { key: target.key ?? null, name: target.name ?? null, side: target.side ?? null } : null,
       skill: skill ? { id: skill.id ?? null, name: skill.name ?? null, cost: skill.cost ?? null } : null,
       formula: { ...formula },
-      rawDetailsSnapshot: details
+      rawDetails: details
     };
     if (['passive', 'status'].includes(row.kind)) {
       const effectSource = projectSingleSourceField(formula, ['effect', 'curse', 'status']);
@@ -1012,9 +459,10 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const matchId = matchIdValue == null ? null : integerAt(matchIdValue, 'season_match.id', 1);
   const lastLogId = integerAt(payload.last_log_id, 'last_log_id', 0);
   const turnNo = exactTurnNumberAt(match.turn_no, 'match.turn_no', 0);
+  if (!Array.isArray(payload.new_logs)) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
+
   const normalizedSinceLogId = sinceLogId == null ? null : integerAt(sinceLogId, 'sinceLogId', 0);
-  const logSourceSnapshot = snapshotOwnLogSource(payload);
-  const logs = logSourceSnapshot.map((raw, index) => {
+  const logs = payload.new_logs.map((raw, index) => {
     recordAt(raw, `new_logs[${index}]`);
     return { raw, id: integerAt(raw.id, `new_logs[${index}].id`, 1) };
   });
@@ -1047,7 +495,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       hasFormula: Boolean(details && isRecord(details.formula)),
       // Retain the exact cached modal payload so non-attack records are not reduced
       // to a text-only placeholder and conflicting replays cannot pass unnoticed.
-      rawDetailsSnapshot: details
+      rawDetails: details
     });
     if (kind === 'attack' && details && isRecord(details.formula)) {
       attackObservations.push(buildAttackObservation(entry.raw, matchId));
@@ -1057,8 +505,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const eventObservations = buildDetailedEventObservations(logRows, matchId);
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
-  const observationBatch = {
-    schemaVersion: '1.3.0',
+  return {
+    schemaVersion: '1.2.0',
     source: SOURCE,
     matchId,
     turnNo,
@@ -1080,22 +528,6 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       rosterDisplayStateIsNotCombatStatProfile: true
     }
   };
-  let detachedSnapshot;
-  try {
-    // Detach every nested roster, formula, event and log value from the raw
-    // caller-owned response graph before issuing this immutable batch.
-    detachedSnapshot = structuredClone(observationBatch);
-  } catch (cause) {
-    fail('R246_OBSERVATION_SNAPSHOT_DETACH_FAILED',
-      'R246 observation batch could not be detached from the source response',
-      { causeName: cause && cause.name ? String(cause.name) : 'unknown' });
-  }
-  freezeObservationSnapshot(detachedSnapshot);
-  issuedObservationBatches.set(detachedSnapshot, {
-    sourcePayload: payload,
-    snapshot: detachedSnapshot
-  });
-  return detachedSnapshot;
 }
 
 function createLiveCombatStatObservationLedgerResearch246() {
@@ -1312,13 +744,11 @@ function createLiveCombatStatObservationLedgerResearch246() {
 
 module.exports = {
   extractLiveCombatStatObservationsResearch246,
-  readIssuedObservationR246Batch,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
   ACTOR_DEFENSE_FIELDS,
   TARGET_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
-  EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS,
   EXCHANGE_FIELDS,
   RESOLUTION_FIELDS
 };

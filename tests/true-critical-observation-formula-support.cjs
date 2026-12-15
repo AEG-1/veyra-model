@@ -96,7 +96,7 @@ const nonAttack = R246.extractLiveCombatStatObservationsResearch246(nonAttackPay
 assert.equal(nonAttack.attackObservations.length, 0);
 assert.equal(nonAttack.logRows.length, 1);
 assert.equal(nonAttack.logRows[0].hasFormula, true);
-assert.deepEqual(nonAttack.logRows[0].rawDetailsSnapshot.formula, rarePositiveFormula);
+assert.deepEqual(nonAttack.logRows[0].rawDetails.formula, rarePositiveFormula);
 assert.deepEqual(nonAttackPayload, nonAttackBefore,
   'non-attack extraction must not mutate the source payload');
 

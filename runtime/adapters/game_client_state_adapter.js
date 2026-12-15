@@ -2,7 +2,6 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
-const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -24,46 +23,6 @@ const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
 // Proxy descriptor trap from changing the value after its source-state proof
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
-const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
-const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
-const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
-
-function freezeNormalizedSnapshot(value) {
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map(freezeNormalizedSnapshot));
-  }
-  if (value !== null && typeof value === 'object') {
-    const snapshot = {};
-    for (const key of Object.keys(value)) {
-      Object.defineProperty(snapshot, key, {
-        value: freezeNormalizedSnapshot(value[key]),
-        enumerable: true,
-        configurable: false,
-        writable: false
-      });
-    }
-    return Object.freeze(snapshot);
-  }
-  return value;
-}
-
-function readNormalizedR244SkillInventoryObservation(normalizedState) {
-  if (normalizedState === null || typeof normalizedState !== 'object') return null;
-  return R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState) || null;
-}
-
-function readNormalizedR244EffectMemberObservations(normalizedState) {
-  if (normalizedState === null || typeof normalizedState !== 'object') return null;
-  return R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState) || null;
-}
-
-// This private capability captures the exact R244 turn owner/account gate at
-// normalization time. Callers may transport its opaque owning normalizedState,
-// but cannot manufacture or rewrite its actor identity.
-function readNormalizedR244CurrentViewerBinding(normalizedState) {
-  if (normalizedState === null || typeof normalizedState !== 'object') return null;
-  return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
-}
 
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
   const snapshots = unit && typeof unit === 'object'
@@ -983,8 +942,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const meFields = ['user_id', 'in_match', 'alive'];
   if (includeSkillInventory) meFields.push('skills');
   meFields.push('tokens', 'advanced_resource', 'advanced_resource_max', 'advanced_resource_name');
-  const meSnapshot = snapshotOwnClientStateFields(me, meFields, 'me');
-  const meSource = meSnapshot.values;
+  const meSource = snapshotOwnClientStateFields(me, meFields, 'me').values;
   const turnSource = snapshotOwnClientStateFields(turn,
     ['user_id', 'side', 'key'], 'turn').values;
   const viewerSource = snapshotOwnClientStateFields(viewer,
@@ -1181,7 +1139,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     }
   }
 
-  const normalizedState = {
+  return {
     sourceContract: {
       stateEndpoint: 'pvp_battle_state.php',
       actionEndpoint: {
@@ -1283,74 +1241,6 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
         ? readOwnClientStateField(payloadSource.new_logs, 'length', 'new_logs.length').value : null
     }
   };
-
-  const canBindR244Response = normalizedState.decision.canSubmitServerRequest === true
-    && typeof normalizedState.turn.key === 'string'
-    && ['ally', 'enemy'].includes(normalizedState.turn.side)
-    && Number.isSafeInteger(normalizedState.match.matchId)
-    && Number.isSafeInteger(normalizedState.match.turnNo)
-    && Number.isSafeInteger(normalizedState.stream.lastLogId);
-  if (canBindR244Response) {
-    // Exact-response identity is a trust boundary for both public roster
-    // observations and the optional private skill-inventory capability.
-    SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
-    const currentTurnRows = normalizedState.teams[normalizedState.turn.side]
-      .filter(unit => unit.key === normalizedState.turn.key);
-    if (currentTurnRows.length === 1) {
-      const currentTurnUnit = currentTurnRows[0];
-      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, Object.freeze({
-        source: 'r244_same_response_turn_binding',
-        currentViewerTurnVerified: true,
-        matchId: normalizedState.match.matchId,
-        turnNo: normalizedState.match.turnNo,
-        lastLogId: normalizedState.stream.lastLogId,
-        unitKey: normalizedState.turn.key,
-        side: normalizedState.turn.side,
-        actorId: 'game-client:' + normalizedState.turn.side + ':'
-          + encodeURIComponent(currentTurnUnit.slot)
-      }));
-    }
-    const effectActors = ['ally', 'enemy'].flatMap(side =>
-      normalizedState.teams[side].map(unit => ({
-        actorSide: unit.side,
-        actorSlot: unit.slot,
-        actorUnitKey: unit.key,
-        effectsFieldPresent: unit.effectsFieldPresent,
-        effectsFieldState: unit.effectsFieldState,
-        effects: unit.effects,
-        effectMemberFieldObservations: unit.effectMemberFieldObservations
-      })));
-    R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.set(normalizedState,
-      freezeNormalizedSnapshot({
-        schemaVersion: '1.0.0',
-        source: 'r244_normalized_roster_effect_members',
-        sourceEndpoint: 'pvp_battle_state.php',
-        sourcePath: 'teams.*.players_by_num.*.effects',
-        temporalScope: 'current_same_response_roster_display_only',
-        matchId: normalizedState.match.matchId,
-        turnNo: normalizedState.match.turnNo,
-        lastLogId: normalizedState.stream.lastLogId,
-        actors: effectActors
-      }));
-    if (includeSkillInventory === true && meSnapshot.reads.skills?.present === true) {
-      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, Object.freeze({
-        schemaVersion: '1.0.0',
-        source: 'r244_normalized_me_skills',
-        sourceEndpoint: 'pvp_battle_state.php',
-        sourcePath: 'me.skills',
-        temporalScope: 'current_same_response_actor_inventory',
-        matchId: normalizedState.match.matchId,
-        turnNo: normalizedState.match.turnNo,
-        lastLogId: normalizedState.stream.lastLogId,
-        actorUnitKey: normalizedState.turn.key,
-        actorSide: normalizedState.turn.side,
-        pageUserId: normalizedState.me.userId,
-        sourceFieldState: skillInventory.length === 0 ? 'empty_array' : 'nonempty_array',
-        skills: freezeNormalizedSnapshot(skillInventory)
-      }));
-    }
-  }
-  return normalizedState;
 }
 
 /**
@@ -1614,9 +1504,6 @@ module.exports = {
   normalizeGameClientBattleState,
   buildGameClientNativeEngineInput,
   createGameClientRuntimeSkillInventoryProvider,
-  readNormalizedR244SourceFieldState,
-  readNormalizedR244SkillInventoryObservation,
-  readNormalizedR244EffectMemberObservations,
-  readNormalizedR244CurrentViewerBinding
+  readNormalizedR244SourceFieldState
 };
 

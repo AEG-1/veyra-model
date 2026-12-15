@@ -182,7 +182,7 @@ async function main() {
   assert.equal(nonAttack.attackObservations.length, 0);
   assert.equal(nonAttack.logRows.length, 1);
   assert.equal(nonAttack.logRows[0].hasFormula, true);
-  assert.deepEqual(nonAttack.logRows[0].rawDetailsSnapshot.formula, formula);
+  assert.deepEqual(nonAttack.logRows[0].rawDetails.formula, formula);
 
   // The distinct 2026-11-06 reference cohort reconciles all 43 name-matched
   // skill rows with the canonical skill book, but does not bind those data

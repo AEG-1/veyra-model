@@ -91,10 +91,7 @@ assert.deepEqual(observation.sourceNotes, {
 });
 assert.notEqual(observation.sourceNotes.attack, formula.attack_notes);
 assert.notEqual(observation.sourceNotes.defense, formula.defense_notes);
-assert.equal(Object.isFrozen(observation.sourceNotes), true);
-assert.equal(Object.isFrozen(observation.sourceNotes.attack), true);
-assert.throws(() => observation.sourceNotes.attack.push('synthetic-local-only-note'), TypeError,
-  'detached observation note arrays are immutable after issuance');
+observation.sourceNotes.attack.push('synthetic-local-only-note');
 assert.deepEqual(payload, payloadBefore, 'source note projection must not mutate the payload');
 assert.deepEqual(observation.rawFormula, formula);
 
@@ -117,7 +114,7 @@ const statusBatch = R246.extractLiveCombatStatObservationsResearch246(statusPayl
 assert.equal(statusBatch.effectObservations.length, 1);
 assert.equal(statusBatch.effectObservations[0].effect, statusFormula.curse);
 assert.deepEqual(statusBatch.effectObservations[0].formula, statusFormula);
-assert.deepEqual(statusBatch.effectObservations[0].rawDetailsSnapshot.formula, statusFormula);
+assert.deepEqual(statusBatch.effectObservations[0].rawDetails.formula, statusFormula);
 assert.deepEqual(statusPayload, statusBefore, 'status observation must not mutate source details');
 
 // Support events retain the entire formula and raw detail object. The adapter's
@@ -130,7 +127,7 @@ const [supportObservation] = supportBatch.supportObservations;
 assert.equal(supportObservation.source, 'pvp_battle_state.php');
 assert.equal(supportObservation.formula.source, formula.source);
 assert.deepEqual(supportObservation.formula, formula);
-assert.deepEqual(supportObservation.rawDetailsSnapshot.formula, formula);
+assert.deepEqual(supportObservation.rawDetails.formula, formula);
 assert.deepEqual(supportPayload, supportBefore, 'support observation must not mutate source details');
 
 // Preserve sparse and malformed synthetic source states without coercion. The

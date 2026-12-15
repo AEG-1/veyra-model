@@ -65,7 +65,6 @@ jobs:
           NODE
 
       - name: Upload complete machine-readable and Markdown inventory
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: veyra-repository-consumer-audit-${{ github.sha }}

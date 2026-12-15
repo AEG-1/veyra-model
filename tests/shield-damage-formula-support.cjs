@@ -111,9 +111,7 @@ async function main() {
   assert.equal(nonAttack.attackObservations.length, 0);
   assert.equal(nonAttack.logRows.length, 1);
   assert.equal(nonAttack.logRows[0].hasFormula, true);
-  assert.deepEqual(nonAttack.logRows[0].rawDetailsSnapshot.formula, formula,
-    'non-attack raw details are retained as a deeply detached immutable snapshot');
-  assert.equal(Object.isFrozen(nonAttack.logRows[0].rawDetailsSnapshot), true);
+  assert.deepEqual(nonAttack.logRows[0].rawDetails.formula, formula);
 
   // A generic aggregate shield has no source-owned layer. The ledger reports
   // the residual as genericRemaining rather than claiming it is Oath/Mana/etc.

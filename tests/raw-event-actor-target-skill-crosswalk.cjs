@@ -110,9 +110,9 @@ assert.deepEqual(status.skill, {
   name: null,
   cost: 0
 }, 'generic status skill context keeps explicit zero without inventing absent descriptor fields');
-assert.deepEqual(status.rawDetailsSnapshot, nonAttackDetails,
+assert.deepEqual(status.rawDetails, nonAttackDetails,
   'non-attack source details remain available as response-local observation');
-assert.deepEqual(batch.logRows[1].rawDetailsSnapshot, nonAttackDetails);
+assert.deepEqual(batch.logRows[1].rawDetails, nonAttackDetails);
 assert.deepEqual(payload, originalPayload,
   'actor/target/skill observation must not mutate the state response');
 
