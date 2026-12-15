@@ -2020,6 +2020,8 @@ function validateStrategicR824CandidateSetBindingEnvelope(envelope, {
         || !envelope.output || typeof envelope.output !== 'object' || Array.isArray(envelope.output)) {
       failStrategicR824CandidateSetBinding('candidate-binding envelope schema is invalid');
     }
+    strategicExactKeys(envelope.output, ['evaluation', 'diagnostics'],
+      'candidateSetBindingEnvelope.output');
     const evaluation = envelope.output.evaluation;
     strategicExactKeys(evaluation, [
       'schema', 'decisionPoint', 'worldInventory', 'coverage',
