@@ -1633,108 +1633,129 @@ for (const [event, expectedActorId, expectedBefore, expectedCost, expectedAfter]
 }
 
 // Pair the same Taunt root and first opponent reply with and without an
-// explicitly source-owned Oathshield on the caster. This keeps root legality,
-// policy identities, scenario seed and the incoming response damage equal;
-// only the recipient shield ledger differs between the two R173 traces.
-const tauntShieldScenario = structuredClone(tauntScenarios[0]);
-const tauntShieldedCaster = tauntShieldScenario.initialState.find(unit =>
-  String(unit.id) === 'ally-paladin-1');
-assert.ok(tauntShieldedCaster);
-tauntShieldedCaster.shield = 5;
-// Oathshield expires at the recipient's owner-turn end; duration two
-// survives the Taunt caster's root action and the following foe response.
-tauntShieldedCaster.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 2 };
-const tauntShieldRootProvided = tauntTargetLegalActionsProvider(
-  structuredClone(tauntShieldScenario.initialState),
-  actorId,
-  { scenarioId: tauntShieldScenario.scenarioId, phase: 'taunt_shield_fixture_root_preflight' }
+// explicitly source-owned Oathshield on a second teammate. The root attack
+// may retaliate against its caster, so keep the shield recipient separate;
+// the response policy then directs the same legal reply to that teammate.
+const tauntShieldPairBaselineScenario = structuredClone(tauntScenarios[0]);
+const tauntShieldPairBaselineRecipient = tauntShieldPairBaselineScenario.initialState.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+assert.ok(tauntShieldPairBaselineRecipient);
+tauntShieldPairBaselineRecipient.hp = 75000;
+tauntShieldPairBaselineRecipient.maxHP = 75000;
+tauntShieldPairBaselineRecipient.alive = true;
+tauntShieldPairBaselineRecipient.shield = 0;
+tauntShieldPairBaselineRecipient.oathShieldLayer = null;
+const tauntShieldPairScenario = structuredClone(tauntShieldPairBaselineScenario);
+const tauntShieldPairRecipient = tauntShieldPairScenario.initialState.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+tauntShieldPairRecipient.shield = 5;
+tauntShieldPairRecipient.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 2 };
+function getTauntShieldPairRootCandidates(scenario, phase) {
+  const provided = tauntTargetLegalActionsProvider(
+    structuredClone(scenario.initialState),
+    actorId,
+    { scenarioId: scenario.scenarioId, phase }
+  );
+  assert.equal(provided.complete, true);
+  return runner.validateActionSet(scenario.initialState, actorId, provided);
+}
+const tauntShieldPairBaselineRootCandidates = getTauntShieldPairRootCandidates(
+  tauntShieldPairBaselineScenario, 'taunt_shield_baseline_root_preflight'
 );
-assert.equal(tauntShieldRootProvided.complete, true);
-const tauntShieldRootCandidates = runner.validateActionSet(
-  tauntShieldScenario.initialState, actorId, tauntShieldRootProvided
+const tauntShieldPairRootCandidates = getTauntShieldPairRootCandidates(
+  tauntShieldPairScenario, 'taunt_shielded_root_preflight'
 );
 assert.deepEqual(
-  tauntShieldRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-  tauntRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-  'introducing a defensive shield must not alter the verified own Taunt root candidate identity'
+  tauntShieldPairRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntShieldPairBaselineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'an opponent shield on a teammate must not change the controlled actor verified root candidates'
 );
-const tauntShieldTrace = runner.runCounterfactualActionComparison({
-  scenarios: [tauntShieldScenario],
-  legalActionsProvider: tauntTargetLegalActionsProvider,
-  opponentPolicy: actions => actions[0],
-  opponentPolicyId: tauntTokenLedgerOpponentIdentity.id,
-  opponentPolicyVersion: 'v1',
-  opponentPolicyConfigHash: tauntTokenLedgerOpponentIdentity.configSha256,
-  legalActionProviderId: tauntTokenLedgerProviderIdentity.id,
-  legalActionProviderConfigHash: tauntTokenLedgerProviderIdentity.configSha256,
-  continuationPolicy: 'actor_observable_policy',
-  informationMode: 'full_information_diagnostic',
-  actorObservablePolicy: () => 'candidate:0',
-  actorObservablePolicyId: tauntTokenLedgerControlledPolicyIdentity.id,
-  actorObservablePolicyVersion: 'v1',
-  actorObservablePolicyConfigHash: tauntTokenLedgerControlledPolicyIdentity.configSha256,
-  perspectiveSide: 'ally',
-  searchPlies: 2,
-  nodeBudget: 8,
-  maxPlies: 32,
-  maxCandidates: 1,
-  maxTotalBranches: 1
-});
-assert.equal(tauntShieldTrace.metadata.syntheticOnly, true);
-assert.equal(tauntShieldTrace.decisions.length, 1);
+const tauntShieldPairOpponentIdentity = {
+  id: 'r824-taunt-shield-paired-opponent',
+  configSha256: runner.hashJson({ id: 'r824-taunt-shield-paired-opponent', targetId: 'ally-paladin-2' })
+};
+const tauntShieldPairControlledIdentity = {
+  id: 'r824-taunt-shield-paired-controlled',
+  configSha256: runner.hashJson({ id: 'r824-taunt-shield-paired-controlled', selected: 'candidate:0' })
+};
+function runTauntShieldPairTrace(scenario) {
+  return runner.runCounterfactualActionComparison({
+    scenarios: [scenario],
+    legalActionsProvider: tauntTargetLegalActionsProvider,
+    opponentPolicy: actions => actions.find(action => String(action.targetId) === 'ally-paladin-2'),
+    opponentPolicyId: tauntShieldPairOpponentIdentity.id,
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: tauntShieldPairOpponentIdentity.configSha256,
+    legalActionProviderId: tauntTokenLedgerProviderIdentity.id,
+    legalActionProviderConfigHash: tauntTokenLedgerProviderIdentity.configSha256,
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: tauntShieldPairControlledIdentity.id,
+    actorObservablePolicyVersion: 'v1',
+    actorObservablePolicyConfigHash: tauntShieldPairControlledIdentity.configSha256,
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 8,
+    maxPlies: 32,
+    maxCandidates: 1,
+    maxTotalBranches: 1
+  });
+}
+const tauntShieldPairBaselineTrace = runTauntShieldPairTrace(tauntShieldPairBaselineScenario);
+const tauntShieldPairTrace = runTauntShieldPairTrace(tauntShieldPairScenario);
+assert.equal(tauntShieldPairBaselineTrace.metadata.syntheticOnly, true);
+assert.equal(tauntShieldPairTrace.metadata.syntheticOnly, true);
 assert.deepEqual(
-  tauntShieldTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
-  tauntTokenLedgerTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action))
+  tauntShieldPairTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntShieldPairBaselineTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action))
 );
-const tauntShieldEvents = tauntShieldTrace.traces[0].events.filter(event => event.type === 'attack_action');
-const tauntShieldRootEvent = tauntShieldEvents.find(event =>
+const tauntShieldPairEvents = tauntShieldPairTrace.traces[0].events.filter(event => event.type === 'attack_action');
+const tauntShieldPairRootEvent = tauntShieldPairEvents.find(event =>
   event.actorId === 'ally-paladin-1' && event.skill === 'Taunt');
-const tauntShieldResponseEvent = tauntShieldEvents.find(event =>
+const tauntShieldPairResponseEvent = tauntShieldPairEvents.find(event =>
   event.actorId === 'enemy-paladin-1' && event.skill === 'Judgment Bash');
-const tauntBaselineResponseEvent = tauntTokenLedgerTrace.traces[0].events.find(event =>
+const tauntShieldPairBaselineResponse = tauntShieldPairBaselineTrace.traces[0].events.find(event =>
   event.type === 'attack_action'
     && event.actorId === 'enemy-paladin-1'
     && event.skill === 'Judgment Bash'
-    && event.tokenTransition != null);
-assert.ok(tauntShieldRootEvent, 'the shielded trace must execute the same Taunt root');
-assert.ok(tauntShieldResponseEvent, 'the shielded trace must execute the opponent Judgment Bash response');
-assert.ok(tauntBaselineResponseEvent, 'the unshielded paired control must contain the same opponent response');
-assert.equal(tauntShieldResponseEvent.targetId, 'ally-paladin-1');
-assert.equal(tauntBaselineResponseEvent.targetId, tauntShieldResponseEvent.targetId,
-  'the shielded and unshielded controls must retain the same response target');
-assert.ok(tauntShieldEvents.indexOf(tauntShieldResponseEvent) > tauntShieldEvents.indexOf(tauntShieldRootEvent),
-  'the shield absorption must occur after the exact Taunt root action');
-const shieldOwnerTurnEnd = tauntShieldTrace.traces[0].events.find(event =>
-  event.type === 'owner_turn_end' && event.actorId === 'ally-paladin-1');
-assert.ok(shieldOwnerTurnEnd, 'the Taunt caster owner-turn end must be recorded before the foe response');
-assert.equal(shieldOwnerTurnEnd.stateAfterSnapshot.find(unit =>
-  String(unit.id) === 'ally-paladin-1').oathShieldLayer.turnsRemaining, 1,
-  'the two-turn Oathshield must retain one recipient-owner turn through the opposing response');
-const shieldedResponseDamage = tauntShieldResponseEvent.targetDamageTransaction;
-const unshieldedResponseDamage = tauntBaselineResponseEvent.targetDamageTransaction;
+);
+assert.ok(tauntShieldPairRootEvent, 'the paired shield trace must execute the Taunt root');
+assert.ok(tauntShieldPairResponseEvent, 'the shielded trace must execute the opponent Judgment Bash response');
+assert.ok(tauntShieldPairBaselineResponse, 'the unshielded control must execute the same opponent response');
+assert.equal(tauntShieldPairResponseEvent.targetId, 'ally-paladin-2');
+assert.equal(tauntShieldPairBaselineResponse.targetId, tauntShieldPairResponseEvent.targetId,
+  'both runs must apply the same opponent response to the same teammate');
+assert.ok(tauntShieldPairEvents.indexOf(tauntShieldPairResponseEvent) > tauntShieldPairEvents.indexOf(tauntShieldPairRootEvent),
+  'the shielded opponent response must follow the exact Taunt root action');
+const shieldedResponseDamage = tauntShieldPairResponseEvent.targetDamageTransaction;
+const unshieldedResponseDamage = tauntShieldPairBaselineResponse.targetDamageTransaction;
 assert.equal(unshieldedResponseDamage.blocked, 0,
-  'the paired control must begin with no shield source');
+  'the paired baseline must have no active shield source');
 assert.equal(shieldedResponseDamage.input, unshieldedResponseDamage.input,
-  'the same opponent response must supply the same incoming damage before shield absorption');
+  'both response branches must receive the same incoming damage before shield absorption');
 assert.equal(shieldedResponseDamage.blocked, 5,
   'the R173 opponent attack must consume exactly the five-point Oathshield layer');
 assert.ok(shieldedResponseDamage.postShieldDamage > 0,
-  'the response must continue through the shield into HP damage');
+  'the same opponent response must continue through the shield into HP damage');
 assert.equal(shieldedResponseDamage.dealt, unshieldedResponseDamage.dealt - 5,
-  'the source-owned shield must reduce the same response HP damage by exactly its absorbed amount');
-const shieldedTargetBefore = tauntShieldResponseEvent.stateBeforeSnapshot.find(unit =>
-  String(unit.id) === 'ally-paladin-1');
-const shieldedTargetAfter = tauntShieldResponseEvent.stateAfterSnapshot.find(unit =>
-  String(unit.id) === 'ally-paladin-1');
-assert.equal(shieldedTargetBefore.shield, 5);
-assert.equal(shieldedTargetBefore.oathShieldLayer.remaining, 5);
-assert.equal(shieldedTargetAfter.shield, 0);
-assert.equal(shieldedTargetAfter.oathShieldLayer.remaining, 0);
-assert.equal(shieldedTargetAfter.hp, shieldedTargetBefore.hp - shieldedResponseDamage.dealt);
-const shieldLedgerBefore = tauntShieldResponseEvent.shieldLedgersBefore.find(row =>
-  row.unitId === 'ally-paladin-1');
-const shieldLedgerAfter = tauntShieldResponseEvent.shieldLedgersAfter.find(row =>
-  row.unitId === 'ally-paladin-1');
+  'the source-owned shield must reduce same-response HP damage by exactly its absorbed amount');
+const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+const shieldedResponseAfter = tauntShieldPairResponseEvent.stateAfterSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+assert.equal(shieldedResponseBefore.hp, 75000);
+assert.equal(shieldedResponseBefore.shield, 5);
+assert.equal(shieldedResponseBefore.oathShieldLayer.remaining, 5);
+assert.equal(shieldedResponseBefore.oathShieldLayer.turnsRemaining, 2,
+  'the teammate shield must retain its two-turn recipient clock until the opponent response');
+assert.equal(shieldedResponseAfter.shield, 0);
+assert.equal(shieldedResponseAfter.oathShieldLayer.remaining, 0);
+assert.equal(shieldedResponseAfter.hp, shieldedResponseBefore.hp - shieldedResponseDamage.dealt);
+const shieldLedgerBefore = tauntShieldPairResponseEvent.shieldLedgersBefore.find(row =>
+  row.unitId === 'ally-paladin-2');
+const shieldLedgerAfter = tauntShieldPairResponseEvent.shieldLedgersAfter.find(row =>
+  row.unitId === 'ally-paladin-2');
 assert.equal(shieldLedgerBefore.activeSource, 'oathshield');
 assert.equal(shieldLedgerBefore.aggregate, 5);
 assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
