@@ -7,11 +7,14 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 // The R501 receipt and Engine use the maintained modular source resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
+const DeterministicForecast = require('../src/strategy/deterministic_forecast.js');
 const SourceEffects = global.__require('src/core/effects.js');
 const NativeTransition = global.__require('src/core/native_transition.js');
 const { RandomStream } = global.__require('src/core/random_triggers.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 
 const AEGIS = 'Aegis Intervention';
 const PROTECTOR = 'ally-1';
@@ -275,7 +278,8 @@ function resolveEngineAction(world, attacker, defender, skillName, options = {})
     eventKey: 'r639:' + world.worldId + ':' + world.sequence++ + ':' + attacker.id + ':' + defender.id + ':' + skillName,
     combatants: world.units,
     resourceTransition: options.resourceTransition ?? null,
-    riderOutcomes: options.riderOutcomes ?? {}
+    riderOutcomes: options.riderOutcomes ?? {},
+    aegisOverkillPolicy: options.aegisOverkillPolicy ?? null
   });
 }
 
@@ -429,6 +433,211 @@ function resolveAegisCast(world) {
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }
+
+// The ordinary Engine API retains the source-unknown overkill rejection.
+// Only an explicit hypothesis scenario can select one of the bounded
+// simulator allocation alternatives.
+{
+  function engineRedirectWorld({ recipientHp = 1, protectorHp = 200, recipientMaxHP = 100,
+    recipientPoisoned = false, attackerClass = 'Paladin' } = {}) {
+    const attacker = SourceEffects.makeCombatant({
+      id: 'overkill-engine-attacker', side: 'enemy', class: attackerClass,
+      hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, chaosMarks: 0, petDefenseRaw: 0, attackCore: 10,
+      attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100
+    });
+    const recipient = SourceEffects.makeCombatant({
+      id: 'overkill-engine-recipient', side: 'ally', class: 'Paladin',
+      hp: recipientHp, maxHP: recipientMaxHP, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+      attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+      ...(recipientPoisoned ? { poisoned: true } : {})
+    });
+    const protector = SourceEffects.makeCombatant({
+      id: 'overkill-engine-protector', side: 'ally', class: 'Paladin',
+      hp: protectorHp, maxHP: protectorHp, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+      attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100
+    });
+    SourceEffects.applyAegisProtection(recipient, protector, { sacredOathExtended: false });
+    return { attacker, recipient, protector, units: [attacker, recipient, protector] };
+  }
+  const actionFor = (world, skillName = 'Slash', policy = null) => Engine.resolveAttack({
+    attacker: world.attacker,
+    defender: world.recipient,
+    skill: getSkill(skillName),
+    turnBonus: 1,
+    eventKey: 'aegis-overkill-engine:' + skillName,
+    combatants: world.units,
+    riderOutcomes: {},
+    aegisOverkillPolicy: policy
+  });
+
+  const defaultWorld = engineRedirectWorld();
+  const defaultBefore = structuredClone(defaultWorld.units);
+  assert.throws(() => actionFor(defaultWorld), error =>
+    error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+  'a normal Engine attack must keep overkill fail-closed');
+  assert.deepEqual(defaultWorld.units, defaultBefore,
+    'the default overkill rejection occurs before any Engine participant is mutated');
+
+  const capWorld = engineRedirectWorld();
+  const cappedAttack = actionFor(capWorld, 'Slash', 'cap_at_each_participant_hp');
+  assert.equal(cappedAttack.damage.aegisRedirect.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.ok(cappedAttack.damage.aegisRedirect.wastedDamage > 0,
+    'the cap policy reports damage that neither participant can absorb');
+
+  const spillWorld = engineRedirectWorld();
+  const spilledAttack = actionFor(spillWorld, 'Slash', 'redistribute_overflow_to_other_participant');
+  assert.equal(spilledAttack.damage.aegisRedirect.overkillPolicy, 'redistribute_overflow_to_other_participant');
+  assert.equal(spilledAttack.damage.aegisRedirect.reconciled, true);
+
+  const finalWishWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  assert.throws(() => actionFor(finalWishWorld, 'Final Wish'), error =>
+    error?.code === 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_UNRESOLVED',
+  'Final Wish post-hit Aegis overkill remains fail-closed without a hypothesis policy');
+  const finalWishCapWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  const finalWishCap = actionFor(finalWishCapWorld, 'Final Wish', 'cap_at_each_participant_hp');
+  const finalWishBurst = finalWishCap.riderEvents.find(row => row.source === 'Final Wish');
+  assert.ok(finalWishBurst?.aegisRedirect, 'Final Wish carries its post-hit Aegis allocation result');
+  assert.equal(finalWishBurst.aegisRedirect.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.ok(finalWishBurst.aegisRedirect.wastedDamage > 0);
+
+  const finalWishSpillWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  const finalWishSpill = actionFor(finalWishSpillWorld, 'Final Wish', 'redistribute_overflow_to_other_participant');
+  const finalWishSpillBurst = finalWishSpill.riderEvents.find(row => row.source === 'Final Wish');
+  assert.equal(finalWishSpillBurst?.aegisRedirect?.overkillPolicy,
+    'redistribute_overflow_to_other_participant');
+  assert.equal(finalWishSpillBurst?.aegisRedirect?.reconciled, true);
+
+  // The actual mechanics hypothesis chooser is the only caller that carries
+  // the Engine assumption into deterministic attack scoring. The same legal
+  // candidate fails under normal policy-free scoring and succeeds in a
+  // hypothesis-only scenario with the typed simulator assumption.
+  const policyWorld = engineRedirectWorld();
+  const policyAction = {
+    actionId: 'same-current-candidate',
+    actorId: policyWorld.attacker.id,
+    targetId: policyWorld.recipient.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    kind: 'atk'
+  };
+  const policyInput = {
+    state: { combatants: policyWorld.units },
+    actorId: policyWorld.attacker.id,
+    legalActions: [policyAction],
+    luckSamples: 0
+  };
+  assert.throws(() => PolicyRuntime.chooseMechanicsMove(policyInput),
+    error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+    'normal mechanics scoring does not silently select an overkill policy');
+  const policyHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 63901,
+    turnNo: 1,
+    actorId: policyWorld.attacker.id,
+    baselineState: policyWorld.units,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'Synthetic-only comparison of two possible overkill allocations.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'cap_each_participant_at_available_hp',
+          assumption: 'Synthetic only: cap excess damage at each participant HP.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute_overflow_to_other_participant',
+          assumption: 'Synthetic only: transfer excess share to the other participant.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
+    }]
+  });
+  let policyScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policyHypothesisSet,
+    actorId: policyWorld.attacker.id,
+    legalActions: [policyAction],
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (scenario.hypothesisTrace[0].optionId === 'cap_each_participant_at_available_hp') {
+        policyScenario = scenario;
+      }
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.ok(policyScenario,
+    'the maintained live scorer issues the exact scenario object used by the Engine policy consumer');
+  const policyScored = PolicyRuntime.chooseMechanicsMove({
+    ...policyInput, hypothesisScenario: policyScenario
+  });
+  assert.equal(policyScored.rankedActions.length, 1,
+    'hypothesis scoring still returns the complete supplied legal candidate set');
+  assert.strictEqual(policyScored.chosenAction, policyAction,
+    'scenario-only policy changes resolution, not the caller-owned candidate identity');
+  const policyReplyAction = {
+    actionId: 'aegis-policy-reply',
+    actorId: policyWorld.protector.id,
+    targetId: policyWorld.attacker.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    kind: 'atk'
+  };
+  const replyPolicyScored = PolicyRuntime.chooseMechanicsMove({
+    ...policyInput,
+    hypothesisScenario: policyScenario,
+    replyActorIds: [policyWorld.protector.id],
+    legalActionsProvider: (_roster, actorId) => [{ ...policyReplyAction, actorId }]
+  });
+  assert.equal(replyPolicyScored.rankedActions.length, 1,
+    'reply search receives the same trusted Aegis allocation policy as root scoring');
+
+  const scheduledPolicyScored = PolicyRuntime.chooseMechanicsMove({
+    ...policyInput,
+    hypothesisScenario: policyScenario,
+    maxPlies: 2,
+    turnProvider: () => ({
+      actorId: policyWorld.protector.id,
+      legalActions: [policyReplyAction]
+    }),
+    advanceState: roster => ({ afterState: roster, events: [] })
+  });
+  assert.equal(scheduledPolicyScored.rankedActions.length, 1,
+    'scheduled search receives the same trusted Aegis allocation policy as root scoring');
+
+  assert.throws(() => PolicyRuntime.chooseMechanicsMove({
+    ...policyInput,
+    hypothesisScenario: {
+      ...policyScenario,
+      hypothesisOnly: false
+    }
+  }), /exact scenario issued by the maintained live hypothesis scorer/);
+}
+
+
+
 
 {
   // The maintained Native transition owns a detached committed roster, not
@@ -995,6 +1204,130 @@ assertAegisOverkillFailsAtomically(
   'protector-side overkill'
 );
 
+// Hypothesis-only policy alternatives keep the default transaction fail-closed.
+// Cap preserves the split and discards excess; redistribution transfers only
+// the excess to the other participant. Neither policy is a claim about the
+// live client's unknown simultaneous-lethal rule.
+{
+  const cappedPair = makeRedirectPair({
+    recipientHp: 4, protectorHp: 100, recipientShield: 0, protectorShield: 0
+  });
+  const capped = SourceEffects.applyAegisInterventionRedirect(
+    cappedPair.recipient, cappedPair.protector, 11,
+    { overkillPolicy: 'cap_at_each_participant_hp' }
+  );
+  assert.equal(capped.recipientShare, 5);
+  assert.equal(capped.protectorShare, 6);
+  assert.equal(capped.recipientOverflow, 1);
+  assert.equal(capped.protectorOverflow, 0);
+  assert.equal(capped.reallocatedToProtector, 0);
+  assert.equal(capped.recipientResult.dealt, 4);
+  assert.equal(capped.protectorResult.dealt, 6);
+  assert.equal(capped.wastedDamage, 1);
+  assert.equal(capped.blockedTotal + capped.dealtTotal + capped.wastedDamage, 11);
+  assert.equal(cappedPair.recipient.alive, false);
+  assert.equal(cappedPair.protector.hp, 94);
+
+  const redistributedPair = makeRedirectPair({
+    recipientHp: 4, protectorHp: 100, recipientShield: 0, protectorShield: 0
+  });
+  const redistributed = SourceEffects.applyAegisInterventionRedirect(
+    redistributedPair.recipient, redistributedPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(redistributed.recipientOverflow, 1);
+  assert.equal(redistributed.protectorOverflow, 0);
+  assert.equal(redistributed.reallocatedToProtector, 1);
+  assert.equal(redistributed.recipientResult.dealt, 4);
+  assert.equal(redistributed.protectorResult.dealt, 7);
+  assert.equal(redistributed.wastedDamage, 0);
+  assert.equal(redistributed.blockedTotal + redistributed.dealtTotal + redistributed.wastedDamage, 11);
+  assert.equal(redistributedPair.recipient.alive, false);
+  assert.equal(redistributedPair.protector.hp, 93);
+
+  const shieldCapacityPair = makeRedirectPair({
+    recipientHp: 4, protectorHp: 2, recipientShield: 0, protectorShield: 8
+  });
+  const shieldCapacity = SourceEffects.applyAegisInterventionRedirect(
+    shieldCapacityPair.recipient, shieldCapacityPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(shieldCapacity.recipientOverflow, 1);
+  assert.equal(shieldCapacity.reallocatedToProtector, 1,
+    'overflow transfers into remaining protector shield capacity before HP');
+  assert.equal(shieldCapacity.protectorResult.blocked, 7);
+  assert.equal(shieldCapacity.protectorResult.dealt, 0);
+  assert.equal(shieldCapacityPair.protector.shield, 1);
+  assert.equal(shieldCapacity.wastedDamage, 0);
+  assert.equal(shieldCapacity.blockedTotal + shieldCapacity.dealtTotal, 11);
+
+  const reciprocalPair = makeRedirectPair({
+    recipientHp: 100, protectorHp: 5, recipientShield: 0, protectorShield: 0
+  });
+  const reciprocal = SourceEffects.applyAegisInterventionRedirect(
+    reciprocalPair.recipient, reciprocalPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(reciprocal.protectorOverflow, 1);
+  assert.equal(reciprocal.reallocatedToRecipient, 1);
+  assert.equal(reciprocal.recipientResult.dealt, 6);
+  assert.equal(reciprocal.protectorResult.dealt, 5);
+  assert.equal(reciprocal.wastedDamage, 0);
+  assert.equal(reciprocalPair.recipient.hp, 94);
+  assert.equal(reciprocalPair.protector.alive, false);
+
+  const simultaneousPair = makeRedirectPair({
+    recipientHp: 1, protectorHp: 1, recipientShield: 0, protectorShield: 0
+  });
+  const simultaneous = SourceEffects.applyAegisInterventionRedirect(
+    simultaneousPair.recipient, simultaneousPair.protector, 11,
+    { overkillPolicy: 'cap_at_each_participant_hp' }
+  );
+  assert.equal(simultaneous.recipientResult.dealt, 1);
+  assert.equal(simultaneous.protectorResult.dealt, 1);
+  assert.equal(simultaneous.wastedDamage, 9);
+  assert.equal(simultaneous.reconciled, true);
+  assert.equal(simultaneousPair.recipient.alive, false);
+  assert.equal(simultaneousPair.protector.alive, false);
+
+  const bothOverCapPair = makeRedirectPair({
+    recipientHp: 1, protectorHp: 1, recipientShield: 0, protectorShield: 0
+  });
+  const bothOverCap = SourceEffects.applyAegisInterventionRedirect(
+    bothOverCapPair.recipient, bothOverCapPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(bothOverCap.reallocatedToRecipient, 0,
+    'an already-over-cap recipient has no remaining capacity to receive protector overflow');
+  assert.equal(bothOverCap.reallocatedToProtector, 0,
+    'an already-over-cap protector has no remaining capacity to receive recipient overflow');
+  assert.equal(bothOverCap.recipientResult.dealt, 1);
+  assert.equal(bothOverCap.protectorResult.dealt, 1);
+  assert.equal(bothOverCap.wastedDamage, 9);
+}
+
+{
+  const invalidPair = makeRedirectPair();
+  assert.throws(() => SourceEffects.applyAegisInterventionRedirect(
+    invalidPair.recipient, invalidPair.protector, 11,
+    { overkillPolicy: 'prefer-protector-death' }
+  ), error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID');
+}
+
+let overkillAccessorReads = 0;
+const malformedOverkillOptions = {};
+Object.defineProperty(malformedOverkillOptions, 'overkillPolicy', {
+  enumerable: true,
+  get() { overkillAccessorReads += 1; return 'cap_at_each_participant_hp'; }
+});
+const malformedOverkillPair = makeRedirectPair();
+const malformedOverkillBefore = structuredClone(malformedOverkillPair);
+assert.throws(() => SourceEffects.applyAegisInterventionRedirect(
+  malformedOverkillPair.recipient, malformedOverkillPair.protector, 11, malformedOverkillOptions
+), error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID');
+assert.equal(overkillAccessorReads, 0);
+assert.deepEqual(malformedOverkillPair, malformedOverkillBefore);
+
 let pierceAccessorReads = 0;
 const malformedPierceOptions = {};
 Object.defineProperty(malformedPierceOptions, 'ignoreRecipientShield', {
@@ -1016,6 +1349,182 @@ assert.throws(
 assert.equal(pierceAccessorReads, 0);
 assert.deepEqual(malformedPiercePair, malformedPierceBefore,
   'malformed pierce metadata is rejected before either participant changes');
+
+// Caller-owned options are inspected through descriptors only. In
+// particular, Proxy [[Get]] and [[HasProperty]] traps must not participate in
+// Aegis overkill/pierce validation or source selection.
+{
+  let getTrapCalls = 0;
+  let hasTrapCalls = 0;
+  const pair = makeRedirectPair();
+  const proxyOptions = new Proxy({
+    source: 'proxy-descriptor-test',
+    ignoreRecipientShield: false,
+    overkillPolicy: 'cap_at_each_participant_hp'
+  }, {
+    get() {
+      getTrapCalls += 1;
+      throw new Error('Aegis option [[Get]] must not execute');
+    },
+    has() {
+      hasTrapCalls += 1;
+      throw new Error('Aegis option [[HasProperty]] must not execute');
+    }
+  });
+  const result = SourceEffects.applyAegisInterventionRedirect(
+    pair.recipient, pair.protector, 11, proxyOptions
+  );
+  assert.equal(result.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.equal(getTrapCalls, 0, 'Aegis option validation must not invoke Proxy [[Get]]');
+  assert.equal(hasTrapCalls, 0, 'Aegis option validation must not invoke Proxy [[HasProperty]]');
+}
+
+function assertAegisOptionsRejectedWithoutMutation(pair, options, expectedCode, label) {
+  const before = structuredClone(pair);
+  assert.throws(
+    () => SourceEffects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11, options),
+    error => error?.code === expectedCode,
+    label + ': invalid or uninspectable options must fail closed'
+  );
+  assert.deepEqual(pair, before, label + ': both participants remain unchanged');
+}
+
+// Inherited accessors are detected by prototype descriptors without running
+// their getter. Cover both policy and shield-bypass option paths.
+{
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'overkillPolicy', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 'cap_at_each_participant_hp';
+    }
+  });
+  const pair = makeRedirectPair();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, Object.create(prototype),
+    'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+    'inherited overkill policy accessor'
+  );
+  assert.equal(getterCalls, 0, 'inherited overkill policy getter must not execute');
+}
+{
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'ignoreRecipientShield', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return true;
+    }
+  });
+  const pair = makeRedirectPair();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, Object.create(prototype),
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'inherited recipient-pierce accessor'
+  );
+  assert.equal(getterCalls, 0, 'inherited recipient-pierce getter must not execute');
+}
+
+// Array.isArray throws for a revoked Proxy. Normalize that early reflection
+// failure to the same fixed typed options error before either participant is
+// inspected or mutated.
+{
+  const pair = makeRedirectPair();
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, revocable.proxy,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'revoked options Proxy'
+  );
+}
+
+// Own-property and inherited-descriptor reflection failures are normalized to
+// typed preflight errors rather than escaping after either participant moves.
+{
+  const pair = makeRedirectPair();
+  const ownDescriptorFailure = new Proxy({}, {
+    getOwnPropertyDescriptor(_target, property) {
+      if (property === 'ignoreRecipientShield') throw new Error('own descriptor trap failed');
+      return undefined;
+    }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, ownDescriptorFailure,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'own option descriptor reflection failure'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  const hostilePrototype = new Proxy({}, {
+    getOwnPropertyDescriptor() {
+      throw new Error('inherited descriptor trap failed');
+    }
+  });
+  const options = new Proxy({}, {
+    getPrototypeOf() { return hostilePrototype; }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'inherited option descriptor reflection failure'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  const options = new Proxy({}, {
+    getPrototypeOf() { throw new Error('option prototype reflection failed'); }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'option prototype reflection failure'
+  );
+}
+
+// Hostile prototype cycles and proxies that synthesize a fresh prototype at
+// every level are bounded and rejected before the redirect transaction.
+{
+  const pair = makeRedirectPair();
+  let options;
+  options = new Proxy({}, {
+    getPrototypeOf() { return options; }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'self-referential option prototype'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  let prototypeReads = 0;
+  function freshPrototype() {
+    return new Proxy({}, {
+      getPrototypeOf() {
+        prototypeReads += 1;
+        return freshPrototype();
+      }
+    });
+  }
+  const options = new Proxy({}, {
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return freshPrototype();
+    }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'fresh synthesized option prototype chain'
+  );
+  assert.ok(prototypeReads > 1 && prototypeReads <= 65,
+    'fresh prototype synthesis must stop at the 64-level inspection bound');
+}
 
 const redirectTransactionContract = Object.freeze({
   disposition: 'maintained_engine_implementation_contract_only',
@@ -1641,6 +2150,106 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     'failed commit preserves the earlier recipient ledger identity');
   assert.deepEqual(firstRecipient.aegisProtections, firstSnapshotBefore,
     'failed commit preserves the earlier recipient ledger contents');
+}
+
+// The ordinary Engine API retains the source-unknown overkill rejection.
+// Only an explicit hypothesis scenario can select one of the bounded
+// simulator allocation alternatives.
+{
+  function engineRedirectWorld({ recipientHp = 1, protectorHp = 200, recipientMaxHP = 100,
+    recipientPoisoned = false, attackerClass = 'Paladin' } = {}) {
+    const attacker = SourceEffects.makeCombatant({
+      id: 'overkill-engine-attacker', side: 'enemy', class: attackerClass,
+      hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, chaosMarks: 0, petDefenseRaw: 0, attackCore: 10,
+      attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100
+    });
+    const recipient = SourceEffects.makeCombatant({
+      id: 'overkill-engine-recipient', side: 'ally', class: 'Paladin',
+      hp: recipientHp, maxHP: recipientMaxHP, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+      attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+      ...(recipientPoisoned ? { poisoned: true } : {})
+    });
+    const protector = SourceEffects.makeCombatant({
+      id: 'overkill-engine-protector', side: 'ally', class: 'Paladin',
+      hp: protectorHp, maxHP: protectorHp, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+      attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0,
+      critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+      retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100
+    });
+    SourceEffects.applyAegisProtection(recipient, protector, { sacredOathExtended: false });
+    return { attacker, recipient, protector, units: [attacker, recipient, protector] };
+  }
+  const actionFor = (world, skillName = 'Slash', policy = null) => Engine.resolveAttack({
+    attacker: world.attacker,
+    defender: world.recipient,
+    skill: getSkill(skillName),
+    turnBonus: 1,
+    eventKey: 'aegis-overkill-engine:' + skillName,
+    combatants: world.units,
+    riderOutcomes: {},
+    aegisOverkillPolicy: policy
+  });
+
+  const defaultWorld = engineRedirectWorld();
+  const defaultBefore = structuredClone(defaultWorld.units);
+  assert.throws(() => actionFor(defaultWorld), error =>
+    error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+  'a normal Engine attack must keep overkill fail-closed');
+  assert.deepEqual(defaultWorld.units, defaultBefore,
+    'the default overkill rejection occurs before any Engine participant is mutated');
+
+  const capWorld = engineRedirectWorld();
+  const cappedAttack = actionFor(capWorld, 'Slash', 'cap_at_each_participant_hp');
+  assert.equal(cappedAttack.damage.aegisRedirect.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.ok(cappedAttack.damage.aegisRedirect.wastedDamage > 0,
+    'the cap policy reports damage that neither participant can absorb');
+
+  const spillWorld = engineRedirectWorld();
+  const spilledAttack = actionFor(spillWorld, 'Slash', 'redistribute_overflow_to_other_participant');
+  assert.equal(spilledAttack.damage.aegisRedirect.overkillPolicy, 'redistribute_overflow_to_other_participant');
+  assert.equal(spilledAttack.damage.aegisRedirect.reconciled, true);
+
+  const forecastWorld = engineRedirectWorld();
+  const forecastPreview = DeterministicForecast.resolveDeterministicAttackPreview({
+    attacker: forecastWorld.attacker, defender: forecastWorld.recipient,
+    skill: getSkill('Slash'), turnBonus: 1, combatants: forecastWorld.units,
+    riderOutcomes: {}, aegisOverkillPolicy: 'cap_at_each_participant_hp'
+  });
+  assert.equal(forecastPreview.result.damage.aegisRedirect.overkillPolicy,
+    'cap_at_each_participant_hp',
+    'deterministic forecast forwards the explicit simulator policy into the Engine');
+
+  const finalWishWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  assert.throws(() => actionFor(finalWishWorld, 'Final Wish'), error =>
+    error?.code === 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_UNRESOLVED',
+  'Final Wish post-hit Aegis overkill remains fail-closed without a hypothesis policy');
+  const finalWishCapWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  const finalWishCap = actionFor(finalWishCapWorld, 'Final Wish', 'cap_at_each_participant_hp');
+  const finalWishBurst = finalWishCap.riderEvents.find(row => row.source === 'Final Wish');
+  assert.ok(finalWishBurst?.aegisRedirect, 'Final Wish carries its post-hit Aegis allocation result');
+  assert.equal(finalWishBurst.aegisRedirect.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.ok(finalWishBurst.aegisRedirect.wastedDamage > 0);
+
+  const finalWishSpillWorld = engineRedirectWorld({
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
+  });
+  const finalWishSpill = actionFor(finalWishSpillWorld, 'Final Wish', 'redistribute_overflow_to_other_participant');
+  const finalWishSpillBurst = finalWishSpill.riderEvents.find(row => row.source === 'Final Wish');
+  assert.equal(finalWishSpillBurst?.aegisRedirect?.overkillPolicy,
+    'redistribute_overflow_to_other_participant');
+  assert.equal(finalWishSpillBurst?.aegisRedirect?.reconciled, true);
+
 }
 
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');

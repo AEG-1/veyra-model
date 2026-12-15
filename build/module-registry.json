@@ -263,15 +263,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 286195,
-      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
+      "bytes": 291145,
+      "sha256": "affab297cd4f3b22046a1d289d9a60b5214227353ab9394390693d25e0d39bdd"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 154593,
-      "sha256": "0e6d76746beef6b9230d7e36468dbf3325ea0ddcc040a32a01d4767b5932d74f"
+      "bytes": 157369,
+      "sha256": "2cb6cbb96bd341ca9a0b31381a8e2b0682fab3251b7bcb6171d5463d6ac52d2a"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -368,8 +368,8 @@
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
-      "bytes": 13063,
-      "sha256": "8e70fdc9cf9ead9c9818f5f422a69fe5f4e45144aa43f7cb87b1e3705a3a7d45"
+      "bytes": 13118,
+      "sha256": "2be880a11ddf62764f6c10fa787a5ad2860413eb1fb847fefa7a726e89bb630c"
     },
     {
       "id": "src/strategy/engine_simulator_identity.js",
@@ -389,8 +389,8 @@
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 40389,
-      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307"
+      "bytes": 45625,
+      "sha256": "aced89e6e41aaeb7a7086ad29c597caa84cd75044c05c3d54f35f009f28039a8"
     },
     {
       "id": "src/strategy/model_inference.js",
