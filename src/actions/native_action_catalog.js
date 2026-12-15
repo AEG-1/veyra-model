@@ -56,6 +56,24 @@ for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
 
 const ADVANCED_RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_resource_name']);
 
+const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = Object.freeze({
+  'Spellbreaker Cut': Object.freeze({
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    reasonCode: 'spellbreaker_cut_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+  }),
+  'Blessed Recovery': Object.freeze({
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+  }),
+  'Heaven Mercy': Object.freeze({
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    inputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+  })
+});
+
 
 function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
   const rule = NO_ADVANCED_RESOURCE_READINESS_SKILLS[skillName];
@@ -323,7 +341,8 @@ function unitMap(roster) {
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
       throw new TypeError(`roster unit ${index} requires id and side`);
     }
-    const id = String(unit.id);
+    const id = normalizeNativeTargetIdentity(
+      unit.id, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
     if (map.has(id)) throw new TypeError(`duplicate combatant id ${id}`);
     if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
       fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `roster unit ${id} slotVacant must be boolean when supplied`, { unitId: id });
@@ -608,31 +627,361 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
 
 const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
 
-function validateTargetSpec(spec, skill, actor, byId, evidence) {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
-    throw new TypeError(`${skill.name} target provider entries must be objects`);
+function normalizeNativeTargetIdentity(value, label, code = 'STRATEGY_TARGET_SPEC_ID_INVALID') {
+  if (typeof value === 'string') {
+    if (value.trim()) return value;
+  } else if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    // Preserve legacy primitive numeric IDs used by offline Native callers.
+    // Objects/boxed primitives are never coerced: String(value) could execute
+    // caller-controlled Symbol.toPrimitive/valueOf/toString code.
+    return String(value);
   }
+  fail(code, label + ' must be a nonempty primitive string or safe-integer numeric identity');
+}
+
+function validateNativeRosterIdentitiesBeforeClone(roster) {
+  for (const [index, unit] of roster.entries()) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true || descriptor.value == null) {
+      fail('STRATEGY_ROSTER_ID_INVALID',
+        `roster unit ${index} requires an own enumerable data ID before cloning`);
+    }
+    normalizeNativeTargetIdentity(descriptor.value, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
+  }
+}
+
+function readOwnDataTargetRecord(value, label, code) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail(code, label + ' must be a plain own-data record');
+  }
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail(code, label + ' descriptors could not be inspected');
+  }
+  const result = Object.create(null);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key !== 'string') fail(code, label + ' may not contain symbol-keyed fields');
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+      fail(code, label + '.' + key + ' must be an own enumerable data property');
+    }
+    Object.defineProperty(result, key, {
+      value: descriptor.value, enumerable: true, writable: false, configurable: false
+    });
+  }
+  return result;
+}
+
+function readOwnDataTargetArray(value, label, code) {
+  if (!Array.isArray(value)) fail(code, label + ' must be an array');
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail(code, label + ' array descriptors could not be inspected');
+  }
+  const lengthDescriptor = descriptors.length;
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail(code, label + ' must have an own safe-integer length');
+  }
+  const length = lengthDescriptor.value;
+  const keys = Reflect.ownKeys(descriptors);
+  // Reject sparse/oversized arrays from their descriptor count before building
+  // any length-sized helper structures. Array length is caller-controlled.
+  if (!Number.isSafeInteger(length) || keys.length !== length + 1) {
+    fail(code, label + ' must be a dense array without extra properties');
+  }
+  for (const key of keys) {
+    if (key === 'length') continue;
+    if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)) {
+      fail(code, label + ' must not contain non-index array properties');
+    }
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index >= length) {
+      fail(code, label + ' must contain only in-range array indexes');
+    }
+  }
+  const rows = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail(code, label + '[' + index + '] must be an own enumerable data element');
+    }
+    rows.push(descriptor.value);
+  }
+  return rows;
+}
+
+
+function snapshotTargetProviderResult(value, skillName) {
+  const code = 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID';
+  const failResult = (path, detail) => fail(
+    code,
+    skillName + ' target provider result ' + path + ' ' + detail
+  );
+  if (!value || typeof value !== 'object') {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+  let rootIsArray;
+  try {
+    rootIsArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, skillName + ' target provider result root could not be inspected');
+  }
+  if (rootIsArray) {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+
+  const active = new WeakSet();
+  let nodeCount = 0;
+  const maxNodes = 4096;
+  const maxDepth = 32;
+  const maxArrayLength = 10000;
+  const maxRecordProperties = 4096;
+  const maxTotalProperties = 16384;
+  const maxStringLength = 8192;
+  const maxTotalStringLength = 1024 * 1024;
+  let totalProperties = 0;
+  let totalStringLength = 0;
+
+  function snapshotText(text, path) {
+    if (text.length > maxStringLength) {
+      failResult(path, 'exceeds the per-string length limit');
+    }
+    totalStringLength += text.length;
+    if (totalStringLength > maxTotalStringLength) {
+      failResult(path, 'exceeds the aggregate string budget');
+    }
+    return text;
+  }
+
+  function identityErrorCode(path) {
+    if (path.endsWith('.targetId')
+        || (path.includes('.targetIds[') && path.endsWith(']'))) {
+      return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    }
+    if ((path.includes('.coverage.evaluatedUnitIds[')
+          || path.includes('.coverage.eligibleUnitIds[')) && path.endsWith(']')
+        || (path.includes('.coverage.excludedUnits[') && path.endsWith('.unitId'))) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (path.includes('.metadata.aegisRecipientIds[') && path.endsWith(']')) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
+  // Preserve the pre-snapshot typed identity contract for malformed identity
+  // arrays themselves (for example, a sparse targetIds array) as well as for
+  // their individual elements.
+  function identityArrayErrorCode(path) {
+    // Element-descriptor failures are reported at parent[index]; normalize
+    // that suffix back to the semantic identity-array field.
+    const arrayPath = path.replace(/\[\d+\]$/, '');
+    if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
+        || arrayPath.endsWith('.coverage.eligibleUnitIds')
+        || arrayPath.endsWith('.coverage.excludedUnits')) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (arrayPath.endsWith('.metadata.aegisRecipientIds')) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
+  function failArray(path, detail) {
+    const identityCode = identityArrayErrorCode(path);
+    if (identityCode) fail(identityCode, path + ' ' + detail);
+    failResult(path, detail);
+  }
+
+  function snapshot(node, path, depth) {
+    const identityCode = identityErrorCode(path);
+    if (identityCode) {
+      if (node == null || node === undefined) return node;
+      if (typeof node === 'string') {
+        const text = snapshotText(node, path);
+        if (text.trim()) return text;
+      }
+      if (typeof node === 'number' && Number.isSafeInteger(node)) return node;
+      fail(identityCode,
+        path + ' must be a nonempty primitive string or safe-integer numeric identity');
+    }
+    if (node === null || typeof node === 'boolean') return node;
+    if (typeof node === 'string') return snapshotText(node, path);
+    if (typeof node === 'number' && Number.isFinite(node)) return node;
+    if (typeof node !== 'object') failResult(path, 'must contain only JSON-safe primitive values and own-data records/arrays');
+    if (depth > maxDepth) failResult(path, 'exceeds the descriptor-graph depth limit');
+    nodeCount += 1;
+    if (nodeCount > maxNodes) failResult(path, 'exceeds the descriptor-graph node limit');
+    if (active.has(node)) failResult(path, 'contains a cyclic data graph');
+    active.add(node);
+
+    let isArray;
+    let prototype;
+    let keys;
+    try {
+      isArray = Array.isArray(node);
+      prototype = Object.getPrototypeOf(node);
+      // Collect the own-key inventory and enforce count budgets before
+      // requesting individual descriptors. Reflect.ownKeys necessarily
+      // returns a key array; defer descriptor materialization until after its
+      // length is checked. Sparse arrays are rejected against their length.
+      keys = Reflect.ownKeys(node);
+    } catch (_reflectionError) {
+      const identityCode = identityArrayErrorCode(path);
+      if (identityCode) {
+        fail(identityCode, path + ' identity array could not be inspected');
+      }
+      failResult(path, 'own keys or prototype could not be inspected');
+    }
+    totalProperties += keys.length;
+    if (totalProperties > maxTotalProperties) {
+      failResult(path, 'exceeds the aggregate property-count budget');
+    }
+
+    let result;
+    if (isArray) {
+      if (prototype !== Array.prototype) failArray(path, 'must use the ordinary Array prototype');
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+      } catch (_reflectionError) {
+        failArray(path, 'array length descriptor could not be inspected');
+      }
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
+          || lengthDescriptor.value > maxArrayLength) {
+        failArray(path, 'must have a bounded own safe-integer length');
+      }
+      const length = lengthDescriptor.value;
+      if (keys.length !== length + 1) failArray(path, 'must be dense and contain no extra properties');
+      const rows = [];
+      for (const key of keys) {
+        if (key === 'length') continue;
+        if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
+            || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
+          failArray(path, 'must contain only in-range numeric indexes');
+        }
+      }
+      for (let index = 0; index < length; index += 1) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, String(index));
+        } catch (_reflectionError) {
+          failArray(path + '[' + index + ']', 'array element descriptor could not be inspected');
+        }
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          const identityCode = identityErrorCode(path + '[' + index + ']') || identityArrayErrorCode(path);
+          if (identityCode) {
+            fail(identityCode,
+              path + '[' + index + '] must be an own enumerable primitive identity data element');
+          }
+          failArray(path + '[' + index + ']', 'must be an own enumerable data element');
+        }
+        rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
+      }
+      result = rows;
+    } else {
+      if (prototype !== Object.prototype && prototype !== null) {
+        failResult(path, 'record must use the ordinary Object or null prototype');
+      }
+      if (keys.length > maxRecordProperties) {
+        failResult(path, 'record exceeds the per-record property-count limit');
+      }
+      result = Object.create(null);
+      for (const key of keys) {
+        if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
+        const boundedKey = snapshotText(key, path + '.<property>');
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, key);
+        } catch (_reflectionError) {
+          failResult(path + '.' + boundedKey, 'property descriptor could not be inspected');
+        }
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          // The provider-result graph is an outer boundary around target
+          // specs. Keep the existing target-spec identity error contract even
+          // when an accessor is rejected before validateTargetSpec runs.
+          const propertyPath = path + '.' + boundedKey;
+          const identityCode = key === 'targetId' || key === 'targetIds'
+            ? 'STRATEGY_TARGET_SPEC_ID_INVALID'
+            : identityErrorCode(propertyPath) || identityArrayErrorCode(propertyPath);
+          if (identityCode) {
+            fail(identityCode,
+              path + '.' + boundedKey + ' must be an own enumerable primitive identity data property');
+          }
+          failResult(path + '.' + boundedKey, 'must be an own enumerable data property');
+        }
+        Object.defineProperty(result, boundedKey, {
+          value: snapshot(descriptor.value, path + '.' + boundedKey, depth + 1),
+          enumerable: true,
+          writable: false,
+          configurable: false
+        });
+      }
+    }
+
+    active.delete(node);
+    return result;
+  }
+
+  const result = snapshot(value, 'root', 0);
+  // Accessors have already been rejected by the descriptor walk. The native
+  // cloneability check additionally rejects Proxy-backed graphs, whose
+  // descriptor traps can otherwise fabricate a mixed-version snapshot.
+  try {
+    structuredClone(value);
+  } catch (_cloneError) {
+    failResult('root', 'must be an ordinary cloneable own-data graph, not a Proxy or unsupported host object');
+  }
+  return result;
+}
+
+function validateTargetSpec(spec, skill, actor, byId, evidence) {
+  const targetSpec = readOwnDataTargetRecord(
+    spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
   const allowedFields = new Set(['targetId', 'targetIds', 'targetCount', 'metadata']);
-  const unknownFields = Object.keys(spec).filter(key => !allowedFields.has(key));
+  const unknownFields = Object.keys(targetSpec).filter(key => !allowedFields.has(key));
   if (unknownFields.length) {
     fail('STRATEGY_TARGET_SPEC_FIELDS_INVALID',
       `${skill.name} target spec contains unsupported fields: ${unknownFields.sort().join(', ')}`,
       { fields: unknownFields.sort() });
   }
 
-  const hasTargetId = Object.prototype.hasOwnProperty.call(spec, 'targetId') && spec.targetId != null;
-  const hasTargetIds = Object.prototype.hasOwnProperty.call(spec, 'targetIds') && spec.targetIds != null;
+  const hasTargetId = Object.prototype.hasOwnProperty.call(targetSpec, 'targetId') && targetSpec.targetId != null;
+  const hasTargetIds = Object.prototype.hasOwnProperty.call(targetSpec, 'targetIds') && targetSpec.targetIds != null;
   if (hasTargetId && hasTargetIds) {
     fail('STRATEGY_TARGET_SPEC_AMBIGUOUS', `${skill.name} target spec cannot declare both targetId and targetIds`);
   }
-  const targetId = hasTargetId ? String(spec.targetId) : null;
-  if (targetId != null && !targetId.trim()) {
-    fail('STRATEGY_TARGET_SPEC_ID_INVALID', `${skill.name} targetId must be a nonempty identifier`);
-  }
-  if (hasTargetIds && !Array.isArray(spec.targetIds)) {
-    throw new TypeError(`${skill.name} targetIds must be an array`);
-  }
-  const targetIds = hasTargetIds ? spec.targetIds.map(String) : [];
+  const targetId = hasTargetId
+    ? normalizeNativeTargetIdentity(targetSpec.targetId, skill.name + ' targetId') : null;
+  const rawTargetIds = hasTargetIds
+    ? readOwnDataTargetArray(targetSpec.targetIds, skill.name + ' targetIds', 'STRATEGY_TARGET_SPEC_ID_INVALID')
+    : [];
+  const targetIds = rawTargetIds.map((id, index) =>
+    normalizeNativeTargetIdentity(id, skill.name + ' targetIds[' + index + ']'));
   if (hasTargetIds && targetIds.length === 0) {
     fail('STRATEGY_TARGET_SPEC_IDS_EMPTY', `${skill.name} targetIds must not be empty; omit it for an untargeted candidate`);
   }
@@ -643,8 +992,8 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     fail('STRATEGY_TARGET_SPEC_DUPLICATE_IDS', `${skill.name} targetIds contains duplicates`);
   }
 
-  const hasTargetCount = Object.prototype.hasOwnProperty.call(spec, 'targetCount') && spec.targetCount != null;
-  const targetCount = hasTargetCount ? spec.targetCount : undefined;
+  const hasTargetCount = Object.prototype.hasOwnProperty.call(targetSpec, 'targetCount') && targetSpec.targetCount != null;
+  const targetCount = hasTargetCount ? targetSpec.targetCount : undefined;
   if (hasTargetCount && (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > byId.size)) {
     fail('STRATEGY_TARGET_COUNT_INVALID',
       `${skill.name} targetCount must be an integer from 1 through roster size (${byId.size})`,
@@ -662,21 +1011,34 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     fail('STRATEGY_TARGET_COUNT_UNBOUND', `${skill.name} may declare targetCount without explicit IDs only for a support candidate`);
   }
 
-  if (spec.metadata != null && (typeof spec.metadata !== 'object' || Array.isArray(spec.metadata))) {
+  const metadata = targetSpec.metadata;
+  if (metadata != null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
     fail('STRATEGY_TARGET_METADATA_INVALID', `${skill.name} target metadata must be an object when supplied`);
   }
+  let normalizedAegisRecipients = null;
   if (skill.name === 'Aegis Intervention') {
-    const metadata = spec.metadata;
-    if (!metadata || Object.keys(metadata).sort().join('|') !== 'aegisRecipientIds'
-        || !Array.isArray(metadata.aegisRecipientIds)) {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
-    const supplied = metadata.aegisRecipientIds.map(String);
+    const metadataData = readOwnDataTargetRecord(
+      metadata, 'Aegis Intervention target metadata', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID');
+    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
+        || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
+        'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
+    }
+    const supplied = readOwnDataTargetArray(
+      metadataData.aegisRecipientIds, 'Aegis Intervention metadata.aegisRecipientIds',
+      'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'
+    ).map((id, index) => normalizeNativeTargetIdentity(
+      id, 'Aegis Intervention metadata.aegisRecipientIds[' + index + ']',
+      'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'));
     const expected = listAegisRecipientSets([...byId.values()], actor);
     const expectedKeys = new Set(expected.map(aegisRecipientSetKey));
     if (supplied.length < 1 || supplied.length > 2
-        || supplied.some(id => !id || id === String(actor.id))
+        || supplied.some(id => id === normalizeNativeTargetIdentity(
+          actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'))
         || new Set(supplied).size !== supplied.length
         || !expectedKeys.has(aegisRecipientSetKey(supplied))) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID',
@@ -684,6 +1046,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
           actorId: String(actor.id), suppliedRecipientIds: supplied, expectedRecipientSets: expected
         });
     }
+    normalizedAegisRecipients = supplied.slice().sort();
   }
   if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} target ${targetId} is not in roster`);
   for (const id of targetIds) if (!byId.has(id)) throw new RangeError(`${skill.name} target ${id} is not in roster`);
@@ -722,9 +1085,9 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     throw new TypeError(`${skill.name} has unsupported action kind ${skill.kind}`);
   }
 
-  const targetMetadata = spec.metadata == null ? undefined : structuredClone(spec.metadata);
+  const targetMetadata = metadata == null ? undefined : structuredClone(metadata);
   if (skill.name === 'Aegis Intervention' && targetMetadata) {
-    targetMetadata.aegisRecipientIds = targetMetadata.aegisRecipientIds.map(String).sort();
+    targetMetadata.aegisRecipientIds = normalizedAegisRecipients;
   }
   return {
     targetId,
@@ -757,24 +1120,28 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     fail('STRATEGY_TARGET_COVERAGE_MISSING',
       `${skill.name} targetProvider requires coverage for every roster member`);
   }
+  const coverageData = readOwnDataTargetRecord(
+    coverage, skill.name + ' target coverage', 'STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID');
   const allowedFields = ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits'];
-  const unknownFields = Object.keys(coverage).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverage, key));
+  const unknownFields = Object.keys(coverageData).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverageData, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
       `${skill.name} target coverage must contain exactly evaluatedUnitIds, eligibleUnitIds and excludedUnits`,
       { missingFields, unknownFields: unknownFields.sort() });
   }
-  for (const field of allowedFields) {
-    if (!Array.isArray(coverage[field])) {
-      fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
-        `${skill.name} target coverage ${field} must be an array`, { field });
-    }
-  }
+  const evaluatedRaw = readOwnDataTargetArray(
+    coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const eligibleRaw = readOwnDataTargetArray(
+    coverageData.eligibleUnitIds, skill.name + ' eligibleUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const excludedRaw = readOwnDataTargetArray(
+    coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
 
-  const rosterIds = roster.map(unit => String(unit.id));
+  const rosterIds = roster.map((unit, index) => normalizeNativeTargetIdentity(
+    unit.id, skill.name + ' roster[' + index + '].id', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   const rosterSet = new Set(rosterIds);
-  const evaluated = coverage.evaluatedUnitIds.map(String);
+  const evaluated = evaluatedRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (evaluated.some(id => !id.trim()) || new Set(evaluated).size !== evaluated.length
       || evaluated.length !== rosterIds.length || evaluated.some(id => !rosterSet.has(id))
       || rosterIds.some(id => !evaluated.includes(id))) {
@@ -783,7 +1150,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { rosterIds, evaluatedUnitIds: evaluated });
   }
 
-  const eligible = coverage.eligibleUnitIds.map(String);
+  const eligible = eligibleRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (eligible.some(id => !id.trim()) || new Set(eligible).size !== eligible.length
       || eligible.some(id => !rosterSet.has(id))) {
     fail('STRATEGY_TARGET_COVERAGE_ELIGIBLE_INVALID',
@@ -791,7 +1159,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { eligibleUnitIds: eligible });
   }
   const eligibleSet = new Set(eligible);
-  const vacantIds = roster.filter(unit => unit.slotVacant === true).map(unit => String(unit.id));
+  const vacantIds = roster.filter(unit => unit.slotVacant === true)
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' vacant roster ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   const wronglyEligibleVacancies = vacantIds.filter(id => eligibleSet.has(id));
   if (wronglyEligibleVacancies.length) {
     fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
@@ -800,17 +1170,18 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   }
 
   const excluded = new Map();
-  for (const row of coverage.excludedUnits) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) {
-      fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
-        `${skill.name} excluded-unit assessments must be objects`);
-    }
+  for (const [index, rawRow] of excludedRaw.entries()) {
+    const row = readOwnDataTargetRecord(
+      rawRow, skill.name + ' excludedUnits[' + index + ']',
+      'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
     const keys = Object.keys(row).sort();
     if (keys.length !== 3 || keys[0] !== 'evidence' || keys[1] !== 'reason' || keys[2] !== 'unitId') {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusions must contain exactly unitId, reason and evidence`, { fields: keys });
     }
-    const id = String(row.unitId);
+    const id = normalizeNativeTargetIdentity(
+      row.unitId, skill.name + ' excludedUnits[' + index + '].unitId',
+      'STRATEGY_TARGET_COVERAGE_ID_INVALID');
     if (!id.trim() || !rosterSet.has(id) || eligibleSet.has(id) || excluded.has(id)) {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusion ${id || '(blank)'} is unknown, duplicated or also eligible`, { unitId: id });
@@ -825,7 +1196,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
 
   const incorrectlyClassifiedVacancies = vacantIds.filter(id => excluded.get(id)?.reason !== 'vacant_slot');
   const realCombatantsMarkedVacant = roster.filter(unit => unit.slotVacant !== true)
-    .map(unit => String(unit.id)).filter(id => excluded.get(id)?.reason === 'vacant_slot');
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' roster unit ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'))
+    .filter(id => excluded.get(id)?.reason === 'vacant_slot');
   if (incorrectlyClassifiedVacancies.length || realCombatantsMarkedVacant.length) {
     fail('STRATEGY_TARGET_VACANCY_EXCLUSION_INVALID',
       `${skill.name} target coverage must exclude every vacancy as vacant_slot and must not label a real combatant vacant`,
@@ -841,8 +1214,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   }
 
   const candidateIds = validatedSpecs.flatMap(spec => [
-    ...(spec.targetId == null ? [] : [String(spec.targetId)]),
-    ...spec.targetIds.map(String)
+    ...(spec.targetId == null ? [] : [spec.targetId]),
+    ...spec.targetIds
   ]);
   if (skill.kind === 'support') {
     if (candidateIds.some(id => !eligibleSet.has(id))) {
@@ -891,7 +1264,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       if (!expectedPairs.has(key) || seenPairs.has(key)) {
         fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INVALID',
           'Aegis target provider supplied an unknown or duplicate enemy/recipient-set combination', {
-            targetId: String(spec.targetId), recipientIds: spec.targetMetadata?.aegisRecipientIds || []
+            targetId: spec.targetId, recipientIds: spec.targetMetadata?.aegisRecipientIds || []
           });
       }
       seenPairs.add(key);
@@ -1063,33 +1436,56 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   }
 
   if (skill.name === 'Aegis Intervention') {
-    const outcomes = envelope.riderOutcomes;
-    const aegis = outcomes && typeof outcomes === 'object' && !Array.isArray(outcomes)
-      ? outcomes.aegisProtection : null;
-    const keys = aegis && typeof aegis === 'object' && !Array.isArray(aegis)
-      ? Object.keys(aegis).sort() : [];
-    if (!outcomes || typeof outcomes !== 'object' || Array.isArray(outcomes)
-        || !aegis || typeof aegis !== 'object' || Array.isArray(aegis)
-        || keys.length !== 1 || keys[0] !== 'recipientIds'
-        || !Array.isArray(aegis.recipientIds) || aegis.recipientIds.length < 1 || aegis.recipientIds.length > 2) {
+    const outcomesRaw = envelope.riderOutcomes;
+    if (!outcomesRaw || typeof outcomesRaw !== 'object' || Array.isArray(outcomesRaw)) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
     }
-    const ids = aegis.recipientIds.map(String);
-    if (ids.some(id => !id || id === 'undefined' || id === String(actor.id)) || new Set(ids).size !== ids.length) {
+    const outcomes = readOwnDataTargetRecord(
+      outcomesRaw, 'Aegis Intervention riderOutcomes', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const aegisRaw = outcomes.aegisProtection;
+    if (!aegisRaw || typeof aegisRaw !== 'object' || Array.isArray(aegisRaw)) {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
+    }
+    const aegis = readOwnDataTargetRecord(
+      aegisRaw, 'Aegis Intervention aegisProtection', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const keys = Object.keys(aegis).sort();
+    if (keys.length !== 1 || keys[0] !== 'recipientIds') {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires only an explicit recipientIds outcome');
+    }
+    const ids = readOwnDataTargetArray(
+      aegis.recipientIds, 'Aegis Intervention envelope recipientIds',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'
+    ).map((id, index) => normalizeNativeTargetIdentity(
+      id, 'Aegis Intervention envelope recipientIds[' + index + ']',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'));
+    const actorIdentity = normalizeNativeTargetIdentity(
+      actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    if (ids.length < 1 || ids.length > 2
+        || ids.some(id => id === actorIdentity) || new Set(ids).size !== ids.length) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis recipient IDs must be unique allies other than the Paladin');
     }
-    const rosterById = new Map((roster || []).map(unit => [String(unit.id), unit]));
+    const rosterById = new Map((roster || []).map(unit => [
+      normalizeNativeTargetIdentity(unit.id, 'Aegis roster unit ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'),
+      unit
+    ]));
     const recipients = ids.map(id => rosterById.get(id));
     if (recipients.some(unit => !unit || String(unit.side) !== String(actor.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis candidate recipients must be living same-team combatants in the current roster');
     }
     if (outcomes.sacredOathShield != null) {
-      const oath = outcomes.sacredOathShield;
-      if (!oath || typeof oath !== 'object' || Array.isArray(oath)
-          || Object.keys(oath).length !== 1 || !Object.prototype.hasOwnProperty.call(oath, 'recipientId')
-          || String(oath.recipientId) !== String(actor.id)) {
+      const oath = readOwnDataTargetRecord(
+        outcomes.sacredOathShield, 'Aegis Sacred Oath co-grant outcome',
+        'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED');
+      const oathRecipient = Object.prototype.hasOwnProperty.call(oath, 'recipientId')
+        ? normalizeNativeTargetIdentity(
+          oath.recipientId, 'Aegis Sacred Oath recipientId',
+          'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED')
+        : null;
+      if (Object.keys(oath).length !== 1 || oathRecipient !== actorIdentity) {
         fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED', 'Aegis co-grant must explicitly identify the Paladin as the Sacred Oath shield recipient');
       }
     }
@@ -1227,36 +1623,153 @@ function withoutDecisionBinding(result) {
   return payload;
 }
 
-function validateRuntimeSkillInventoryReaderResult(result) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
-      'runtimeSkillInventoryProvider must return a synchronous object');
+const MAX_RUNTIME_SKILL_INVENTORY_SKILLS = 1024;
+const MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH = 256;
+const MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH = 4096;
+
+// Callback output is part of the decision-time inventory trust boundary. Take
+// one bounded descriptor snapshot and use only detached primitives afterwards;
+// Object.keys, direct property reads and Array#slice would execute caller
+// accessors on this callback result.
+function snapshotRuntimeSkillInventoryNames(value) {
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an inspectable ordinary array');
   }
-  const expected = ['complete', 'evidence', 'skillNames'];
-  const keys = Object.keys(result);
-  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(result, key));
-  const unknown = keys.filter(key => !expected.includes(key));
-  if (missing.length || unknown.length) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
-      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames',
-      { missingFields: missing, unknownFields: unknown.sort() });
-  }
-  if (result.complete !== true) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
-      'runtimeSkillInventoryProvider must explicitly return complete:true');
-  }
-  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
-      'runtimeSkillInventoryProvider requires a nonempty source evidence reference');
-  }
-  if (!Array.isArray(result.skillNames)) {
+  if (!isArray) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an array');
   }
+
+  let prototype;
+  let keys;
+  let lengthDescriptor;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames descriptors must be inspectable');
+  }
+  if (prototype !== Array.prototype || !lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > MAX_RUNTIME_SKILL_INVENTORY_SKILLS
+      || lengthDescriptor.enumerable !== false) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be a bounded ordinary dense array');
+  }
+
+  const length = lengthDescriptor.value;
+  const expectedKeys = new Set(['length']);
+  for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
+  const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
+  const missingIndexes = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!keys.includes(String(index))) missingIndexes.push(index);
+  }
+  if (unknownKeys.length || missingIndexes.length || keys.length !== length + 1) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must contain only dense indexed elements',
+      { missingIndexes, unknownFields: unknownKeys.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const names = [];
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames element descriptors must be inspectable',
+        { index });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true
+        || typeof descriptor.value !== 'string'
+        || !descriptor.value.trim()
+        || descriptor.value.trim().length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
+        { index });
+    }
+    names.push(descriptor.value.trim());
+  }
+  return names;
+}
+
+function validateRuntimeSkillInventoryReaderResult(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous own-data record');
+  }
+
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(result);
+    if (prototype === Promise.prototype) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+        'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
+    }
+    keys = Reflect.ownKeys(result);
+  } catch (error) {
+    if (error && error.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED') throw error;
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider result descriptors must be inspectable');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return an ordinary or null-prototype record');
+  }
+
+  const expected = ['complete', 'evidence', 'skillNames'];
+  const missing = expected.filter(key => !keys.includes(key));
+  const unknown = keys.filter(key => typeof key !== 'string' || !expected.includes(key));
+  if (missing.length || unknown.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames as own-data fields',
+      { missingFields: missing, unknownFields: unknown.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const values = Object.create(null);
+  for (const field of expected) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(result, field);
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+        'runtimeSkillInventoryProvider field descriptors must be inspectable',
+        { field });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+        'runtimeSkillInventoryProvider fields must be enumerable own data properties',
+        { field });
+    }
+    values[field] = descriptor.value;
+  }
+
+  if (values.complete !== true) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
+      'runtimeSkillInventoryProvider must explicitly return complete:true');
+  }
+  if (typeof values.evidence !== 'string' || !values.evidence.trim()
+      || values.evidence.trim().length > MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
+  }
+
   return {
     complete: true,
-    evidence: result.evidence.trim(),
-    skillNames: result.skillNames.slice()
+    evidence: values.evidence.trim(),
+    skillNames: snapshotRuntimeSkillInventoryNames(values.skillNames)
   };
 }
 
@@ -1302,6 +1815,8 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     }
     return {
       skillNames: classKitSkillNames.slice(),
+      candidateSkillNames: classKitSkillNames.slice(),
+      unrecognizedSkillNames: [],
       evidence: null,
       mode: 'legacy_class_kit_fallback'
     };
@@ -1349,14 +1864,14 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
   }
   const classKit = new Set(classKitSkillNames);
-  const unknownSkills = skillNames.filter(name => !classKit.has(name));
-  if (unknownSkills.length) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
-      `runtime skill inventory contains skills outside ${actor.class}'s canonical class kit: ${unknownSkills.join(', ')}`,
-      { actorClass: actor.class, unknownSkills });
-  }
+  const unrecognizedSkillNames = skillNames.filter(name => !classKit.has(name));
+  const candidateSkillNames = skillNames.filter(name => classKit.has(name));
   return {
+    // skillNames remains the exact observed inventory. Unrecognized entries
+    // stay visible for completeness checks but are never candidate inputs.
     skillNames,
+    candidateSkillNames,
+    unrecognizedSkillNames,
     evidence: {
       complete: true,
       source: inventory.evidence,
@@ -1626,12 +2141,17 @@ function createNativeLegalActionProvider({
   let runtimeProviderCallbackInvocation = 0;
 
   const legalActionsProvider = function legalActionsProvider(rosterInput, actorId, context = {}, actionResolversOverride = null) {
+    actorId = normalizeNativeTargetIdentity(actorId, 'native action actorId', 'STRATEGY_ACTOR_ID_INVALID');
     const decisionActionResolvers = actionResolversOverride == null
       ? configuredActionResolvers
       : (resolvedActionResolverTables.has(actionResolversOverride)
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+    // Reject accessor/object IDs before structuredClone. Cloning an object with
+    // user-defined coercion methods can throw DataCloneError before the catalog
+    // gets a chance to return its typed identity-boundary failure.
+    validateNativeRosterIdentitiesBeforeClone(rosterInput);
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
     const roster = structuredClone(safeRosterInput);
     const byId = unitMap(roster);
@@ -1673,10 +2193,6 @@ function createNativeLegalActionProvider({
         decisionKey,
         decisionStateSha256
       });
-      if (readerResult && typeof readerResult.then === 'function') {
-        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
-          'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
-      }
       const normalizedReaderResult = validateRuntimeSkillInventoryReaderResult(readerResult);
       inventoryOverride = {
         ...normalizedReaderResult,
@@ -1705,10 +2221,26 @@ function createNativeLegalActionProvider({
     if (decisionBinding) runtimeInventory.sourceBinding = structuredClone(decisionBinding);
     const legal = [];
     const skillNames = runtimeInventory.skillNames;
+    const candidateSkillNames = runtimeInventory.candidateSkillNames || skillNames;
+    const unrecognizedSkillNames = runtimeInventory.unrecognizedSkillNames || [];
     // Preserve why every class-kit skill entered or did not enter the native
     // legal set. The paired counterfactual adapter consumes this report; it
     // must never infer an exclusion from a missing action alone.
     const skillDispositionByName = new Map();
+    const unrecognizedSkillDispositions = unrecognizedSkillNames.map(skillName => ({
+      skillName,
+      kind: catalogSnapshot.skills[skillName]?.kind || 'unknown',
+      status: 'unresolved',
+      reasonCode: 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
+      reason: 'runtime inventory includes a skill that is not declared by the actor class kit; no native candidate was constructed',
+      evidence: {
+        source: 'runtime_skill_inventory',
+        inventoryMode: runtimeInventory.mode,
+        actorClass: actor.class,
+        inventoryEvidence: runtimeInventory.evidence ? structuredClone(runtimeInventory.evidence) : null,
+        decisionBinding: decisionBinding ? structuredClone(decisionBinding) : null
+      }
+    }));
     for (const skillName of classKitSkillNames) {
       if (!skillNames.includes(skillName)) {
         const row = catalogSnapshot.skills[skillName];
@@ -1730,7 +2262,7 @@ function createNativeLegalActionProvider({
     if (new Set(skillNames).size !== skillNames.length) {
       fail('STRATEGY_SKILL_CATALOG_DUPLICATE_KIT_ENTRY', `class kit ${actor.class} contains duplicate skill entries`);
     }
-    for (const skillName of skillNames) {
+    for (const skillName of candidateSkillNames) {
       const row = catalogSnapshot.skills[skillName];
       if (!row || !['atk', 'heal', 'revive', 'support'].includes(row.kind)) {
         fail('STRATEGY_SKILL_CATALOG_INVALID', `class kit references unknown/unsupported skill ${skillName}`);
@@ -1850,12 +2382,12 @@ function createNativeLegalActionProvider({
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
             ++runtimeProviderCallbackInvocation)
           : null;
-        targetSet = targetProvider({
+        targetSet = snapshotTargetProviderResult(targetProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
-        });
+        }), skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);
@@ -1904,12 +2436,12 @@ function createNativeLegalActionProvider({
             ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
               ++runtimeProviderCallbackInvocation)
             : null;
-          targetSet = targetProvider({
+          targetSet = snapshotTargetProviderResult(targetProvider({
             ...targetRequest,
             context: targetCallbackBinding
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
               : structuredClone(decisionContext)
-          });
+          }), skillName);
           if (requireDecisionBindingEcho) {
             assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
             targetSet = withoutDecisionBinding(targetSet);
@@ -2135,12 +2667,12 @@ function createNativeLegalActionProvider({
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
             ++runtimeProviderCallbackInvocation)
           : null;
-        targetSet = targetProvider({
+        targetSet = snapshotTargetProviderResult(targetProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
-        });
+        }), skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);
@@ -2235,7 +2767,7 @@ function createNativeLegalActionProvider({
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
       let unresolvedActionEnvelope = false;
-      let healOutcomeState = null;
+      let actionOutcomeState = null;
       for (const spec of validatedSpecs) {
         const targetSignature = JSON.stringify([spec.targetId, spec.targetIds, spec.targetCount ?? null,
           skillName === 'Aegis Intervention' ? spec.targetMetadata?.aegisRecipientIds || null : null]);
@@ -2360,11 +2892,11 @@ function createNativeLegalActionProvider({
               unresolvedInputs: normalizedInputs,
               evidence: envelope.outcomeEvidence
             };
-            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(outcomeRecord)) {
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
               fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
                 'every target in one Heal action set must carry the same actor-bound outcome completeness state');
             }
-            healOutcomeState = outcomeRecord;
+            actionOutcomeState = outcomeRecord;
           } else {
             if (envelope.outcomeStatus != null || envelope.outcomeReasonCode != null
                 || envelope.outcomeUnresolvedInputs != null || envelope.outcomeEvidence != null) {
@@ -2372,11 +2904,11 @@ function createNativeLegalActionProvider({
                 'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
             }
             const completeOutcomeState = { status: 'complete' };
-            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(completeOutcomeState)) {
               fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
                 'every target in one Heal action set must carry the same actor-bound outcome completeness state');
             }
-            healOutcomeState = completeOutcomeState;
+            actionOutcomeState = completeOutcomeState;
             if (unresolvedInputs.length) {
               const rejection = {
                 targetId: spec.targetId == null ? null : String(spec.targetId),
@@ -2396,6 +2928,52 @@ function createNativeLegalActionProvider({
             }
           }
         }
+
+        const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence']
+          .some(field => Object.prototype.hasOwnProperty.call(envelope, field));
+        if (skillName !== 'Heal' && hasOutcomeMetadata) {
+          const contract = CONDITIONAL_ATTACK_OUTCOME_CONTRACTS[skillName];
+          const unresolvedInputs = envelope.outcomeUnresolvedInputs;
+          if (!contract || envelope.outcomeStatus !== 'unresolved'
+              || envelope.outcomeReasonCode !== contract.reasonCode
+              || !Array.isArray(unresolvedInputs)
+              || unresolvedInputs.length !== contract.inputs.length
+              || contract.inputs.some(value => !unresolvedInputs.includes(value))
+              || unresolvedInputs.some(value => !contract.inputs.includes(value))
+              || new Set(unresolvedInputs).size !== unresolvedInputs.length
+              || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
+            fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+              skillName + ' conditional rider outcome must match its exact unresolved-input contract');
+          }
+          const hypotheses = envelope.outcomeHypotheses;
+          if (!hypotheses || hypotheses.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
+              || hypotheses.hypothesisId !== contract.hypothesisId
+              || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
+                .includes(hypotheses.status)
+              || hypotheses.probabilitiesAssigned !== false
+              || !Array.isArray(hypotheses.options) || hypotheses.options.length !== 2
+              || hypotheses.options.some(option => !option || typeof option.id !== 'string' || !option.id.trim()
+                || Object.prototype.hasOwnProperty.call(option, 'probability'))
+              || !Array.isArray(hypotheses.unresolvedInputs)
+              || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
+                !== JSON.stringify(contract.inputs.slice().sort())) {
+            fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
+              skillName + ' requires two explicit, probability-free outcome alternatives bound to its missing inputs');
+          }
+          const outcomeRecord = {
+            status: 'unresolved',
+            reasonCode: contract.reasonCode,
+            unresolvedInputs: unresolvedInputs.slice().sort(),
+            evidence: envelope.outcomeEvidence,
+            hypotheses: structuredClone(hypotheses)
+          };
+          if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
+            fail('STRATEGY_ACTION_OUTCOME_SCOPE_INCONSISTENT',
+              'every target in one ' + skillName + ' action set must carry the same outcome-completeness state');
+          }
+          actionOutcomeState = outcomeRecord;
+        }
+
         if (skillName === 'Sanctified Breach') {
           if (envelope.expiryClock !== 'recipient_owner_turn') {
             fail('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED', 'Sanctified Breach requires recipient_owner_turn expiryClock');
@@ -2405,7 +2983,7 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence']);
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses']);
         const extra = {};
         for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
         extra.evidence = envelopeEvidenceSnapshot.value;
@@ -2440,7 +3018,7 @@ function createNativeLegalActionProvider({
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
               readiness: structuredClone(tokenReadiness) },
-            ...(healOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(healOutcomeState) } : {}),
+            ...(actionOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(actionOutcomeState) } : {}),
             ...(runtimeInventory.evidence ? { runtimeSkillInventory: structuredClone(runtimeInventory.evidence) } : {}),
             ...(runtimeInventory.sourceBinding ? {
               runtimeSkillInventoryDecisionBinding: structuredClone(runtimeInventory.sourceBinding)
@@ -2460,10 +3038,10 @@ function createNativeLegalActionProvider({
         legal.push(action);
       }
       if (unresolvedActionEnvelope) {
-        // A previously emitted Heal candidate may have had a complete envelope,
-        // but the skill's exhaustive target set is not fully usable until every
-        // eligible recipient has a complete multiplier. Remove only this skill's
-        // candidates; all other independently validated actions remain intact.
+        // A previously emitted candidate may have had a complete envelope, but an
+        // explicit unresolved legality envelope invalidates that skill's complete
+        // candidate set. Remove only this skill's candidates; independently
+        // validated sibling actions remain intact.
         legal.splice(actionStartIndex);
         const unresolvedInputs = [...new Set(envelopeRejections
           .filter(row => ['heal_multiplier_incomplete', 'action_envelope_input_unknown'].includes(row.reasonCode))
@@ -2494,24 +3072,24 @@ function createNativeLegalActionProvider({
         continue;
       }
       const generatedCount = legal.length - actionStartIndex;
-      const unresolvedHealOutcome = healOutcomeState?.status === 'unresolved'
-        ? healOutcomeState : null;
-      if (unresolvedHealOutcome && generatedCount !== validatedSpecs.length) {
-        fail('STRATEGY_HEAL_OUTCOME_CANDIDATE_SET_PARTIAL',
-          'an outcome-unresolved Heal action set must retain every independently validated eligible target');
+      const unresolvedOutcome = actionOutcomeState?.status === 'unresolved'
+        ? actionOutcomeState : null;
+      if (unresolvedOutcome && generatedCount !== validatedSpecs.length) {
+        fail('STRATEGY_ACTION_OUTCOME_CANDIDATE_SET_PARTIAL',
+          'an outcome-unresolved action set must retain every independently validated eligible target');
       }
-      const outcomeUnresolved = unresolvedHealOutcome !== null;
+      const outcomeUnresolved = unresolvedOutcome !== null;
       const disposition = {
         skillName, kind: skill.kind,
         status: outcomeUnresolved && generatedCount === validatedSpecs.length ? 'legal_candidates_outcome_unresolved'
           : generatedCount === 0 ? 'excluded'
             : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
-        reasonCode: outcomeUnresolved ? 'heal_multiplier_incomplete'
+        reasonCode: outcomeUnresolved ? unresolvedOutcome.reasonCode
           : generatedCount === 0
             ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
             : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
         reason: outcomeUnresolved
-          ? 'every target has an independently validated legal Heal candidate; its HP outcome is unrankable until the source-backed pre-Poison multiplier is available'
+          ? 'every declared target has an independently validated legal ' + skillName + ' candidate; a conditional outcome remains unresolved'
           : generatedCount === 0
             ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
             : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
@@ -2520,12 +3098,13 @@ function createNativeLegalActionProvider({
         targetCandidateCount: validatedSpecs.length,
         ...(outcomeUnresolved ? {
           outcomeStatus: 'unresolved',
-          outcomeReasonCode: unresolvedHealOutcome.reasonCode,
-          outcomeUnresolvedInputs: unresolvedHealOutcome.unresolvedInputs.slice(),
-          outcomeEvidence: unresolvedHealOutcome.evidence,
+          outcomeReasonCode: unresolvedOutcome.reasonCode,
+          outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
+          outcomeEvidence: unresolvedOutcome.evidence,
+          outcomeHypotheses: structuredClone(unresolvedOutcome.hypotheses),
           evidence: {
             targetSetEvidence: targetSet.evidence,
-            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_multiplier_is_source_backed'
+            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_conditional_rider_evidence_is_source_backed'
           }
         } : {}),
         targetSetEvidence: targetSet.evidence,
@@ -2551,6 +3130,11 @@ function createNativeLegalActionProvider({
         providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
         runtimeInventory: Object.freeze({
           skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
+          candidateSkillNames: Object.freeze(candidateSkillNames.slice()),
+          unrecognizedSkillNames: Object.freeze(unrecognizedSkillNames.slice()),
+          unrecognizedSkillDispositions: Object.freeze(
+            unrecognizedSkillDispositions.map(row => Object.freeze(structuredClone(row)))
+          ),
           evidence: runtimeInventory.evidence ? Object.freeze(structuredClone(runtimeInventory.evidence)) : null,
           mode: runtimeInventory.mode
         }),
@@ -2606,8 +3190,13 @@ function createNativeLegalActionProvider({
         }
         : resolveRuntimeSkillInventory(actor, actorId, context, catalogSnapshot.kits[actor.class], requireRuntimeSkillInventory);
       const inventoryDecisionBound = decisionSkillInventory.mode === 'decision_bound_runtime_inventory';
-      const unresolvedActionDispositions = (decisionMetadata?.skillDispositionReport || [])
-        .filter(row => ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status));
+      const unrecognizedRuntimeSkillDispositions =
+        decisionMetadata?.runtimeInventory?.unrecognizedSkillDispositions || [];
+      const unresolvedActionDispositions = [
+        ...(decisionMetadata?.skillDispositionReport || [])
+          .filter(row => ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status)),
+        ...unrecognizedRuntimeSkillDispositions
+      ];
       const completeActionSet = inventoryDecisionBound && unresolvedActionDispositions.length === 0;
       if (requireRuntimeSkillInventory) {
         assertActorKnownSkillsMatchInventory(actorKnownSkills, decisionSkillInventory, actorId);
@@ -2661,18 +3250,21 @@ function createNativeLegalActionProvider({
           providerCallbackBindingEchoRequired: decisionMetadata.providerCallbackBindingEchoRequired === true
         } : {}),
         ...(decisionMetadata?.skillDispositionReport ? {
-          // Preserve rejected/excluded skill candidates alongside legal actions.
-          // This is necessary for accepted/rejected parity audits: a validated
-          // callback echo must remain traceable even when it produced no action.
+          // Preserve rejected/excluded canonical class-kit skills alongside
+          // legal actions for accepted/rejected parity audits.
           skillDispositionReport: Object.freeze(structuredClone(decisionMetadata.skillDispositionReport))
         } : {}),
+        unrecognizedRuntimeSkillDispositions: Object.freeze(
+          structuredClone(unrecognizedRuntimeSkillDispositions)
+        ),
         // Complete is deliberately false when the provider substituted the
         // canonical class kit for a missing decision-time inventory. That list
         // is not an observed actor loadout and may omit or invent alternatives.
         completeActionSet,
         actionSetCompleteness: completeActionSet ? 'complete'
-          : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
-            : 'decision_time_skill_inventory_unbound',
+          : unrecognizedRuntimeSkillDispositions.length ? 'known_candidates_with_unrecognized_runtime_skills'
+            : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
+              : 'decision_time_skill_inventory_unbound',
         unresolvedActionDispositions: Object.freeze(unresolvedActionDispositions.map(row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
@@ -2728,9 +3320,21 @@ function createNativeCatalogStochasticSearchRuntime({
     requireDecisionBindingEcho, unresolvedAvailabilityPolicy
   });
   const effectiveActionResolvers = legalActionsProvider.resolveActionResolvers();
+  const completeInventoryLegalActionsProvider = (...args) => {
+    const legalActions = legalActionsProvider(...args);
+    const runtimeInventory = legalActions?._nativeDecisionMetadata?.runtimeInventory;
+    const unrecognizedSkillNames = Array.isArray(runtimeInventory?.unrecognizedSkillNames)
+      ? runtimeInventory.unrecognizedSkillNames.filter(name => typeof name === 'string') : [];
+    if (unrecognizedSkillNames.length) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
+        'native stochastic search requires every decision-bound inventory skill to have a canonical actor-class action mapping',
+        { actorId: String(args[1] ?? ''), unrecognizedSkillNames });
+    }
+    return legalActions;
+  };
   return createNativeStochasticSearchRuntime({
     ...runtimeOptions,
-    legalActionsProvider,
+    legalActionsProvider: completeInventoryLegalActionsProvider,
     actionResolvers: effectiveActionResolvers
   });
 }
