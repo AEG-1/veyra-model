@@ -699,6 +699,146 @@ const changedScenarioRandomSeedWorlds = worlds.map((world, index) => index === 0
 }) : world);
 runCacheRevision(changedScenarioRandomSeedWorlds, 'scenario randomization seed');
 
+// R824 resumable schedule contract: a page may reserve only one full root
+// candidate set, and failed/deferred cells must remain in a verifiable cursor.
+// This exercises the maintained scheduler rather than a test-only model.
+const schedulerProviderId = 'r824-scheduler-transient-legal-actions';
+const schedulerProviderIdentity = {
+  id: schedulerProviderId,
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: schedulerProviderId,
+    behavior: 'one transient failure for first scheduled world cell'
+  })
+};
+let schedulerTransientFailurePending = true;
+const schedulerTransientProvider = (roster, currentActorId, context = {}) => {
+  if (schedulerTransientFailurePending
+      && context.scenarioId === worlds[0].scenario.scenarioId) {
+    schedulerTransientFailurePending = false;
+    const error = new Error('R824 synthetic transient scheduled-cell failure');
+    error.code = 'R824_TEST_TRANSIENT_SCHEDULE_FAILURE';
+    throw error;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const schedulerPageArgs = {
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: schedulerTransientProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: schedulerProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  // One complete root-candidate set per page. The schedule still selects all
+  // four cells, so the remaining three must be represented as pending work.
+  maxTotalBranches: rootCandidates.length,
+  enableCellResultCache: false
+};
+const runSchedulerPage = (resumeCursor, revisedWorlds = worlds) =>
+  Ensemble.runOpponentPolicyEnsemble({
+    ...schedulerPageArgs,
+    worlds: revisedWorlds,
+    ...(resumeCursor ? { resumeCursor } : {})
+  });
+const firstSchedulerPage = runSchedulerPage(null);
+const firstSchedulerSchedule = firstSchedulerPage.diagnostics.performance.schedule;
+const firstSchedulerExpectedKeys = [
+  [worlds[0], trackedLowestTargetPolicy],
+  [worlds[1], trackedHighestTargetPolicy],
+  [worlds[0], trackedHighestTargetPolicy],
+  [worlds[1], trackedLowestTargetPolicy]
+].map(([world, policy]) => JSON.stringify([
+  world.worldId, policy.id, policy.version, policy.configSha256
+]));
+assert.equal(schedulerTransientFailurePending, false,
+  'the first selected cell must consume the one-shot transient provider failure');
+assert.equal(firstSchedulerPage.diagnostics.cells.length, 1);
+assert.equal(firstSchedulerPage.diagnostics.cells[0].status, 'omitted');
+assert.equal(firstSchedulerPage.diagnostics.cells[0].cellKey, firstSchedulerExpectedKeys[0]);
+assert.equal(firstSchedulerPage.diagnostics.performance.workload.omittedCellCount, 1);
+assert.equal(firstSchedulerPage.diagnostics.performance.workload.completedCellCount, 0);
+assert.equal(firstSchedulerSchedule.branchBudgetUsed, rootCandidates.length);
+assert.equal(firstSchedulerSchedule.branchBudgetDeferredCellCount, 3);
+assert.deepEqual(firstSchedulerSchedule.pendingCellKeys, firstSchedulerExpectedKeys);
+assert.ok(firstSchedulerSchedule.nextCursor,
+  'a failed plus branch-budget-deferred page must return a resume cursor');
+assert.equal(firstSchedulerSchedule.exhausted, false);
+
+// Cursor integrity and schedule identity must be checked before any resumed
+// simulation can run.
+const tamperedSchedulerCursor = {
+  ...firstSchedulerSchedule.nextCursor,
+  checkpointSha256: DIGEST('f')
+};
+assert.throws(
+  () => runSchedulerPage(tamperedSchedulerCursor),
+  error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'a cursor whose checkpoint digest no longer matches its position/pending set must be rejected'
+);
+const revisedSchedulerWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    randomSeed: world.scenario.randomSeed + 1
+  }
+}) : world);
+assert.throws(
+  () => runSchedulerPage(firstSchedulerSchedule.nextCursor, revisedSchedulerWorlds),
+  error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a resume cursor must not cross into a changed source-world scenario/randomization schedule'
+);
+
+// Every subsequent page retains the same schedule identity and one-cell
+// branch cap. It retries the first failed cell before draining deferred cells.
+const resumedSchedulerCompletedKeys = [];
+const resumedSchedulerAttemptCounts = new Map([
+  [firstSchedulerPage.diagnostics.cells[0].cellKey, 1]
+]);
+let schedulerCursor = firstSchedulerSchedule.nextCursor;
+let schedulerResumePageCount = 0;
+while (schedulerCursor) {
+  assert.ok(schedulerResumePageCount < 4,
+    'four scheduled cells must drain in four bounded resume pages');
+  const page = runSchedulerPage(schedulerCursor);
+  const schedule = page.diagnostics.performance.schedule;
+  assert.equal(schedule.attemptedCellCount, 1);
+  assert.equal(schedule.branchBudgetUsed, rootCandidates.length);
+  assert.equal(schedule.retryCellCount, 4 - schedulerResumePageCount);
+  assert.equal(schedule.branchBudgetDeferredCellCount, 3 - schedulerResumePageCount);
+  assert.equal(page.diagnostics.cells.length, 1);
+  assert.equal(page.diagnostics.cells[0].status, 'complete');
+  assert.equal(page.evaluation.worldCells.length, 1);
+  const completedKey = page.diagnostics.cells[0].cellKey;
+  assert.equal(completedKey, firstSchedulerExpectedKeys[schedulerResumePageCount]);
+  assert.ok(!resumedSchedulerCompletedKeys.includes(completedKey),
+    'a completed world-policy cell must not be replayed by a later cursor page');
+  resumedSchedulerCompletedKeys.push(completedKey);
+  resumedSchedulerAttemptCounts.set(
+    completedKey,
+    (resumedSchedulerAttemptCounts.get(completedKey) || 0) + 1
+  );
+  assert.equal(schedule.pendingCellKeys.length, 3 - schedulerResumePageCount);
+  assert.equal(schedule.exhausted, schedule.nextCursor === null);
+  schedulerCursor = schedule.nextCursor;
+  schedulerResumePageCount += 1;
+}
+assert.equal(schedulerResumePageCount, 4);
+assert.deepEqual(resumedSchedulerCompletedKeys, firstSchedulerExpectedKeys);
+assert.deepEqual([...resumedSchedulerAttemptCounts.entries()], [
+  [firstSchedulerExpectedKeys[0], 2],
+  [firstSchedulerExpectedKeys[1], 1],
+  [firstSchedulerExpectedKeys[2], 1],
+  [firstSchedulerExpectedKeys[3], 1]
+], 'the failed first cell is retried once; successful cells are completed once only');
+
+
 const changedCachePolicySet = [
   Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-r376-cache-policy-low-revision',
