@@ -1121,9 +1121,26 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
   };
 }
 
+function cloneRuntimeDecisionContext(context) {
+  const {
+    gameClientState: _sourcePayload,
+    gameClientSourceResponseIdentity,
+    gameClientSkillInventoryObservation,
+    ...cloneableContext
+  } = context || {};
+  const cloned = structuredClone(cloneableContext);
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientSourceResponseIdentity')) {
+    cloned.gameClientSourceResponseIdentity = gameClientSourceResponseIdentity;
+  }
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientSkillInventoryObservation')) {
+    cloned.gameClientSkillInventoryObservation = gameClientSkillInventoryObservation;
+  }
+  return cloned;
+}
+
 function providerCallbackContext(decisionContext, callbackBinding) {
   return {
-    ...structuredClone(decisionContext),
+    ...cloneRuntimeDecisionContext(decisionContext),
     runtimeProviderCallbackBinding: structuredClone(callbackBinding)
   };
 }
@@ -2001,23 +2018,28 @@ function createNativeLegalActionProvider({
           'do not combine runtimeSkillInventoryProvider with caller-supplied context.actorSkillInventory');
       }
       runtimeInventoryInvocation += 1;
-      const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
-      const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
-      // The live state payload and its opaque R244 identity are one
-      // indivisible source capability. Deep-clone the remaining caller context,
-      // but pass these two exact references through unchanged: cloning either
-      // the payload or token would erase the raw-response identity proof.
+      // Keep the raw response out of context fingerprints and generic clones.
+      // The pre-callback inventory sidecar and opaque response token are
+      // reattached unchanged, while the raw payload is passed only to the
+      // Native reader for a WeakMap identity check (never nested traversal).
       const {
         gameClientState: exactSourceResponsePayload,
         gameClientSourceResponseIdentity: exactSourceResponseIdentity,
+        gameClientSkillInventoryObservation: exactSourceSkillInventoryObservation,
         ...cloneableRuntimeInventoryContext
       } = context;
-      const runtimeInventoryContext = structuredClone(cloneableRuntimeInventoryContext);
+      const decisionStateContext = {
+        ...structuredClone(cloneableRuntimeInventoryContext),
+        ...(Object.prototype.hasOwnProperty.call(context, 'gameClientSourceResponseIdentity')
+          ? { gameClientSourceResponseIdentity: exactSourceResponseIdentity } : {}),
+        ...(Object.prototype.hasOwnProperty.call(context, 'gameClientSkillInventoryObservation')
+          ? { gameClientSkillInventoryObservation: exactSourceSkillInventoryObservation } : {})
+      };
+      const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, decisionStateContext);
+      const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
+      const runtimeInventoryContext = cloneRuntimeDecisionContext(context);
       if (Object.prototype.hasOwnProperty.call(context, 'gameClientState')) {
         runtimeInventoryContext.gameClientState = exactSourceResponsePayload;
-      }
-      if (Object.prototype.hasOwnProperty.call(context, 'gameClientSourceResponseIdentity')) {
-        runtimeInventoryContext.gameClientSourceResponseIdentity = exactSourceResponseIdentity;
       }
       const readerResult = runtimeSkillInventoryProvider({
         roster: structuredClone(roster),
@@ -2044,7 +2066,7 @@ function createNativeLegalActionProvider({
       // In strict mode it must echo that binding in its result, preventing a
       // stale cached response from silently crossing decision/branch boundaries.
       decisionContext = {
-        ...structuredClone(context),
+        ...cloneRuntimeDecisionContext(context),
         decisionKey,
         runtimeDecisionBinding: structuredClone(decisionBinding)
       };
@@ -2150,7 +2172,7 @@ function createNativeLegalActionProvider({
         ...availabilityRequest,
         context: availabilityCallbackBinding
           ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
-          : structuredClone(decisionContext)
+          : cloneRuntimeDecisionContext(decisionContext)
       });
       if (requireDecisionBindingEcho) {
         assertDecisionBindingEcho(availabilityResult, availabilityCallbackBinding, 'availabilityProvider', actorId, skillName);
@@ -2223,7 +2245,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -2252,7 +2274,7 @@ function createNativeLegalActionProvider({
       };
       if (skillName === 'Sanctified Breach') {
         const hasCurrentViewerR244Binding = Boolean(decisionContext
-          && decisionContext.gameClientState
+          && decisionContext.gameClientSkillInventoryObservation
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding);
         if (hasCurrentViewerR244Binding) {
@@ -2277,7 +2299,7 @@ function createNativeLegalActionProvider({
             ...targetRequest,
             context: targetCallbackBinding
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
-              : structuredClone(decisionContext)
+              : cloneRuntimeDecisionContext(decisionContext)
           });
           if (requireDecisionBindingEcho) {
             assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -2370,7 +2392,7 @@ function createNativeLegalActionProvider({
         // so a malformed recipient still yields a source-only incomplete
         // diagnostic. Its candidate set is never used on either early return.
         const hasCurrentViewerR244Binding = decisionContext
-          && decisionContext.gameClientState
+          && decisionContext.gameClientSkillInventoryObservation
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding;
         if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
@@ -2508,7 +2530,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
@@ -2626,7 +2648,7 @@ function createNativeLegalActionProvider({
           ...envelopeRequest,
           context: envelopeCallbackBinding
             ? providerCallbackContext(decisionContext, envelopeCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneRuntimeDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);

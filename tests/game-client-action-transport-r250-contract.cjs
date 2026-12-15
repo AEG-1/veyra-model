@@ -8043,7 +8043,7 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
     'a callback-substituted descriptor must invalidate the full pre-callback inventory binding');
     assert.equal(descriptor.name, 'Slash',
       'the fixture proves the page callback did mutate the raw descriptor');
@@ -8102,7 +8102,7 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
     'removing an unselected descriptor after pre-callback capture must invalidate the complete inventory');
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
