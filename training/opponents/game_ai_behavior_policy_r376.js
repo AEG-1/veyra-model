@@ -633,13 +633,23 @@ function createGameAiBehaviorPolicy({
     if (!actorRef) throw new TypeError('selector input is missing structural actorRef');
     const active = input.observation.units.find(unit => unit.ref === actorRef);
     if (!active || active.side !== 'self' || !isRecord(active.public)) throw new TypeError('active actor public observation is missing');
+    const hadProfile = states.has(actorRef);
     const profile = profileFor(actorRef);
-    const chosen = selectRotationSkill(profile, input.candidates, active.public);
-    if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
-    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
-    const supportTargeted = applySupportTargetPreference(profile, input, targeted);
-    advanceProfile(profile, supportTargeted, chosen.slotIndex);
-    return supportTargeted.handle;
+    const profileBefore = hadProfile ? structuredClone(profile) : null;
+    try {
+      const chosen = selectRotationSkill(profile, input.candidates, active.public);
+      if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
+      const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
+      const supportTargeted = applySupportTargetPreference(profile, input, targeted);
+      advanceProfile(profile, supportTargeted, chosen.slotIndex);
+      return supportTargeted.handle;
+    } catch (error) {
+      // Invalid support observations/candidate identities must not consume an
+      // actor's rotation slot, sticky target or even create a partial actor row.
+      if (hadProfile) states.set(actorRef, profileBefore);
+      else states.delete(actorRef);
+      throw error;
+    }
   }
   return Object.freeze({
     id, version, configSha256, selectAction,
