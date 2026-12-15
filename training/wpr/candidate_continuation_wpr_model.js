@@ -720,7 +720,9 @@ function deepFreeze(value) {
 
 /**
  * Fit a dedicated candidate-continuation WPR model from the exact R419
- * training partition. The R824 rows must retain same-process receipt identity;
+ * developmentRows input (training, model-selection and calibration only).
+ * The final-test artifact is never accepted by this API. R824 rows retain
+ * same-process receipt identity;
  * synthetic fixtures are rejected by the population partitioner. Draws are
  * counted but excluded from this binary target. Each source match receives
  * equal total fit weight so matches with more candidate/world branches do not
@@ -729,13 +731,12 @@ function deepFreeze(value) {
  * The result is a fitted development model only. It cannot score until a
  * separately versioned calibration artifact is implemented and bound.
  */
-function fitCandidateContinuationWprModel({
-  rows,
-  populationContract,
-  splitManifest
-} = {}) {
+function fitCandidateContinuationWprModel(input = {}) {
+  exactKeys(input, ['developmentRows', 'populationContract', 'splitManifest'],
+    'candidateContinuationWprTrainingInput');
+  const { developmentRows, populationContract, splitManifest } = input;
   const partition = R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract, splitManifest
+    developmentRows, populationContract, splitManifest
   });
   if (!partition.trainingEligible) {
     fail('candidate-continuation source-match training partition is not eligible',
@@ -962,8 +963,10 @@ function calibrationPredictions(model, rows) {
 
 /**
  * Fit one deterministic Platt map on the declared, disjoint R419 calibration
- * partition. Every source match has equal total weight; draws remain in the
- * receipt digest/counts but do not enter the binary calibration objective.
+ * partition from developmentRows only. Final-test rows are not accepted,
+ * materialized or inspected by this API. Every source match has equal total
+ * weight; draws remain in the receipt digest/counts but do not enter the
+ * binary calibration objective.
  */
 function fitSourceMatchWeightedPlatt(predictions) {
   if (!Array.isArray(predictions) || !predictions.length) {
@@ -1179,15 +1182,13 @@ function validateCandidateContinuationWprCalibration(calibration, model) {
   return Object.freeze(calibration);
 }
 
-function fitCandidateContinuationWprCalibration({
-  model,
-  rows,
-  populationContract,
-  splitManifest
-} = {}) {
+function fitCandidateContinuationWprCalibration(input = {}) {
+  exactKeys(input, ['model', 'developmentRows', 'populationContract', 'splitManifest'],
+    'candidateContinuationWprCalibrationInput');
+  const { model, developmentRows, populationContract, splitManifest } = input;
   const validatedModel = validateCandidateContinuationWprModel(model);
   const partition = R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract, splitManifest
+    developmentRows, populationContract, splitManifest
   });
   if (!partition.trainingEligible
       || partition.populationContractSha256 !== validatedModel.populationContractSha256
