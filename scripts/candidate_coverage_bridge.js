@@ -35,6 +35,12 @@ function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) fail(label + ' must be a nonempty string');
   return value.trim();
 }
+function requireStringIdentity(value, label, code = 'R550_ACTOR_IDENTITY_INVALID') {
+  if (typeof value !== 'string' || !value.trim()) {
+    fail(label + ' must be a nonempty string identity', code);
+  }
+  return value;
+}
 function requireDigest(value, label) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) fail(label + ' must be SHA-256');
   return value.toLowerCase();
@@ -494,35 +500,33 @@ function createR173LegalActionSetFromR514({
     fail('runtimeApi must expose the maintained R173 counterfactual contract');
   }
   if (!Array.isArray(roster) || !roster.length) fail('complete native roster is required');
-  const actorKey = requireText(String(actorId ?? ''), 'actorId');
-  const actorRows = roster.filter(unit => String(unit?.id ?? '') === actorKey);
-  if (actorRows.length !== 1) fail('actorId must resolve to exactly one roster member');
-  const actor = actorRows[0];
-  if (!['ally', 'enemy'].includes(String(actor.side))
-      || actor.slotVacant === true || actor.alive !== true
-      || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp) || actor.hp <= 0) {
-    fail('only a living occupied actor can receive an R173 candidate set');
-  }
-
+  const actorKey = requireStringIdentity(actorId, 'actorId');
   const modeLabel = requireText(mode, 'mode');
   const slotsPerSide = modeLabel === '1v1' ? 1 : modeLabel === '5v5' ? 5 : 0;
   const sideCounts = { ally: 0, enemy: 0 };
   const rosterIds = [];
   const rosterIdSet = new Set();
   for (const [index, unit] of roster.entries()) {
-    if (!isRecord(unit) || unit.id == null || !String(unit.id).trim()
-        || !['ally', 'enemy'].includes(String(unit.side))) {
-      fail('roster[' + index + '] has invalid identity or side');
+    if (!isRecord(unit)) fail('roster[' + index + '] must be a record', 'R550_ROSTER_IDENTITY_INVALID');
+    const id = requireStringIdentity(unit.id, 'roster[' + index + '].id', 'R550_ROSTER_IDENTITY_INVALID');
+    if (typeof unit.side !== 'string' || !['ally', 'enemy'].includes(unit.side)) {
+      fail('roster[' + index + '] has an invalid side', 'R550_ROSTER_IDENTITY_INVALID');
     }
-    const id = String(unit.id);
-    if (rosterIdSet.has(id)) fail('roster contains duplicate unit IDs');
+    if (rosterIdSet.has(id)) fail('roster contains duplicate unit IDs', 'R550_ROSTER_IDENTITY_INVALID');
     rosterIdSet.add(id);
     rosterIds.push(id);
-    sideCounts[String(unit.side)] += 1;
+    sideCounts[unit.side] += 1;
   }
   if (!slotsPerSide || sideCounts.ally !== slotsPerSide || sideCounts.enemy !== slotsPerSide
       || roster.length !== slotsPerSide * 2) {
     fail('mode must match a complete balanced 1v1 or 5v5 roster');
+  }
+  const actorRows = roster.filter(unit => unit.id === actorKey);
+  if (actorRows.length !== 1) fail('actorId must resolve to exactly one roster member', 'R550_ACTOR_IDENTITY_INVALID');
+  const actor = actorRows[0];
+  if (actor.slotVacant === true || actor.alive !== true
+      || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp) || actor.hp <= 0) {
+    fail('only a living occupied actor can receive an R173 candidate set');
   }
 
   if (!isRecord(receipt) || receipt.schema !== 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1'
@@ -564,14 +568,14 @@ function createR173LegalActionSetFromR514({
 
   const manifestsByActor = new Map();
   for (const manifest of offlineActorLoadoutManifests) {
-    const id = String(manifest?.actorId ?? '');
-    if (!id || manifestsByActor.has(id)) fail('loadout manifests must have unique actor IDs');
+    const id = requireStringIdentity(manifest?.actorId, 'loadout manifest actorId');
+    if (manifestsByActor.has(id)) fail('loadout manifests must have unique actor IDs');
     manifestsByActor.set(id, manifest);
   }
   if (manifestsByActor.size !== roster.length || rosterIds.some(id => !manifestsByActor.has(id))) {
     fail('one explicit Tier-1 loadout manifest is required for every roster actor');
   }
-  const orderedManifests = roster.map(unit => structuredClone(manifestsByActor.get(String(unit.id))));
+  const orderedManifests = roster.map(unit => structuredClone(manifestsByActor.get(unit.id)));
   const manifestSetSha256 = hashOfflineSelfPlayValueR500(orderedManifests);
   if (manifestSetSha256 !== receipt.provenance?.loadoutManifestSetSha256
       || manifestSetSha256 !== audit.actorManifestSetSha256) {
@@ -629,7 +633,9 @@ function createR173LegalActionSetFromR514({
   const actionsBySkill = new Map();
   for (const action of receipt.legalActions) {
     const name = actionSkillName(action);
-    if (!name || !manifestNameSet.has(name) || String(action.actorId ?? '') !== actorKey) {
+    const candidateActorId = requireStringIdentity(action?.actorId, 'R511 candidate actorId',
+      'R550_ACTION_ACTOR_IDENTITY_INVALID');
+    if (!name || !manifestNameSet.has(name) || candidateActorId !== actorKey) {
       fail('R511 candidate is outside the explicitly declared actor inventory');
     }
     if (!actionsBySkill.has(name)) actionsBySkill.set(name, []);
@@ -637,7 +643,7 @@ function createR173LegalActionSetFromR514({
   }
 
   const opponentTargetDomainComplete = roster
-    .filter(unit => String(unit.side) !== String(actor.side) && unit.slotVacant !== true)
+    .filter(unit => unit.side !== actor.side && unit.slotVacant !== true)
     .every(unit => typeof unit.alive === 'boolean'
       && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp >= 0
       && unit.alive === (unit.hp > 0));
@@ -777,14 +783,14 @@ function createR173LegalActionSetFromR514({
   unresolvedNativeActions.sort((a, b) => a.skillName.localeCompare(b.skillName));
 
   const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
-    && String(unit.side) !== String(actor.side)
+    && unit.side !== actor.side
     && unit.alive === true && typeof unit.hp === 'number'
-    && Number.isFinite(unit.hp) && unit.hp > 0).map(unit => String(unit.id)).sort();
+    && Number.isFinite(unit.hp) && unit.hp > 0).map(unit => unit.id).sort();
   const eligibleSet = new Set(eligibleTargetIds);
-  const excludedUnits = roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
-    unitId: String(unit.id),
+  const excludedUnits = roster.filter(unit => !eligibleSet.has(unit.id)).map(unit => ({
+    unitId: unit.id,
     reason: unit.slotVacant === true ? 'vacant_slot'
-      : String(unit.side) === String(actor.side) ? 'same_side'
+      : unit.side === actor.side ? 'same_side'
         : 'not_living_opponent',
     evidence: 'R550 complete-roster partition; eligible attack targets are living non-vacant opposing combatants only'
   }));
@@ -905,11 +911,18 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
       fail('scenario binding must provide mode, cluster, seed, side order, root cycle snapshot and every actor manifest');
     }
     if (!Array.isArray(roster)) fail('current decision roster is required');
-    const currentActorId = String(actorId);
+    const currentActorId = requireStringIdentity(actorId, 'actorId');
+    const rosterIds = roster.map((unit, index) => {
+      if (!isRecord(unit)) fail('roster[' + index + '] must be a record', 'R550_ROSTER_IDENTITY_INVALID');
+      return requireStringIdentity(unit.id, 'roster[' + index + '].id', 'R550_ROSTER_IDENTITY_INVALID');
+    });
+    if (new Set(rosterIds).size !== rosterIds.length) {
+      fail('current decision roster contains duplicate actor identities', 'R550_ROSTER_IDENTITY_INVALID');
+    }
     const decisionCycleEligibleActorIds = roster.filter(unit => unit
       && unit.slotVacant !== true && unit.alive === true
       && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp > 0)
-      .map(unit => String(unit.id));
+      .map(unit => unit.id);
     if (!decisionCycleEligibleActorIds.includes(currentActorId)) {
       fail('current Engine decision actor is not in the live roster cycle snapshot',
         'R550_DECISION_ACTOR_OUTSIDE_CYCLE_SNAPSHOT');
