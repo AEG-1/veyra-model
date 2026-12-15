@@ -120,6 +120,11 @@ delete r380Recipient.public.hp;
 assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHealthInput),
   error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
   'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
+const r380BadHandleInput = structuredClone(r380Input);
+r380BadHandleInput.candidates[1].handle = 'candidate:99';
+assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHandleInput),
+  error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must reject a target candidate whose handle is not bound to its current legal-set index');
 assert.throws(() => Ensemble.createR380SupportTriagePolicyDescriptor({
   id: 'r824-r380-invalid-support-rule',
   defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
