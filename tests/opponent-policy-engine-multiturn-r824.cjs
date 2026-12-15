@@ -1128,3 +1128,77 @@ for (const unaware of tauntUnawareSelections) {
   assert.equal(unaware.selectedTargetHp, 100);
   assert.equal(unaware.selectedTargetTauntTurns, 0);
 }
+
+// Exercise the same Taunt root through the maintained R173 counterfactual
+// Engine trace so that the fixture's token-cost evidence is checked against
+// committed before/after combatant snapshots, not only against policy inputs.
+const tauntTokenLedgerProviderIdentity = {
+  id: 'r824-taunt-token-ledger-provider',
+  configSha256: runner.hashJson({
+    id: 'r824-taunt-token-ledger-provider',
+    fixtureEvidence: FIXTURE_EVIDENCE
+  })
+};
+const tauntTokenLedgerOpponentIdentity = {
+  id: 'r824-taunt-token-ledger-opponent',
+  configSha256: runner.hashJson({ id: 'r824-taunt-token-ledger-opponent', selected: 'candidate:0' })
+};
+const tauntTokenLedgerControlledPolicyIdentity = {
+  id: 'r824-taunt-token-ledger-controlled-policy',
+  configSha256: runner.hashJson({ id: 'r824-taunt-token-ledger-controlled-policy', selected: 'candidate:0' })
+};
+const tauntTokenLedgerTrace = runner.runCounterfactualActionComparison({
+  scenarios: [tauntScenarios[0]],
+  legalActionsProvider: tauntTargetLegalActionsProvider,
+  opponentPolicy: actions => actions[0],
+  opponentPolicyId: tauntTokenLedgerOpponentIdentity.id,
+  opponentPolicyVersion: 'v1',
+  opponentPolicyConfigHash: tauntTokenLedgerOpponentIdentity.configSha256,
+  legalActionProviderId: tauntTokenLedgerProviderIdentity.id,
+  legalActionProviderConfigHash: tauntTokenLedgerProviderIdentity.configSha256,
+  continuationPolicy: 'actor_observable_policy',
+  informationMode: 'full_information_diagnostic',
+  actorObservablePolicy: () => 'candidate:0',
+  actorObservablePolicyId: tauntTokenLedgerControlledPolicyIdentity.id,
+  actorObservablePolicyVersion: 'v1',
+  actorObservablePolicyConfigHash: tauntTokenLedgerControlledPolicyIdentity.configSha256,
+  perspectiveSide: 'ally',
+  searchPlies: 2,
+  nodeBudget: 8,
+  maxPlies: 32,
+  maxCandidates: 1,
+  maxTotalBranches: 1
+});
+assert.equal(tauntTokenLedgerTrace.metadata.syntheticOnly, true);
+assert.equal(tauntTokenLedgerTrace.decisions.length, 1);
+assert.equal(tauntTokenLedgerTrace.decisions[0].rankedActions.length, 1);
+assert.equal(tauntTokenLedgerTrace.traces.length, 1);
+const tauntTokenEvents = tauntTokenLedgerTrace.traces[0].events.filter(event =>
+  event.type === 'attack_action' && event.tokenTransition != null);
+const tauntRootTokenEvent = tauntTokenEvents.find(event =>
+  event.actorId === 'ally-paladin-1' && event.skill === 'Taunt');
+const tauntResponseTokenEvent = tauntTokenEvents.find(event =>
+  event.actorId === 'enemy-paladin-1' && event.skill === 'Judgment Bash');
+assert.ok(tauntRootTokenEvent, 'the forced Taunt root must emit an Engine token-transition event');
+assert.ok(tauntResponseTokenEvent, 'the opposing Judgment Bash response must emit an Engine token-transition event');
+assert.ok(tauntTokenEvents.indexOf(tauntResponseTokenEvent) > tauntTokenEvents.indexOf(tauntRootTokenEvent),
+  'the opponent token transition must follow the exact forced root action');
+for (const [event, expectedActorId, expectedBefore, expectedCost, expectedAfter] of [
+  [tauntRootTokenEvent, 'ally-paladin-1', 100, 10, 90],
+  [tauntResponseTokenEvent, 'enemy-paladin-1', 100, 5, 95]
+]) {
+  assert.equal(event.actorId, expectedActorId);
+  assert.equal(event.tokenTransition.before, expectedBefore);
+  assert.equal(event.tokenTransition.cost, expectedCost);
+  assert.equal(event.tokenTransition.costPhase, 'after_action');
+  assert.equal(event.tokenTransition.afterCost, expectedAfter);
+  assert.equal(event.tokenTransition.after, expectedAfter);
+  assert.equal(event.tokenTransition.appliedGain, 0);
+  const beforeActor = event.stateBeforeSnapshot.find(unit => String(unit.id) === expectedActorId);
+  const afterActor = event.stateAfterSnapshot.find(unit => String(unit.id) === expectedActorId);
+  assert.ok(beforeActor, 'the action event must retain the actor pre-state');
+  assert.ok(afterActor, 'the action event must retain the actor post-state');
+  assert.equal(beforeActor.tokens, expectedBefore);
+  assert.equal(afterActor.tokens, expectedAfter,
+    'the Engine roster must reconcile to the explicit per-action token ledger');
+}
