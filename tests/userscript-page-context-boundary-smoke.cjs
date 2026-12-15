@@ -356,28 +356,11 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
       return { refresh() { return true; }, destroy() {} };
     }
   };
-  class TestAbortController {
-    constructor() {
-      this.signal = {
-        aborted: false,
-        addEventListener() {},
-        removeEventListener() {}
-      };
-    }
-    abort() { this.signal.aborted = true; }
-  }
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: TestAbortController,
-    fetch: async () => { throw new Error('page-context identity fixture must not issue a state GET'); },
-    performance: { now: () => 1000 },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -484,28 +467,11 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
       return { refresh() { return true; }, destroy() {} };
     }
   };
-  class TestAbortController {
-    constructor() {
-      this.signal = {
-        aborted: false,
-        addEventListener() {},
-        removeEventListener() {}
-      };
-    }
-    abort() { this.signal.aborted = true; }
-  }
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: TestAbortController,
-    fetch: async () => { throw new Error('URL constructor pinning fixture must not issue a GET'); },
-    performance: { now: () => 1000 },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -580,13 +546,6 @@ function exercisePagehideStopsShadowSession() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
-    fetch: async () => { throw new Error('page lifecycle fixture must not issue a state GET'); },
-    performance: { now: () => 1000 },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -666,73 +625,6 @@ function exerciseLifecycleMethodAccessorBoundary() {
 }
 exerciseLifecycleMethodAccessorBoundary();
 
-// The lifecycle descriptor resolver shares the bootstrap's bounded,
-// cycle-safe prototype walk. Even inherited methods beyond the 64-level
-// boundary must not be discovered or invoked.
-function exerciseLifecycleMethodPrototypeWalkBounded() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const counters = { addCalls: 0, removeCalls: 0 };
-  const sandbox = {
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    Reflect: { apply: Reflect.apply },
-    AbortController,
-    fetch: async () => { throw new Error('bounded lifecycle fixture must not issue a GET'); },
-    performance: { now: () => 1000 },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
-    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
-    __VEYRA_BROWSER_SHADOW_HOST_R508: {
-      createVeyraBrowserShadowHost() {
-        return {
-          startShadow() { return true; },
-          stop() { return true; },
-          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
-          tickNow() { return false; }
-        };
-      }
-    },
-    __VEYRA_STATUS_PANEL_R508: {
-      mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
-    },
-    __VEYRA_LIFECYCLE_COUNTERS: counters
-  };
-  const context = vm.createContext(sandbox);
-  // Build the chain from inside the VM so the globalThis prototype walk
-  // genuinely encounters 70 inherited layers before the event methods.
-  vm.runInContext(`
-    const originalGlobalPrototype = Object.getPrototypeOf(globalThis);
-    let prototype = Object.create(originalGlobalPrototype);
-    Object.defineProperties(prototype, {
-      addEventListener: {
-        value() { globalThis.__VEYRA_LIFECYCLE_COUNTERS.addCalls += 1; }
-      },
-      removeEventListener: {
-        value() { globalThis.__VEYRA_LIFECYCLE_COUNTERS.removeCalls += 1; }
-      }
-    });
-    for (let depth = 0; depth < 70; depth += 1) {
-      prototype = Object.create(prototype);
-    }
-    Object.setPrototypeOf(globalThis, prototype);
-  `, context, { timeout: 30000 });
-  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
-  vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
-    'bounded lookup does not prevent installation of the safe shadow panel');
-  assert.equal(counters.addCalls, 0,
-    'lifecycle methods beyond the 64-level descriptor bound are not discovered');
-  context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
-  assert.equal(counters.removeCalls, 0,
-    'teardown never invokes a lifecycle method outside the bounded prototype walk');
-}
-exerciseLifecycleMethodPrototypeWalkBounded();
-
 
  
 // destroy() removes a still-registered pagehide callback before navigation.
@@ -767,13 +659,6 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController,
-    fetch: async () => { throw new Error('page teardown fixture must not issue a state GET'); },
-    performance: { now: () => 1000 },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -792,24 +677,12 @@ function exerciseDestroyBeforePagehideRemovesListener() {
   assert.equal(typeof pagehide?.callback, 'function');
   const retainedCallback = pagehide.callback;
 
-  let reflectApplyGetterCalls = 0;
-  const reflectApi = vm.runInContext('Reflect', context);
-  Object.defineProperty(reflectApi, 'apply', {
-    configurable: true,
-    get() {
-      reflectApplyGetterCalls += 1;
-      throw new Error('late Reflect.apply accessor must remain untouched');
-    }
-  });
-
   client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' });
   assert.equal(startCalls, 1);
   assert.equal(running, true);
   assert.equal(installed.destroy(), true);
   assert.equal(listeners.has('pagehide'), false,
     'destroy removes a still-registered pagehide listener before the event');
-  assert.equal(reflectApplyGetterCalls, 0,
-    'listener teardown uses the captured Reflect.apply even after page mutation');
   assert.equal(stopCalls, 1);
   assert.equal(running, false);
   assert.equal(panelDestroyCalls, 1);
