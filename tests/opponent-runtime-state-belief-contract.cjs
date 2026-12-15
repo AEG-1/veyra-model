@@ -878,6 +878,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
 // Engine legality or decision eligibility.
 {
   const source = payload();
+  source.me.skills[1].cost_multiplier = null;
   Object.assign(source.me.skills[0], {
     skill_numeric_id: 17,
     type: 'attack',
@@ -939,6 +940,10 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(missingCooldown.knownness, 'source_field_absent');
   assert.equal(missingCooldown.sourcePath, 'me.skills[1].cooldown_remaining');
   assert.equal(missingCooldown.evidenceRef, rate.evidenceRef);
+  const explicitNull = projected.features.find(row =>
+    row.actorRef === 'ally:1' && row.field === 'actor_skill.1.descriptor.costMultiplier');
+  assert.equal(explicitNull.value, null);
+  assert.equal(explicitNull.knownness, 'explicit_null');
   assert.equal(projected.features.some(row => row.actorRole !== 'controlled_actor'
     && row.field.startsWith('actor_skill.')), false,
   'rich skill descriptors must never be copied into teammate/opponent information sets');
