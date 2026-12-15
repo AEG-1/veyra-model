@@ -55,6 +55,12 @@ const unknownTriggerCases = [
     reason: 'trigger_eligibility_unknown'
   },
   {
+    name: 'Cleric Passive',
+    effect: 'cleric_passive',
+    chance: 1,
+    reason: 'trigger_eligibility_unknown'
+  },
+  {
     name: 'Unregistered caller proc',
     effect: 'unregistered_passive_effect',
     chance: 0.3,
@@ -503,6 +509,10 @@ for (const row of knownNoApplicationCases) {
       name: 'Unregistered caller proc',
       effect: 'unregistered_passive_effect',
       chance: 0.3
+    }, {
+      name: 'Cleric Passive',
+      effect: 'cleric_passive',
+      chance: 1
     }],
     riderOutcomes: {}
   };
@@ -535,6 +545,16 @@ for (const row of knownNoApplicationCases) {
   assert.equal(result.events[0].procResults[1].triggered, null);
   assert.equal(result.events[0].procResults[1].recipientId, null);
   assert.equal(result.events[0].procResults[1].applied.reason, 'effect_not_registered_no_sample');
+  assert.ok(result.uncertainty.some(item => item === 'Cleric Passive'));
+  assert.ok(result.uncertainty.some(item => item.includes('cleric_passive')
+    && item.includes('trigger_eligibility_unknown_no_sample')));
+  assert.equal(result.events[0].procResults[2].status, 'unknown_probability');
+  assert.equal(result.events[0].procResults[2].triggered, null);
+  assert.equal(result.events[0].procResults[2].recipientId, null);
+  assert.deepEqual(result.events[0].procResults[2].applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'trigger_eligibility_unknown', sampled: false
+  });
   assert.ok(result.uncertainty.some(item =>
     item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
@@ -569,6 +589,10 @@ for (const row of knownNoApplicationCases) {
       name: 'Unregistered caller proc',
       effect: 'unregistered_passive_effect',
       chance: 0.3
+    }, {
+      name: 'Cleric Passive',
+      effect: 'cleric_passive',
+      chance: 1
     }],
     riderOutcomes: {}
   };
@@ -661,11 +685,12 @@ for (const row of knownNoApplicationCases) {
     randomSeed: 81016
   }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
     && error.uncertainty.some(item => item === 'Keraunion estimate-only')
+    && error.uncertainty.some(item => item === 'Cleric Passive')
     && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample'))
     && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
   'stochastic strategic move policy must also abstain rather than rank unresolved proc effects');
-  console.log('Unknown-trigger proc policy passed: four named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
+  console.log('Unknown-trigger proc policy passed: five named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
