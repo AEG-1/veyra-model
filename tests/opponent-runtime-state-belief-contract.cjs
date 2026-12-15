@@ -1291,9 +1291,39 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
         formula: { heal_amount: 777, private_heal_formula: 'must-not-enter-skill-event-history' },
         account_id: 'private-event-account-id'
       }
+    },
+    {
+      id: 12, datetime: 'private-zero-skill-time', content: 'private zero skill display',
+      details: {
+        kind: 'advanced_resource',
+        actor: { key: 'enemy-key-1', side: 'enemy' },
+        target: { key: 'enemy-key-2', side: 'enemy' },
+        skill: { id: 0, name: 'Observed Zero-ID Skill' },
+        formula: { resource: 'Rage', before: 0, after: 1 }
+      }
+    },
+    {
+      id: 13, datetime: 'private-malformed-skill-time', content: 'private malformed skill display',
+      details: {
+        kind: 'support',
+        actor: { key: 'enemy-key-1', side: 'enemy' },
+        target: { key: 'ally-key-1', side: 'ally' },
+        skill: { id: 1.5, name: 123 },
+        formula: { shield_amount: 1 }
+      }
+    },
+    {
+      id: 14, datetime: 'private-empty-skill-time', content: 'private empty skill display',
+      details: {
+        kind: 'heal',
+        actor: { key: 'enemy-key-1', side: 'enemy' },
+        target: { key: 'ally-key-1', side: 'ally' },
+        skill: {},
+        formula: { heal_amount: 1 }
+      }
     }
   );
-  source.last_log_id = 11;
+  source.last_log_id = 14;
   const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
   const belief = makeBelief(source, { includeSkillInventory: false });
   const ally = belief.controlledActor;
@@ -1301,13 +1331,13 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
   assert.equal(belief.provider.version, '1.26.0');
-  assert.equal(belief.coverage.observedSkillEventParticipantCount, 16);
+  assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
     assert.match(actor.observedSkillEventEvidenceRevision, /^[0-9a-f]{64}$/);
   }
   assert.notEqual(belief.sourceEvidence.sha256, baseline.sourceEvidence.sha256);
-  for (const id of [6, 7, 8, 9, 10, 11]) {
+  for (const id of [6, 7, 8, 9, 10, 11, 12, 13, 14]) {
     assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:' + id));
   }
   const byLog = (actor, id) => actor.observedSkillEvents.find(row => row.logId === id);
@@ -1342,6 +1372,18 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(healTarget.skillDescriptorKnownness, 'descriptor_absent_or_null_collapsed_by_r246_projection');
   assert.deepEqual(healTarget.skillId, { value: null, knownness: 'descriptor_absent_or_null_collapsed_by_r246_projection' });
   assert.deepEqual(healTarget.skillName, { value: null, knownness: 'descriptor_absent_or_null_collapsed_by_r246_projection' });
+  const zeroIdEvent = byLog(enemyOne, 12);
+  assert.equal(zeroIdEvent.kind, 'advanced_resource');
+  assert.deepEqual(zeroIdEvent.skillId, { value: 0, knownness: 'observed_numeric_zero' });
+  assert.deepEqual(zeroIdEvent.skillName, { value: 'Observed Zero-ID Skill', knownness: 'observed_nonempty_text' });
+  const malformedEvent = byLog(enemyOne, 13);
+  assert.equal(malformedEvent.skillDescriptorKnownness, 'projected_skill_descriptor_object');
+  assert.deepEqual(malformedEvent.skillId, { value: null, knownness: 'malformed_skill_id_type_or_value' });
+  assert.deepEqual(malformedEvent.skillName, { value: null, knownness: 'malformed_skill_name_type_or_value' });
+  const emptyDescriptorEvent = byLog(enemyOne, 14);
+  assert.equal(emptyDescriptorEvent.skillDescriptorKnownness, 'projected_skill_descriptor_object');
+  assert.deepEqual(emptyDescriptorEvent.skillId, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
+  assert.deepEqual(emptyDescriptorEvent.skillName, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
   for (const row of [statusActor, statusTarget, resourceActor, attackTarget, healTarget]) {
     assert.equal(row.participantAttributionKnownness,
       'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role');
