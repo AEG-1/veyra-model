@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.32.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.30.0';
+const PROVIDER_VERSION = '1.33.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.31.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v2';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
@@ -2015,16 +2015,19 @@ function projectTypedExchangeFields(source, sourcePathBase, sourceFieldMap, subj
     return projected;
   }
   for (const [field, value] of Object.entries(source)) {
-    if (typeof value !== 'number' && typeof value !== 'boolean') continue;
-    if (typeof value === 'number' && !Number.isFinite(value)) continue;
+    const valueType = typeof value;
+    if (!['number', 'boolean', 'string'].includes(valueType)) continue;
+    if (valueType === 'number' && !Number.isFinite(value)) continue;
+    if (valueType === 'string' && !value.trim()) continue;
     const sourceField = ownField(sourceFieldMap, field);
     if (!sourceField.present || sourceField.status !== 'present'
         || typeof sourceField.value !== 'string' || !sourceField.value.trim()) continue;
     const item = {
       value,
-      knownness: typeof value === 'boolean'
+      knownness: valueType === 'boolean'
         ? (value ? 'observed_boolean_true' : 'observed_boolean_false')
-        : value === 0 ? 'observed_numeric_zero' : 'observed_numeric',
+        : valueType === 'string' ? 'observed_nonempty_text'
+          : value === 0 ? 'observed_numeric_zero' : 'observed_numeric',
       temporalScope: 'this_exchange_only',
       sourceField: sourceField.value,
       sourcePath: sourcePathBase + '.' + sourceField.value
