@@ -497,6 +497,15 @@ function exerciseFetchPrototypeWalkIsBounded() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    Reflect,
+    Date,
+    performance: { now: () => 1000 },
+    setTimeout() {},
+    clearTimeout() {},
+    setInterval() {},
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: {
       createVeyraBrowserShadowHost() {
@@ -533,6 +542,61 @@ function exerciseFetchPrototypeWalkIsBounded() {
   assert.equal(body.children.length, 0);
 }
 exerciseFetchPrototypeWalkIsBounded();
+
+function exerciseLifecyclePrototypeWalkStopsOnCycle() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { return false; },
+        stop() { return false; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel() {
+      return { refresh() { return true; }, destroy() {} };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    Reflect,
+    Date,
+    performance: { now: () => 1000 },
+    fetch: async () => ({ ok: true }),
+    setTimeout() {},
+    clearTimeout() {},
+    setInterval() {},
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: {},
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi
+  });
+  vm.runInContext(`
+    let prototypeReads = 0;
+    Object.getPrototypeOf = function(target) {
+      prototypeReads += 1;
+      return target;
+    };
+    globalThis.__VEYRA_LIFECYCLE_PROTOTYPE_READS = () => prototypeReads;
+  `, context);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.equal(context.__VEYRA_LIFECYCLE_PROTOTYPE_READS(), 2,
+    'add/remove page lifecycle discovery stop at the first repeated prototype');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().shadowAvailable, true,
+    'a cyclic optional lifecycle chain does not disable the independent shadow host');
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseLifecyclePrototypeWalkStopsOnCycle();
 
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
