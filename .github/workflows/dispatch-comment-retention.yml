@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 concurrency:
   group: veyra-active-issue-comment-retention
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   retain-active-work-context:
