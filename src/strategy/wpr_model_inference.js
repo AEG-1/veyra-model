@@ -1110,9 +1110,15 @@ function validateCandidateContinuationReceipt(input = {}) {
   if (isReceiptV3) {
     const receiptRolloutConfiguration = receipt.rolloutConfiguration;
     const identity = receiptRolloutConfiguration?.continuationPolicyIdentity;
-    if (!isRecord(receiptRolloutConfiguration)
-        || sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256
-        || !isRecord(identity)
+    if (!isRecord(receiptRolloutConfiguration)) {
+      fail('R824 v3 receipt omits its authenticated rollout configuration',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE');
+    }
+    if (sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256) {
+      fail('R824 v3 receipt rollout configuration differs from the independently bound expectation',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+    }
+    if (!isRecord(identity)
         || Object.keys(identity).sort().join('|') !== 'configSha256|id|version'
         || receiptRolloutConfiguration.continuationPolicy !== 'actor_observable_policy'
         || typeof identity.id !== 'string' || !identity.id.trim()
