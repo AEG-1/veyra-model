@@ -921,6 +921,21 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 }), /bounded, probability-free two-option contract/);
 assert.equal(malformedHypothesisContextCalls, 0,
   'probability-bearing hypothesis diagnostics are rejected before any provider callback');
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [{
+    ...unresolvedRootCandidate,
+    legalityEvidence: {
+      outcome: {
+        ...conditionalRiderOutcomeEvidence,
+        hypotheses: { ...conditionalRiderOutcomeEvidence.hypotheses, probability: 0.5 }
+      }
+    }
+  }],
+  luckSamples: 0
+}), /bounded, probability-free two-option contract/,
+'top-level hypothesis payloads cannot assign probabilities either');
 
 let malformedOutcomeContextCalls = 0;
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
