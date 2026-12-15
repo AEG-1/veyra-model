@@ -780,8 +780,6 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
   multiWorldEvaluation: {
     evaluation: result.evaluation,
     diagnostics: result.diagnostics,
-    // This is the exact imported module instance that issued the WeakMap
-    // capability on the producer's original receipt objects.
   },
   candidateContinuationWprEvaluator
 });
@@ -1237,6 +1235,18 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   receiptIssuer: forgedReceiptValidator
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED',
 'planner receipt authenticity is fixed to the internal verify-only capability, not caller callbacks');
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: forgedReceiptValidator
+  }
+}), /must contain exactly/,
+'public chooseStrategicMove rejects caller-supplied receipt validators in the producer result envelope');
 
 const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
 alteredAssemblyActions[0].actionId += ':stale-decision-point';
