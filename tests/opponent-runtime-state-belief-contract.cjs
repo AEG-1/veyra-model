@@ -192,7 +192,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.29.0');
+  assert.equal(belief.provider.version, '1.30.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1226,7 +1226,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.29.0');
+  assert.equal(belief.provider.version, '1.30.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1672,7 +1672,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.29.0');
+  assert.equal(belief.provider.version, '1.30.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
@@ -1695,16 +1695,29 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(statusActor.counterpartRef, 'ally:1');
   assert.deepEqual(statusActor.skillId, { value: 'status-skill-6', knownness: 'observed_nonempty_text' });
   assert.deepEqual(statusActor.skillName, { value: 'Observed Status Skill', knownness: 'observed_nonempty_text' });
-  assert.equal(statusActor.schema, 'veyra.observed_skill_event.r246.v1');
+  assert.equal(statusActor.schema, 'veyra.observed_skill_event.r246.v2');
   assert.equal(statusActor.sourcePath, 'new_logs[id=7].details.skill');
   const resourceActor = byLog(ally, 8);
   assert.equal(resourceActor.kind, 'advanced_resource');
   assert.equal(resourceActor.participantRole, 'actor');
   assert.deepEqual(resourceActor.skillId, { value: 'resource-skill-7', knownness: 'observed_nonempty_text' });
+  const attackActor = byLog(enemyTwo, 9);
+  assert.equal(attackActor.kind, 'attack');
+  assert.equal(attackActor.participantRole, 'actor');
+  assert.equal(attackActor.skillDescriptorAttributionKnownness,
+    'attack_skill_descriptor_bound_to_log_actor');
+  assert.equal(attackActor.skillDescriptorActorSourcePath, 'new_logs[id=9].details.actor');
+  assert.deepEqual(attackActor.skillId, { value: 808, knownness: 'observed_numeric_positive' });
   const attackTarget = byLog(ally, 9);
   assert.equal(attackTarget.kind, 'attack');
   assert.equal(attackTarget.participantRole, 'target');
+  assert.equal(attackTarget.skillDescriptorAttributionKnownness,
+    'attack_target_is_not_skill_descriptor_actor');
+  assert.equal(attackTarget.skillDescriptorActorSourcePath, 'new_logs[id=9].details.actor');
   assert.deepEqual(attackTarget.skillId, { value: 808, knownness: 'observed_numeric_positive' });
+  assert.equal(statusActor.skillDescriptorAttributionKnownness,
+    'non_attack_event_skill_descriptor_actor_unresolved');
+  assert.equal(statusActor.skillDescriptorActorSourcePath, null);
   const supportActor = byLog(enemyOne, 10);
   assert.equal(supportActor.kind, 'support');
   assert.equal(supportActor.participantRole, 'actor');
@@ -1738,6 +1751,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentInventoryPromotion',
       'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
       'matchId', 'ordering', 'participantAttributionKnownness', 'participantRole', 'schema',
+      'skillDescriptorActorSourcePath', 'skillDescriptorAttributionKnownness',
       'skillDescriptorKnownness', 'skillId', 'skillName', 'source', 'sourcePath', 'temporalScope'
     ].sort());
   }
