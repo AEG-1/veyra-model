@@ -53,6 +53,45 @@ function assertMechanicError(fn, field, reason) {
   assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
 }
 
+// Live policy wrappers convert an incomplete mechanic-state input into a
+// complete no-score result; they never leak the validator exception or choose
+// a sibling candidate as though the roster state were known.
+{
+  const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const attacker = makeUnit('policy-attacker-missing-chaos', 'ally');
+  const defender = makeUnit('policy-defender-missing-chaos', 'enemy');
+  delete attacker.chaosMarks;
+  const legalActions = [
+    {
+      actionId: 'slash-one', actorId: attacker.id, targetId: defender.id,
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+    },
+    {
+      actionId: 'slash-two', actorId: attacker.id, targetId: defender.id,
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+    }
+  ];
+  const before = structuredClone([attacker, defender]);
+  const decision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [attacker, defender] },
+    actorId: attacker.id,
+    legalActions,
+    luckSamples: 0
+  });
+  assert.equal(decision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.rankedActions.length, legalActions.length);
+  assert.ok(decision.rankedActions.every(row => row.rankingEligible === false
+    && row.decisionScore === null
+    && row.decisionBasis === 'incomplete_mechanic_state_abstention'
+    && row.inputValidation?.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'));
+  assert.deepEqual(decision.rankedActions.map(row => row.action), legalActions,
+    'the caller-verified legal action set remains complete and unchanged');
+  assert.deepEqual([attacker, defender], before,
+    'a policy abstention must not mutate live roster state');
+}
+
 // Zero, false and Burn's terminal action latch are typed source state, not
 // absent-state defaults. Optional R244 tags must match exact value knownness.
 {
