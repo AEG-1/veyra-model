@@ -162,8 +162,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 84196,
-      "sha256": "a56bd5cbae7a00ec4f59674f102c62f31fb4c829e1047976304d035b31f76107",
+      "bytes": 84042,
+      "sha256": "85b979e061bf6ae7ffa23042eddc94ac567b7e4b86adbfbfef877845fbffcd87",
       "added": true
     },
     {
