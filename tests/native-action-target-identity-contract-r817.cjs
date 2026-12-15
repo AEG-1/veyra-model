@@ -892,6 +892,65 @@ function inventoryReconciliationProviderOptions(fixture) {
   };
 }
 
+function runStrictAvailabilityResultProvider(fixture, availabilityResultForBinding) {
+  const options = inventoryReconciliationProviderOptions(fixture);
+  options.requireDecisionBindingEcho = true;
+  options.runtimeSkillInventoryProvider = () => ({
+    complete: true,
+    evidence: 'synthetic strict inventory fixture only',
+    skillNames: ['Slash']
+  });
+  options.runtimeSkillInventoryProviderId = 'test-r817-strict-inventory';
+  options.runtimeSkillInventoryProviderConfigHash = 'a'.repeat(64);
+
+  const baseTargetProvider = options.targetProvider;
+  options.targetProvider = args => ({
+    ...baseTargetProvider(args),
+    decisionBinding: structuredClone(args.context.runtimeProviderCallbackBinding)
+  });
+  const baseActionEnvelopeProvider = options.actionEnvelopeProvider;
+  options.actionEnvelopeProvider = args => ({
+    ...baseActionEnvelopeProvider(args),
+    decisionBinding: structuredClone(args.context.runtimeProviderCallbackBinding)
+  });
+  options.availabilityProvider = args =>
+    availabilityResultForBinding(args.context.runtimeProviderCallbackBinding);
+
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  return provider(fixture.roster, fixture.actorId, {});
+}
+
+{
+  const fixture = baseRoster();
+  let bindingDescriptorReads = 0;
+  let bindingGetCalls = 0;
+  const actions = runStrictAvailabilityResultProvider(fixture, binding => {
+    const target = structuredClone(binding);
+    const proxy = new Proxy(target, {
+      get() {
+        bindingGetCalls += 1;
+        throw new Error('unexpected strict decision-binding [[Get]]');
+      },
+      getOwnPropertyDescriptor(inner, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+        if (key === 'callbackInvocation') {
+          bindingDescriptorReads += 1;
+          return { ...descriptor, value: bindingDescriptorReads === 1
+            ? descriptor.value : descriptor.value + 1000 };
+        }
+        return descriptor;
+      }
+    });
+    return { ...validAvailabilityResult(), decisionBinding: proxy };
+  });
+  assert.equal(actions.length, 1,
+    'strict availability binding must validate against the one detached own-data snapshot');
+  assert.equal(bindingDescriptorReads, 1,
+    'strict availability decisionBinding descriptors must be captured exactly once');
+  assert.equal(bindingGetCalls, 0,
+    'strict availability decisionBinding snapshot must not invoke Proxy [[Get]]');
+}
+
 function decisionBoundInventoryContext(fixture, skillNames) {
   const decisionKey = 'r817-inventory-reconciliation-fixture';
   return {
