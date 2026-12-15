@@ -169,6 +169,19 @@ assert.throws(() => r380RejectedPolicy.selectAction(r380BadHealthInput),
   'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
 assert.deepEqual(r380RejectedPolicy.snapshotState(), r380StateBeforeRejectedDecision,
   'a rejected R380 support decision must not advance the stateful R376 rotation');
+
+const r380UnsafeSlotInput = structuredClone(r380Input);
+const r380UnsafeTargetRef = 'self:9007199254740992';
+r380UnsafeSlotInput.observation.units.find(unit => unit.ref === 'self:2').ref = r380UnsafeTargetRef;
+r380UnsafeSlotInput.candidates[0].target = r380UnsafeTargetRef;
+const r380UnsafeSlotPolicy = r380Descriptor.createPolicy();
+const r380UnsafeSlotState = r380UnsafeSlotPolicy.snapshotState();
+assert.throws(() => r380UnsafeSlotPolicy.selectAction(r380UnsafeSlotInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must reject structural target slots outside the safe-integer domain used by deterministic tie-breaking');
+assert.deepEqual(r380UnsafeSlotPolicy.snapshotState(), r380UnsafeSlotState,
+  'an unsafe structural slot must not consume rotation or target history');
+
 const r376RejectedPolicy = r376DirectTriageDescriptor.createPolicy();
 const r376StateBeforeRejectedDecision = r376RejectedPolicy.snapshotState();
 assert.throws(() => r376RejectedPolicy.selectAction(r380BadHealthInput),
