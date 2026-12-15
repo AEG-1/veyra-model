@@ -3167,7 +3167,41 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, { a
       shieldAfter: recipient.shield, layer: { ...recipient.divineBarrierLayer } })) };
 }
 
-function expireDivineBarrierAtOwnerTurnStart(unit) {
+function expireDivineBarrierAtOwnerTurnStart(unit, ownerStartSnapshot = null) {
+  if (ownerStartSnapshot) {
+    const state = ownerStartSnapshot.divineBarrier;
+    if (!state) {
+      return { expired: false, shieldRemoved: 0, shieldAfter: ownerStartSnapshot.shield };
+    }
+    if (state.recipientOwnerTurnsRemaining > 1) {
+      const nextTurns = state.recipientOwnerTurnsRemaining - 1;
+      state.layer.recipientOwnerTurnsRemaining = nextTurns;
+      return {
+        expired: false, decremented: true, shieldRemoved: 0,
+        shieldAfter: ownerStartSnapshot.shield, applierId: state.applierId,
+        recipientOwnerTurnsRemaining: nextTurns,
+        expiryClock: 'recipient_owner_turn_start'
+      };
+    }
+    const shieldRemoved = state.remaining;
+    if (Math.abs(ownerStartSnapshot.shield - shieldRemoved) > SHIELD_EPSILON) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' Divine Barrier residual cannot be isolated at owner-turn start');
+      error.code = 'STRATEGY_DIVINE_BARRIER_OWNER_START_RESIDUAL_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.shield = ownerStartSnapshot.shield;
+      error.divineBarrierRemaining = shieldRemoved;
+      throw error;
+    }
+    unit.shield = 0;
+    unit.divineBarrierLayer = null;
+    return {
+      expired: true, decremented: false, shieldRemoved, shieldAfter: 0,
+      applierId: state.applierId, recipientOwnerTurnsRemaining: 0,
+      expiryClock: 'recipient_owner_turn_start'
+    };
+  }
+
   const state = validateDivineBarrierLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   // Recipient-relative clock: the caster's grant expires at its next owner
@@ -3602,7 +3636,41 @@ function applyRadiantGuardShield(owner, { applierId = owner?.id, connectedHit = 
     expiryClock: 'recipient_owner_turn_start', layer: { ...owner.radiantGuardShieldLayer } };
 }
 
-function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
+function expireRadiantGuardShieldAtOwnerTurnStart(unit, ownerStartSnapshot = null) {
+  if (ownerStartSnapshot) {
+    const state = ownerStartSnapshot.radiantGuard;
+    if (!state) {
+      return { expired: false, shieldRemoved: 0, shieldAfter: ownerStartSnapshot.shield };
+    }
+    const ledger = ownerStartSnapshot.ledger;
+    const otherActive = ledger.activeLayers.filter(layer => layer.key !== 'radiant_guard');
+    if (otherActive.length || ledger.genericRemaining > SHIELD_EPSILON
+        || Math.abs(ledger.aggregate - ledger.trackedTotal) > SHIELD_EPSILON
+        || Math.abs(ownerStartSnapshot.shield - state.remaining) > SHIELD_EPSILON
+        || Number(ownerStartSnapshot.reviveShieldAmount || 0) > SHIELD_EPSILON
+        || Number(ownerStartSnapshot.reviveShieldTurns || 0) > 0) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' Radiant Guard residual cannot be isolated at recipient owner-turn start');
+      error.code = 'STRATEGY_RADIANT_GUARD_OWNER_START_RESIDUAL_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.shield = ownerStartSnapshot.shield;
+      error.radiantGuardRemaining = state.remaining;
+      error.otherLayers = otherActive.map(layer => layer.key);
+      error.genericRemaining = ledger.genericRemaining;
+      error.reviveShieldAmount = Number(ownerStartSnapshot.reviveShieldAmount || 0);
+      error.reviveShieldTurns = Number(ownerStartSnapshot.reviveShieldTurns || 0);
+      throw error;
+    }
+    const shieldRemoved = state.remaining;
+    unit.shield = 0;
+    unit.radiantGuardShieldLayer = null;
+    return {
+      expired: true, shieldRemoved, shieldAfter: 0,
+      applierId: state.applierId,
+      expiryClock: 'recipient_owner_turn_start'
+    };
+  }
+
   const state = validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
@@ -3686,7 +3754,31 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, conne
     bundle: { ...owner.radiantGuardSacredOathBundle, components: components.map(component => ({ ...component })) } };
 }
 
-function expireSacredOathAtOwnerTurnStart(unit) {
+function expireSacredOathAtOwnerTurnStart(unit, ownerStartSnapshot = null) {
+  if (ownerStartSnapshot) {
+    const state = ownerStartSnapshot.sacredOath;
+    if (!state) {
+      return { expired: false, shieldRemoved: 0, shieldAfter: ownerStartSnapshot.shield };
+    }
+    if (Math.abs(ownerStartSnapshot.shield - state.remaining) > SHIELD_EPSILON) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' Sacred Oath residual cannot be isolated at recipient owner-turn start');
+      error.code = 'STRATEGY_SACRED_OATH_OWNER_START_RESIDUAL_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.shield = ownerStartSnapshot.shield;
+      error.sacredOathRemaining = state.remaining;
+      throw error;
+    }
+    const removed = state.remaining;
+    unit.shield = 0;
+    unit.sacredOathShieldLayer = null;
+    return {
+      expired: true, shieldRemoved: removed, shieldAfter: 0,
+      applierId: state.applierId,
+      expiryClock: 'recipient_owner_turn_start'
+    };
+  }
+
   const state = validateSacredOathShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   if (Math.abs(unit.shield - state.remaining) > SHIELD_EPSILON) {
@@ -3701,7 +3793,63 @@ function expireSacredOathAtOwnerTurnStart(unit) {
     applierId: state.applierId, expiryClock: 'recipient_owner_turn_start' };
 }
 
-function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
+function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit, ownerStartSnapshot = null) {
+  if (ownerStartSnapshot) {
+    const state = ownerStartSnapshot.supportBundle;
+    if (!state) {
+      return { expired: false, shieldRemoved: 0, shieldAfter: ownerStartSnapshot.shield };
+    }
+    const ledger = ownerStartSnapshot.ledger;
+    const otherActive = ledger.activeLayers.filter(layer =>
+      layer.key !== 'radiant_guard_sacred_oath_bundle');
+    const unsupported = otherActive.filter(layer => layer.key !== 'oathshield');
+    if (unsupported.length || ledger.genericRemaining > SHIELD_EPSILON
+        || Math.abs(ledger.aggregate - ledger.trackedTotal) > SHIELD_EPSILON) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' Radiant Guard/Sacred Oath composite cannot be isolated from unsupported shield sources at owner-turn start');
+      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_OVERLAP_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.layers = otherActive.map(layer => layer.key);
+      error.genericRemaining = ledger.genericRemaining;
+      error.aggregateShield = ledger.aggregate;
+      error.trackedShield = ledger.trackedTotal;
+      throw error;
+    }
+    const oath = otherActive.find(layer => layer.key === 'oathshield');
+    const otherTracked = oath ? oath.remaining : 0;
+    if (Math.abs(ownerStartSnapshot.shield - (state.remaining + otherTracked)) > SHIELD_EPSILON) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' composite residual does not equal the aggregate shield after separately tracked Oathshield');
+      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_RESIDUAL_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.shield = ownerStartSnapshot.shield;
+      error.compositeRemaining = state.remaining;
+      error.otherTrackedShield = otherTracked;
+      throw error;
+    }
+    const shieldRemoved = state.remaining;
+    const shieldAfter = ownerStartSnapshot.shield - shieldRemoved;
+    if (shieldAfter < -SHIELD_EPSILON
+        || (oath && Math.abs(shieldAfter - oath.remaining) > SHIELD_EPSILON)) {
+      const error = new Error((ownerStartSnapshot.unitId || 'unit')
+        + ' composite expiry would not preserve the independent Oathshield balance');
+      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_RESIDUAL_UNRESOLVED';
+      error.unitId = ownerStartSnapshot.unitId;
+      error.shieldAfter = shieldAfter;
+      error.oathShieldRemaining = oath ? oath.remaining : 0;
+      throw error;
+    }
+    const shieldAfterClamped = Math.max(0, shieldAfter);
+    unit.shield = shieldAfterClamped;
+    unit.radiantGuardSacredOathBundle = null;
+    return {
+      expired: true, shieldRemoved, shieldAfter: shieldAfterClamped,
+      applierId: state.applierId,
+      preservedLayers: oath ? [{ key: 'oathshield', remaining: oath.remaining }] : [],
+      expiryClock: 'recipient_owner_turn_start'
+    };
+  }
+
   const state = validateRadiantGuardSacredOathBundleState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
