@@ -26,7 +26,7 @@ assert.ok(agentInstructions.includes('not a quota or a reason to make work artif
 assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
 assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
 assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
-assert.ok(agentInstructions.includes('The retention job keeps the latest 12 comments overall and the latest 3 per contributor'));
+assert.ok(agentInstructions.includes('The retention job keeps the latest 6 comments overall and the latest 2 per contributor'));
 assert.ok(agentInstructions.includes('<!-- veyra-dispatch-keep -->'),
   'the maintained #492 status snapshot retains its marker');
 assert.ok(agentInstructions.includes('The keep marker is reserved for that #492 snapshot'));
