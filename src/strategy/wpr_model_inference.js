@@ -1521,16 +1521,21 @@ function isWprNonPublicFeatureField(field) {
   return WPR_NON_PUBLIC_FEATURE_FIELD_PREFIXES.some(prefix => field.startsWith(prefix));
 }
 
+function isWprRawEventFeatureField(field) {
+  // Raw event namespaces must be projected through a typed, decision-time
+  // reducer before they can be exposed under a model feature name.
+  return field.startsWith('event_') || field.startsWith('event.');
+}
+
 function isWprNonDecisionTemporalScope(scope) {
   return typeof scope === 'string' && (
     scope.startsWith('current_same_response_')
     || scope.startsWith('current_profile_')
     || scope.startsWith('conditional_')
-    || scope.startsWith('event_transition_')
-    // These source-declared event rows need a lifecycle or type-specific
-    // reducer before they can represent decision-time state.
-    || scope.startsWith('event_application_')
-    || scope.startsWith('event_outcome_')
+    // Treat every event-declared scope as historical/transition material
+    // until a reducer emits a separate decision-time projection. This is
+    // intentionally prefix-based so new event kinds fail closed by default.
+    || scope.startsWith('event_')
   );
 }
 
@@ -1543,6 +1548,7 @@ function isWprExchangeScopedFeature(row) {
 function isWprDecisionIneligibleFeature(row) {
   return row.decisionEligible === false
     || isWprNonPublicFeatureField(row.field)
+    || isWprRawEventFeatureField(row.field)
     || isWprNonDecisionTemporalScope(row.temporalScope);
 }
 
@@ -1568,10 +1574,12 @@ function sanitizeWprObservationFeatureRows(observation) {
 function validateWprFeatureProjectionRows(features) {
   for (const row of features) {
     const nonPublicField = isWprNonPublicFeatureField(row.field);
+    const rawEventField = isWprRawEventFeatureField(row.field);
     const exchangeScoped = isWprExchangeScopedFeature(row);
     const nonDecisionScope = isWprNonDecisionTemporalScope(row.temporalScope);
-    if (row.decisionEligible === true && (nonPublicField || exchangeScoped || nonDecisionScope)) {
-      fail('private, exchange-scoped, conditional or display-only rows cannot be marked WPR decision eligible',
+    if (row.decisionEligible === true
+        && (nonPublicField || rawEventField || exchangeScoped || nonDecisionScope)) {
+      fail('private, raw-event, exchange-scoped, conditional or display-only rows cannot be marked WPR decision eligible',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
 
