@@ -190,6 +190,58 @@ function compose(enginePolicy, gameManagedPolicy) {
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
 }
 
+// A Proxy has trap must not be able to hide a prototype-supplied stateful
+// pair. Inspect descriptors along the actual prototype chain without invoking
+// callbacks or trusting the Proxy's "has" answer.
+{
+  let selectionCalls = 0;
+  let stateMutations = 0;
+  let hasTrapCalls = 0;
+  const inheritedPolicyMethods = {
+    snapshotState() {
+      stateMutations += 1;
+      return { stateMutations };
+    },
+    restoreState(snapshot) {
+      stateMutations = snapshot.stateMutations;
+    }
+  };
+  const target = Object.create(inheritedPolicyMethods);
+  Object.defineProperties(target, {
+    id: { value: 'engine', enumerable: true },
+    version: { value: 'r377-identity-fixture-v1', enumerable: true },
+    configSha256: { value: digest('a'), enumerable: true },
+    selectAction: {
+      enumerable: true,
+      configurable: true,
+      value() {
+        selectionCalls += 1;
+        stateMutations += 1;
+        return 'candidate:0';
+      }
+    }
+  });
+  const proxied = new Proxy(target, {
+    has(object, property) {
+      if (property === 'snapshotState' || property === 'restoreState') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(object, property);
+    }
+  });
+  const managed = makePolicy('managed');
+  assert.throws(() => compose(proxied, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
+      && /inherited callbacks/.test(error.message));
+  assert.equal(hasTrapCalls, 0,
+    'callback discovery must not consult the Proxy has trap');
+  assert.equal(selectionCalls, 0,
+    'the hidden inherited stateful pair must be rejected before selection');
+  assert.equal(stateMutations, 0,
+    'the rejected component must not mutate policy state');
+}
+
 // A failing restore may mutate the public callback property before throwing.
 // Rollback must still call the captured original restore function, not the
 // replacement installed by the failing callback.
