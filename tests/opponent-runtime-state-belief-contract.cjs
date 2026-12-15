@@ -70,7 +70,11 @@ function payload({ changed = false, skillInventory = [
         attacker_defense_core_effective: 50, attacker_equipment_defense: 10, attacker_pet_defense_raw_total: 5,
         defender_attack_core_effective: 80, defender_equipment_attack: changed ? 61 : 22,
         defender_pet_attack_raw_total: changed ? 27 : 9,
-        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0, skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2, exchange_attacker_score: 150
+        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0,
+        skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2,
+        critical_multiplier: 2, retaliation_critical_chance: 0.15,
+        retaliation_critical_triggered: false, retaliation_critical_multiplier: 1.5,
+        exchange_attacker_score: 150
       }),
       log(5, { ...enemy2, side: 'enemy' }, { ...ally, side: 'ally' }, {
         attack_core_effective: 170, equipment_attack: 55, pet_attack_contribution: 25, pet_attack_raw_total: 29,
@@ -192,7 +196,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.31.0');
+  assert.equal(belief.provider.version, '1.32.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -399,7 +403,37 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(e1Exchange.channels.petDefenseContribution.value, 0);
   assert.equal(e1Exchange.channels.petDefenseContribution.knownness, 'observed_numeric_zero');
   assert.equal(e1Exchange.exchangeResolution.skillMultiplier.value, 1.25);
+  assert.equal(e1Exchange.exchangeResolution.skillMultiplier.sourceField, 'skill_exchange_multiplier');
+  assert.equal(e1Exchange.exchangeResolution.skillMultiplier.sourcePath,
+    'new_logs[id=4].details.formula.resolution.skill_exchange_multiplier');
   assert.equal(e1Exchange.exchangeResolution.criticalTriggered.knownness, 'observed_boolean_false');
+  assert.equal(e1Exchange.role, 'target');
+  assert.equal(e1Exchange.unitRef, 'enemy:1');
+  const primaryCritical = e1Exchange.exchangeResolution.criticalChance;
+  assert.equal(primaryCritical.sourceField, 'critical_chance');
+  assert.equal(primaryCritical.sourcePath,
+    'new_logs[id=4].details.formula.resolution.critical_chance');
+  assert.equal(primaryCritical.subjectRole, 'actor',
+    'primary critical operands belong to the attack actor even on a target-participant exchange row');
+  const primaryCriticalMultiplier = e1Exchange.exchangeResolution.criticalMultiplier;
+  assert.equal(primaryCriticalMultiplier.sourceField, 'critical_multiplier');
+  assert.equal(primaryCriticalMultiplier.sourcePath,
+    'new_logs[id=4].details.formula.resolution.critical_multiplier');
+  assert.equal(primaryCriticalMultiplier.subjectRole, 'actor');
+  const retaliationCritical = e1Exchange.exchangeResolution.retaliationCriticalChance;
+  assert.equal(retaliationCritical.sourceField, 'retaliation_critical_chance');
+  assert.equal(retaliationCritical.sourcePath,
+    'new_logs[id=4].details.formula.resolution.retaliation_critical_chance');
+  assert.equal(retaliationCritical.subjectRole, 'target');
+  const retaliationCriticalMultiplier = e1Exchange.exchangeResolution.retaliationCriticalMultiplier;
+  assert.equal(retaliationCriticalMultiplier.sourceField, 'retaliation_critical_multiplier');
+  assert.equal(retaliationCriticalMultiplier.sourcePath,
+    'new_logs[id=4].details.formula.resolution.retaliation_critical_multiplier');
+  assert.equal(retaliationCriticalMultiplier.subjectRole, 'target');
+  assert.equal(e1Exchange.exchange.sourceField, undefined);
+  assert.equal(e1Exchange.exchange.attackerScore.sourceField, 'exchange_attacker_score');
+  assert.equal(e1Exchange.exchange.attackerScore.sourcePath,
+    'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
   assert.equal(e2Exchange.channels.attackCore.value, 170);
   assert.equal(e2Exchange.channels.attackEquipment.value, 55);
   assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
@@ -1226,7 +1260,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.31.0');
+  assert.equal(belief.provider.version, '1.32.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1681,7 +1715,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.31.0');
+  assert.equal(belief.provider.version, '1.32.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
