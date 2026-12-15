@@ -273,6 +273,60 @@ for (const method of ['critical', 'varkhoryn']) {
   assert.deepEqual(target, before);
 }
 
+// Hostile prototype chains must fail closed in finite time. A self-returning
+// Proxy is detected as a cycle; a chain of fresh Proxy prototypes is stopped by
+// the fixed depth ceiling. Both checks happen before recipient mutation.
+{
+  let selfPrototypeTrapCalls = 0;
+  let selfOptions;
+  selfOptions = new Proxy({
+    chancePenalty: 0.3,
+    damagePenalty: 0.6,
+    turns: 2
+  }, {
+    getPrototypeOf() {
+      selfPrototypeTrapCalls += 1;
+      return selfOptions;
+    }
+  });
+  const target = fighter('critical-curse-self-prototype-cycle', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyCritCurse(target, selfOptions),
+    error => error instanceof TypeError && error.message === 'Invalid critical curse');
+  assert.equal(selfPrototypeTrapCalls, 1,
+    'self-returning prototype must be detected after one prototype trap');
+  assert.deepEqual(target, before,
+    'self-returning prototype rejection must occur before either critical modifier is written');
+}
+{
+  let freshPrototypeTrapCalls = 0;
+  function makeFreshPrototype() {
+    return new Proxy({}, {
+      getPrototypeOf() {
+        freshPrototypeTrapCalls += 1;
+        return makeFreshPrototype();
+      }
+    });
+  }
+  const options = new Proxy({
+    curse: 'attack_down',
+    turns: 2
+  }, {
+    getPrototypeOf() {
+      freshPrototypeTrapCalls += 1;
+      return makeFreshPrototype();
+    }
+  });
+  const target = fighter('varkhoryn-fresh-prototype-depth-limit', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyVarkhorynCurse(target, options),
+    error => error instanceof TypeError && error.message === 'Invalid critical curse');
+  assert.ok(freshPrototypeTrapCalls > 1 && freshPrototypeTrapCalls <= 33,
+    'fresh-prototype chain must be stopped by the 32-level bound with a finite trap count');
+  assert.deepEqual(target, before,
+    'fresh-prototype depth rejection must not mutate the Varkhoryn recipient');
+}
+
 // A well-formed but unrecognized outcome remains an explicit unresolved string
 // disposition rather than being coerced, sampled or applied.
 {
