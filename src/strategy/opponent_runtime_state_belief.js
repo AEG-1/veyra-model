@@ -3453,7 +3453,7 @@ function buildActorRuntimeState({
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
   const historicalManifestLoadoutComparison = isRecord(historicalManifestLoadoutEvidence)
-    ? makeHistoricalManifestLoadoutCurrentRosterComparison(
+    ? makeHistoricalManifestCurrentRosterComparison(
       historicalManifestLoadoutEvidence, directCombatStatObservations, identity, matchId, observationBatch)
     : null;
   const historicalManifestLoadoutEvidenceWithComparison = historicalManifestLoadoutEvidence
