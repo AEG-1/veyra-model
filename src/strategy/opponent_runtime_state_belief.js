@@ -1877,18 +1877,9 @@ function normalizeActorObservedSkillEvents({ identity, matchId, observationBatch
         sourcePath: 'new_logs[id=' + id.value + '].details.skill',
         evidenceRef: 'live-response:' + String(matchId) + ':log:' + id.value,
         skillDescriptorKnownness: descriptorKnownness, skillId, skillName,
-        skillDescriptorAttributionKnownness: family.attack
-          ? participant.role === 'actor'
-            ? 'attack_skill_descriptor_bound_to_log_actor'
-            : 'attack_target_is_not_skill_descriptor_actor'
-          : 'non_attack_event_skill_descriptor_actor_unresolved',
-        skillDescriptorActorSourcePath: family.attack
-          ? 'new_logs[id=' + id.value + '].details.actor' : null,
-        participantAttributionKnownness: family.attack
-          ? participant.role === 'actor'
-            ? 'participant_role_bound_to_attack_log_actor'
-            : 'participant_role_bound_to_attack_log_target'
-          : 'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role',
+        participantSourcePath: 'new_logs[id=' + id.value + '].details.' + participant.role,
+        participantAttributionKnownness:
+          'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role',
         temporalScope: 'historical_event_descriptor_only_same_response',
         ordering: 'response_log_id_order_not_authenticated_action_order',
         decisionEligible: false,
@@ -1907,8 +1898,7 @@ function observedSkillEventKnownnessForDigest(rows) {
     counterpartRef: row.counterpartRef, kind: row.kind, skillDescriptorKnownness: row.skillDescriptorKnownness,
     skillId: fieldKnownnessForDigest(row.skillId && row.skillId.knownness),
     skillName: fieldKnownnessForDigest(row.skillName && row.skillName.knownness),
-    skillDescriptorAttributionKnownness: row.skillDescriptorAttributionKnownness,
-    skillDescriptorActorSourcePath: row.skillDescriptorActorSourcePath,
+    participantSourcePath: row.participantSourcePath,
     participantAttributionKnownness: row.participantAttributionKnownness,
     temporalScope: row.temporalScope, ordering: row.ordering, decisionEligible: row.decisionEligible,
     currentInventoryPromotion: row.currentInventoryPromotion
