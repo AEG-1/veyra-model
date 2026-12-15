@@ -224,7 +224,7 @@ function buildLiveMechanicsHypothesisSet({
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
-    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
+    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock', sourceObservation = null) {
     const key = mechanic + ':' + recipientId + ':' + (sourceActorId ?? '') + ':' + disposition;
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
@@ -242,6 +242,12 @@ function buildLiveMechanicsHypothesisSet({
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+    if (sourceObservation) {
+      if (!Array.isArray(unmodeled.sourceObservations)) unmodeled.sourceObservations = [];
+      if (!unmodeled.sourceObservations.some(item => item.logId === sourceObservation.logId)) {
+        unmodeled.sourceObservations.push(sourceObservation);
+      }
+    }
     return true;
   }
   for (const row of eventEvidence.effectObservations || []) {
@@ -258,7 +264,7 @@ function buildLiveMechanicsHypothesisSet({
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
-        || row.effect === 'Judgment Seal'
+        || row.effect === 'Judgment Seal' || row.effect === 'Taunt'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -311,6 +317,45 @@ function buildLiveMechanicsHypothesisSet({
       recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
         'A same-response status event identifies a Judgment Seal candidate application and binds source actor, recipient, log cursor, and positive event-duration provenance. The event duration is not a remaining clock and does not prove the damage_taken modifier landed. The source-owned clock and applier-death expiry remain unresolved; no finite state patch or candidate is emitted.',
         sourceActorId, 'application_and_source_owned_clock_unresolved');
+      continue;
+    }
+    if (row.effect === 'Taunt') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string'
+          || effectSource.value !== 'Taunt') return null;
+      const actorId = typeof row.actor?.key === 'string'
+        ? nativeByBattleKey.get(row.actor.key) : null;
+      const targetId = typeof row.target?.key === 'string'
+        ? nativeByBattleKey.get(row.target.key) : null;
+      const actor = actorId ? unitsById.get(actorId) : null;
+      const target = targetId ? unitsById.get(targetId) : null;
+      if (!actor || !target
+          || row.actor.side !== actor.side
+          || row.target.side !== target.side) return null;
+      const prefix = 'new_logs[id=' + row.logId + '].details.';
+      const sourceObservation = {
+        logId: row.logId,
+        kind: row.kind,
+        source: row.source,
+        sourcePaths: {
+          actor: prefix + 'actor',
+          target: prefix + 'target',
+          effect: prefix + 'formula.' + effectSource.field
+        },
+        effectField: effectSource.field,
+        effectFieldState: effectSource.fieldState,
+        temporalScope: row.temporalScope,
+        actorRole: 'logged_event_actor',
+        targetRole: 'logged_event_target_only_not_confirmed_taunt_aura_holder',
+        applicationOutcome: 'not_established'
+      };
+      // Taunt is caster-owned in the Engine. The event binds logged participants
+      // only; it does not prove the application outcome or current aura holder.
+      recordUnmodeledMechanic('Taunt', targetId, row.logId,
+        'A same-response R246 passive/status event uniquely identifies the Taunt source field and binds its logged actor, logged target, match and log cursor. The logged target is not asserted to be the Engine Taunt aura holder: the event does not prove application outcome, caster-owned tauntTurnsRemaining, tauntSkipNextOwnerEnd, tauntSource, target priority or expiry. No Taunt state patch or action recommendation is inferred.',
+        actorId, 'application_aura_holder_and_caster_owner_clock_unresolved',
+        sourceObservation);
       continue;
     }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
@@ -475,7 +520,10 @@ function buildLiveMechanicsHypothesisSet({
     .map(row => ({
       ...row,
       eventLogIds: row.eventLogIds.sort((a, b) => a - b),
-      evidenceRefs: row.evidenceRefs.sort()
+      evidenceRefs: row.evidenceRefs.sort(),
+      ...(Array.isArray(row.sourceObservations) ? {
+        sourceObservations: row.sourceObservations.sort((a, b) => a.logId - b.logId)
+      } : {})
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
       || a.recipientId.localeCompare(b.recipientId)

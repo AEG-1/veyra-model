@@ -210,7 +210,7 @@ function buildLiveHypothesisSet({
           && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
       throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
     }
-    return {
+    const normalized = {
       mechanic: item.mechanic,
       recipientId: item.recipientId,
       ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
@@ -219,6 +219,50 @@ function buildLiveHypothesisSet({
       eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
       evidenceRefs: [...new Set(item.evidenceRefs)].sort()
     };
+    if (item.sourceObservations != null) {
+      if (!Array.isArray(item.sourceObservations) || item.sourceObservations.length === 0) {
+        throw new TypeError('unmodeled sourceObservations must be a nonempty array');
+      }
+      normalized.sourceObservations = item.sourceObservations.map((observation, observationIndex) => {
+        record(observation, 'unmodeledMechanics[' + index + '].sourceObservations[' + observationIndex + ']');
+        const logId = observation.logId;
+        const field = observation.effectField;
+        const paths = observation.sourcePaths;
+        const prefix = 'new_logs[id=' + logId + '].details.';
+        if (!Number.isSafeInteger(logId) || logId < 1 || !normalized.eventLogIds.includes(logId)
+            || !['passive', 'status'].includes(observation.kind)
+            || observation.source !== 'pvp_battle_state.php'
+            || !['effect', 'curse', 'status'].includes(field)
+            || observation.effectFieldState !== 'nonempty_string'
+            || observation.temporalScope !== 'event_application_or_refresh_requires_lifecycle_reducer'
+            || observation.actorRole !== 'logged_event_actor'
+            || observation.targetRole !== 'logged_event_target_only_not_confirmed_taunt_aura_holder'
+            || observation.applicationOutcome !== 'not_established'
+            || !paths || typeof paths !== 'object' || Array.isArray(paths)
+            || paths.actor !== prefix + 'actor'
+            || paths.target !== prefix + 'target'
+            || paths.effect !== prefix + 'formula.' + field) {
+          throw new TypeError('unmodeled source observations require exact R246 Taunt actor/target/effect source paths');
+        }
+        return {
+          logId,
+          kind: observation.kind,
+          source: observation.source,
+          sourcePaths: {
+            actor: paths.actor,
+            target: paths.target,
+            effect: paths.effect
+          },
+          effectField: field,
+          effectFieldState: observation.effectFieldState,
+          temporalScope: observation.temporalScope,
+          actorRole: observation.actorRole,
+          targetRole: observation.targetRole,
+          applicationOutcome: observation.applicationOutcome
+        };
+      }).sort((a, b) => a.logId - b.logId);
+    }
+    return normalized;
   });
   if (!Array.isArray(hypothesisGroups)
       || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;

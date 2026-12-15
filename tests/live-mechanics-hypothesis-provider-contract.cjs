@@ -1254,6 +1254,149 @@ for (const configure of [
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
+// Taunt is retained as R246 participant/source-path evidence only. The
+// logged target is not a confirmed holder of the Engine's caster-owned aura.
+{
+  const tauntObservation = {
+    ...poisonObservation,
+    logId: 45,
+    effect: 'Taunt',
+    effectSource: {
+      status: 'single_field',
+      field: 'effect',
+      value: 'Taunt',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    }
+  };
+  const repeatedTauntObservation = {
+    ...tauntObservation,
+    logId: 46,
+    kind: 'passive'
+  };
+  const tauntEvidence = {
+    ...eventEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 46, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 45, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 46, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    attackObservations: [],
+    supportObservations: [],
+    effectObservations: [tauntObservation, repeatedTauntObservation]
+  };
+  const tauntSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: tauntEvidence
+  });
+  assert.equal(tauntSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(tauntSet.coverage.generatedScenarioCount, 1);
+  assert.equal(tauntSet.coverage.mechanicCoverageComplete, false);
+  assert.equal(tauntSet.coverage.unmodeledMechanics.length, 1);
+  const taunt = tauntSet.coverage.unmodeledMechanics[0];
+  assert.equal(taunt.mechanic, 'Taunt');
+  assert.equal(taunt.sourceActorId, 'rogue-1');
+  assert.equal(taunt.recipientId, 'warrior-2',
+    'the target participant is retained, not asserted to be the aura holder');
+  assert.equal(taunt.disposition, 'application_aura_holder_and_caster_owner_clock_unresolved');
+  assert.deepEqual(taunt.eventLogIds, [45, 46]);
+  assert.deepEqual(taunt.evidenceRefs, [
+    'live-response:7001:log:45',
+    'live-response:7001:log:46'
+  ]);
+  assert.deepEqual(taunt.sourceObservations, [
+    {
+      logId: 45, kind: 'status', source: 'pvp_battle_state.php',
+      sourcePaths: {
+        actor: 'new_logs[id=45].details.actor',
+        target: 'new_logs[id=45].details.target',
+        effect: 'new_logs[id=45].details.formula.effect'
+      },
+      effectField: 'effect',
+      effectFieldState: 'nonempty_string',
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer',
+      actorRole: 'logged_event_actor',
+      targetRole: 'logged_event_target_only_not_confirmed_taunt_aura_holder',
+      applicationOutcome: 'not_established'
+    },
+    {
+      logId: 46, kind: 'passive', source: 'pvp_battle_state.php',
+      sourcePaths: {
+        actor: 'new_logs[id=46].details.actor',
+        target: 'new_logs[id=46].details.target',
+        effect: 'new_logs[id=46].details.formula.effect'
+      },
+      effectField: 'effect',
+      effectFieldState: 'nonempty_string',
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer',
+      actorRole: 'logged_event_actor',
+      targetRole: 'logged_event_target_only_not_confirmed_taunt_aura_holder',
+      applicationOutcome: 'not_established'
+    }
+  ]);
+  assert.equal(tauntSet.scenarios.every(scenario =>
+    !scenario.initialState.some(unit => Object.hasOwn(unit, 'tauntTurnsRemaining')
+      || Object.hasOwn(unit, 'tauntSkipNextOwnerEnd') || Object.hasOwn(unit, 'tauntSource'))), true,
+    'Taunt evidence cannot synthesize a caster-owned clock or latch');
+}
+
+// Ambiguous aliases, non-exact labels, inconsistent source logs, or unmapped
+// participants must not create Taunt evidence for a partial/guessed event.
+{
+  const tauntObservation = {
+    ...poisonObservation,
+    logId: 45,
+    effect: 'Taunt',
+    effectSource: {
+      status: 'single_field', field: 'effect', value: 'Taunt',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    }
+  };
+  const tauntEvidence = {
+    ...eventEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 45, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 45, kind: 'status', hasDetails: true, hasFormula: true }],
+    attackObservations: [],
+    supportObservations: [],
+    effectObservations: [tauntObservation]
+  };
+  const invalidRows = [
+    {
+      ...tauntObservation,
+      effectSource: {
+        status: 'ambiguous_multiple_fields', field: null, value: null, fieldState: null,
+        fieldStates: { effect: 'nonempty_string', curse: 'nonempty_string', status: 'absent' }
+      }
+    },
+    { ...tauntObservation, effect: 'taunt' },
+    { ...tauntObservation, effectSource: { ...tauntObservation.effectSource, value: 'taunt' } }
+  ];
+  for (const row of invalidRows) {
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: { ...tauntEvidence, effectObservations: [row] }
+    }), null, 'Taunt requires one exact nonempty source field');
+  }
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...tauntEvidence,
+      logRows: [{ logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }]
+    }
+  }), null, 'the event kind must match its source log');
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [{
+        ...tauntObservation,
+        target: { key: 'unmapped-target', side: 'ally' }
+      }]
+    }
+  }), null, 'an unmapped logged target is not completed by a guessed ID');
+}
+
 // Repeated same-recipient application rows are retained in the unmodeled
 // evidence record rather than selecting the last duration as an upper bound.
 {
@@ -1308,4 +1451,4 @@ for (const configure of [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 effect events retain Poison/Bleed/Burn, Judgment Seal and Taunt source gaps; Taunt remains participant evidence only; Runic Momentum/Runebound Slash candidate gaps remain unmodeled.');
