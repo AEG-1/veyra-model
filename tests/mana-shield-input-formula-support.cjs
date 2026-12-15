@@ -533,7 +533,7 @@ for (const row of nativeManaShieldCases) {
   // the winner. Keep the full exact set and abstain globally until every
   // candidate outcome is scoreable (or complete bounded worlds are supplied).
   {
-    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used');
+    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used-still-no-profile');
     const resolvedSibling = structuredClone(row.action);
     resolvedSibling.actionId = 'mana-shield-resolved-sibling';
     resolvedSibling.procConfig = [];
