@@ -167,6 +167,71 @@ function inspectInheritedDataDescriptor(value, field) {
   return { status: 'absent' };
 }
 
+/**
+ * Snapshot action-envelope evidence without evaluating accessor-backed fields.
+ * Evidence is descriptive metadata, not permission to execute caller getters.
+ * Heal's source-evidence marker must be an own, nonempty string before its
+ * effect outcome can be treated as complete.
+ */
+function snapshotActionEnvelopeEvidence(envelope) {
+  const empty = status => ({
+    value: Object.create(null),
+    healMultiplierStatus: status,
+    healMultiplier: null
+  });
+  let evidenceDescriptor;
+  try {
+    evidenceDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  if (!evidenceDescriptor) return empty('missing');
+  if (!Object.prototype.hasOwnProperty.call(evidenceDescriptor, 'value')) {
+    return empty('non_data');
+  }
+  const source = evidenceDescriptor.value;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return empty('malformed');
+
+  const value = Object.create(null);
+  let keys;
+  try {
+    keys = Reflect.ownKeys(source);
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  for (const key of keys) {
+    if (typeof key !== 'string') continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, key);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    const fieldValue = descriptor.value;
+    if (fieldValue === null || ['string', 'number', 'boolean'].includes(typeof fieldValue)) {
+      value[key] = fieldValue;
+    }
+  }
+
+  let healDescriptor;
+  try {
+    healDescriptor = Object.getOwnPropertyDescriptor(source, 'healMultiplier');
+  } catch (_reflectionError) {
+    return { value, healMultiplierStatus: 'reflection_failure', healMultiplier: null };
+  }
+  if (!healDescriptor) return { value, healMultiplierStatus: 'missing', healMultiplier: null };
+  if (!Object.prototype.hasOwnProperty.call(healDescriptor, 'value')) {
+    return { value, healMultiplierStatus: 'non_data', healMultiplier: null };
+  }
+  if (typeof healDescriptor.value !== 'string' || !healDescriptor.value.trim()) {
+    return { value, healMultiplierStatus: 'blank_or_malformed', healMultiplier: null };
+  }
+  value.healMultiplier = healDescriptor.value;
+  return { value, healMultiplierStatus: 'valid', healMultiplier: healDescriptor.value };
+}
+
 // A prior Revive shield clock is an optional native-state observation. Read
 // only own/inherited descriptors: never invoke a getter or Proxy has trap.
 // Missing remains unobserved and is not synthesized as zero.
@@ -2260,34 +2325,14 @@ function createNativeLegalActionProvider({
           continue;
         }
 
+        const envelopeEvidenceSnapshot = snapshotActionEnvelopeEvidence(envelope);
         if (skillName === 'Heal') {
           const unresolvedInputs = [];
           if (!(typeof envelope.healMultiplier === 'number' && Number.isFinite(envelope.healMultiplier)
               && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
           if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
           if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
-          // The multiplier is not a usable event-time observation without its
-          // own nonblank source evidence. Inspect descriptors only: a custom
-          // envelope accessor or Proxy reflection failure is treated as
-          // missing evidence, never executed as caller code.
-          let healMultiplierEvidenceDescriptor = null;
-          try {
-            const evidenceContainerDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
-            const evidenceContainer = evidenceContainerDescriptor
-              && Object.prototype.hasOwnProperty.call(evidenceContainerDescriptor, 'value')
-              ? evidenceContainerDescriptor.value : null;
-            if (evidenceContainer && typeof evidenceContainer === 'object' && !Array.isArray(evidenceContainer)) {
-              healMultiplierEvidenceDescriptor = Object.getOwnPropertyDescriptor(
-                evidenceContainer, 'healMultiplier'
-              );
-            }
-          } catch (_reflectionError) {
-            healMultiplierEvidenceDescriptor = null;
-          }
-          if (!healMultiplierEvidenceDescriptor
-              || !Object.prototype.hasOwnProperty.call(healMultiplierEvidenceDescriptor, 'value')
-              || typeof healMultiplierEvidenceDescriptor.value !== 'string'
-              || !healMultiplierEvidenceDescriptor.value.trim()) {
+          if (envelopeEvidenceSnapshot.healMultiplierStatus !== 'valid') {
             unresolvedInputs.push('healMultiplierSourceEvidence');
           }
 
@@ -2339,8 +2384,8 @@ function createNativeLegalActionProvider({
                 targetCount: spec.targetCount ?? null,
                 reasonCode: 'heal_multiplier_incomplete',
                 unresolvedInputs,
-                evidence: typeof envelope.evidence?.healMultiplier === 'string' && envelope.evidence.healMultiplier.trim()
-                  ? envelope.evidence.healMultiplier
+                evidence: envelopeEvidenceSnapshot.healMultiplierStatus === 'valid'
+                  ? envelopeEvidenceSnapshot.healMultiplier
                   : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
               };
               envelopeRejections.push(rejection);
@@ -2360,9 +2405,10 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig']);
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence']);
         const extra = {};
         for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
+        extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
           ...extra,
           actorId: actor.id,
@@ -2382,9 +2428,9 @@ function createNativeLegalActionProvider({
             availabilityGates: structuredClone(availability.gates),
             targets: spec.targetEvidence,
             targetCoverage: structuredClone(targetCoverage),
-            turnBonus: envelope.evidence.turnBonus,
-            resourceTransition: envelope.evidence.resourceTransition,
-            tokenTransition: envelope.evidence.tokenTransition,
+            turnBonus: envelopeEvidenceSnapshot.value.turnBonus,
+            resourceTransition: envelopeEvidenceSnapshot.value.resourceTransition,
+            tokenTransition: envelopeEvidenceSnapshot.value.tokenTransition,
             catalogSkill: 'data/skill_book.json',
             ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: {
               source: currentViewerSkillDescriptor.source, identity: structuredClone(currentViewerSkillDescriptor.identity),

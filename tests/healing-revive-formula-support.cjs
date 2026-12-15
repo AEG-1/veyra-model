@@ -1589,6 +1589,8 @@ async function main() {
   };
   const observedHealTargets = [];
   let mixedHealOutcomeForTest = false;
+  let injectNonDataHealEvidenceForTest = false;
+  let healEvidenceGetterCalls = 0;
   const actionEnvelopeProvider = args => {
     if (args.skill.name === 'Heal') {
       const targetId = String(args.target?.id);
@@ -1597,6 +1599,18 @@ async function main() {
         ? completeCatalogHealer : args.actor;
       const nativeEnvelope = callHealEnvelope(envelopeActor);
       const { decisionBinding: _binding, ...envelope } = nativeEnvelope;
+      if (injectNonDataHealEvidenceForTest && !mixedHealOutcomeForTest) {
+        const evidence = { ...envelope.evidence };
+        Object.defineProperty(evidence, 'healMultiplier', {
+          enumerable: true,
+          configurable: true,
+          get() {
+            healEvidenceGetterCalls += 1;
+            return 'synthetic but accessor-backed Heal evidence must not be accepted';
+          }
+        });
+        envelope.evidence = evidence;
+      }
       return envelope;
     }
     assert.equal(args.skill.name, 'Slash');
@@ -1671,6 +1685,50 @@ async function main() {
     ['enemy-1'],
     'Heal outcome unknownness must preserve independently validated sibling legality'
   );
+  // An otherwise complete Heal amount remains outcome-unresolved when
+  // its source-evidence string alone is blank. The Native catalog must retain
+  // the exhaustive legal recipient set and independent Slash sibling.
+  catalogRoster[0].healMultiplierEvidence = '   ';
+  observedHealTargets.length = 0;
+  const evidenceOnlyLegalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
+  const evidenceOnlyHealDisposition = evidenceOnlyLegalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
+  const evidenceOnlyHealActions = evidenceOnlyLegalActions.filter(action => action.skill.name === 'Heal');
+  assert.deepEqual(observedHealTargets, ['ally-2', 'ally-3']);
+  assert.equal(evidenceOnlyHealDisposition.status, 'legal_candidates_outcome_unresolved');
+  assert.deepEqual(evidenceOnlyHealDisposition.outcomeUnresolvedInputs, ['healMultiplierSourceEvidence']);
+  assert.equal(evidenceOnlyHealDisposition.legalActionCount, 2);
+  assert.equal(evidenceOnlyHealDisposition.targetCandidateCount, 2);
+  assert.deepEqual(evidenceOnlyHealDisposition.envelopeRejections, []);
+  assert.deepEqual(evidenceOnlyHealActions.map(action => action.targetId), ['ally-2', 'ally-3']);
+  assert.ok(evidenceOnlyHealActions.every(action =>
+    action.outcomeStatus === 'unresolved'
+      && action.outcomeUnresolvedInputs.length === 1
+      && action.outcomeUnresolvedInputs[0] === 'healMultiplierSourceEvidence'
+      && !Object.hasOwn(action, 'healMultiplier')),
+  'only missing source evidence is unresolved; no numeric Heal outcome is inserted');
+  assert.deepEqual(
+    evidenceOnlyLegalActions.filter(action => action.skill.name === 'Slash').map(action => action.targetId),
+    ['enemy-1'],
+    'evidence-only Heal unknownness must preserve independently validated Slash legality'
+  );
+
+  // The same metadata field must be inspected through an own data descriptor.
+  // A caller-supplied accessor is treated as missing without invoking it.
+  injectNonDataHealEvidenceForTest = true;
+  observedHealTargets.length = 0;
+  const accessorEvidenceLegalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
+  const accessorEvidenceHealDisposition = accessorEvidenceLegalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
+  assert.equal(accessorEvidenceHealDisposition.status, 'legal_candidates_outcome_unresolved');
+  assert.deepEqual(accessorEvidenceHealDisposition.outcomeUnresolvedInputs, ['healMultiplierSourceEvidence']);
+  assert.deepEqual(accessorEvidenceLegalActions.filter(action => action.skill.name === 'Heal')
+    .map(action => action.targetId), ['ally-2', 'ally-3']);
+  assert.equal(healEvidenceGetterCalls, 0,
+    'accessor-backed evidence must not be read while retaining the legal Heal recipient set');
+  injectNonDataHealEvidenceForTest = false;
+  catalogRoster[0].healMultiplierEvidence = completeCatalogHealer.healMultiplierEvidence;
+
   // Outcome completeness is decision/actor scoped, not recipient scoped.
   // A provider that reports a complete multiplier for one target and an
   // unresolved multiplier for another must fail before exposing a partial or
