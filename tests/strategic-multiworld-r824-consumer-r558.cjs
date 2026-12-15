@@ -355,7 +355,6 @@ const wprExpectedBindings = {
 const validatedWprContinuation = WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
 });
 assert.equal(validatedWprContinuation.candidateHandle, wprContinuationEntry.outcome.candidateHandle);
 assert.equal(validatedWprContinuation.featureCutoff, 'pre_action_exclusive');
