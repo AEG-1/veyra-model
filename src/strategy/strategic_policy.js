@@ -2969,34 +2969,13 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
-              // The R824 capability authenticates the original receipt, not a
-              // caller's right to upgrade its evidence class. Preserve the exact
-              // receipt provenance and the later controlled-actor continuation
-              // identity/cursor/observation through the forecast boundary.
-              const forecastIsBound = __require('training/wpr/candidate_continuation_wpr_model.js')
-                .isValidatedCandidateContinuationForecast(forecast)
-                && receipt.syntheticOnly === false
-                && forecast.syntheticOnly === receipt.syntheticOnly
-                && forecast.target === 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
-                && forecast.candidateHandle === handle
-                && forecast.worldId === worldId
-                && forecast.knownnessSha256 === expectedSourceWorldIdentity.knownnessSha256
-                && forecast.rootActionSha256 === expectedContinuationBindings.rootActionSha256
-                && forecast.verifiedRootActionSha256 === expectedContinuationBindings.verifiedRootActionSha256
-                && stableSerialize(forecast.opponentPolicyIdentity) === stableSerialize(policy)
-                && stableSerialize(forecast.sourceWorldIdentity) === stableSerialize(expectedSourceWorldIdentity)
-                && stableSerialize(forecast.rootDecisionPointIdentity) === stableSerialize(point)
-                && stableSerialize(forecast.policyIdentity)
-                  === stableSerialize(receipt.rolloutConfiguration?.continuationPolicyIdentity)
-                && stableSerialize(forecast.continuationPolicyIdentity)
-                  === stableSerialize(receipt.rolloutConfiguration?.continuationPolicyIdentity)
-                && stableSerialize(forecast.simulatorIdentity) === stableSerialize(receipt.simulatorIdentity)
-                && forecast.rolloutConfigurationSha256 === receipt.rolloutConfigurationSha256
-                && stableSerialize(forecast.continuationDecisionPointIdentity)
-                  === stableSerialize(receipt.continuation?.decisionPointIdentity)
-                && stableSerialize(forecast.continuationCursor)
-                  === stableSerialize(receipt.continuation?.cursor)
-                && forecast.continuationObservationSha256 === receipt.continuation?.observationSha256;
+              // The evaluator is caller-injected and shares its execution realm with
+              // the caller. Its returned object is therefore never proof of an
+              // authentic forecast, even when it copies receipt identities or looks
+              // source-backed. Do not expose callback-supplied probabilities or
+              // model/calibration claims as diagnostics until a browser-safe trusted
+              // inference adapter owns both issuance and verification.
+              const forecastIsBound = false;
               if (!forecastIsBound) {
                 // An arbitrary callback result, clone, or receipt-mismatched
                 // prediction is not an authenticated R419 forecast. Retain only
