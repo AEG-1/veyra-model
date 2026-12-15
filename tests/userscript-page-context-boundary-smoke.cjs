@@ -316,7 +316,46 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
 }
 exerciseUrlApiAccessorRejectedAtBootstrap('URL');
 exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
-exerciseInjectedGlobalAccessor('fetch', 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+function exerciseFetchAccessorRejectedAtBootstrap() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    AbortController,
+    performance: { now: () => 1000 },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {}
+  };
+  Object.defineProperty(sandbox, 'fetch', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('fetch accessor must not execute during bootstrap');
+    }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0,
+    'bootstrap rejects an own fetch accessor by inspecting its descriptor');
+  assert.equal(body.children.length, 1,
+    'an own fetch accessor produces one static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode, 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseFetchAccessorRejectedAtBootstrap();
 
 function exerciseInheritedFetchAccessorRejected() {
   const body = new Element('body');
