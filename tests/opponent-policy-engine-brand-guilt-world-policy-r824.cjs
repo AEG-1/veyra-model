@@ -177,17 +177,19 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
         skill: skillName,
         kind: 'atk',
         targetId,
-        turnBonus: 1,
-        tokenTransition: {
+        turnBonus: 1
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = {
           cost: skill.cost,
           gain: 0,
           max: actor.tokensMax,
           costPhase: 'after_action',
           gainPhase: 'after_action',
           gainOnlyIfActorAlive: true
-        },
-        tokenTransitionEvidence: FIXTURE_EVIDENCE
-      };
+        };
+        action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
       actions.push(action);
     }
   }
