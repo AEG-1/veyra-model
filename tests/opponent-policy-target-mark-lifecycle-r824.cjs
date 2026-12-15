@@ -72,7 +72,7 @@ const scenario = {
       id: targetId,
       side: 'enemy',
       className: 'Paladin',
-      hp: 10000,
+      hp: 100000,
       attackCore: 600,
       defenseCore: 1000,
       resourceName: 'Oath'
@@ -219,7 +219,9 @@ assert.deepEqual(rootMark, {
   multiplier: 1.25,
   source: 'Brand of Guilt',
   turns: 1
-}, 'Brand of Guilt must create the source-owned 1.25 next-caster-action mark');
+}, 'Brand of Guilt must create the source-owned 1.25 next-caster-action mark: '
+  + JSON.stringify({ targetHpAfter: rootEvent.targetHpAfter, targetDamage: rootEvent.targetDamage,
+    targetAlive: targetAfterRoot.alive, riderEvents: rootEvent.ancillaryEvents }));
 
 const opponentResponse = attackEvents[1];
 assert.ok(opponentResponse, 'the opposing policy must act between the root mark and its consumption');
