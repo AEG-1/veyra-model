@@ -101,6 +101,7 @@ function validateDecisionPoint(value) {
 }
 const ROOT_CANDIDATE_SET_BINDING_SCHEMA = 'veyra.r824.verified_root_candidate_set_binding.v1';
 const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA = 'veyra.r824.root_candidate_execution_identity.v1';
+const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v1';
 
 function candidateSetBindingError(message) {
   const error = new Error(message);
@@ -129,85 +130,215 @@ function createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys) {
   return deepFreeze({ ...payload, bindingSha256: R173.hashJson(payload) });
 }
 
-function validateWorldCellCandidateSetBinding(cell, binding) {
-  if (!isRecord(cell) || cell.candidateSetBindingSha256 !== binding.bindingSha256) {
-    throw candidateSetBindingError('completed world/policy cell does not bind the evaluation candidate-set digest');
+function validateWorldCellCandidateRows(cell, candidateCount) {
+  if (!isRecord(cell) || !Array.isArray(cell.candidateOutcomes)
+      || cell.candidateOutcomes.length !== candidateCount) {
+    throw candidateSetBindingError('completed world/policy cell does not contain one row per root candidate');
   }
-  if (!Array.isArray(cell.candidateOutcomes)
-      || cell.candidateOutcomes.length !== binding.candidateCount) {
-    throw candidateSetBindingError('completed world/policy cell does not contain one row per bound root candidate');
-  }
-  const observedIdentities = new Set();
-  for (let index = 0; index < binding.candidateCount; index += 1) {
+  for (let index = 0; index < candidateCount; index += 1) {
     const row = cell.candidateOutcomes[index];
-    const expectedIdentity = binding.orderedCandidateExecutionIdentitySha256s[index];
-    if (!isRecord(row)
-        || row.candidateIndex !== index
-        || row.candidateHandle !== 'candidate:' + String(index)
-        || typeof row.candidateExecutionIdentitySha256 !== 'string'
-        || !/^[a-f0-9]{64}$/.test(row.candidateExecutionIdentitySha256)
-        || row.candidateExecutionIdentitySha256 !== expectedIdentity
-        || observedIdentities.has(row.candidateExecutionIdentitySha256)) {
+    if (!isRecord(row) || row.candidateHandle !== 'candidate:' + String(index)) {
       throw candidateSetBindingError(
-        'completed world/policy candidate rows are reordered, substituted, duplicated or unbound at index '
-          + String(index)
+        'completed world/policy candidate rows are missing or reordered at index ' + String(index)
       );
     }
-    observedIdentities.add(row.candidateExecutionIdentitySha256);
   }
   return cell;
 }
 
-function validateEvaluationCandidateSetBinding(evaluation) {
-  if (!isRecord(evaluation) || !Array.isArray(evaluation.worldCells)) {
-    throw candidateSetBindingError('R824 evaluation must contain worldCells and a candidate-set binding');
+function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, decisionPointIdentity) {
+  const decisionPoint = validateDecisionPoint(decisionPointIdentity);
+  if (!Array.isArray(verifiedRootLegalActions)
+      || verifiedRootLegalActions.length !== decisionPoint.candidateCount) {
+    throw candidateSetBindingError('candidate-binding receipt requires the exact verified root candidate array');
   }
-  let decisionPoint;
-  try {
-    decisionPoint = validateDecisionPoint(evaluation.decisionPoint);
-  } catch (error) {
-    throw candidateSetBindingError('R824 evaluation decision point is invalid: ' + String(error?.message || error));
+  const verifiedRootActions = verifiedRootLegalActions.map((action, index) => {
+    const snapshot = clone(action);
+    if (!isRecord(snapshot)) {
+      throw new TypeError('verifiedRootLegalActions[' + index + '] must be a structured action object');
+    }
+    return snapshot;
+  });
+  if (R173.hashJson(verifiedRootActions) !== decisionPoint.candidateSetSha256) {
+    throw candidateSetBindingError('candidate-binding receipt input does not match the decision-point candidate digest');
   }
-  const binding = evaluation.candidateSetBinding;
-  const bindingKeys = [
-    'schema',
-    'decisionPointSha256',
-    'candidateSetSha256',
-    'candidateCount',
-    'orderedCandidateExecutionIdentitySha256s',
-    'bindingSha256'
-  ];
-  try {
-    exactKeys(binding, bindingKeys, 'evaluation.candidateSetBinding');
-  } catch (error) {
-    throw candidateSetBindingError('R824 evaluation candidate-set binding schema is invalid: '
-      + String(error?.message || error));
+  const verifiedCandidateKeys = verifiedRootActions.map(action =>
+    R173.counterfactualActionExecutionKey(action));
+  if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
+    throw candidateSetBindingError('candidate-binding receipt input contains duplicate execution identities');
   }
-  if (binding.schema !== ROOT_CANDIDATE_SET_BINDING_SCHEMA
-      || binding.decisionPointSha256 !== R173.hashJson(decisionPoint)
-      || binding.candidateSetSha256 !== decisionPoint.candidateSetSha256
-      || binding.candidateCount !== decisionPoint.candidateCount
-      || !Array.isArray(binding.orderedCandidateExecutionIdentitySha256s)
-      || binding.orderedCandidateExecutionIdentitySha256s.length !== decisionPoint.candidateCount
-      || binding.orderedCandidateExecutionIdentitySha256s.some(digest =>
-        typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
-      || new Set(binding.orderedCandidateExecutionIdentitySha256s).size !== decisionPoint.candidateCount) {
-    throw candidateSetBindingError('R824 evaluation candidate-set binding does not match its exact decision point and ordered candidate identities');
+  const candidateSetBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
+  const evaluation = output?.evaluation;
+  if (!isRecord(evaluation) || evaluation.schema !== EVALUATION_SCHEMA
+      || R173.hashJson(evaluation.decisionPoint) !== R173.hashJson(decisionPoint)
+      || !Array.isArray(evaluation.worldCells)) {
+    throw candidateSetBindingError('producer output does not contain the matching R558 v3 evaluation');
   }
+  const cells = evaluation.worldCells.map((cell, cellIndex) => {
+    validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
+    return {
+      worldId: requiredText(cell.worldId, 'evaluation.worldCells[' + cellIndex + '].worldId'),
+      opponentPolicyIdentity: clone(cell.opponentPolicyIdentity),
+      candidateSetBindingSha256: candidateSetBinding.bindingSha256,
+      candidateRows: cell.candidateOutcomes.map((row, index) => ({
+        candidateIndex: index,
+        candidateHandle: row.candidateHandle,
+        candidateExecutionIdentitySha256:
+          candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index]
+      }))
+    };
+  });
   const payload = {
-    schema: binding.schema,
-    decisionPointSha256: binding.decisionPointSha256,
-    candidateSetSha256: binding.candidateSetSha256,
-    candidateCount: binding.candidateCount,
-    orderedCandidateExecutionIdentitySha256s: binding.orderedCandidateExecutionIdentitySha256s
+    schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    evaluationSchema: EVALUATION_SCHEMA,
+    decisionPointSha256: candidateSetBinding.decisionPointSha256,
+    candidateSetBinding,
+    cells
   };
-  if (binding.bindingSha256 !== R173.hashJson(payload)) {
-    throw candidateSetBindingError('R824 evaluation candidate-set binding digest is invalid');
+  return deepFreeze({ ...payload, envelopeSha256: R173.hashJson(payload) });
+}
+
+function runOpponentPolicyEnsembleWithCandidateSetBinding(options = {}) {
+  const output = runOpponentPolicyEnsemble(options);
+  const receipt = createCandidateSetBindingReceipt(
+    output,
+    options.verifiedRootLegalActions,
+    options.decisionPointIdentity
+  );
+  return Object.freeze({
+    schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    output,
+    receipt
+  });
+}
+
+function validateCandidateSetBindingEnvelope(envelope, {
+  verifiedRootLegalActions,
+  decisionPointIdentity
+} = {}) {
+  try {
+    exactKeys(envelope, ['schema', 'output', 'receipt'], 'candidateSetBindingEnvelope');
+    if (envelope.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
+        || !isRecord(envelope.output)) {
+      throw candidateSetBindingError('candidate-binding envelope schema is invalid');
+    }
+    const evaluation = envelope.output.evaluation;
+    exactKeys(evaluation, [
+      'schema', 'decisionPoint', 'worldInventory', 'coverage',
+      'continuationReceiptCoverage', 'worldCells'
+    ], 'candidateSetBindingEnvelope.output.evaluation');
+    if (evaluation.schema !== EVALUATION_SCHEMA || !Array.isArray(evaluation.worldCells)) {
+      throw candidateSetBindingError('candidate-binding envelope must wrap an unchanged R558 v3 evaluation');
+    }
+    const decisionPoint = validateDecisionPoint(decisionPointIdentity);
+    if (R173.hashJson(evaluation.decisionPoint) !== R173.hashJson(decisionPoint)) {
+      throw candidateSetBindingError('wrapped evaluation does not match the caller decision point');
+    }
+    if (!Array.isArray(verifiedRootLegalActions)
+        || verifiedRootLegalActions.length !== decisionPoint.candidateCount) {
+      throw candidateSetBindingError('caller must supply the exact independently verified root candidate array');
+    }
+    const verifiedRootActions = verifiedRootLegalActions.map((action, index) => {
+      const snapshot = clone(action);
+      if (!isRecord(snapshot)) {
+        throw new TypeError('verifiedRootLegalActions[' + index + '] must be a structured action object');
+      }
+      return snapshot;
+    });
+    if (R173.hashJson(verifiedRootActions) !== decisionPoint.candidateSetSha256) {
+      throw candidateSetBindingError('caller candidate array does not match the decision-point candidate digest');
+    }
+    const verifiedCandidateKeys = verifiedRootActions.map(action =>
+      R173.counterfactualActionExecutionKey(action));
+    if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
+      throw candidateSetBindingError('caller candidate array contains duplicate execution identities');
+    }
+    const expectedBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
+    const receipt = envelope.receipt;
+    exactKeys(receipt, [
+      'schema', 'evaluationSchema', 'decisionPointSha256',
+      'candidateSetBinding', 'cells', 'envelopeSha256'
+    ], 'candidateSetBindingEnvelope.receipt');
+    if (receipt.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
+        || receipt.evaluationSchema !== EVALUATION_SCHEMA
+        || receipt.decisionPointSha256 !== expectedBinding.decisionPointSha256
+        || R173.hashJson(receipt.candidateSetBinding) !== R173.hashJson(expectedBinding)
+        || !Array.isArray(receipt.cells)
+        || receipt.cells.length !== evaluation.worldCells.length) {
+      throw candidateSetBindingError('candidate-binding receipt does not match the caller candidate set and wrapped evaluation');
+    }
+    const receiptPayload = {
+      schema: receipt.schema,
+      evaluationSchema: receipt.evaluationSchema,
+      decisionPointSha256: receipt.decisionPointSha256,
+      candidateSetBinding: receipt.candidateSetBinding,
+      cells: receipt.cells
+    };
+    if (receipt.envelopeSha256 !== R173.hashJson(receiptPayload)) {
+      throw candidateSetBindingError('candidate-binding receipt envelope digest is invalid');
+    }
+    const worldCellKeys = [
+      'worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
+      'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity', 'decisionCursor',
+      'opponentPolicyIdentity', 'simulatorIdentity', 'utilityEvaluatorIdentity',
+      'horizonPlies', 'candidateOutcomes'
+    ];
+    const candidateOutcomeKeys = [
+      'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+      'finalStateSha256', 'trajectorySha256', 'terminalOutcome', 'continuationReceipt',
+      'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
+    ];
+    const seenCells = new Set();
+    for (let cellIndex = 0; cellIndex < evaluation.worldCells.length; cellIndex += 1) {
+      const cell = evaluation.worldCells[cellIndex];
+      const cellBinding = receipt.cells[cellIndex];
+      exactKeys(cell, worldCellKeys, 'evaluation.worldCells[' + cellIndex + ']');
+      validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
+      if (!Array.isArray(cell.candidateOutcomes)) {
+        throw candidateSetBindingError('wrapped v3 cell candidate outcomes are missing');
+      }
+      for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
+        exactKeys(cell.candidateOutcomes[rowIndex], candidateOutcomeKeys,
+          'evaluation.worldCells[' + cellIndex + '].candidateOutcomes[' + rowIndex + ']');
+      }
+      exactKeys(cellBinding, [
+        'worldId', 'opponentPolicyIdentity', 'candidateSetBindingSha256', 'candidateRows'
+      ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex + ']');
+      const cellKey = JSON.stringify([cell.worldId, cell.opponentPolicyIdentity]);
+      if (seenCells.has(cellKey)
+          || cellBinding.worldId !== cell.worldId
+          || R173.hashJson(cellBinding.opponentPolicyIdentity)
+            !== R173.hashJson(cell.opponentPolicyIdentity)
+          || cellBinding.candidateSetBindingSha256 !== expectedBinding.bindingSha256
+          || !Array.isArray(cellBinding.candidateRows)
+          || cellBinding.candidateRows.length !== decisionPoint.candidateCount) {
+        throw candidateSetBindingError('candidate-binding receipt cell identity or coverage does not match the wrapped evaluation');
+      }
+      seenCells.add(cellKey);
+      for (let rowIndex = 0; rowIndex < decisionPoint.candidateCount; rowIndex += 1) {
+        const rowBinding = cellBinding.candidateRows[rowIndex];
+        const outputRow = cell.candidateOutcomes[rowIndex];
+        exactKeys(rowBinding, [
+          'candidateIndex', 'candidateHandle', 'candidateExecutionIdentitySha256'
+        ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex
+          + '].candidateRows[' + rowIndex + ']');
+        if (rowBinding.candidateIndex !== rowIndex
+            || rowBinding.candidateHandle !== 'candidate:' + String(rowIndex)
+            || rowBinding.candidateHandle !== outputRow.candidateHandle
+            || rowBinding.candidateExecutionIdentitySha256
+              !== expectedBinding.orderedCandidateExecutionIdentitySha256s[rowIndex]) {
+          throw candidateSetBindingError(
+            'candidate-binding receipt row identity does not match the exact ordered v3 outcome at index '
+              + String(rowIndex)
+          );
+        }
+      }
+    }
+    return receipt.candidateSetBinding;
+  } catch (error) {
+    if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH') throw error;
+    throw candidateSetBindingError(String(error?.message || error));
   }
-  for (const cell of evaluation.worldCells) {
-    validateWorldCellCandidateSetBinding(cell, binding);
-  }
-  return binding;
 }
 
 function policyDescriptor(value, index) {
@@ -2011,7 +2142,6 @@ function runOpponentPolicyEnsemble({
     error.code = 'R824_ROOT_CANDIDATE_SET_DUPLICATE';
     throw error;
   }
-  const candidateSetBinding = createRootCandidateSetBinding(point, verifiedCandidateKeys);
   const legalProvider = validateIdentity(legalActionProviderIdentity,
   ['id',
   'version',
@@ -2248,7 +2378,7 @@ function runOpponentPolicyEnsemble({
       : null;
     const cachedCell = cellResultCacheKey ? getCachedCellResult(cellResultCacheKey) : null;
     if (cachedCell) {
-      validateWorldCellCandidateSetBinding(cachedCell, candidateSetBinding);
+      validateWorldCellCandidateRows(cachedCell, point.candidateCount);
       cellCacheHits += 1;
       if (candidateActionKeysByIndex.size === 0) {
         verifiedCandidateKeys.forEach((actionKey, index) => candidateActionKeysByIndex.set(index, actionKey));
@@ -2360,13 +2490,41 @@ function runOpponentPolicyEnsemble({
         rowsByIndex.set(row.candidateIndex,
         row);
       }
-      if (rowsByIndex.size !== rootActions.length || ! Array.isArray(result.traces)) {
-        throw new TypeError('R173 decision did not produce one complete branch for every root candidate');
+      if (rowsByIndex.size !== rootActions.length || !Array.isArray(result.traces)
+          || result.traces.length !== rootActions.length) {
+        throw new TypeError('R173 decision did not produce one complete ordered branch for every root candidate');
       }
       const candidateOutcomes = [];
+      const usedTraceIndexes = new Set();
       for (let index = 0; index < rootActions.length; index += 1) {
         const row = rowsByIndex.get(index);
-        const trace = result.traces[row.traceIndex];
+        const expectedActionKey = verifiedCandidateKeys[index];
+        const rootActionBindingPresent = Object.prototype.hasOwnProperty.call(row, 'rootAction');
+        const rootActionBindingValid = !rootActionBindingPresent
+          || (isRecord(row.rootAction) && row.rootAction.actionKey === expectedActionKey);
+        if (!isRecord(row) || row.actionKey !== expectedActionKey || !rootActionBindingValid) {
+          const error = new Error(
+            'R173 ranked candidate row does not identify the verified root action at index ' + String(index)
+          );
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.candidateIndex = index;
+          error.bindingField = rootActionBindingValid ? 'actionKey' : 'rootAction.actionKey';
+          throw error;
+        }
+        const traceIndex = row.traceIndex;
+        if (!Number.isSafeInteger(traceIndex) || traceIndex !== index
+            || traceIndex < 0 || traceIndex >= result.traces.length
+            || usedTraceIndexes.has(traceIndex)) {
+          const error = new Error(
+            'R173 ranked candidate row does not map to its unique original root trace at index ' + String(index)
+          );
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.candidateIndex = index;
+          error.bindingField = 'traceIndex';
+          throw error;
+        }
+        usedTraceIndexes.add(traceIndex);
+        const trace = result.traces[traceIndex];
         if (! trace || ! Array.isArray(trace.events) || ! Array.isArray(trace.finalState) || row.outcomeKnown !== true || !['ally',
         'enemy',
         'draw'].includes(row.winnerSide) || ! Number.isSafeInteger(row.actionCount) || row.actionCount < 1 || row.actionCount > horizonPlies || ! Number.isFinite(row.terminalUtility) || row.terminalUtility < 0 || row.terminalUtility > 1) {
@@ -2413,10 +2571,7 @@ function runOpponentPolicyEnsemble({
           ]));
         }
         candidateOutcomes.push({
-          candidateIndex: index,
           candidateHandle: `candidate:${index}`,
-          candidateExecutionIdentitySha256:
-            candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index],
           utility: row.terminalUtility,
           complete: true,
           completedPlies: row.actionCount,
@@ -2446,10 +2601,9 @@ function runOpponentPolicyEnsemble({
         simulatorIdentity: clone(simulatorIdentity),
         utilityEvaluatorIdentity: clone(utilityEvaluatorIdentity),
         horizonPlies,
-        candidateSetBindingSha256: candidateSetBinding.bindingSha256,
         candidateOutcomes
       };
-      validateWorldCellCandidateSetBinding(cell, candidateSetBinding);
+      validateWorldCellCandidateRows(cell, point.candidateCount);
       let cellCacheStatus = 'disabled';
       if (enableCellResultCache) {
         const cacheWrite = cacheCellResult(
@@ -2630,7 +2784,6 @@ function runOpponentPolicyEnsemble({
   const evaluation = {
     schema: EVALUATION_SCHEMA,
     decisionPoint: point,
-    candidateSetBinding,
     worldInventory: inventory,
     coverage: {
       expectedCellCount,
@@ -2641,7 +2794,6 @@ function runOpponentPolicyEnsemble({
     continuationReceiptCoverage,
     worldCells
   };
-  validateEvaluationCandidateSetBinding(evaluation);
   return {
     evaluation,
     diagnostics: {
@@ -2662,7 +2814,9 @@ module.exports = Object.freeze({
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
-  validateEvaluationCandidateSetBinding,
+  CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+  runOpponentPolicyEnsembleWithCandidateSetBinding,
+  validateCandidateSetBindingEnvelope,
   createR376OpponentPolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
