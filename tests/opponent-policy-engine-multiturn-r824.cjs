@@ -1652,8 +1652,8 @@ const fallbackLegalActionsProvider = (roster, currentActorId, context = {}) => {
   return legalActionsProvider(roster, currentActorId, context);
 };
 const fallbackReuseControl = Ensemble.runOpponentPolicyEnsemble({
-  worlds: stressWorlds.slice(0, 1),
-  opponentPolicies: stressPolicies.slice(0, 1),
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
   legalActionsProvider: fallbackLegalActionsProvider,
   verifiedRootLegalActions: hybridRootCandidates,
   verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
