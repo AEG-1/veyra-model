@@ -2275,7 +2275,7 @@
         'sourceMatchIdSha256', 'sourceMatchClusterId', 'populationContractSha256',
         'populationId', 'matchMode', 'policyIdentity', 'rootDecisionPointIdentity',
         'rootDecisionPointSha256', 'rootCandidateSetIdentity', 'candidateHandle',
-        'rootActionSha256', 'sourceWorldIdentity', 'opponentPolicyIdentity',
+        'rootActionSha256', 'verifiedRootActionSha256', 'sourceWorldIdentity', 'opponentPolicyIdentity',
         'simulatorIdentity', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity',
         'continuationDecisionPointIdentity', 'continuationCursor',
         'continuationObservationSha256', 'continuationObservation', 'featureCutoff',
@@ -2402,6 +2402,10 @@
           fail(label + ' handle is outside the root candidate set', 'WPR_CONTINUATION_CANDIDATE_HANDLE_INVALID');
         }
         sha(row.rootActionSha256, label + '.rootActionSha256');
+        // R824 v3 independently binds the original verified root candidate.
+        // Preserve and validate that digest in the R419 row instead of
+        // dropping it from the population's exact-field contract.
+        sha(row.verifiedRootActionSha256, label + '.verifiedRootActionSha256');
 
         const world = row.sourceWorldIdentity;
         continuationExactFields(world, ['worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
