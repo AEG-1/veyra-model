@@ -1586,8 +1586,8 @@ const v111ProjectedMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity
 });
 assert.equal(v111ProjectedMatrix.worldPolicyGridComplete, true);
-assert.equal(v111ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 24,
-  'R558 must count all six current-status rows as excluded alongside the v1.10 private/actor-skill rows');
+assert.equal(v111ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 26,
+  'R558 must count all six current-status rows as excluded alongside the v1.10 private/actor-skill and future-scope rows');
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v111IneligibleRowsBefore, 0,
   'same-response current_status rows must never reach the trained feature provider');
 assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v111NonPublicRowsBefore, 0,
