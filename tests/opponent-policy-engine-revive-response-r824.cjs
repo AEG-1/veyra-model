@@ -84,8 +84,8 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       side: 'enemy',
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
-      hp: position === 5 ? 0 : position === 1 ? 80000 : 15000,
-      maxHP: position === 5 ? 1500000 : position === 1 ? 80000 : 100000,
+      hp: position === 5 ? 0 : position === 1 ? 70000 : 30000,
+      maxHP: position === 5 ? 1000000 : position === 1 ? 70000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
