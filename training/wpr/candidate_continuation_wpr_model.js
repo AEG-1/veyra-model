@@ -518,9 +518,13 @@ function selectCandidateContinuationTrainer({
         'WPR_CONTINUATION_MODEL_SELECTION_CANDIDATE_INVALID');
     }
     if (family.modelFamily === 'quadratic_logistic'
-        && decisiveRows.length < minimumModelFamilyRows(featureNames.length)) {
-      fail('quadratic model selection lacks the minimum decisive rows per fitted parameter',
-        'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT');
+        || family.modelFamily === 'interaction_logistic') {
+      const minimumRows = minimumModelFamilyRows(featureNames, family.featureTransform);
+      if (decisiveRows.length < minimumRows
+          || decisiveClusters.length < MINIMUM_MODEL_SELECTION_CLUSTERS) {
+        fail('nonlinear model selection lacks the minimum decisive rows per fitted parameter or independent source-match clusters',
+          'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT');
+      }
     }
     let totalLogLoss = 0;
     let totalWeight = 0;

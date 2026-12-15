@@ -104,6 +104,40 @@ const modelSelectionAtInteractionFloor = ContinuationModel.activeModelSelectionC
 assert.equal(modelSelectionAtInteractionFloor.filter(candidate => candidate.modelFamily === 'interaction_logistic').length, 2);
 assert.equal(modelSelectionAtInteractionFloor.some(candidate => candidate.modelFamily === 'quadratic_logistic'), false,
   'interaction candidate may be compared once its smaller basis is supported, while the larger quadratic family stays gated');
+
+// The direct model selector independently enforces the interaction basis
+// floor, even when a caller bypasses the higher-level candidate-set helper.
+const undersupportedInteractionRows = Array.from(
+  { length: interactionMinimumRows - 1 },
+  (_, index) => ({
+    receiptSha256: Learning.digest({ split: 'undersupported-interaction-selection', index }),
+    sourceMatchClusterId: (index % 6 + 61).toString(16).padStart(64, '0'),
+    terminalOutcome: index % 2 === 0 ? 'policy_side_win' : 'opponent_side_win',
+    features: Object.fromEntries(providerFeatureNames.map(name => [name, 0]))
+  })
+);
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'interaction-support-baseline',
+      modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0 },
+      coefficients: [0, 0]
+    },
+    {
+      candidateId: 'interaction-support-candidate',
+      modelFamily: 'interaction_logistic',
+      featureTransform: 'identity_plus_domain_pairwise_interactions_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.1 },
+      coefficients: Array(providerFeatureNames.length
+        + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS.length + 1).fill(0)
+    }
+  ],
+  selectionRows: undersupportedInteractionRows,
+  featureNames: providerFeatureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'selector itself rejects an under-supported pairwise interaction basis');
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
