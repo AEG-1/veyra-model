@@ -1324,7 +1324,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(statusActor.skillId, { value: 'status-skill-6', knownness: 'observed_nonempty_text' });
   assert.deepEqual(statusActor.skillName, { value: 'Observed Status Skill', knownness: 'observed_nonempty_text' });
   assert.equal(statusActor.schema, 'veyra.observed_skill_event.r246.v1');
-  assert.equal(statusActor.sourcePath, 'new_logs[id=6].details.skill');
+  assert.equal(statusActor.sourcePath, 'new_logs[id=7].details.skill');
   const resourceActor = byLog(ally, 8);
   assert.equal(resourceActor.kind, 'advanced_resource');
   assert.equal(resourceActor.participantRole, 'actor');
