@@ -133,6 +133,168 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
   });
 }
 
+
+function ownDescriptorForBurnProvenance(target, field, groupId, optionId) {
+  try {
+    return Object.getOwnPropertyDescriptor(target, field);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn provenance descriptors for ${field}`);
+  }
+}
+
+function inheritedDescriptorForBurnProvenance(target, field, groupId, optionId) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(target);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+  }
+  const seen = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype) || depth >= 64) {
+      throw new TypeError(
+        `hypothesis ${groupId}/${optionId} has cyclic or excessively deep inherited Burn provenance for ${field}`
+      );
+    }
+    seen.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+    }
+    if (descriptor) return descriptor;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+    }
+  }
+  return null;
+}
+
+function assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId) {
+  const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  for (const field of expectedPath) {
+    const ownDescriptor = ownDescriptorForBurnProvenance(unit, field, groupId, optionId);
+    if (ownDescriptor && (!Object.prototype.hasOwnProperty.call(ownDescriptor, 'value')
+        || !ownDescriptor.enumerable)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Burn state ${field}`);
+    }
+    if (!ownDescriptor && inheritedDescriptorForBurnProvenance(unit, field, groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Burn state ${field}`);
+    }
+  }
+
+  const sourceStatesDescriptor = ownDescriptorForBurnProvenance(unit, 'sourceFieldStates', groupId, optionId);
+  if (!sourceStatesDescriptor) {
+    if (inheritedDescriptorForBurnProvenance(unit, 'sourceFieldStates', groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited sourceFieldStates provenance`);
+    }
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
+      || !sourceStatesDescriptor.enumerable) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance`);
+  }
+  const sourceFieldStates = sourceStatesDescriptor.value;
+  if (!sourceFieldStates || typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
+    return; // The semantic validator below rejects malformed own-data ledgers.
+  }
+  for (const field of expectedPath) {
+    const descriptor = ownDescriptorForBurnProvenance(sourceFieldStates, field, groupId, optionId);
+    if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || !descriptor.enumerable)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Burn provenance for ${field}`);
+    }
+    if (!descriptor && inheritedDescriptorForBurnProvenance(sourceFieldStates, field, groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Burn provenance for ${field}`);
+    }
+  }
+}
+
+function validateBurnSourceProvenance(unit, groupId, optionId) {
+  assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId);
+  const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  for (const field of expectedPath) {
+    const ownDescriptor = ownDescriptorForBurnProvenance(unit, field, groupId, optionId);
+    if (ownDescriptor) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn state ${field}`);
+    }
+  }
+
+  const sourceStatesDescriptor = ownDescriptorForBurnProvenance(unit, 'sourceFieldStates', groupId, optionId);
+  if (!sourceStatesDescriptor) {
+    // A synthetic baseline without any source-field ledger remains an explicit
+    // unobserved starting point. Once a ledger exists, missing Burn entries are
+    // unknown, not proof that the corresponding source fields were absent.
+    return;
+  }
+  const sourceFieldStates = sourceStatesDescriptor.value;
+  if (!sourceFieldStates || typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed source-field provenance`);
+  }
+
+  for (const field of expectedPath) {
+    const descriptor = ownDescriptorForBurnProvenance(sourceFieldStates, field, groupId, optionId);
+    if (!descriptor) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own-data absent provenance for ${field}`);
+    }
+    if (descriptor.value !== 'absent') {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn provenance for ${field}`);
+    }
+  }
+}
+
+function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
+  const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (patch.op !== 'set' || patch.path.length !== expectedPath.length
+      || expectedPath.some((field, index) => patch.path[index] !== field)
+      || !Object.prototype.hasOwnProperty.call(patch, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} must set the Burn clock and both penalty latches atomically`);
+  }
+  validateBurnSourceProvenance(unit, groupId, optionId);
+
+  let valueDescriptors;
+  let isArray;
+  try {
+    isArray = Array.isArray(patch.value);
+    if (patch.value && typeof patch.value === 'object' && !isArray) {
+      valueDescriptors = Object.getOwnPropertyDescriptors(patch.value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn state descriptors`);
+  }
+  if (!patch.value || typeof patch.value !== 'object' || isArray || !valueDescriptors) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an own-data Burn state tuple`);
+  }
+  const keys = Reflect.ownKeys(valueDescriptors);
+  if (keys.length !== expectedPath.length || keys.some(key =>
+    typeof key !== 'string' || !expectedPath.includes(key))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly three own Burn state fields`);
+  }
+  for (const field of expectedPath) {
+    if (!Object.prototype.hasOwnProperty.call(valueDescriptors[field], 'value')) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own data for Burn field ${field}`);
+    }
+  }
+  const turns = valueDescriptors.burnTurns.value;
+  const penaltyActive = valueDescriptors.burnDamagePenaltyActive.value;
+  const actionPending = valueDescriptors.burnActionPending.value;
+  if (!Number.isSafeInteger(turns) || turns < 0
+      || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
+      || (turns === 0 && penaltyActive)
+      || (actionPending && turns > 0 && (turns !== 1 || penaltyActive !== true))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Burn state tuple`);
+  }
+  Object.defineProperties(unit, {
+    burnTurns: { configurable: true, enumerable: true, writable: true, value: turns },
+    burnDamagePenaltyActive: { configurable: true, enumerable: true, writable: true, value: penaltyActive },
+    burnActionPending: { configurable: true, enumerable: true, writable: true, value: actionPending }
+  });
+}
+
 function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || typeof patch.unitId !== 'string' || !patch.unitId.trim()
@@ -145,6 +307,16 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   const units = initialState.filter(unit => String(unit?.id ?? '') === patch.unitId);
   if (units.length !== 1) {
     throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
+  }
+  const burnStateFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (patch.path.some(field => burnStateFields.includes(field))) {
+    if (patch.path.length === burnStateFields.length
+        && burnStateFields.every((field, index) => patch.path[index] === field)
+        && patch.op === 'set') {
+      applyBurnStateTuplePatch(units[0], patch, groupId, optionId);
+      return;
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the Burn clock and both penalty latches together`);
   }
   if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
     if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
@@ -284,13 +456,43 @@ function buildHypothesisCompletionSetR267({
     combinations.splice(0, combinations.length, ...next);
   }
 
+  // Validate descriptor shape on the original baseline before structuredClone:
+  // cloning an enumerable getter would execute it and erase the accessor
+  // provenance that the Burn patch guard must reject.
+  const burnPatchTargets = new Map();
+  for (const group of groupRows) {
+    for (const option of group.options) {
+      for (const patch of option.patches) {
+        if (!Array.isArray(patch?.path)
+            || !patch.path.some(field => ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field))
+            || typeof patch.unitId !== 'string') continue;
+        const key = `${patch.unitId}`;
+        if (!burnPatchTargets.has(key)) burnPatchTargets.set(key, { groupId: group.id, optionId: option.id });
+      }
+    }
+  }
+  for (const [unitId, provenanceContext] of burnPatchTargets) {
+    const matchingUnits = [];
+    for (const unit of baselineScenario.initialState) {
+      if (!unit || typeof unit !== 'object') continue;
+      const idDescriptor = ownDescriptorForBurnProvenance(
+        unit, 'id', provenanceContext.groupId, provenanceContext.optionId);
+      if (idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+          && idDescriptor.value === unitId) matchingUnits.push(unit);
+    }
+    if (matchingUnits.length === 1) {
+      assertBurnProvenanceDescriptorsSafe(
+        matchingUnits[0], provenanceContext.groupId, provenanceContext.optionId);
+    }
+  }
+
   const scenarios = [];
   const rejectedCombinations = [];
   for (const combination of combinations) {
-    const scenario = structuredClone(baselineScenario);
     const patchPaths = new Set();
     const trace = [];
     try {
+      const scenario = structuredClone(baselineScenario);
       for (const item of combination) {
         const pathKeys = item.option.patches.map(patch =>
           `${patch.unitId}:${(patch.path || []).join('.')}`);
