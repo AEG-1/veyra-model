@@ -424,6 +424,92 @@ assert.equal(duplicatedHighVolumeMatch.meanLogLoss,
   selectedMatchScore.sourceMatchClusterLosses.find(row =>
     row.sourceMatchClusterId === clusterIds[0]).meanLogLoss);
 
+// Validate the serialized selection contract independently of any trained
+// model artifact. Non-finite uncertainty metadata must fail closed even when
+// a candidate's primary mean score remains valid.
+const validationFeatureNames = providerFeatureNames;
+const validationRows = rows.map(row => ({
+  ...row,
+  features: Object.fromEntries(validationFeatureNames.map((name, index) =>
+    [name, index === 0 ? row.features.signal : 0]))
+}));
+const validationSelectionCandidates = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: validationFeatureNames,
+  trainingDecisiveRowCount: 20,
+  selectionDecisiveRowCount: 25,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 6
+});
+const validationCandidateFits = validationSelectionCandidates.map(candidate => ({
+  candidateId: candidate.id,
+  modelFamily: candidate.modelFamily,
+  featureTransform: candidate.featureTransform,
+  trainerOptions: candidate.trainerOptions,
+  coefficients: Array(ContinuationModel.projectCandidateContinuationVector(
+    Array(validationFeatureNames.length).fill(0),
+    validationFeatureNames,
+    candidate.featureTransform
+  ).length + 1).fill(0)
+}));
+const validationSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: validationCandidateFits,
+  selectionRows: validationRows,
+  featureNames: validationFeatureNames
+});
+const validationCandidateSet = ContinuationModel.modelSelectionCandidateSet(
+  validationSelectionCandidates
+);
+const validationModelSelectionArtifact = {
+  schema: ContinuationModel.MODEL_SELECTION_SCHEMA,
+  policyIdentity: ContinuationModel.modelSelectionPolicyIdentity(validationCandidateSet),
+  metric: ContinuationModel.MODEL_SELECTION_METRIC,
+  candidateSet: validationCandidateSet,
+  candidateSetSha256: Learning.digest(canonicalPolicyValue(validationCandidateSet)),
+  partition: 'model_selection',
+  rowsSha256: validationSelection.rowsSha256,
+  decisiveRowsSha256: validationSelection.decisiveRowsSha256,
+  rowCount: validationSelection.rowCount,
+  decisiveRowCount: validationSelection.decisiveRowCount,
+  drawExcludedRowCount: validationSelection.drawExcludedRowCount,
+  sourceMatchClusterCount: validationSelection.sourceMatchClusterCount,
+  sourceMatchClusterIds: validationSelection.sourceMatchClusterIds,
+  decisiveSourceMatchClusterCount: validationSelection.decisiveSourceMatchClusterCount,
+  decisiveSourceMatchClusterIds: validationSelection.decisiveSourceMatchClusterIds,
+  outcomeCounts: validationSelection.outcomeCounts,
+  candidateScores: validationSelection.candidateScores,
+  selectedCandidateId: validationSelection.selectedCandidateId,
+  selectedModelFamily: validationSelection.selectedModelFamily,
+  selectedFeatureTransform: validationSelection.selectedFeatureTransform,
+  selectedTrainerOptions: validationSelection.selectedTrainerOptions,
+  selectedLogLoss: validationSelection.selectedLogLoss,
+  selectedCoefficientsSha256: Learning.digest(validationCandidateFits.find(fit =>
+    fit.candidateId === validationSelection.selectedCandidateId).coefficients),
+  tieBreak: ContinuationModel.MODEL_SELECTION_TIE_BREAK
+};
+assert.equal(ContinuationModel.validateCandidateContinuationModelSelection(
+  validationModelSelectionArtifact,
+  { modelSelectionClusters: validationSelection.sourceMatchClusterIds },
+  validationSelection.selectedTrainerOptions,
+  validationSelection.selectedModelFamily,
+  validationSelection.selectedFeatureTransform,
+  20,
+  5,
+  validationFeatureNames
+), undefined);
+const malformedUncertaintyArtifact = structuredClone(validationModelSelectionArtifact);
+malformedUncertaintyArtifact.candidateScores[0].betweenClusterLogLossStandardError = Infinity;
+assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelection(
+  malformedUncertaintyArtifact,
+  { modelSelectionClusters: validationSelection.sourceMatchClusterIds },
+  validationSelection.selectedTrainerOptions,
+  validationSelection.selectedModelFamily,
+  validationSelection.selectedFeatureTransform,
+  20,
+  5,
+  validationFeatureNames
+), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID',
+'serialized candidate selection rejects non-finite cluster uncertainty metadata');
+
 const pooledSelectionFeatureNames = [
   'signal',
   ...Array.from(
