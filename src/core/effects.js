@@ -3650,8 +3650,8 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
-  const snapshot = shieldLedger.sourceSnapshot;
+  const existing = validateCompleteShieldLedgerState(owner);
+  const snapshot = existing.sourceSnapshot;
   const spec = runicSkillCoGrantSpec(skillName);
   const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
   if (!spec || resolveCombatClass(snapshot) !== 'Magic Knight'
@@ -3666,12 +3666,11 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     const error = new Error(`${snapshot.id}.coGrantShieldBundle must be explicitly null or a complete composite shield ledger`);
     error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = snapshot.id; throw error;
   }
-  if (snapshot.shield !== 0 || shieldLedger.trackedTotal > SHIELD_EPSILON
-      || shieldLedger.genericRemaining > SHIELD_EPSILON || snapshot.coGrantShieldBundle !== null
-      || shieldLedger.reviveShieldAmount > SHIELD_EPSILON) {
+  if (snapshot.shield !== 0 || existing.trackedTotal > SHIELD_EPSILON
+      || existing.genericRemaining > SHIELD_EPSILON || snapshot.coGrantShieldBundle !== null) {
     const error = new Error('Runic skill co-grant requires zero pre-existing aggregate shield and no other active shield source');
     error.code = 'STRATEGY_SHIELD_COGRANT_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = snapshot.id;
-    error.layers = shieldLedger.activeLayers.map(layer => layer.key); throw error;
+    error.layers = existing.activeLayers.map(layer => layer.key); throw error;
   }
   const runicAmount = Math.max(1, jsRound(targetDamageDealt * 0.30));
   const skillAmount = Math.max(1, jsRound(targetDamageDealt * spec.skillRate));
