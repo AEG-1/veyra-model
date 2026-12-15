@@ -17,6 +17,10 @@ const sourcePath = path.join(__dirname, '..', 'src/strategy/candidate_continuati
 const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
 const bundle = R419.createCandidateContinuationFeatureProvider({ sourceSha256 });
 assert.equal(bundle.schema, Features.FEATURE_SCHEMA);
+assert.equal(Features.FEATURE_SCHEMA, 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6');
+assert.equal(bundle.identity.version, '6.0.0');
+assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.version, '6.0.0',
+  'training and browser runtime pin the same v6 feature provider contract');
 assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
 assert.equal(bundle.identity.sourceSha256, sourceSha256);
 assert.equal(bundle.identitySha256, Learning.digest(bundle.identity));
