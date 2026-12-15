@@ -14,10 +14,12 @@ const MINIMUM_DECISIVE_ROWS = 20;
 const MINIMUM_DECISIVE_MATCH_CLUSTERS = 5;
 const MINIMUM_MODEL_SELECTION_ROWS = 20;
 const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
-const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v2';
+const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v3';
 const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
 const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-sequence-and-interaction-grid';
-const MODEL_SELECTION_POLICY_VERSION = '2.2.0';
+const MODEL_SELECTION_POLICY_VERSION = '2.3.0';
+const MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD =
+  'descriptive_between_source_match_cluster_standard_error_not_a_confidence_interval';
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
@@ -430,6 +432,7 @@ function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet(
     minimumNonlinearRowsPerParameter: MINIMUM_FAMILY_ROWS_PER_PARAMETER,
     minimumNonlinearTrainingMatchClusters: MINIMUM_DECISIVE_MATCH_CLUSTERS,
     minimumNonlinearSelectionMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS,
+    clusterUncertaintyMethod: MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
     interactionBasis: {
       schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
       featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
@@ -518,7 +521,6 @@ function selectCandidateContinuationTrainer({
 
   const labels = decisiveRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
   const vectors = decisiveRows.map(row => featureNames.map(name => row.features[name]));
-  const weights = decisiveRows.map(row => 1 / clusterCounts.get(row.sourceMatchClusterId));
   const fitIds = new Set();
   const candidateScores = candidateFits.map((fit, index) => {
     const label = 'candidateFits[' + index + ']';
@@ -545,8 +547,10 @@ function selectCandidateContinuationTrainer({
           'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT');
       }
     }
-    let totalLogLoss = 0;
-    let totalWeight = 0;
+    const clusterLogLossTotals = new Map(decisiveClusters.map(clusterId => [clusterId, {
+      decisiveRowCount: 0,
+      totalLogLoss: 0
+    }]));
     for (let rowIndex = 0; rowIndex < vectors.length; rowIndex += 1) {
       const modelVector = projectCandidateContinuationVector(
         vectors[rowIndex], featureNames, family.featureTransform
@@ -564,13 +568,39 @@ function selectCandidateContinuationTrainer({
           'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
       }
       const probability = Math.min(1 - 1e-15, Math.max(1e-15, sigmoid(linear)));
-      const weight = weights[rowIndex];
-      totalLogLoss -= weight * (labels[rowIndex] * Math.log(probability)
+      const rowLogLoss = -(labels[rowIndex] * Math.log(probability)
         + (1 - labels[rowIndex]) * Math.log(1 - probability));
-      totalWeight += weight;
+      const cluster = clusterLogLossTotals.get(decisiveRows[rowIndex].sourceMatchClusterId);
+      cluster.totalLogLoss += rowLogLoss;
+      cluster.decisiveRowCount += 1;
     }
-    const weightedLogLoss = totalLogLoss / totalWeight;
-    if (!Number.isFinite(weightedLogLoss) || weightedLogLoss < 0) {
+    const sourceMatchClusterLosses = decisiveClusters.map(sourceMatchClusterId => {
+      const cluster = clusterLogLossTotals.get(sourceMatchClusterId);
+      if (!cluster || cluster.decisiveRowCount < 1) {
+        fail(label + ' omitted decisive source-match cluster loss evidence',
+          'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+      }
+      return Object.freeze({
+        sourceMatchClusterId,
+        decisiveRowCount: cluster.decisiveRowCount,
+        meanLogLoss: cluster.totalLogLoss / cluster.decisiveRowCount
+      });
+    });
+    const clusterMeans = sourceMatchClusterLosses.map(row => row.meanLogLoss);
+    const weightedLogLoss = clusterMeans.reduce((sum, value) => sum + value, 0) / clusterMeans.length;
+    const meanSquaredDeviation = clusterMeans.reduce((sum, value) =>
+      sum + (value - weightedLogLoss) ** 2, 0) / (clusterMeans.length - 1);
+    const betweenClusterLogLossStandardDeviation = Math.sqrt(meanSquaredDeviation);
+    const betweenClusterLogLossStandardError = betweenClusterLogLossStandardDeviation
+      / Math.sqrt(clusterMeans.length);
+    const betweenClusterLogLossMinimum = Math.min(...clusterMeans);
+    const betweenClusterLogLossMaximum = Math.max(...clusterMeans);
+    if (![weightedLogLoss, betweenClusterLogLossStandardDeviation,
+      betweenClusterLogLossStandardError, betweenClusterLogLossMinimum,
+      betweenClusterLogLossMaximum].every(Number.isFinite)
+        || weightedLogLoss < 0 || betweenClusterLogLossStandardDeviation < 0
+        || betweenClusterLogLossStandardError < 0 || betweenClusterLogLossMinimum < 0
+        || betweenClusterLogLossMaximum < betweenClusterLogLossMinimum) {
       fail(label + ' produced invalid weighted model-selection log loss',
         'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
     }
@@ -579,7 +609,13 @@ function selectCandidateContinuationTrainer({
       modelFamily: family.modelFamily,
       featureTransform: family.featureTransform,
       trainerOptions: options,
-      weightedLogLoss
+      weightedLogLoss,
+      sourceMatchClusterLosses: Object.freeze(sourceMatchClusterLosses),
+      betweenClusterLogLossStandardDeviation,
+      betweenClusterLogLossStandardError,
+      betweenClusterLogLossMinimum,
+      betweenClusterLogLossMaximum,
+      uncertaintyMethod: MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD
     });
   }).sort((left, right) => left.candidateId.localeCompare(right.candidateId));
 
@@ -684,10 +720,53 @@ function validateCandidateContinuationModelSelection(
   const expectedById = new Map(expectedCandidateSet.map(candidate => [candidate.id, candidate]));
   const expectedIds = expectedCandidateSet.map(candidate => candidate.id).sort();
   const scoredIds = selection.candidateScores.map(score => {
-    exactKeys(score, ['candidateId', 'modelFamily', 'featureTransform', 'weightedLogLoss'],
-      'modelSelection.candidateScore');
+    exactKeys(score, [
+      'candidateId', 'modelFamily', 'featureTransform', 'weightedLogLoss',
+      'sourceMatchClusterLosses', 'betweenClusterLogLossStandardDeviation',
+      'betweenClusterLogLossStandardError', 'betweenClusterLogLossMinimum',
+      'betweenClusterLogLossMaximum', 'uncertaintyMethod'
+    ], 'modelSelection.candidateScore');
     if (!Number.isFinite(score.weightedLogLoss) || score.weightedLogLoss < 0) {
       fail('candidate-continuation model-selection score is invalid',
+        'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+    }
+    if (!Array.isArray(score.sourceMatchClusterLosses)
+        || score.sourceMatchClusterLosses.length !== selection.decisiveSourceMatchClusterCount
+        || score.uncertaintyMethod !== MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD) {
+      fail('candidate-continuation cluster uncertainty evidence is incomplete or unsupported',
+        'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+    }
+    let clusterDecisiveRowCount = 0;
+    const clusterMeans = [];
+    score.sourceMatchClusterLosses.forEach((cluster, clusterIndex) => {
+      exactKeys(cluster, ['sourceMatchClusterId', 'decisiveRowCount', 'meanLogLoss'],
+        'modelSelection.candidateScore.sourceMatchClusterLoss');
+      const clusterId = digest(cluster.sourceMatchClusterId,
+        'modelSelection.candidateScore.sourceMatchClusterId');
+      if (clusterId !== selection.decisiveSourceMatchClusterIds[clusterIndex]
+          || !Number.isSafeInteger(cluster.decisiveRowCount) || cluster.decisiveRowCount < 1
+          || !Number.isFinite(cluster.meanLogLoss) || cluster.meanLogLoss < 0) {
+        fail('candidate-continuation per-match log-loss evidence is invalid',
+          'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+      }
+      clusterDecisiveRowCount += cluster.decisiveRowCount;
+      clusterMeans.push(cluster.meanLogLoss);
+    });
+    const clusterMean = clusterMeans.reduce((sum, value) => sum + value, 0) / clusterMeans.length;
+    const clusterDeviation = Math.sqrt(clusterMeans.reduce((sum, value) =>
+      sum + (value - clusterMean) ** 2, 0) / (clusterMeans.length - 1));
+    const clusterStandardError = clusterDeviation / Math.sqrt(clusterMeans.length);
+    const clusterMinimum = Math.min(...clusterMeans);
+    const clusterMaximum = Math.max(...clusterMeans);
+    const close = (left, right) => Math.abs(left - right)
+      <= 1e-12 * Math.max(1, Math.abs(left), Math.abs(right));
+    if (clusterDecisiveRowCount !== selection.decisiveRowCount
+        || !close(score.weightedLogLoss, clusterMean)
+        || !close(score.betweenClusterLogLossStandardDeviation, clusterDeviation)
+        || !close(score.betweenClusterLogLossStandardError, clusterStandardError)
+        || !close(score.betweenClusterLogLossMinimum, clusterMinimum)
+        || !close(score.betweenClusterLogLossMaximum, clusterMaximum)) {
+      fail('candidate-continuation cluster loss summary does not reconcile to its per-match scores',
         'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
     }
     const candidate = expectedById.get(score.candidateId);
@@ -1011,7 +1090,13 @@ function fitCandidateContinuationWprModel(input = {}) {
       candidateId: score.candidateId,
       modelFamily: score.modelFamily,
       featureTransform: score.featureTransform,
-      weightedLogLoss: score.weightedLogLoss
+      weightedLogLoss: score.weightedLogLoss,
+      sourceMatchClusterLosses: score.sourceMatchClusterLosses,
+      betweenClusterLogLossStandardDeviation: score.betweenClusterLogLossStandardDeviation,
+      betweenClusterLogLossStandardError: score.betweenClusterLogLossStandardError,
+      betweenClusterLogLossMinimum: score.betweenClusterLogLossMinimum,
+      betweenClusterLogLossMaximum: score.betweenClusterLogLossMaximum,
+      uncertaintyMethod: score.uncertaintyMethod
     })),
     selectedCandidateId: selection.selectedCandidateId,
     selectedModelFamily: selection.selectedModelFamily,
@@ -1643,6 +1728,7 @@ module.exports = Object.freeze({
   MODEL_SELECTION_POLICY_VERSION,
   MODEL_SELECTION_METRIC,
   MODEL_SELECTION_TIE_BREAK,
+  MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
   modelSelectionCandidateSet,
   modelSelectionPolicyIdentity,
   minimumModelFamilyRows,
