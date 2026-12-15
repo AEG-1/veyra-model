@@ -45,7 +45,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.9.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.10.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -218,6 +218,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
   currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
   currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
+  currentActorSkillDescriptorFeatureScope: 'controlled_actor_r422_allowlisted_fields_only_exact_same_response_actor_inventory_decision_ineligible',
   currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
@@ -255,6 +256,85 @@ function ownField(record, key) {
     return { present: true, status: 'accessor' };
   }
   return { present: true, value: descriptor.value, status: 'present' };
+}
+
+
+function cloneOwnSkillDescriptorFeatureValue(value, label, state = { nodes: 0 }, active = new Set(), depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError(label + ' contains a non-finite number');
+    return value;
+  }
+  if (typeof value !== 'object') throw new TypeError(label + ' is not a JSON value');
+  if (depth > 24) throw new TypeError(label + ' exceeds the descriptor JSON depth limit');
+  state.nodes += 1;
+  if (state.nodes > 8192) throw new TypeError(label + ' exceeds the descriptor JSON node limit');
+  if (active.has(value)) throw new TypeError(label + ' contains a cyclic descriptor value');
+  active.add(value);
+  try {
+    const array = Array.isArray(value);
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(value);
+      keys = Reflect.ownKeys(value);
+    } catch (_error) {
+      throw new TypeError(label + ' could not be inspected as an own-data JSON value');
+    }
+    if (keys.some(key => typeof key !== 'string')) {
+      throw new TypeError(label + ' contains symbol properties');
+    }
+    if (array) {
+      if (prototype !== Array.prototype) {
+        throw new TypeError(label + ' array must have the ordinary JSON array prototype');
+      }
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+          || lengthDescriptor.value > 65536 || keys.length !== lengthDescriptor.value + 1) {
+        throw new TypeError(label + ' array length or own-key set is invalid');
+      }
+      const result = new Array(lengthDescriptor.value);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const property = String(index);
+        const descriptor = Object.getOwnPropertyDescriptor(value, property);
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          throw new TypeError(label + '[' + index + '] must be a dense own data property');
+        }
+        result[index] = cloneOwnSkillDescriptorFeatureValue(
+          descriptor.value, label + '[' + index + ']', state, active, depth + 1
+        );
+      }
+      if (keys.some(key => key !== 'length'
+          && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= lengthDescriptor.value))) {
+        throw new TypeError(label + ' array contains non-index properties');
+      }
+      return result;
+    }
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError(label + ' object must have an ordinary JSON prototype');
+    }
+    const result = Object.create(prototype);
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.enumerable !== true) {
+        throw new TypeError(label + '.' + key + ' must be an own enumerable data property');
+      }
+      Object.defineProperty(result, key, {
+        value: cloneOwnSkillDescriptorFeatureValue(
+          descriptor.value, label + '.' + key, state, active, depth + 1
+        ),
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    }
+    return result;
+  } finally {
+    active.delete(value);
+  }
 }
 
 function readPath(root, path) {
@@ -4794,6 +4874,115 @@ function projectOpponentRuntimeStateFeatures(belief) {
             temporalScope: 'current_same_response_actor_inventory',
             sourcePath: inventory.sourcePath || 'me.skills',
             inventoryRevision: inventory.inventoryRevision || null
+          });
+        }
+
+        const descriptorMetadataRead = ownField(skill, 'descriptorMetadata');
+        if (!descriptorMetadataRead.present || descriptorMetadataRead.status !== 'present'
+            || !isRecord(descriptorMetadataRead.value)) {
+          throw new TypeError('controlled actor skill descriptor metadata must be an R422 own-data projection');
+        }
+        const descriptorMetadata = descriptorMetadataRead.value;
+        const descriptorSchema = ownField(descriptorMetadata, 'schema');
+        const descriptorKind = ownField(descriptorMetadata, 'descriptorSchema');
+        const descriptorFieldsRead = ownField(descriptorMetadata, 'fields');
+        const descriptorTemporalScope = ownField(descriptorMetadata, 'temporalScope');
+        const descriptorDecisionEligible = ownField(descriptorMetadata, 'decisionEligible');
+        if (!descriptorSchema.present || descriptorSchema.status !== 'present'
+            || descriptorSchema.value !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || !descriptorKind.present || descriptorKind.status !== 'present'
+            || !['legacy', 'rich_base', 'rich_advanced'].includes(descriptorKind.value)
+            || !descriptorFieldsRead.present || descriptorFieldsRead.status !== 'present'
+            || !isRecord(descriptorFieldsRead.value)
+            || !descriptorTemporalScope.present || descriptorTemporalScope.status !== 'present'
+            || descriptorTemporalScope.value !== 'current_same_response_actor_inventory'
+            || !descriptorDecisionEligible.present || descriptorDecisionEligible.status !== 'present'
+            || descriptorDecisionEligible.value !== false
+            || !Number.isSafeInteger(skill.index) || skill.index < 0) {
+          throw new TypeError('controlled actor skill descriptor metadata has an invalid schema or evidence scope');
+        }
+        const descriptorFields = descriptorFieldsRead.value;
+        const descriptorFieldKeys = Reflect.ownKeys(descriptorFields);
+        if (descriptorFieldKeys.length !== SKILL_DESCRIPTOR_FIELD_SPECS.length
+            || descriptorFieldKeys.some(key => typeof key !== 'string'
+              || !SKILL_DESCRIPTOR_FIELD_SPECS.some(spec => spec.field === key))) {
+          throw new TypeError('controlled actor skill descriptor fields must match the complete R422 allowlist');
+        }
+        const descriptorEvidenceRef = inventory.evidenceRef;
+        if (typeof descriptorEvidenceRef !== 'string' || !descriptorEvidenceRef.trim()) {
+          throw new TypeError('controlled actor skill inventory evidence reference is required for descriptor features');
+        }
+        features.push({
+          actorRef: actor.ref,
+          actorRole,
+          field: 'actor_skill.' + skill.index + '.descriptor.schema',
+          value: descriptorKind.value,
+          knownness: 'observed_descriptor_schema',
+          evidenceClass: 'observed_context',
+          temporalScope: 'current_same_response_actor_inventory',
+          sourcePath: 'me.skills[' + skill.index + ']',
+          evidenceRef: descriptorEvidenceRef,
+          inventoryRevision: inventory.inventoryRevision || null,
+          decisionEligible: false,
+          serverActionAcceptance: 'not_established_by_skill_descriptor'
+        });
+        for (const spec of SKILL_DESCRIPTOR_FIELD_SPECS) {
+          const itemRead = ownField(descriptorFields, spec.field);
+          if (!itemRead.present || itemRead.status !== 'present' || !isRecord(itemRead.value)) {
+            throw new TypeError('controlled actor skill descriptor field ' + spec.field + ' is missing or malformed');
+          }
+          const item = itemRead.value;
+          const valueRead = ownField(item, 'value');
+          const knownnessRead = ownField(item, 'knownness');
+          const sourceFieldRead = ownField(item, 'sourceField');
+          const sourcePathRead = ownField(item, 'sourcePath');
+          const sourceValueTypeRead = ownField(item, 'sourceValueType');
+          const temporalScopeRead = ownField(item, 'temporalScope');
+          const evidenceClassRead = ownField(item, 'evidenceClass');
+          const evidenceRefRead = ownField(item, 'evidenceRef');
+          const decisionEligibleRead = ownField(item, 'decisionEligible');
+          const sourceField = sourceFieldRead.present && sourceFieldRead.status === 'present'
+            ? sourceFieldRead.value : undefined;
+          const expectedSourcePath = 'me.skills[' + skill.index + '].'
+            + (sourceField == null ? spec.sourceFields[0] : sourceField);
+          if (!valueRead.present || valueRead.status !== 'present'
+              || !knownnessRead.present || knownnessRead.status !== 'present'
+              || typeof knownnessRead.value !== 'string' || !knownnessRead.value
+              || !sourceFieldRead.present || sourceFieldRead.status !== 'present'
+              || !(sourceFieldRead.value === null
+                || (typeof sourceFieldRead.value === 'string'
+                  && spec.sourceFields.includes(sourceFieldRead.value)))
+              || !sourcePathRead.present || sourcePathRead.status !== 'present'
+              || sourcePathRead.value !== expectedSourcePath
+              || !sourceValueTypeRead.present || sourceValueTypeRead.status !== 'present'
+              || typeof sourceValueTypeRead.value !== 'string'
+              || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+              || temporalScopeRead.value !== 'current_same_response_actor_inventory'
+              || !evidenceClassRead.present || evidenceClassRead.status !== 'present'
+              || !['observed_context', 'unknown'].includes(evidenceClassRead.value)
+              || !evidenceRefRead.present || evidenceRefRead.status !== 'present'
+              || evidenceRefRead.value !== descriptorEvidenceRef
+              || !decisionEligibleRead.present || decisionEligibleRead.status !== 'present'
+              || decisionEligibleRead.value !== false) {
+            throw new TypeError('controlled actor skill descriptor field ' + spec.field
+              + ' is not bound to the exact current-viewer inventory evidence');
+          }
+          features.push({
+            actorRef: actor.ref,
+            actorRole,
+            field: 'actor_skill.' + skill.index + '.descriptor.' + spec.field,
+            value: cloneOwnSkillDescriptorFeatureValue(valueRead.value,
+              'me.skills[' + skill.index + '].descriptor.' + spec.field),
+            knownness: knownnessRead.value,
+            evidenceClass: evidenceClassRead.value,
+            temporalScope: temporalScopeRead.value,
+            sourceField: sourceFieldRead.value,
+            sourcePath: sourcePathRead.value,
+            sourceValueType: sourceValueTypeRead.value,
+            evidenceRef: evidenceRefRead.value,
+            inventoryRevision: inventory.inventoryRevision || null,
+            decisionEligible: false,
+            serverActionAcceptance: 'not_established_by_skill_descriptor'
           });
         }
       }

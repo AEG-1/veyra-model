@@ -411,7 +411,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -870,6 +870,113 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
 }
 
 
+
+
+// R422 same-response current-viewer descriptors are model features only for the
+// controlled actor. Preserve typed zero/absent/null distinctions and source
+// response identity, but never promote descriptor values to server acceptance,
+// Engine legality or decision eligibility.
+{
+  const source = payload();
+  Object.assign(source.me.skills[0], {
+    skill_numeric_id: 17,
+    type: 'attack',
+    effect_id: 41,
+    rate: 0,
+    flat_bonus: 3,
+    cost_base: 0,
+    cost_scaled: 0,
+    cost_multiplier: 1.5,
+    free_token_chance: 0.05,
+    free_token_chance_mode: 'per_use',
+    icon: 'skill-icon',
+    advanced_class_id: 4,
+    advanced_effect_key: 'direct_damage',
+    advanced_effect_json: {
+      effect_id: 41,
+      turns: 2,
+      modifiers: [{ stat: 'attack', amount: 3 }]
+    },
+    damage_mult: 1.25,
+    cooldown_remaining: 0,
+    charges_remaining: 2,
+    available: false,
+    allowed_modes: ['5v5', '1v1']
+  });
+  const belief = makeBelief(source);
+  const projected = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  const descriptorFeature = field => projected.features.find(row =>
+    row.actorRef === 'ally:1' && row.field === 'actor_skill.0.descriptor.' + field);
+  const rate = descriptorFeature('rate');
+  assert.equal(rate.value, 0);
+  assert.equal(rate.knownness, 'observed_numeric_zero');
+  assert.equal(rate.sourceField, 'rate');
+  assert.equal(rate.sourcePath, 'me.skills[0].rate');
+  assert.equal(rate.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(rate.evidenceRef, belief.controlledActor.actorSkillInventory.evidenceRef);
+  assert.equal(rate.inventoryRevision, belief.controlledActor.actorSkillInventory.inventoryRevision);
+  assert.equal(rate.decisionEligible, false);
+  assert.equal(rate.serverActionAcceptance, 'not_established_by_skill_descriptor');
+
+  assert.equal(descriptorFeature('flatBonus').value, 3);
+  assert.equal(descriptorFeature('costBase').knownness, 'observed_numeric_zero');
+  assert.equal(descriptorFeature('freeTokenChance').value, 0.05);
+  assert.equal(descriptorFeature('cooldownRemaining').knownness, 'observed_numeric_zero');
+  assert.equal(descriptorFeature('chargesRemaining').value, 2);
+  assert.equal(descriptorFeature('available').value, false);
+  assert.equal(descriptorFeature('available').knownness, 'observed_boolean_false');
+  assert.deepEqual(descriptorFeature('allowedModes').value, ['1v1', '5v5']);
+  assert.deepEqual(descriptorFeature('advancedEffectJson').value, {
+    effect_id: 41,
+    turns: 2,
+    modifiers: [{ stat: 'attack', amount: 3 }]
+  });
+
+  const missingCooldown = projected.features.find(row =>
+    row.actorRef === 'ally:1' && row.field === 'actor_skill.1.descriptor.cooldownRemaining');
+  assert.equal(missingCooldown.value, null);
+  assert.equal(missingCooldown.knownness, 'source_field_absent');
+  assert.equal(missingCooldown.sourcePath, 'me.skills[1].cooldown_remaining');
+  assert.equal(missingCooldown.evidenceRef, rate.evidenceRef);
+  assert.equal(projected.features.some(row => row.actorRole !== 'controlled_actor'
+    && row.field.startsWith('actor_skill.')), false,
+  'rich skill descriptors must never be copied into teammate/opponent information sets');
+  assert.ok(projected.features.some(row => row.actorRef === 'enemy:1'
+    && row.field === 'private_skill_inventory.status'
+    && row.knownness === 'not_observed_private_opponent_inventory'));
+  assert.equal(projected.decisionPointReady, false);
+  assert.equal(projected.wprReady, false);
+}
+
+// A caller cannot mutate a normalized descriptor JSON tree into an accessor
+// graph and have the feature projector invoke it while constructing model input.
+{
+  const source = payload();
+  source.me.skills[0].advanced_effect_json = {
+    modifiers: [{ stat: 'attack', amount: 3 }]
+  };
+  const belief = makeBelief(source);
+  const jsonField = belief.controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.advancedEffectJson;
+  let getterCalls = 0;
+  Object.defineProperty(jsonField.value.modifiers[0], 'amount', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 3;
+    }
+  });
+  assert.throws(
+    () => projectOpponentRuntimeStateFeatures(belief),
+    /must be an own enumerable data property/,
+    'mutated descriptor JSON accessors must fail before feature projection'
+  );
+  assert.equal(getterCalls, 0,
+    'descriptor JSON accessors must never execute during feature projection');
+}
+
 // Same-response teammates are actor-local feature rows too. Their public and
 // directly observed combat-stat values belong in the separate opponent-state
 // feature vector, but their private skill inventory remains explicitly unknown.
@@ -918,7 +1025,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
