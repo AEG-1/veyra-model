@@ -1685,6 +1685,8 @@ async function runGameClientEngineTurn({
     SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(descriptorState);
   const descriptorSkillInventoryObservation =
     gameClientState.readNormalizedR244SkillInventoryObservation(descriptorState);
+  const descriptorNormalizedStateSnapshot =
+    gameClientState.readNormalizedR244StateSnapshot(descriptorState);
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,
@@ -1825,6 +1827,7 @@ async function runGameClientEngineTurn({
     gameClientState: payload,
     gameClientSourceResponseIdentity: descriptorSourceResponseIdentity,
     gameClientSkillInventoryObservation: descriptorSkillInventoryObservation,
+    gameClientNormalizedStateSnapshot: descriptorNormalizedStateSnapshot,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,

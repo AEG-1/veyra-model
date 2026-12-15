@@ -26,6 +26,8 @@ const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_STATE_SNAPSHOTS = new WeakMap();
+const R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
 
@@ -52,6 +54,17 @@ function readNormalizedR244SkillInventoryObservation(normalizedState) {
   if (normalizedState === null || typeof normalizedState !== 'object') return null;
   return R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState) || null;
 }
+
+function readNormalizedR244StateSnapshot(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_STATE_SNAPSHOTS.get(normalizedState) || null;
+}
+
+function readIssuedNormalizedR244StateSnapshotCapability(snapshot) {
+  if (snapshot === null || typeof snapshot !== 'object') return null;
+  return R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES.get(snapshot) || null;
+}
+
 
 function readNormalizedR244EffectMemberObservations(normalizedState) {
   if (normalizedState === null || typeof normalizedState !== 'object') return null;
@@ -1357,7 +1370,25 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       }
       SourceResponseIdentity.bindNormalizedR244SkillInventoryObservation(
         skillInventoryObservation, payload, me, meSource.skills, currentViewerBinding);
-    }  }
+    }
+    const normalizedStateSnapshot = freezeNormalizedSnapshot(normalizedState);
+    for (const side of ['ally', 'enemy']) {
+      const sourceRows = normalizedState.teams[side];
+      const snapshotRows = normalizedStateSnapshot.teams[side];
+      for (let index = 0; index < sourceRows.length; index += 1) {
+        const sourceStates = R244_NORMALIZED_SOURCE_STATES.get(sourceRows[index]);
+        if (sourceStates) R244_NORMALIZED_SOURCE_STATES.set(snapshotRows[index], sourceStates);
+        const statusSnapshots = R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(sourceRows[index]);
+        if (statusSnapshots) R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(snapshotRows[index], statusSnapshots);
+      }
+    }
+    const currentViewerBinding = R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState);
+    R244_NORMALIZED_STATE_SNAPSHOTS.set(normalizedState, normalizedStateSnapshot);
+    R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES.set(normalizedStateSnapshot, Object.freeze({
+      sourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalizedState),
+      currentViewerBinding
+    }));
+  }
   return normalizedState;
 }
 
@@ -1686,6 +1717,8 @@ module.exports = {
   createGameClientRuntimeSkillInventoryProvider,
   readNormalizedR244SourceFieldState,
   readNormalizedR244SkillInventoryObservation,
+  readNormalizedR244StateSnapshot,
+  readIssuedNormalizedR244StateSnapshotCapability,
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
   readNormalizedR244SourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity,
