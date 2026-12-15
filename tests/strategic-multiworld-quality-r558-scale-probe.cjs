@@ -899,4 +899,4 @@ runTopLevelStrategicMoveScaleProbe('synthetic-stress-top-level-grid', {
   candidateCount: 128, worldCount: 32, policyCount: 8, horizonPlies: 8
 }, 12);
 
-process.stdout.write('R558 top-level Strategic Move scale probe passed; no WPR/source-authenticity or product-qualification claim is made.\\n');
+process.stdout.write('R558 top-level Strategic Move scale probe passed; no WPR/source-authenticity or product-qualification claim is made.\n');
