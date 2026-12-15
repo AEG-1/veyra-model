@@ -3077,6 +3077,20 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   }
   // Median utility and rank are scalar summaries, so reuse one scratch
   // buffer rather than allocating two typed arrays for every root candidate.
+  // Index the receipt dispositions once. Scanning the full receipt list for
+  // each root candidate is O(candidateCount × receiptCount) at the declared
+  // 512-candidate / 256-cell ceiling; candidate-local arrays keep it linear.
+  const continuationWprRowsByCandidate = Array.from(
+    { length: point.candidateCount }, () => []
+  );
+  for (const row of candidateContinuationWprRows) {
+    const match = /^candidate:(\\d+)$/.exec(row.candidateHandle);
+    if (!match || Number(match[1]) >= point.candidateCount) {
+      throw new Error('candidate-continuation receipt disposition has an invalid candidate handle');
+    }
+    continuationWprRowsByCandidate[Number(match[1])].push(row);
+  }
+
   // Each call overwrites every cell before sorting; no sorted data is retained.
   const medianScratch = new Float64Array(cellCount);
   const medianColumn = (buffer, candidateIndex) => {
@@ -3106,9 +3120,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       if (rank < bestRank) bestRank = rank;
       if (rank > worstRank) worstRank = rank;
     }
-    const continuationWprRows = candidateContinuationWprRows.filter(
-      row => row.candidateHandle === `candidate:${candidateIndex}`
-    );
+    const continuationWprRows = continuationWprRowsByCandidate[candidateIndex];
     const candidateContinuationWpr = candidateContinuationWprEvaluator === null
       ? { status: 'not_requested', evaluatedReceiptCount: 0, decisionInfluenceAuthorized: false }
       : {
