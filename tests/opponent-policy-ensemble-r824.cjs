@@ -438,8 +438,8 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   const r380EngineBeliefProviderIdentity = {
     id: 'r824-r380-engine-synthetic-worlds',
     version: 'v1',
-    configSha256: r380EngineDigest('r'),
-    sourceSha256: r380EngineDigest('s')
+    configSha256: r380EngineDigest('a'),
+    sourceSha256: r380EngineDigest('b')
   };
   const r380EnginePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
     id: 'r824-r380-engine-lowest-health-support',
@@ -481,7 +481,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         scenario,
         evidenceClass: 'simulator_assumption',
         evidenceRef: 'fixture://r380-engine-world-' + String(index + 1),
-        evidenceSha256: r380EngineDigest(index === 0 ? 't' : 'u')
+        evidenceSha256: r380EngineDigest(index === 0 ? 'c' : 'd')
       })),
       opponentPolicies: [r380EnginePolicy, r380EngineFirstLegalControl],
       legalActionsProvider: r380EngineLegalActionsProvider,
