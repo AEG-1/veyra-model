@@ -2019,6 +2019,10 @@ function makeHistoricalManifestLedger({
   assert.equal(changedStatWorld.knownnessSha256, sameStatWorld.knownnessSha256,
     'numeric value changes update world identity but not value-independent knownness');
 
+  const originalHistoricalWorld = belief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(originalHistoricalWorld);
   const changedHistoricalLedger = makeHistoricalManifestLedger({
     firstEnemy: {
       attack: { base: 130, equipment: 24, pet: 0 },
@@ -2033,9 +2037,9 @@ function makeHistoricalManifestLedger({
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
   assert.ok(changedHistoricalWorld);
-  assert.notEqual(changedHistoricalWorld.worldStateSha256, historicalWorld.worldStateSha256,
+  assert.notEqual(changedHistoricalWorld.worldStateSha256, originalHistoricalWorld.worldStateSha256,
     'a historical numeric value change must alter exact world identity');
-  assert.equal(changedHistoricalWorld.knownnessSha256, historicalWorld.knownnessSha256,
+  assert.equal(changedHistoricalWorld.knownnessSha256, originalHistoricalWorld.knownnessSha256,
     'historical numeric value changes must not alter value-independent knownness when field states are unchanged');
 
   const historicalWorld = belief.worlds.find(world =>
