@@ -2211,6 +2211,12 @@
     }
 
 
+    function candidateContinuationManifestClusterIds(splitManifest) {
+      const fields = ['trainingClusters', 'modelSelectionClusters', 'calibrationClusters', 'finalTestClusters'];
+      return fields.flatMap(field => Array.isArray(splitManifest?.[field])
+        ? splitManifest[field] : []);
+    }
+
     // Training-only ingestion path: callers provide original same-process R824
     // receipt objects and their full expected bindings. The adapter creates
     // each immutable row; no serialized or caller-authored row can cross this
@@ -2234,12 +2240,7 @@
         fail('candidate-continuation R824 development receipt entries are required',
           'WPR_CONTINUATION_RECEIPT_ENTRIES_REQUIRED');
       }
-      const manifestClusterIds = [
-        ...splitManifest.trainingClusters,
-        ...splitManifest.modelSelectionClusters,
-        ...splitManifest.calibrationClusters,
-        ...splitManifest.finalTestClusters
-      ];
+      const manifestClusterIds = candidateContinuationManifestClusterIds(splitManifest);
       const split = validateCandidateContinuationSplitManifest(
         splitManifest, manifestClusterIds, populationContract
       );
@@ -2589,12 +2590,7 @@
       splitManifest,
       allowSyntheticFixtures = false
     } = {}) {
-      const manifestClusterIds = [
-        ...(splitManifest?.trainingClusters || []),
-        ...(splitManifest?.modelSelectionClusters || []),
-        ...(splitManifest?.calibrationClusters || []),
-        ...(splitManifest?.finalTestClusters || [])
-      ];
+      const manifestClusterIds = candidateContinuationManifestClusterIds(splitManifest);
       const split = validateCandidateContinuationSplitManifest(
         splitManifest, manifestClusterIds, populationContract
       );
