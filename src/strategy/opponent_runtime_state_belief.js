@@ -2172,6 +2172,38 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
   };
 }
 
+function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile, evidence) {
+  if (!isRecord(evidence) || evidence.evidenceClass !== 'simulator_assumption'
+      || evidence.decisionEligible !== false
+      || evidence.temporalScope !== 'historical_first_seen_match_manifest_only'
+      || evidence.currentProfilePromotion
+        !== 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction'
+      || !isRecord(evidence.fields) || typeof evidence.revision !== 'string'
+      || typeof evidence.evidenceRef !== 'string') return null;
+  return {
+    id: 'historical-first-seen-manifest-loadout-context',
+    unitRef,
+    kind: 'historical_manifest_loadout_context',
+    evidenceClass: 'simulator_assumption',
+    temporalScope: 'historical_first_seen_match_manifest_only',
+    assumption: 'The exact structural actor and manifest observer anchor match, but these first-seen base-component values have no field-specific timestamp or intervening lifecycle reconstruction. They may describe an earlier build only; they do not replace current same-response profile values.',
+    selectionBasis: 'same_match_manifest_observer_anchor_and_exact_side_slot_join_historical_context_only',
+    sourceEventChronologyAuthenticated: false,
+    decisionEligible: false,
+    currentProfilePromotion: 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction',
+    profileValues: { ...(currentPrivateProfile.profileValues || {}) },
+    missingEngineFields: currentPrivateProfile.missingEngineFields.slice(),
+    profileComplete: false,
+    engineRosterReady: false,
+    simulatable: false,
+    historicalLoadoutProfile: stableValue(evidence.fields),
+    historicalLoadoutEvidenceRevision: evidence.revision,
+    evidenceRefs: [evidence.evidenceRef],
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned'
+  };
+}
+
 function makeConditionalLatestExchangeProfileAlternative({
   unitRef, side, slot, matchId, batchCursor, publicState,
   currentPrivateProfile, statusObservations, exchangeObservations
@@ -3002,7 +3034,8 @@ function buildActorRuntimeState({
   batchCursor,
   rosterByKey,
   effectMemberObservationSnapshot,
-  actorSkillInventory = null
+  actorSkillInventory = null,
+  historicalManifestLoadoutEvidence = null
 }) {
   const effectMemberObservations = normalizeCurrentEffectMemberObservations(
     effectMemberObservationSnapshot, identity, matchId, observationBatch);
@@ -3084,12 +3117,19 @@ function buildActorRuntimeState({
     publicState, currentPrivateProfile, statusObservations
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
+  const historicalManifestLoadoutAlternative = actorRole === 'opponent'
+    ? makeHistoricalManifestLoadoutAlternative(identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidence)
+    : null;
+  if (historicalManifestLoadoutAlternative) latentAlternatives.push(historicalManifestLoadoutAlternative);
   const evidenceRefs = observations.map(row => row.evidenceRef);
   evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...effectEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...supportEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...observedSkillEvents.map(row => row.evidenceRef));
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
+  if (historicalManifestLoadoutEvidence?.evidenceRef) {
+    evidenceRefs.push(historicalManifestLoadoutEvidence.evidenceRef);
+  }
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
@@ -3160,6 +3200,8 @@ function buildActorRuntimeState({
     supportEventEvidenceRevision,
     observedSkillEvents,
     observedSkillEventEvidenceRevision,
+    historicalManifestLoadoutEvidence,
+    historicalManifestLoadoutEvidenceRevision: historicalManifestLoadoutEvidence?.revision || null,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
