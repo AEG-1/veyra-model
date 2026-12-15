@@ -3209,8 +3209,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       utilityEvaluatorIdentity,
       candidateContinuationWpr: {
         status: candidateContinuationWprEvaluator === null ? 'not_requested'
-          : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
-            ? 'unvalidated_evaluator_output'
+          : (candidateContinuationWprRows.some(row => row.status === 'untrusted_evaluator_not_invoked')
+            ? 'untrusted_evaluator_not_invoked'
             : (candidateContinuationWprRows.length === point.candidateCount * cells.length
                 && candidateContinuationWprRows.every(row => row.status === 'calibrated_diagnostic_only_unqualified')
               ? 'complete_calibrated_diagnostic_grid_unqualified'
@@ -3218,18 +3218,18 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
                 ? 'partial_calibrated_diagnostic_grid_unqualified'
                 : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
                   ? 'model_unavailable' : 'no_authentic_receipts_available')))),
-        evaluatorInvoked: candidateContinuationWprEvaluator !== null,
+        evaluatorSupplied: candidateContinuationWprEvaluator !== null,
+        evaluatorInvoked: false,
         expectedForecastCount: point.candidateCount * cells.length,
         evaluatedReceiptCount: candidateContinuationWprRows.filter(row =>
           row.status === 'calibrated_diagnostic_only_unqualified'
-          || row.status === 'model_unavailable'
-          || row.status === 'unvalidated_evaluator_output').length,
+          || row.status === 'model_unavailable').length,
         calibratedDiagnosticCount: candidateContinuationWprRows.filter(row =>
           row.status === 'calibrated_diagnostic_only_unqualified').length,
         availableForecastCount: 0,
         modelUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'model_unavailable').length,
-        unvalidatedEvaluatorOutputCount: candidateContinuationWprRows.filter(row =>
-          row.status === 'unvalidated_evaluator_output').length,
+        untrustedEvaluatorCallbackCount: candidateContinuationWprRows.filter(row =>
+          row.status === 'untrusted_evaluator_not_invoked').length,
         receiptUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'receipt_unavailable').length,
         decisionInfluenceAuthorized: false
       },
