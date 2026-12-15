@@ -72,7 +72,7 @@ const scenario = {
       id: targetId,
       side: 'enemy',
       className: 'Paladin',
-      hp: 20000,
+      hp: 10000,
       attackCore: 600,
       defenseCore: 1000,
       resourceName: 'Oath'
@@ -260,5 +260,5 @@ assert.equal(
 process.stdout.write(
   'R824 synthetic Engine integration passed: Brand of Guilt mark survived an opponent action, '
     + 'amplified the same caster next attack, and was then consumed. '
-    + 'No source-world, qualification, training or live-action authority.\\n'
+    + 'No source-world, qualification, training or live-action authority.\n'
 );
