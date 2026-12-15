@@ -315,7 +315,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.8.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -411,7 +411,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.8.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -867,6 +867,99 @@ function makeBelief(source, options = {}) {
     'numeric value changes must not alter the value-independent knownness digest');
   assert.equal(changedEnemyTwo.currentPrivateProfile.loadoutRevision.knownness,
     'not_exposed_in_current_source_contract');
+}
+
+
+// Same-response teammates are actor-local feature rows too. Their public and
+// directly observed combat-stat values belong in the separate opponent-state
+// feature vector, but their private skill inventory remains explicitly unknown.
+{
+  const source = payload();
+  source.teams.ally.players_by_num['2'] = {
+    key: 'ally-key-2',
+    user_id: 'private-teammate-account',
+    alive: true,
+    hp: 91,
+    hp_max: 100,
+    shield: 4,
+    tokens: 6,
+    tokens_max: 40,
+    role: 'Support',
+    advanced_class_name: 'Cleric',
+    advanced_resource: 17,
+    advanced_resource_max: 100,
+    advanced_resource_name: 'Grace',
+    effects: [],
+    attack_core_effective: 333,
+    equipment_attack: 44,
+    pet_attack_contribution: 17,
+    defense_core_effective: 73,
+    equipment_defense: 19,
+    pet_defense_contribution: 8,
+    pet_defense_raw_total: 11
+  };
+  const belief = makeBelief(source);
+  assert.equal(belief.teammates.length, 1);
+  const teammate = belief.teammates[0];
+  assert.equal(teammate.actorRole, 'teammate');
+  assert.equal(teammate.ref, 'ally:2');
+  assert.deepEqual(teammate.currentPrivateProfile.profileValues, {
+    attackCore: 333,
+    attackEquipment: 44,
+    petAttackContribution: 17,
+    defenseCore: 73,
+    defenseEquipment: 19,
+    petDefenseContribution: 8,
+    petDefenseRaw: 11
+  });
+  assert.equal(teammate.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.ally.players_by_num.2.equipment_attack');
+  assert.equal(teammate.currentPrivateProfile.channels.attackEquipment.temporalScope,
+    'current_same_response_roster');
+
+  const projected = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
+  assert.ok(teammateRows.length > 0);
+  assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
+  const teammateDirectStats = teammateRows.filter(row =>
+    row.field.startsWith('observed_combat_stat.'));
+  assert.equal(teammateDirectStats.length, 16,
+    'teammates must receive the same complete direct-stat observation contract as opponents');
+  const equipmentFeature = teammateDirectStats.find(row =>
+    row.field === 'observed_combat_stat.equipment_attack');
+  assert.equal(equipmentFeature.value, 44);
+  assert.equal(equipmentFeature.knownness, 'observed_numeric_positive');
+  assert.equal(equipmentFeature.sourcePath,
+    'teams.ally.players_by_num.2.equipment_attack');
+  assert.equal(equipmentFeature.matchId, '7001');
+  assert.equal(equipmentFeature.turnNo, 7);
+  assert.equal(equipmentFeature.observedAtLogId, 5);
+  assert.equal(equipmentFeature.temporalScope, 'current_same_response_roster');
+  assert.equal(equipmentFeature.decisionEligible, false);
+
+  const teammateProfileFeature = teammateRows.find(row =>
+    row.field === 'private.attackEquipment');
+  assert.equal(teammateProfileFeature.value, 44);
+  assert.equal(teammateProfileFeature.knownness, 'observed_numeric_positive');
+  assert.equal(teammateProfileFeature.sourcePath,
+    'teams.ally.players_by_num.2.equipment_attack');
+
+  const teammateInventory = teammateRows.find(row =>
+    row.field === 'private_skill_inventory.status');
+  assert.equal(teammateInventory.value, null);
+  assert.equal(teammateInventory.knownness, 'not_observed_private_teammate_inventory');
+  assert.equal(teammateRows.some(row => row.field.startsWith('actor_skill.')), false,
+    'the controlled actor inventory must never be copied to a teammate');
+  assert.equal(teammateRows.some(row => row.field === 'skill_inventory.status'), false);
+
+  const opponentInventory = projected.features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'private_skill_inventory.status');
+  assert.equal(opponentInventory.knownness, 'not_observed_private_opponent_inventory');
+  for (const secret of ['private-teammate-account', 'ally-key-2']) {
+    assert.equal(JSON.stringify(projected).includes(secret), false,
+      'teammate direct features must not leak private IDs or raw unit keys');
+  }
 }
 
 
