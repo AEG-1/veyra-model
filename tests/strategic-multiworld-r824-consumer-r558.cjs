@@ -761,8 +761,7 @@ const consumerDecisionWithoutContinuationWpr = StrategicPolicy.chooseStrategicMo
   luckSamples: 0,
   multiWorldEvaluation: {
     evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-    receiptIssuer: Ensemble
+    diagnostics: result.diagnostics
   }
 });
 let continuationWprEvaluatorCalls = 0;
@@ -783,7 +782,6 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
     diagnostics: result.diagnostics,
     // This is the exact imported module instance that issued the WeakMap
     // capability on the producer's original receipt objects.
-    receiptIssuer: Ensemble
   },
   candidateContinuationWprEvaluator
 });
@@ -855,8 +853,7 @@ const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   luckSamples: 0,
   multiWorldEvaluation: {
     evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-    receiptIssuer: Ensemble
+    diagnostics: result.diagnostics
   },
   candidateContinuationWprEvaluator: () => {
     fabricatedEvaluatorCalls += 1;
@@ -952,8 +949,7 @@ const untrustedCallbackDecision = StrategicPolicy.chooseStrategicMove({
   luckSamples: 0,
   multiWorldEvaluation: {
     evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-    receiptIssuer: Ensemble
+    diagnostics: result.diagnostics
   },
   candidateContinuationWprEvaluator: () => {
     untrustedEvaluatorCalls += 1;
@@ -1016,8 +1012,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   luckSamples: 0,
   multiWorldEvaluation: {
     evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-    receiptIssuer: Ensemble
+    diagnostics: result.diagnostics
   },
   candidateContinuationWprEvaluator: []
 }), /candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function/,
@@ -1050,8 +1045,7 @@ const ignoredEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   luckSamples: 0,
   multiWorldEvaluation: {
     evaluation: result.evaluation,
-    diagnostics: result.diagnostics,
-    receiptIssuer: Ensemble
+    diagnostics: result.diagnostics
   },
   candidateContinuationWprEvaluator: () => {
     ignoredEvaluatorCalls += 1;
@@ -1125,7 +1119,6 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [incorrectBranchCharge],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'planner rejects a page whose claimed branch usage does not match attempted candidate branches');
 const incorrectDeferredCount = pageWithScheduleOverrides(pageOne, {
@@ -1135,14 +1128,12 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [incorrectDeferredCount],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'planner rejects a page whose deferred cells do not reconcile with scheduled cells');
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'one incomplete producer page cannot be promoted into a complete planner matrix');
 
@@ -1167,30 +1158,15 @@ assert.equal(pageTwo.diagnostics.performance.schedule.exhausted, true);
 assert.equal(pageTwo.diagnostics.performance.schedule.nextCursor, null);
 assert.equal(pageTwo.evaluation.coverage.gridComplete, false,
   'individual terminal page remains partial until all producer pages are assembled');
-let receiptValidationCalls = 0;
-const receiptVerifiedCandidateDigests = [];
-const countedReceiptIssuer = {
-  isSimulatorCreatedContinuationReceipt: receipt =>
-    Ensemble.isSimulatorCreatedContinuationReceipt(receipt),
-  validateSimulatorCreatedContinuationReceipt: (receipt, expected) => {
-    receiptValidationCalls += 1;
-    receiptVerifiedCandidateDigests.push({
-      candidateHandle: expected.candidateHandle,
-      digest: expected.verifiedRootActionSha256
-    });
-    return Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, expected);
-  }
-};
 const pagedResult = StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: countedReceiptIssuer
 });
-// Assembly validates paging, coverage and same-process capability identity;
-// full receipt provenance/root-action validation is deferred to the actual
-// planner call, so the O(cells × candidates) pass is not performed twice.
-assert.equal(receiptValidationCalls, 0);
+// Assembly validates paging, coverage and the private same-process capability.
+// Full provenance/root-action validation is deferred to the planner call; there
+// is no caller-supplied validator object in the assembled result.
+assert.equal(Object.hasOwn(pagedResult, 'receiptIssuer'), false);
 assert.equal(pagedResult.evaluation.coverage.gridComplete, true);
 assert.equal(pagedResult.evaluation.worldCells.length, 4);
 assert.equal(pagedResult.evaluation.continuationReceiptCoverage.expectedReceiptCount,
@@ -1241,18 +1217,26 @@ assert.equal(pagedDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
 assert.equal(pagedDecision.multiWorldPlanner.completedCellCount, 4);
 assert.equal(pagedDecision.multiWorldPlanner.probabilitiesAssigned, false);
-assert.equal(receiptValidationCalls,
-  pagedResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
-  'the maintained planner validates each original issued receipt exactly once after assembly');
-for (const received of receiptVerifiedCandidateDigests) {
-  assert.ok(received.candidateHandle.startsWith('candidate:'),
-    'receipt validation carries the canonical candidate handle');
-  const candidateIndex = Number(received.candidateHandle.slice('candidate:'.length));
-  assert.ok(Number.isSafeInteger(candidateIndex)
-    && candidateIndex >= 0 && candidateIndex < rootCandidates.length);
-  assert.equal(received.digest, runner.hashJson(rootCandidates[candidateIndex]),
-    'the producer validator receives the independently computed caller-candidate digest');
-}
+
+const forgedReceiptValidator = {
+  isSimulatorCreatedContinuationReceipt: () => true,
+  validateSimulatorCreatedContinuationReceipt: receipt => receipt
+};
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne, pageTwo],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: forgedReceiptValidator
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED',
+'page assembly cannot accept a caller-substituted receipt trust callback');
+assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: result.evaluation,
+  producerDiagnostics: result.diagnostics,
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: forgedReceiptValidator
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED',
+'planner receipt authenticity is fixed to the internal verify-only capability, not caller callbacks');
 
 const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
 alteredAssemblyActions[0].actionId += ':stale-decision-point';
@@ -1260,7 +1244,6 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: alteredAssemblyActions,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
 'page assembly must reject an altered ordered root-candidate set before any receipt evaluation');
 
@@ -1268,14 +1251,12 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageTwo, pageOne],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'out-of-order R824 pages cannot be assembled');
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne, pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'duplicate R824 pages cannot duplicate world-policy candidate evidence');
 
@@ -1299,8 +1280,7 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
     evaluation,
     producerDiagnostics: diagnostics,
     decisionPointIdentity,
-    verifiedRootActions: rootActions,
-    receiptIssuer: Ensemble
+    verifiedRootActions: rootActions
   }), error => expectedCodes.includes(error.code),
   'v3 consumer must reject copied, mismatched or incomplete producer receipts');
 }
@@ -1385,7 +1365,6 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   producerDiagnostics: result.diagnostics,
   decisionPointIdentity,
   verifiedRootActions: alteredVerifiedRootActions,
-  receiptIssuer: Ensemble
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
 'stale decision-point identity must not authorize a substituted same-key candidate');
 
@@ -1570,7 +1549,6 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   producerDiagnostics: result.diagnostics,
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
 }), /continuation receipt coverage does not reconcile/,
 'incomplete issued/unavailable coverage must fail before candidate ranking');
 
