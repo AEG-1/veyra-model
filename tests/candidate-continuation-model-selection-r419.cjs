@@ -75,24 +75,24 @@ assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
  // not a hand-picked vector that can omit newly added ordered event lags.
 const providerFeatureNames = ContinuationFeatures.FEATURE_NAMES.slice();
 const v6PublicStateFeatureNames = [
-  'self_public_effect_count_mean_norm',
-  'self_public_effect_observed_unit_fraction',
+  'self_public_effect_nonempty_count_mean_norm',
+  'self_public_effect_nonempty_unit_fraction_lower_bound',
   'self_public_effect_stack_mean_norm',
   'self_public_effect_stack_known_fraction',
   'self_public_effect_turns_mean_norm',
   'self_public_effect_turns_known_fraction',
-  'self_frostfire_remaining_over_max_hp_mean_norm',
-  'self_frostfire_positive_unit_fraction',
-  'self_frostfire_ratio_known_fraction',
-  'opponent_public_effect_count_mean_norm',
-  'opponent_public_effect_observed_unit_fraction',
+  'self_frostfire_positive_remaining_over_max_hp_mean_norm',
+  'self_frostfire_positive_unit_fraction_lower_bound',
+  'self_frostfire_positive_ratio_observed_unit_fraction_lower_bound',
+  'opponent_public_effect_nonempty_count_mean_norm',
+  'opponent_public_effect_nonempty_unit_fraction_lower_bound',
   'opponent_public_effect_stack_mean_norm',
   'opponent_public_effect_stack_known_fraction',
   'opponent_public_effect_turns_mean_norm',
   'opponent_public_effect_turns_known_fraction',
-  'opponent_frostfire_remaining_over_max_hp_mean_norm',
-  'opponent_frostfire_positive_unit_fraction',
-  'opponent_frostfire_ratio_known_fraction'
+  'opponent_frostfire_positive_remaining_over_max_hp_mean_norm',
+  'opponent_frostfire_positive_unit_fraction_lower_bound',
+  'opponent_frostfire_positive_ratio_observed_unit_fraction_lower_bound'
 ];
 assert.ok(v6PublicStateFeatureNames.every(name => providerFeatureNames.includes(name)),
   'the v6 public effect/Frostfire feature schema must be included in the maintained continuation model inputs');
