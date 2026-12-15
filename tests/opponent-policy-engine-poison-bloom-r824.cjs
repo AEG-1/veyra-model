@@ -54,6 +54,7 @@ function makeCombatant({
     advancedResourceName: className === 'Archer' ? 'Focus' : 'Oath',
     resource: 0,
     resourceMax: 100,
+    armorPenBuff: 0,
     critChance: 0,
     critMultiplier: 1,
     retaliationCritChance: 0,
