@@ -53,6 +53,12 @@ const unknownTriggerCases = [
     effect: 'varkhoryn_crit_curse',
     chance: 0.3,
     reason: 'trigger_eligibility_unknown'
+  },
+  {
+    name: 'Cleric Passive',
+    effect: 'cleric_passive',
+    chance: 1,
+    reason: 'trigger_eligibility_unknown'
   }
 ];
 

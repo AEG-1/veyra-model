@@ -87,6 +87,7 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   palladion_reflection: 'trigger_eligibility_unknown',
   mirror_aegis_counter: 'trigger_eligibility_unknown',
   varkhoryn_crit_curse: 'trigger_eligibility_unknown',
+  cleric_passive: 'trigger_eligibility_unknown',
   keraunion_thunder_chain: 'estimate_only_do_not_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
