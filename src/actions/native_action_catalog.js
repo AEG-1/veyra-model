@@ -1645,11 +1645,12 @@ function snapshotRuntimeSkillInventoryNames(value) {
   }
 
   let prototype;
-  let keys;
   let lengthDescriptor;
   try {
     prototype = Object.getPrototypeOf(value);
-    keys = Reflect.ownKeys(value);
+    // Bound the declared length before Reflect.ownKeys materializes the key
+    // list. Ordinary over-limit arrays can then be rejected in constant space
+    // instead of allocating one key per supplied skill before the limit check.
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
@@ -1666,6 +1667,13 @@ function snapshotRuntimeSkillInventoryNames(value) {
   }
 
   const length = lengthDescriptor.value;
+  let keys;
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames keys must be inspectable');
+  }
   const expectedKeys = new Set(['length']);
   for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
   const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
