@@ -203,7 +203,9 @@ function incompleteEngineStateDecision(input, error) {
       && unresolvedOutcomeKeys.has(
         (typeof skillName === 'string' ? skillName : 'unknown') + '::'
         + (typeof outcomeReasonCode === 'string' ? outcomeReasonCode : 'action_outcome_unresolved'));
-    const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome' : decisionBasis;
+    const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome'
+      : mechanicStateFailure ? 'incomplete_mechanic_state_abstention'
+        : 'incomplete_engine_input_abstention';
     const rowCode = isUnresolvedOutcome ? outcomeReasonCode : error.code;
     const row = {
       action,
@@ -215,7 +217,8 @@ function incompleteEngineStateDecision(input, error) {
         utilityDelta: null,
         reasonCode: rowCode,
         unresolvedInputs: isUnresolvedOutcome
-          ? (ownDataValue(action, 'outcomeUnresolvedInputs') || []).slice()
+          ? (Array.isArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
+            ? ownDataValue(action, 'outcomeUnresolvedInputs').slice() : [])
           : mechanicBlockers.map(item => ({ ...item }))
       },
       luck: {
