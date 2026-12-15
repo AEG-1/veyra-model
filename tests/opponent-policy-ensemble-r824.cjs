@@ -969,6 +969,65 @@ try {
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume with a changed scenario RNG seed');
 
+  // A stable worldId is not a stable world revision. The resumable cursor must
+  // bind opponent-only state, equipment contribution, and source match identity.
+  const assertResumeCursorRejectsWorldRevision = (changedWorlds, message) => {
+    assert.equal(changedWorlds[0].worldId, worlds[0].worldId,
+      'the revision fixture deliberately retains the original worldId');
+    assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+      worlds: changedWorlds,
+      opponentPolicies: policies,
+      legalActionsProvider: testLegalActionsProvider,
+      verifiedRootLegalActions: rootActions,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 8,
+      maxCandidates: 2,
+      maxCells: 2,
+      resumeCursor: serializedResumeCursor
+    }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH', message);
+  };
+
+  const changedOpponentStateWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      initialState: world.scenario.initialState.map(unit => unit.id === 'enemy-actor'
+        ? { ...unit, hp: unit.hp - 1 }
+        : unit)
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedOpponentStateWorlds,
+    'a checkpoint must reject a changed opponent-only HP/state revision under the same worldId');
+
+  const changedOpponentEquipmentWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      initialState: world.scenario.initialState.map(unit => unit.id === 'enemy-actor'
+        ? { ...unit, attackEquipment: Number(unit.attackEquipment || 0) + 1 }
+        : unit)
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedOpponentEquipmentWorlds,
+    'a checkpoint must reject a changed opponent equipment contribution under the same worldId');
+
+  const changedMatchIdentityWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      sourceMatchId: world.scenario.sourceMatchId + '-revision'
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedMatchIdentityWorlds,
+    'a checkpoint must reject a changed source match identity under the same worldId');
+
   const pageTwo = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
