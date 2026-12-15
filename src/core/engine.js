@@ -636,26 +636,27 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
 ]);
 
-function attackCombatantSnapshotFailure(field, reason) {
+function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
   error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
   error.field = field;
   error.reason = reason;
+  if (unitId != null) error.unitId = unitId;
   throw error;
 }
 
-function snapshotAttackEffectRows(value, field) {
+function snapshotAttackEffectRows(value, field, unitId = null) {
   if (!Array.isArray(value)) return value;
   let lengthDescriptor;
   try {
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
   } catch (_reflectionError) {
-    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure');
+    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId);
   }
   if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
       || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
       || lengthDescriptor.value > 4096) {
-    attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length');
+    attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
   const rows = new Array(lengthDescriptor.value);
   const effectFields = ['key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind'];
@@ -664,11 +665,11 @@ function snapshotAttackEffectRows(value, field) {
     try {
       slot = Object.getOwnPropertyDescriptor(value, String(index));
     } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure');
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
     }
     if (!slot) continue;
     if (!Object.prototype.hasOwnProperty.call(slot, 'value')) {
-      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor');
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const row = slot.value;
     if (!row || typeof row !== 'object') {
@@ -681,11 +682,11 @@ function snapshotAttackEffectRows(value, field) {
       try {
         descriptor = Object.getOwnPropertyDescriptor(row, name);
       } catch (_reflectionError) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure');
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId);
       }
       if (!descriptor) continue;
       if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor');
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor', unitId);
       }
       Object.defineProperty(detached, name, {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
@@ -696,7 +697,7 @@ function snapshotAttackEffectRows(value, field) {
   return Object.freeze(rows);
 }
 
-function snapshotAttackResourceSourceStates(value) {
+function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
   for (const field of ['advanced_resource', 'advanced_resource_max']) {
@@ -704,11 +705,11 @@ function snapshotAttackResourceSourceStates(value) {
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
     } catch (_reflectionError) {
-      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure');
+      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure', unitId);
     }
     if (!descriptor) continue;
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'own_accessor');
+      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'own_accessor', unitId);
     }
     Object.defineProperty(snapshot, field, {
       value: descriptor.value, enumerable: true, writable: false, configurable: false
@@ -722,20 +723,22 @@ function snapshotAttackCombatantFields(unit, fields) {
     attackCombatantSnapshotFailure('combatant', 'object_required');
   }
   const snapshot = Object.create(null);
+  let unitId = null;
   for (const field of fields) {
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
     } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field, 'reflection_failure');
+      attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
     }
     if (!descriptor) continue;
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      attackCombatantSnapshotFailure(field, 'own_accessor');
+      attackCombatantSnapshotFailure(field, 'own_accessor', unitId);
     }
     let value = descriptor.value;
-    if (field === 'effects') value = snapshotAttackEffectRows(value, field);
-    if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value);
+    if (field === 'id') unitId = value;
+    if (field === 'effects') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
