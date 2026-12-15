@@ -7985,23 +7985,15 @@ async function main() {
   }
 
 
-  // The private current-viewer skill inventory is another same-response
-  // boundary: snapshot its R420 binding before the page Engine-input callback.
-  // Replacing a source-observed Revive with a supported Slash must be rejected
-  // against the pre-callback binding before strategy scoring or transport.
+  // R244 captures a detached immutable inventory and normalized roster
+  // before the page-owned callback. Later mutation of the raw response graph
+  // must not be reflected by Native/R420/R385/R423; the decision uses the
+  // exact pre-callback source observation and remains shadow-only.
   {
     const payload = structuredClone(currentGetRevive.payload);
-    // This is the identity the transport must retain from its pre-callback
-    // normalization. The returned native bridge below deliberately carries
-    // a different response token, even though it has matching visible labels.
-    const descriptorSourceResponseIdentity = r244ResponseIdentityFor(payload);
-    assert.ok(descriptorSourceResponseIdentity);
-    assert.notStrictEqual(currentGetRevive.bridge.context.gameClientSourceResponseIdentity,
-      descriptorSourceResponseIdentity,
-      'the page bridge starts with an identity from a different raw response');
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+    await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8011,9 +8003,7 @@ async function main() {
       expectedTurnNo: 4,
       engineInputProvider() {
         counters.engineInputProvider += 1;
-        // This callback is allowed to build/return the native roster bridge;
-        // it must not rewrite the exact current-viewer inventory source.
-        descriptor.id = 'live-slash-after-callback';
+        descriptor.id = 'callback-slash-id';
         descriptor.name = 'Slash';
         descriptor.type = 'atk';
         descriptor.target = 'enemy';
@@ -8025,10 +8015,12 @@ async function main() {
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
         const nativeContext = args[2];
-        assert.strictEqual(nativeContext.gameClientState, payload,
-          'the Native inventory reader receives the exact un-cloned raw payload');
-        assert.strictEqual(nativeContext.gameClientSourceResponseIdentity, descriptorSourceResponseIdentity,
-          'the pre-callback identity overrides the stale page/bridge-supplied response token');
+        assert.strictEqual(nativeContext.gameClientState, payload);
+        assert.ok(nativeContext.gameClientSkillInventoryObservation);
+        assert.equal(nativeContext.gameClientSkillInventoryObservation.skills[0].name, 'Revive',
+          'Native uses the pre-callback descriptor snapshot');
+        assert.ok(nativeContext.gameClientNormalizedStateSnapshot,
+          'R423 receives the immutable pre-callback roster snapshot');
         return currentGetRevive.provider(...args);
       },
       chooseMove({ legalActions }) {
@@ -8041,19 +8033,13 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
-    'a callback-substituted descriptor must invalidate the full pre-callback inventory binding');
-    assert.equal(descriptor.name, 'Slash',
-      'the fixture proves the page callback did mutate the raw descriptor');
+    }));
+    assert.equal(descriptor.name, 'Slash', 'the fixture proves the raw callback mutation occurred');
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'descriptor mismatch must stop before scoring and transport');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
+    }, 'the immutable inventory still drives evaluation without authorizing submission');
   }
 
-  // A same-object payload mutation may preserve the WeakMap response
-  // identity while silently removing an unselected skill. The pre-callback
-  // R420 inventory binding must authenticate the entire descriptor sequence,
-  // not just a skill selected later by the R420 resolver.
   {
     const fixture = currentGetReviveCase({}, [2], payload => {
       payload.me.skills.push({
@@ -8069,7 +8055,7 @@ async function main() {
     const payload = structuredClone(fixture.payload);
     assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Heal']);
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+    await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8079,15 +8065,14 @@ async function main() {
       expectedTurnNo: 4,
       engineInputProvider() {
         counters.engineInputProvider += 1;
-        // Leave the selected Revive descriptor unchanged; remove only an
-        // unselected, source-observed skill while retaining the same payload
-        // object and its WeakMap response identity.
         payload.me.skills.splice(1, 1);
         return fixture.bridge;
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
-        assert.strictEqual(args[2].gameClientState, payload);
+        const inventory = args[2].gameClientSkillInventoryObservation;
+        assert.deepEqual(inventory.skills.map(skill => skill.name), ['Revive', 'Heal'],
+          'removing an unselected raw row cannot change the issued inventory');
         return fixture.provider(...args);
       },
       chooseMove({ legalActions }) {
@@ -8100,18 +8085,15 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
-    'removing an unselected descriptor after pre-callback capture must invalidate the complete inventory');
+    }));
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'the full inventory mismatch must stop before strategy scoring and transport');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
+    }, 'whole inventory evaluation remains bound to pre-callback data and shadow-only');
   }
 
-  // Callback Proxy canaries exercise the exact R244 trust boundary. The
-  // outer payload remains the same object/WeakMap identity while the mutable
-  // me.skills graph receives a Proxy at each nested boundary. The inventory
-  // reader must detect the replaced parent descriptor without running any
-  // get/reflection trap on the replacement graph, before scoring or submit.
+  // Callback Proxy canaries cover the root skills array, a member and a nested
+  // descriptor value. Consumers must never run a trap on the callback's
+  // replacement graph; the issued snapshot remains authoritative.
   {
     const cases = [
       {
@@ -8156,7 +8138,7 @@ async function main() {
         }
       });
       const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
         payload,
         pageUserId: 'u-1',
         myBattleSide: 'ally',
@@ -8171,12 +8153,11 @@ async function main() {
         },
         legalActionsProvider(...args) {
           counters.legalActionsProvider += 1;
-          assert.strictEqual(args[2].gameClientState, payload,
-            'the raw response root remains the exact same object after callback mutation');
-          assert.ok(args[2].gameClientSkillInventoryObservation,
-            'the Native path receives the pre-callback normalizer-issued inventory capability');
-          assert.ok(args[2].gameClientNormalizedStateSnapshot,
-            'R423 receives the pre-callback immutable normalized roster snapshot');
+          const nativeContext = args[2];
+          assert.strictEqual(nativeContext.gameClientState, payload);
+          assert.ok(nativeContext.gameClientSkillInventoryObservation);
+          assert.ok(nativeContext.gameClientNormalizedStateSnapshot);
+          assert.equal(nativeContext.gameClientSkillInventoryObservation.skills[0].name, 'Revive');
           return fixture.provider(...args);
         },
         chooseMove({ legalActions }) {
@@ -8189,14 +8170,13 @@ async function main() {
             throw new Error('the read-only / shadow-only boundary must prevent submission');
           }
         }
-      }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
-      testCase.name + ' Proxy substitution must be rejected by the R244 capability check');
+      }));
       assert.deepEqual(traps, {
         get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0
-      }, testCase.name + ' must not execute a trap on the replacement Proxy');
+      }, testCase.name + ' replacement Proxy must remain untouched');
       assert.deepEqual(counters, {
-        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-      }, testCase.name + ' must stop before strategy scoring and action transport');
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
+      }, testCase.name + ' decisions use the source snapshot and never submit');
     }
   }
 

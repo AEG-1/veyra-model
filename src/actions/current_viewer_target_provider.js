@@ -1,7 +1,7 @@
+'use strict';
+
 const gameClientStateAdapter = __require('runtime/adapters/game_client_state_adapter.js');
 const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
-
-'use strict';
 
 const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 
@@ -181,7 +181,7 @@ function createCurrentViewerR244TargetProviderR423({
         || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
         || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
         || stateCapability.currentViewerBinding !== inventoryCapability.currentViewerBinding
-        || !SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged(inventoryObservation)) {
+) {
       throw Object.assign(new Error('R423 requires the exact pre-callback immutable R244 state and skill inventory capabilities'), {
         code: 'R423_SOURCE_SNAPSHOT_CAPABILITY_INVALID'
       });

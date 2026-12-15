@@ -1445,7 +1445,7 @@ function createGameClientRuntimeSkillInventoryProvider({
     if (!issued
         || issued.sourceResponseIdentity !== suppliedSourceResponseIdentity
         || !SourceResponseIdentity.isSameSourceResponseIdentity(payload, suppliedSourceResponseIdentity)
-        || !SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged(inventoryObservation)) {
+) {
       fail('GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
         'the pre-callback R244 skill inventory capability is missing, mismatched or its source graph changed');
     }

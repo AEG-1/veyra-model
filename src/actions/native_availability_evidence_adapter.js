@@ -213,7 +213,7 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
         || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
         || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
         || stateCapability.currentViewerBinding !== inventoryCapability.currentViewerBinding
-        || !SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged(inventoryObservation)) {
+) {
       fail('R385_AVAILABILITY_SOURCE_SNAPSHOT_INVALID',
         'R385 requires the unchanged pre-callback R244 normalized-state and skill-inventory capabilities');
     }

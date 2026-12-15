@@ -498,7 +498,7 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
       inventoryObservation);
     if (!root || !inventoryCapability
         || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
-        || !SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged(inventoryObservation)) {
+) {
       throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
         'descriptor binding requires the unchanged normalizer-issued R244 inventory and exact source-response identity');
     }
