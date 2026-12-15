@@ -92,6 +92,52 @@ function assertMechanicError(fn, field, reason) {
     'a policy abstention must not mutate live roster state');
 }
 
+// A pre-existing unresolved action outcome remains the primary abstention
+// when the same attempt also discovers incomplete mechanic state. Both blocker
+// classes survive, the full candidate set remains intact, and no sibling score
+// is manufactured from the partial roster.
+{
+  const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const attacker = makeUnit('mixed-attacker', 'ally');
+  const defender = makeUnit('mixed-defender', 'enemy');
+  delete attacker.chaosMarks;
+  const unresolvedHeal = {
+    actionId: 'heal-unresolved',
+    actorId: attacker.id,
+    targetId: defender.id,
+    skill: { name: 'Heal', kind: 'heal' },
+    kind: 'heal',
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'heal_multiplier_incomplete',
+    outcomeUnresolvedInputs: ['heal_multiplier_evidence']
+  };
+  const slash = {
+    actionId: 'slash-sibling',
+    actorId: attacker.id,
+    targetId: defender.id,
+    skill: { name: 'Slash', kind: 'atk' },
+    kind: 'atk'
+  };
+  const legalActions = [unresolvedHeal, slash];
+  const decision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [attacker, defender] },
+    actorId: attacker.id,
+    legalActions,
+    luckSamples: 0
+  });
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.chosenScore, null);
+  assert.deepEqual(decision.rankedActions.map(row => row.action), legalActions);
+  assert.ok(decision.rankedActions.every(row => row.rankingEligible === false
+    && row.decisionScore === null));
+  assert.equal(decision.rankedActions[0].decisionBasis, 'unresolved_action_outcome');
+  assert.ok(decision.selectionBlockers.some(row =>
+    row.skillName === 'Heal' && row.reasonCode === 'heal_multiplier_incomplete'));
+  assert.ok(decision.selectionBlockers.some(row =>
+    row.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID' && row.field === 'chaosMarks'));
+}
+
 // Zero, false and Burn's terminal action latch are typed source state, not
 // absent-state defaults. Optional R244 tags must match exact value knownness.
 {

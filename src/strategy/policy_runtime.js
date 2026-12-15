@@ -142,33 +142,81 @@ function assertActorFeatureKnownness(input) {
   }
   throwActorFeatureKnownnessError(unknownInputs);
 }
+function ownDataValue(object, field) {
+  if (object == null || (typeof object !== 'object' && typeof object !== 'function')) return undefined;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(object, field);
+  } catch (_reflectionError) {
+    return undefined;
+  }
+  return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    ? descriptor.value : undefined;
+}
+
+function unresolvedActionOutcomeBlockers(actions) {
+  return actions.flatMap(action => {
+    if (ownDataValue(action, 'outcomeStatus') !== 'unresolved') return [];
+    const skill = ownDataValue(action, 'skill');
+    const skillName = ownDataValue(skill, 'name');
+    const reasonCode = ownDataValue(action, 'outcomeReasonCode');
+    const unresolvedInputs = ownDataValue(action, 'outcomeUnresolvedInputs');
+    return [{
+      skillName: typeof skillName === 'string' ? skillName : 'unknown',
+      reasonCode: typeof reasonCode === 'string' ? reasonCode : 'action_outcome_unresolved',
+      unresolvedInputs: Array.isArray(unresolvedInputs)
+        ? unresolvedInputs.filter(value => typeof value === 'string') : []
+    }];
+  });
+}
+
 function incompleteEngineStateDecision(input, error) {
   const mechanicStateFailure = error.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
     || error.code === 'STRATEGY_MECHANIC_STATE_INVALID';
-  const selectionStatus = mechanicStateFailure
-    ? 'abstain_incomplete_mechanic_state' : 'abstain_incomplete_engine_input';
-  const decisionBasis = mechanicStateFailure
-    ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
+  const actions = Array.isArray(input.legalActions) ? input.legalActions : [];
+  const unresolvedOutcomes = unresolvedActionOutcomeBlockers(actions);
+  const selectionStatus = unresolvedOutcomes.length > 0
+    ? 'abstain_unresolved_action_outcomes'
+    : mechanicStateFailure ? 'abstain_incomplete_mechanic_state' : 'abstain_incomplete_engine_input';
+  const decisionBasis = unresolvedOutcomes.length > 0
+    ? 'unresolved_action_outcome'
+    : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
   const fields = Array.isArray(error.missingFields) && error.missingFields.length
     ? [...new Set(error.missingFields.filter(field => typeof field === 'string'))]
     : [typeof error.field === 'string' ? error.field : 'unknown'];
-  const blockers = fields.map(field => ({
+  const mechanicBlockers = fields.map(field => ({
     field,
     code: error.code,
     reason: typeof error.reason === 'string' ? error.reason : 'input_unavailable'
   }));
-  const actions = Array.isArray(input.legalActions) ? input.legalActions : [];
+  // Keep the pre-existing action-outcome blockers primary, but never discard
+  // the independent missing/malformed mechanic-state blockers that prevented
+  // the sibling candidate from being scored.
+  const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
+  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+    row.skillName + '::' + row.reasonCode));
   const rankedActions = actions.map((action, index) => {
+    const skill = ownDataValue(action, 'skill');
+    const skillName = ownDataValue(skill, 'name');
+    const outcomeReasonCode = ownDataValue(action, 'outcomeReasonCode');
+    const isUnresolvedOutcome = ownDataValue(action, 'outcomeStatus') === 'unresolved'
+      && unresolvedOutcomeKeys.has(
+        (typeof skillName === 'string' ? skillName : 'unknown') + '::'
+        + (typeof outcomeReasonCode === 'string' ? outcomeReasonCode : 'action_outcome_unresolved'));
+    const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome' : decisionBasis;
+    const rowCode = isUnresolvedOutcome ? outcomeReasonCode : error.code;
     const row = {
       action,
       deterministic: {
-        status: 'inputs_unavailable',
+        status: isUnresolvedOutcome ? 'unresolved_action_outcome' : 'inputs_unavailable',
         rankingEligible: false,
         utilityBefore: null,
         utilityAfter: null,
         utilityDelta: null,
-        reasonCode: error.code,
-        unresolvedInputs: blockers.map(item => ({ ...item }))
+        reasonCode: rowCode,
+        unresolvedInputs: isUnresolvedOutcome
+          ? (ownDataValue(action, 'outcomeUnresolvedInputs') || []).slice()
+          : mechanicBlockers.map(item => ({ ...item }))
       },
       luck: {
         inputs: null,
@@ -181,16 +229,16 @@ function incompleteEngineStateDecision(input, error) {
         separatedFromDeterministicUtility: true
       },
       inputValidation: {
-        status: 'rejected',
-        code: error.code,
-        fields: fields.slice(),
-        reasons: blockers.map(item => ({ ...item }))
+        status: isUnresolvedOutcome ? 'unresolved_action_outcome' : 'rejected',
+        code: rowCode,
+        fields: isUnresolvedOutcome ? [] : fields.slice(),
+        reasons: isUnresolvedOutcome ? [] : mechanicBlockers.map(item => ({ ...item }))
       },
       search: null,
       learnedActionValue: null,
       rankingEligible: false,
       decisionScore: null,
-      decisionBasis
+      decisionBasis: rowBasis
     };
     Object.defineProperty(row, '_sourceCandidateIndex', {
       value: index, enumerable: false, configurable: false, writable: false
