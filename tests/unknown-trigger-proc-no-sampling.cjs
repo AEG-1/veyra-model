@@ -229,7 +229,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
   const row = actual.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row);
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  }, 'the missing actor trigger profile takes precedence over amount-field validation');
 }
 
 // The same inherited optional payload remains unresolved through deterministic
@@ -252,8 +261,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0);
   const row = actual.preview.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row, 'deterministic preview must retain the Mana Shield proc result');
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus',
-    'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  }, 'the missing actor trigger profile takes precedence in deterministic preview');
 }
 
 // Proxy-wrapped arrays still satisfy Array.isArray. The proc snapshot must
