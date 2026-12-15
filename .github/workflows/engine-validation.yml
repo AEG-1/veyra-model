@@ -135,6 +135,17 @@ jobs:
         run: npm run build:refresh
       - name: Verify generated source and build outputs
         run: npm run build:verify
+      - name: Upload exact generated source and build provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-exact-source-build-provenance-${{ github.sha }}
+          path: |
+            SHA256SUMS_SOURCE.txt
+            build/module-registry.json
+            build/SHA256SUMS_DIST.txt
+            work/CURRENT_ENGINE.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Run module smoke and equivalence tests
         run: npm run test:smoke
       - name: Confirm release build remains fail-closed
