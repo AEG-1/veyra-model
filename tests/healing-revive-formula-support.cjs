@@ -1688,7 +1688,12 @@ async function main() {
   // An otherwise complete Heal amount remains outcome-unresolved when
   // its source-evidence string alone is blank. The Native catalog must retain
   // the exhaustive legal recipient set and independent Slash sibling.
-  catalogRoster[0].healMultiplierEvidence = '   ';
+  Object.assign(catalogRoster[0], {
+    healMultiplier: 1.25,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison',
+    healMultiplierEvidence: '   '
+  });
   observedHealTargets.length = 0;
   const evidenceOnlyLegalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
   const evidenceOnlyHealDisposition = evidenceOnlyLegalActions._nativeDecisionMetadata.skillDispositionReport
@@ -1727,7 +1732,12 @@ async function main() {
   assert.equal(healEvidenceGetterCalls, 0,
     'accessor-backed evidence must not be read while retaining the legal Heal recipient set');
   injectNonDataHealEvidenceForTest = false;
-  catalogRoster[0].healMultiplierEvidence = completeCatalogHealer.healMultiplierEvidence;
+  Object.assign(catalogRoster[0], {
+    healMultiplier: completeCatalogHealer.healMultiplier,
+    healMultiplierComplete: completeCatalogHealer.healMultiplierComplete,
+    healMultiplierStage: completeCatalogHealer.healMultiplierStage,
+    healMultiplierEvidence: completeCatalogHealer.healMultiplierEvidence
+  });
 
   // Outcome completeness is decision/actor scoped, not recipient scoped.
   // A provider that reports a complete multiplier for one target and an

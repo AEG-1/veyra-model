@@ -175,7 +175,7 @@ function inspectInheritedDataDescriptor(value, field) {
  */
 function snapshotActionEnvelopeEvidence(envelope) {
   const empty = status => ({
-    value: Object.create(null),
+    value: {},
     healMultiplierStatus: status,
     healMultiplier: null
   });
@@ -192,7 +192,7 @@ function snapshotActionEnvelopeEvidence(envelope) {
   const source = evidenceDescriptor.value;
   if (!source || typeof source !== 'object' || Array.isArray(source)) return empty('malformed');
 
-  const value = Object.create(null);
+  const value = {};
   let keys;
   try {
     keys = Reflect.ownKeys(source);
