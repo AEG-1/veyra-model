@@ -2452,8 +2452,6 @@ function runOpponentPolicyEnsemble({
       branchBudgetDeferredCellCount: branchBudgetDeferredPairs.length,
       omittedCellCount: diagnostics.filter(row => row.status === 'omitted').length,
       candidateCount: candidateActionKeysByIndex.size || null,
-      cachedCellCount: cellCacheHits,
-      computedCellCount: cellComputations,
       candidateOutcomeCount: totalCandidateOutcomes,
       continuationReceiptCount: issuedContinuationReceiptCount,
       continuationReceiptUnavailableCount: unavailableContinuationReceiptCount,
@@ -2477,7 +2475,6 @@ function runOpponentPolicyEnsemble({
     },
     throughput: {
       cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,
-      computedCellsPerSecond: elapsedMs > 0 ? cellComputations * 1000 / elapsedMs : null,
       candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
     },
 
