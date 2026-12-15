@@ -2213,8 +2213,10 @@
 
     function candidateContinuationManifestClusterIds(splitManifest) {
       const fields = ['trainingClusters', 'modelSelectionClusters', 'calibrationClusters', 'finalTestClusters'];
-      return fields.flatMap(field => Array.isArray(splitManifest?.[field])
-        ? splitManifest[field] : []);
+      // The observed cluster universe is a set. Deliberate role overlap remains
+      // visible in the role arrays and is rejected by the split validator.
+      return sortedUnique(fields.flatMap(field => Array.isArray(splitManifest?.[field])
+        ? splitManifest[field] : []));
     }
 
     // Training-only ingestion path: callers provide original same-process R824
