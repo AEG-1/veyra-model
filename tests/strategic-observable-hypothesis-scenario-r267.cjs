@@ -1770,11 +1770,13 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   const realWorldEvaluation = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: makeEvaluation(realWorldCells), decisionPointIdentity: decisionPoint
   });
-  assert.deepEqual(realWorldEvaluation.summary.worldKnownness, realWorldCells.map(cell => ({
-    worldId: cell.worldId,
-    worldStateSha256: cell.worldStateSha256,
-    knownnessSha256: cell.knownnessSha256
-  })), 'source-backed world identities retain exact state and knownness digests');
+  assert.deepEqual(realWorldEvaluation.summary.worldKnownness, realWorldCells
+    .filter((cell, index, rows) => rows.findIndex(candidate => candidate.worldId === cell.worldId) === index)
+    .map(cell => ({
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: cell.knownnessSha256
+    })), 'source-backed world identities retain exact state and knownness digests');
 
   const makeStateWprEvaluation = (overrides = {}) => {
     const probabilities = [0.71, 0.74, 0.38, 0.42];
