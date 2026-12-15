@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.30.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.28.0';
+const PROVIDER_VERSION = '1.31.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.29.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v2';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
@@ -1405,6 +1405,7 @@ function normalizeActorResourceTransitionObservations({
       logId: logId.value,
       actorRef: identity.ref,
       actorSide: identity.side,
+      participantSourcePath: 'new_logs[id=' + logId.value + '].details.actor',
       source: SOURCE,
       sourcePath: 'new_logs[id=' + logId.value + '].details.formula',
       evidenceRef: 'live-response:' + String(matchId) + ':log:' + logId.value,
@@ -1429,6 +1430,7 @@ function resourceTransitionKnownnessForDigest(observations) {
   return (Array.isArray(observations) ? observations : []).map(row => ({
     logId: row.logId,
     actorRef: row.actorRef,
+    participantSourcePath: row.participantSourcePath,
     temporalScope: row.temporalScope,
     decisionEligible: row.decisionEligible,
     fields: Object.fromEntries(Object.entries(row.fields || {})
@@ -1609,6 +1611,7 @@ function normalizeActorEffectEventObservations({
         participantRole: participant.role,
         counterpartRef,
         counterpartKnownness,
+        participantSourcePath: 'new_logs[id=' + logId.value + '].details.' + participant.role,
         kind: kind.value,
         source: SOURCE,
         sourcePath: 'new_logs[id=' + logId.value + '].details.formula',
@@ -1634,6 +1637,7 @@ function effectEventKnownnessForDigest(observations) {
     actorRef: row.actorRef,
     participantRole: row.participantRole,
     counterpartRef: row.counterpartRef,
+    participantSourcePath: row.participantSourcePath,
     kind: row.kind,
     effect: {
       knownness: fieldKnownnessForDigest(row.effect && row.effect.knownness),
@@ -1740,6 +1744,7 @@ function normalizeActorSupportEventObservations({
         participantRole: participant.role,
         counterpartRef,
         counterpartKnownness,
+        participantSourcePath: 'new_logs[id=' + logId.value + '].details.' + participant.role,
         kind: kind.value,
         source: SOURCE,
         sourcePath: 'new_logs[id=' + logId.value + '].details',
@@ -1765,6 +1770,7 @@ function supportEventKnownnessForDigest(observations) {
     actorRef: row.actorRef,
     participantRole: row.participantRole,
     counterpartRef: row.counterpartRef,
+    participantSourcePath: row.participantSourcePath,
     kind: row.kind,
     outcomeKnownness: row.outcomeKnownness,
     supportSemanticsKnownness: row.supportSemanticsKnownness,
