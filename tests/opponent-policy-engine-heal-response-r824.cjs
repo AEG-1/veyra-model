@@ -1,0 +1,549 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const skillRules = global.__require('src/core/skill_rules.js');
+
+const DIGEST = value => String(value).repeat(64);
+const ROOT_ID = 'r824-heal-root-paladin';
+const HEALER_ID = 'r824-heal-opponent-cleric';
+const HEAL_TARGET_ID = 'r824-heal-wounded-paladin';
+const FIXTURE_EVIDENCE =
+  'TEST-ONLY synthetic R824 native Heal response fixture; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
+
+function makeCombatant({
+  id,
+  side,
+  className,
+  position,
+  hp,
+  maxHP = hp,
+  attackCore,
+  attackEquipment = 0,
+  defenseCore = 5
+}) {
+  const unit = api.effects.makeCombatant({
+    id, side, class: className, position, hp, maxHP, shield: 0,
+    tokens: 100, tokensMax: 100,
+    advancedResourceName: className === 'Cleric' ? 'Grace' : 'Oath',
+    resource: 0, resourceMax: 100, armorPenBuff: 0,
+    critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+    retaliationCritMultiplier: 1, evadeChance: 0,
+    attackCore, attackEquipment, petAttackContribution: 0,
+    defenseCore, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+  });
+  unit.position = position;
+  // Explicit neutral status is required by the maintained R173 Heal contract.
+  // These values are synthetic fixture state, not inferred live data.
+  unit.poisonTurns = 0;
+  unit.poisoned = false;
+  unit.miracleThreadHealCut = 0;
+  unit.reviveShieldAmount = 0;
+  unit.reviveShieldTurns = 0;
+  return unit;
+}
+
+function makeScenario(scenarioId, healerAttackEquipment) {
+  const initialState = [];
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = position === 1
+      ? ROOT_ID : 'r824-heal-ally-paladin-' + position;
+    const enemyId = position === 1
+      ? HEALER_ID : position === 5
+        ? HEAL_TARGET_ID : 'r824-heal-enemy-paladin-' + position;
+    const ally = makeCombatant({
+      id: allyId, side: 'ally', className: 'Paladin', position,
+      hp: 100000, attackCore: position === 1 ? 50000 : 30000
+    });
+    const enemy = makeCombatant({
+      id: enemyId, side: 'enemy',
+      className: position === 1 ? 'Cleric' : 'Paladin',
+      position,
+      // Four living Paladins are Heal recipients; the Cleric remains healthy
+      // enough to reach its next natural turn for the R376 rotation continuation.
+      hp: position === 1 ? 140000 : 30000,
+      maxHP: position === 1 ? 140000 : 100000,
+      attackCore: position === 1 ? 1000 : 1500,
+      attackEquipment: position === 1 ? healerAttackEquipment : 0
+    });
+    initialState.push(ally, enemy);
+    initiativeOrder.push(allyId, enemyId);
+  }
+  return {
+    scenarioId,
+    sourceMatchId: 'synthetic-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 82480 + healerAttackEquipment,
+    initialActorId: ROOT_ID,
+    initiativeOrder,
+    initialStateCluster: 'r824-opponent-native-heal-response',
+    syntheticOnly: true,
+    initialState
+  };
+}
+
+const scenarios = [
+  makeScenario('r824-heal-response-standard', 0),
+  makeScenario('r824-heal-response-higher-attack-world', 200)
+];
+const declaredSkillsByClass = new Map();
+const declaredNativeSkillsByClass = new Map();
+
+function declaredSkills(className) {
+  if (!declaredSkillsByClass.has(className)) {
+    declaredSkillsByClass.set(className, runner.listCatalogAttackSkills(className));
+  }
+  return declaredSkillsByClass.get(className);
+}
+
+function declaredNativeSkills(className) {
+  if (!declaredNativeSkillsByClass.has(className)) {
+    declaredNativeSkillsByClass.set(className, runner.listCatalogNativeActionSkills(className));
+  }
+  return declaredNativeSkillsByClass.get(className);
+}
+
+assert.ok(declaredSkills('Cleric').includes('Power Slash'));
+assert.ok(declaredSkills('Cleric').includes('Slash'));
+assert.ok(declaredNativeSkills('Cleric').includes('Heal'));
+assert.equal(skillRules.getSkill('Heal').kind, 'heal');
+assert.equal(skillRules.getSkill('Heal').cost, 5);
+assert.equal(skillRules.getSkill('Heal').healRate, 0.05);
+
+function makeExcludedUnit(unit, actor) {
+  return {
+    unitId: String(unit.id),
+    reason: String(unit.side) === String(actor.side)
+      ? 'same_side_not_attackable'
+      : 'defeated_target',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeExcludedSkill(skillName) {
+  return {
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r824_revive_fixture_inventory_exclusion',
+    reason: 'This synthetic actor fixture exposes only its declared attack slots.',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeExcludedNativeAction(skillName) {
+  return {
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r824_revive_fixture_native_action_exclusion',
+    reason: 'This synthetic actor fixture does not expose this native support action.',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeTokenTransition(actor, skill) {
+  return {
+    cost: skill.cost,
+    gain: 0,
+    max: actor.tokensMax,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+}
+
+function legalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('R824 native Heal fixture received an unknown actor');
+  const eligibleTargetIds = roster
+    .filter(unit => unit.slotVacant !== true && unit.side !== actor.side
+      && unit.alive === true && unit.hp > 0)
+    .map(unit => String(unit.id)).sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const excludedUnits = roster.filter(unit => !eligibleSet.has(String(unit.id)))
+    .map(unit => makeExcludedUnit(unit, actor));
+  const activeSkills = actor.class === 'Cleric' ? ['Power Slash', 'Slash'] : ['Slash'];
+  const declaredSkillNames = declaredSkills(actor.class);
+  const activeSkillSet = new Set(activeSkills);
+  const excludedSkills = declaredSkillNames
+    .filter(skillName => !activeSkillSet.has(skillName)).map(makeExcludedSkill);
+  const declaredNativeActionNames = declaredNativeSkills(actor.class);
+  const nativeActionNames = declaredNativeActionNames.includes('Heal') ? ['Heal'] : [];
+  const nativeActionSet = new Set(nativeActionNames);
+  const excludedNativeActions = declaredNativeActionNames
+    .filter(skillName => !nativeActionSet.has(skillName)).map(makeExcludedNativeAction);
+  const healTargetRows = nativeActionNames.includes('Heal')
+    ? roster.filter(unit => unit.slotVacant !== true
+      && String(unit.side) === String(actor.side)
+      && unit.alive === true && Number(unit.hp) > 0)
+      .sort((left, right) => Number(left.hp) - Number(right.hp)
+        || Number(left.position) - Number(right.position)
+        || String(left.id).localeCompare(String(right.id)))
+    : [];
+  const nativeActionTargetCoverage = nativeActionNames.includes('Heal') ? [{
+    skillName: 'Heal',
+    evaluatedUnitIds: roster.map(unit => String(unit.id)),
+    eligibleUnitIds: healTargetRows.map(unit => String(unit.id)).sort(),
+    excludedUnits: roster
+      .filter(unit => !healTargetRows.some(target => String(target.id) === String(unit.id)))
+      .map(unit => ({
+        unitId: String(unit.id),
+        reason: 'not a living same-side occupied Heal recipient in this synthetic state',
+        evidence: FIXTURE_EVIDENCE
+      }))
+  }] : [];
+  const actions = [];
+  for (const skillName of activeSkills) {
+    const skill = skillRules.getSkill(skillName);
+    for (const targetId of eligibleTargetIds) {
+      const action = {
+        actionId: 'r824-heal-response:' + context.scenarioId + ':'
+          + currentActorId + ':' + skillName + ':' + targetId,
+        actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId, turnBonus: 1
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = makeTokenTransition(actor, skill);
+        action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+  for (const target of healTargetRows) {
+    const skill = skillRules.getSkill('Heal');
+    actions.push({
+      actionId: 'r824-heal-response:' + context.scenarioId + ':'
+        + currentActorId + ':Heal:' + String(target.id),
+      actorId: String(currentActorId),
+      skill: 'Heal',
+      kind: 'heal',
+      targetId: String(target.id),
+      targetIds: [],
+      targetCount: 1,
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: makeTokenTransition(actor, skill),
+      tokenTransitionEvidence: FIXTURE_EVIDENCE,
+      healMultiplier: 1,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      healMultiplierEvidence: FIXTURE_EVIDENCE
+    });
+  }
+  return {
+    complete: true,
+    evidence: FIXTURE_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits,
+      declaredSkillNames,
+      skillNames: activeSkills,
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames,
+      nativeActionNames,
+      excludedNativeActions,
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage,
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+
+const paladinSupportProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  'r824-heal-enemy-paladin-2',
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_heal_paladin_native_inventory_preflight', ply: 0 }
+);
+assert.ok(paladinSupportProbe.coverage.declaredNativeActionNames.every(name => name !== 'Heal'),
+  'the synthetic Paladin responder inventory must not declare Cleric-only Heal');
+assert.ok(paladinSupportProbe.actions.every(action => action.skill !== 'Heal'),
+  'non-Cleric responders must not receive an undeclared native Heal action');
+
+const clericHealProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  HEALER_ID,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_heal_cleric_native_inventory_preflight', ply: 0 }
+);
+const expectedHealTargetIds = scenarios[0].initialState
+  .filter(unit => unit.side === 'enemy' && unit.alive === true && unit.hp > 0)
+  .map(unit => String(unit.id)).sort();
+assert.deepEqual(
+  clericHealProbe.actions.filter(action => action.skill === 'Heal')
+    .map(action => String(action.targetId)).sort(),
+  expectedHealTargetIds,
+  'native Heal candidates must cover every living same-side recipient exactly once'
+);
+assert.deepEqual(
+  clericHealProbe.coverage.nativeActionTargetCoverage[0].eligibleUnitIds.slice().sort(),
+  expectedHealTargetIds
+);
+assert.ok(clericHealProbe.actions.filter(action => action.skill === 'Heal').every(action =>
+  action.healMultiplier === 1 && action.healMultiplierComplete === true
+    && action.healMultiplierStage === 'pre_poison'),
+  'every synthetic Heal candidate must carry an explicit complete pre_poison multiplier');
+
+const rootProvided = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  ROOT_ID,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_heal_root_preflight', ply: 0 }
+);
+assert.equal(rootProvided.complete, true);
+assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
+assert.equal(rootProvided.actions.length, 5);
+assert.ok(rootProvided.actions.every(action => action.skill === 'Slash'));
+assert.deepEqual(
+  rootProvided.actions.map(action => String(action.targetId)).sort(),
+  [
+    HEALER_ID,
+    'r824-heal-enemy-paladin-2',
+    'r824-heal-enemy-paladin-3',
+    'r824-heal-enemy-paladin-4',
+    HEAL_TARGET_ID
+  ].sort()
+);
+const rootCandidates = runner.validateActionSet(scenarios[0].initialState, ROOT_ID, rootProvided);
+assert.equal(rootCandidates.length, 5);
+assert.ok(rootCandidates.every(action => action.skill === 'Slash'
+  && action.tokenTransition === undefined));
+
+const decisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: ROOT_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: runner.hashJson(scenarios[0].initialState),
+  candidateSetSha256: runner.hashJson(rootCandidates),
+  candidateCount: rootCandidates.length
+};
+const legalActionProviderIdentity = {
+  id: 'r824-synthetic-native-heal-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-synthetic-native-heal-legal-actions',
+    rootSkill: 'Slash',
+    clericSkills: ['Power Slash', 'Slash'],
+    supportSkill: 'Heal',
+    healCost: 5,
+    healRate: 0.05,
+    healMultiplier: 1,
+    healMultiplierStage: 'pre_poison',
+    healRecipients: 'complete_living_same_side_roster',
+    fixtureEvidence: FIXTURE_EVIDENCE
+  })
+};
+const beliefProviderIdentity = {
+  id: 'r824-synthetic-native-heal-worlds',
+  version: 'v1',
+  configSha256: DIGEST('c'),
+  sourceSha256: DIGEST('d')
+};
+
+const healPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-opponent-cleric-heal-response',
+  version: 'r376-native-heal-response-v1',
+  seed: 82481,
+  defaultProfile: {
+    rotationSlots: ['Heal', 'Power Slash'],
+    targetType: 'st_low',
+    supportTargetRule: 'first_legal'
+  }
+});
+const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-opponent-cleric-attack-control',
+  version: 'r376-native-heal-response-v1',
+  seed: 82482,
+  defaultProfile: {
+    rotationSlots: ['Power Slash'],
+    targetType: 'st_low'
+  }
+});
+assert.notEqual(healPolicy.configSha256, attackPolicy.configSha256,
+  'the Heal and attack response policies must have distinct immutable identities');
+
+const capturedRuns = [];
+const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+let evaluation;
+try {
+  runner.runCounterfactualActionComparison = function captureR824HealComparison(args) {
+    const comparison = originalRunCounterfactualActionComparison(args);
+    capturedRuns.push({
+      scenarioId: args.scenarios[0].scenarioId,
+      policyId: args.opponentPolicyId,
+      comparison
+    });
+    return comparison;
+  };
+  evaluation = Ensemble.runOpponentPolicyEnsemble({
+    worlds: scenarios.map((scenario, index) => ({
+      worldId: index === 0
+        ? 'r824-heal-response-world-standard'
+        : 'r824-heal-response-world-higher-attack',
+      scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824-heal-response-world-' + String(index + 1),
+      evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+    })),
+    opponentPolicies: [healPolicy, attackPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 5,
+    maxCells: 4,
+    maxTotalBranches: 20
+  });
+} finally {
+  runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+}
+
+assert.deepEqual(evaluation.evaluation.coverage, {
+  expectedCellCount: 4,
+  completedCellCount: 4,
+  missingCellKeys: [],
+  gridComplete: true
+}, 'R824 native Heal cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+assert.equal(evaluation.evaluation.worldCells.length, 4);
+assert.equal(capturedRuns.length, 4);
+assert.ok(evaluation.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === 5
+    && cell.candidateOutcomes.every((row, index) =>
+      row.complete === true
+        && row.terminal === true
+        && row.candidateHandle === 'candidate:' + String(index)
+    )
+), 'all world-policy cells must complete the same four verified controlled-actor candidates');
+
+const runsByCell = new Map(capturedRuns.map(run =>
+  [run.scenarioId + '|' + run.policyId, run]
+));
+for (const cell of evaluation.evaluation.worldCells) {
+  const run = runsByCell.get(
+    (cell.worldId.endsWith('standard')
+      ? scenarios[0].scenarioId
+      : scenarios[1].scenarioId) + '|' + cell.opponentPolicyIdentity.id
+  );
+  assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
+  const comparison = run.comparison;
+  assert.equal(comparison.metadata.syntheticOnly, true);
+  assert.equal(comparison.traces.length, 5);
+  assert.equal(comparison.decisions.length, 1);
+  assert.deepEqual(
+    comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+    rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    'the same full controlled-actor root candidate set must be preserved in every world-policy cell'
+  );
+
+  for (const trace of comparison.traces) {
+    const events = trace.events;
+    const rootEvent = events.find(event => event.type === 'attack_action'
+      && event.actorId === ROOT_ID && event.skill === 'Slash');
+    assert.ok(rootEvent, 'the fixed controlled-actor root candidate must execute through R173');
+    assert.ok(rootCandidates.some(action => String(action.targetId) === rootEvent.targetId),
+      'each forced root branch must use one member of the verified candidate set');
+
+    const healEvent = events.find(event => event.type === 'native_action'
+      && event.actorId === HEALER_ID && event.skill === 'Heal');
+    const clericPowerSlash = events.find(event => event.type === 'attack_action'
+      && event.actorId === HEALER_ID && event.skill === 'Power Slash');
+
+    if (cell.opponentPolicyIdentity.id === healPolicy.id) {
+      assert.ok(healEvent,
+        'the R376 Heal rotation must select a declared native support candidate');
+      assert.ok(healEvent.targetStateBefore && healEvent.targetStateAfter,
+        'native Heal trace must preserve the exact target state before and after');
+      const clericBefore = healEvent.stateBeforeSnapshot.find(unit => String(unit.id) === HEALER_ID);
+      const expectedHealRecipient = healEvent.stateBeforeSnapshot
+        .filter(unit => unit.slotVacant !== true
+          && String(unit.side) === String(clericBefore.side)
+          && unit.alive === true && Number(unit.hp) > 0)
+        .sort((left, right) => Number(left.hp) - Number(right.hp)
+          || Number(left.position) - Number(right.position)
+          || String(left.id).localeCompare(String(right.id)))[0];
+      assert.ok(expectedHealRecipient);
+      assert.equal(healEvent.targetId, String(expectedHealRecipient.id),
+        'R376 must select the first current same-side Heal candidate from complete provider coverage');
+      assert.equal(healEvent.targetStateBefore.id, healEvent.targetId);
+      assert.equal(healEvent.targetStateAfter.id, healEvent.targetId);
+      assert.equal(healEvent.targetStateAfter.alive, true);
+      const expectedHealAmount = Math.round(
+        healEvent.targetStateBefore.maxHP * skillRules.getSkill('Heal').healRate
+      );
+      assert.equal(healEvent.targetStateAfter.hp - healEvent.targetStateBefore.hp, expectedHealAmount,
+        'native Heal must apply the catalogued 5% max-HP rate with multiplier 1.0 and neutral recipient modifiers');
+      assert.equal(healEvent.tokenTransition.cost, 5, 'native Heal must debit its canonical five-token cost');
+      assert.equal(healEvent.tokenTransition.afterCost, healEvent.tokenTransition.before - 5);
+      assert.ok(healEvent.nativeEvents.length > 0, 'R173 must retain the native Heal resolver events');
+
+      const nextClericTurn = events.find((event, index) =>
+        index > events.indexOf(healEvent) && event.actorId === HEALER_ID
+          && ['attack_action', 'native_action'].includes(event.type));
+      assert.ok(nextClericTurn, 'the R376 Heal policy must resume the Cleric on its next natural initiative slot');
+      assert.equal(nextClericTurn.type, 'attack_action');
+      assert.equal(nextClericTurn.skill, 'Power Slash',
+        'R376 must advance from Heal to its next declared Power Slash slot');
+      const powerSlashCost = skillRules.getSkill('Power Slash').cost;
+      assert.equal(nextClericTurn.tokenTransition.cost, powerSlashCost);
+      assert.equal(nextClericTurn.tokenTransition.afterCost,
+        nextClericTurn.tokenTransition.before - powerSlashCost);
+    } else {
+      assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
+      assert.ok(clericPowerSlash, 'the attack-only R376 control must choose its Power Slash slot');
+      assert.equal(healEvent, undefined, 'the attack-only rotation must not invoke native Heal');
+    }
+
+    const terminal = events.filter(event => event.type === 'terminal').at(-1);
+    assert.ok(terminal, 'the native Heal response rollout must reconcile a terminal Engine result');
+    assert.equal(terminal.winnerSide, 'ally');
+  }
+
+    for (const row of cell.candidateOutcomes) {
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(row.continuationReceipt, {
+      rootDecisionPointSha256: runner.hashJson(row.continuationReceipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+      opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+      simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+      rolloutConfigurationSha256: row.continuationReceipt.rolloutConfigurationSha256,
+      trajectorySha256: row.continuationReceipt.trajectorySha256,
+      terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+      continuationStateSha256: row.continuationReceipt.continuation.stateSha256,
+      continuationObservationSha256: row.continuationReceipt.continuation.observationSha256,
+      continuationCursor: row.continuationReceipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), row.continuationReceipt);
+  }
+}
+
+const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
+);
+assert.equal(receipts.length, 20);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 20);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+undefined
+  'R824 native Heal response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Heal policy executes the native support transition, restores and shields its dead ally, and the cycle-frozen 5v5 scheduler returns that occupied actor at its natural next-cycle slot after the Healr repeats; synthetic-only.'
+);
+console.log(
+  'R824 native Heal response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the Heal rotation uses complete same-side recipient coverage and a complete pre_poison multiplier, executes the native 5% max-HP Heal, and advances to Power Slash on the Cleric\'s next natural turn; the attack-only control does not Heal; synthetic-only.'
+);
