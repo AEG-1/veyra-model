@@ -733,7 +733,17 @@ function snapshotTargetProviderResult(value, skillName) {
     code,
     skillName + ' target provider result ' + path + ' ' + detail
   );
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+  let rootIsArray;
+  try {
+    rootIsArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, skillName + ' target provider result root could not be inspected');
+  }
+  if (rootIsArray) {
     fail('STRATEGY_TARGET_SET_INCOMPLETE',
       skillName + ' targetProvider must return an own-data result record');
   }
