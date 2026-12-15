@@ -18,7 +18,6 @@ function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
-const SUPPORT_SHIELD_OWNER_START_EXPIRY_PLANS = new WeakSet();
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
 const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
@@ -3168,36 +3167,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, { a
       shieldAfter: recipient.shield, layer: { ...recipient.divineBarrierLayer } })) };
 }
 
-function expireDivineBarrierAtOwnerTurnStart(unit, ownerStartPlan = null) {
-  if (ownerStartPlan) {
-    const plan = requireSupportShieldOwnerStartExpiryPlan(unit, ownerStartPlan);
-    const state = plan.divineBarrier;
-    if (!state || state.remaining <= 0) {
-      return { expired: false, shieldRemoved: 0, shieldAfter: plan.shield };
-    }
-    if (state.recipientOwnerTurnsRemaining > 1) {
-      const nextOwnerTurnsRemaining = state.recipientOwnerTurnsRemaining - 1;
-      state.layer.recipientOwnerTurnsRemaining = nextOwnerTurnsRemaining;
-      return { expired: false, decremented: true, shieldRemoved: 0,
-        shieldAfter: plan.shield, applierId: state.applierId,
-        recipientOwnerTurnsRemaining: nextOwnerTurnsRemaining,
-        expiryClock: 'recipient_owner_turn_start' };
-    }
-    if (Math.abs(plan.shield - state.remaining) > SHIELD_EPSILON) {
-      const error = new Error(`${plan.unitId || 'unit'} Divine Barrier residual cannot be isolated at owner-turn start`);
-      error.code = 'STRATEGY_DIVINE_BARRIER_OWNER_START_RESIDUAL_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.shield = plan.shield;
-      error.divineBarrierRemaining = state.remaining;
-      throw error;
-    }
-    unit.shield = 0;
-    unit.divineBarrierLayer = null;
-    return { expired: true, decremented: false, shieldRemoved: state.remaining,
-      shieldAfter: 0, applierId: state.applierId, recipientOwnerTurnsRemaining: 0,
-      expiryClock: 'recipient_owner_turn_start' };
-  }
-
+function expireDivineBarrierAtOwnerTurnStart(unit) {
   const state = validateDivineBarrierLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   // Recipient-relative clock: the caster's grant expires at its next owner
@@ -3632,148 +3602,7 @@ function applyRadiantGuardShield(owner, { applierId = owner?.id, connectedHit = 
     expiryClock: 'recipient_owner_turn_start', layer: { ...owner.radiantGuardShieldLayer } };
 }
 
-function freezeSupportShieldOwnerStartLedger(ledger) {
-  const layers = ledger.layers.map(layer => Object.freeze({
-    ...layer,
-    ...(Array.isArray(layer.components)
-      ? { components: Object.freeze(layer.components.map(component => Object.freeze({ ...component }))) }
-      : {})
-  }));
-  const activeLayers = layers.filter(layer => layer.active);
-  return Object.freeze({
-    aggregate: ledger.aggregate,
-    trackedTotal: ledger.trackedTotal,
-    genericRemaining: ledger.genericRemaining,
-    layers: Object.freeze(layers),
-    activeLayers: Object.freeze(activeLayers),
-    reconciled: ledger.reconciled
-  });
-}
-
-function snapshotSupportShieldOwnerStartLayer(state) {
-  if (state == null) return null;
-  return Object.freeze({
-    layer: state.layer,
-    remaining: state.remaining,
-    grantedTotal: state.grantedTotal,
-    applierId: state.applierId,
-    rate: state.rate,
-    recipientOwnerTurnsRemaining: state.recipientOwnerTurnsRemaining,
-    expiryClock: state.expiryClock,
-    componentAllocation: state.componentAllocation
-  });
-}
-
-// Create a short-lived, module-branded commit plan from detached own-data
-// snapshots. Native owner-start preflight constructs the detached ledger and
-// revalidates every source operand before passing this plan to the four expiry
-// helpers. Those helpers then consume these exact operands instead of reading
-// the mutable roster or nested layer objects again.
-function createSupportShieldOwnerStartExpiryPlan(unit, snapshot) {
-  if (!unit || typeof unit !== 'object' || !snapshot || typeof snapshot !== 'object'
-      || !snapshot.ledger || !Array.isArray(snapshot.ledger.layers)
-      || !snapshot.sourceRefs || typeof snapshot.sourceRefs !== 'object'
-      || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield)) {
-    throw new TypeError('Support-shield owner-start plan requires a complete detached snapshot');
-  }
-  // A plan can only be minted from own-data destinations that still match
-  // the detached snapshot. The native adapter performs the full adversarial
-  // descriptor sweep after this factory returns; these checks prevent callers
-  // from supplying an unrelated/fabricated ledger to this Engine commit API.
-  const shieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
-  if (!shieldDescriptor || !Object.prototype.hasOwnProperty.call(shieldDescriptor, 'value')
-      || shieldDescriptor.value !== snapshot.shield) {
-    throw new TypeError('Support-shield owner-start plan does not match the unit aggregate shield');
-  }
-  for (const [field, expected] of Object.entries(snapshot.sourceRefs)) {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    if (expected === undefined) {
-      if (descriptor) throw new TypeError('Support-shield owner-start source appeared during plan creation');
-    } else if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || descriptor.value !== expected) {
-      throw new TypeError('Support-shield owner-start source identity does not match its own-data snapshot');
-    }
-  }
-  const ledgerLayersByKey = new Map(snapshot.ledger.layers.map(layer => [layer.key, layer]));
-  const nestedChecks = [
-    ['radiantGuardShieldLayer', snapshot.radiantGuard, ['remaining', 'grantedTotal', 'rate', 'applierId', 'expiryClock']],
-    ['sacredOathShieldLayer', snapshot.sacredOath, ['remaining', 'grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']],
-    ['divineBarrierLayer', snapshot.divineBarrier, ['remaining', 'grantedTotal', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']],
-    ['radiantGuardSacredOathBundle', snapshot.supportBundle, ['remaining', 'grantedTotal', 'applierId', 'componentAllocation', 'expiryClock']]
-  ];
-  for (const [field, state, nestedFields] of nestedChecks) {
-    if (!state || !state.layer) continue;
-    for (const nestedField of nestedFields) {
-      const descriptor = Object.getOwnPropertyDescriptor(state.layer, nestedField);
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          || descriptor.value !== state[nestedField]) {
-        throw new TypeError('Support-shield owner-start nested operand does not match its own-data snapshot');
-      }
-    }
-    const key = field === 'radiantGuardShieldLayer' ? 'radiant_guard'
-      : field === 'sacredOathShieldLayer' ? 'sacred_oath'
-        : field === 'divineBarrierLayer' ? 'divine_barrier'
-          : 'radiant_guard_sacred_oath_bundle';
-    const ledgerLayer = ledgerLayersByKey.get(key);
-    if (!ledgerLayer || ledgerLayer.remaining !== state.remaining) {
-      throw new TypeError('Support-shield owner-start ledger does not match its captured layer operands');
-    }
-  }
-  const plan = Object.freeze({
-    unit,
-    unitId: snapshot.unitId == null ? null : String(snapshot.unitId),
-    shield: snapshot.shield,
-    reviveShieldAmount: snapshot.reviveShieldAmount,
-    reviveShieldTurns: snapshot.reviveShieldTurns,
-    sourceRefs: Object.freeze({ ...snapshot.sourceRefs }),
-    ledger: freezeSupportShieldOwnerStartLedger(snapshot.ledger),
-    radiantGuard: snapshotSupportShieldOwnerStartLayer(snapshot.radiantGuard),
-    supportBundle: snapshotSupportShieldOwnerStartLayer(snapshot.supportBundle),
-    sacredOath: snapshotSupportShieldOwnerStartLayer(snapshot.sacredOath),
-    divineBarrier: snapshotSupportShieldOwnerStartLayer(snapshot.divineBarrier)
-  });
-  SUPPORT_SHIELD_OWNER_START_EXPIRY_PLANS.add(plan);
-  return plan;
-}
-
-function requireSupportShieldOwnerStartExpiryPlan(unit, plan) {
-  if (!plan || !SUPPORT_SHIELD_OWNER_START_EXPIRY_PLANS.has(plan) || plan.unit !== unit) {
-    throw new TypeError('Support-shield owner-start expiry requires its native preflight plan');
-  }
-  return plan;
-}
-
-function expireRadiantGuardShieldAtOwnerTurnStart(unit, ownerStartPlan = null) {
-  if (ownerStartPlan) {
-    const plan = requireSupportShieldOwnerStartExpiryPlan(unit, ownerStartPlan);
-    const state = plan.radiantGuard;
-    if (!state || state.remaining <= 0) {
-      return { expired: false, shieldRemoved: 0, shieldAfter: plan.shield };
-    }
-    const ledger = plan.ledger;
-    const otherActive = ledger.activeLayers.filter(layer => layer.key !== 'radiant_guard');
-    if (otherActive.length || ledger.genericRemaining > SHIELD_EPSILON
-        || Math.abs(ledger.aggregate - ledger.trackedTotal) > SHIELD_EPSILON
-        || Math.abs(plan.shield - state.remaining) > SHIELD_EPSILON
-        || Number(plan.reviveShieldAmount || 0) > SHIELD_EPSILON
-        || Number(plan.reviveShieldTurns || 0) > 0) {
-      const error = new Error(`${plan.unitId || 'unit'} Radiant Guard residual cannot be isolated at recipient owner-turn start`);
-      error.code = 'STRATEGY_RADIANT_GUARD_OWNER_START_RESIDUAL_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.shield = plan.shield;
-      error.radiantGuardRemaining = state.remaining;
-      error.otherLayers = otherActive.map(layer => layer.key);
-      error.genericRemaining = ledger.genericRemaining;
-      error.reviveShieldAmount = Number(plan.reviveShieldAmount || 0);
-      error.reviveShieldTurns = Number(plan.reviveShieldTurns || 0);
-      throw error;
-    }
-    unit.shield = 0;
-    unit.radiantGuardShieldLayer = null;
-    return { expired: true, shieldRemoved: state.remaining, shieldAfter: 0,
-      applierId: state.applierId, expiryClock: 'recipient_owner_turn_start' };
-  }
-
+function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
   const state = validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
@@ -3857,27 +3686,7 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, conne
     bundle: { ...owner.radiantGuardSacredOathBundle, components: components.map(component => ({ ...component })) } };
 }
 
-function expireSacredOathAtOwnerTurnStart(unit, ownerStartPlan = null) {
-  if (ownerStartPlan) {
-    const plan = requireSupportShieldOwnerStartExpiryPlan(unit, ownerStartPlan);
-    const state = plan.sacredOath;
-    if (!state || state.remaining <= 0) {
-      return { expired: false, shieldRemoved: 0, shieldAfter: plan.shield };
-    }
-    if (Math.abs(plan.shield - state.remaining) > SHIELD_EPSILON) {
-      const error = new Error(`${plan.unitId || 'unit'} Sacred Oath residual cannot be isolated at recipient owner-turn start`);
-      error.code = 'STRATEGY_SACRED_OATH_OWNER_START_RESIDUAL_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.shield = plan.shield;
-      error.sacredOathRemaining = state.remaining;
-      throw error;
-    }
-    unit.shield = 0;
-    unit.sacredOathShieldLayer = null;
-    return { expired: true, shieldRemoved: state.remaining, shieldAfter: 0,
-      applierId: state.applierId, expiryClock: 'recipient_owner_turn_start' };
-  }
-
+function expireSacredOathAtOwnerTurnStart(unit) {
   const state = validateSacredOathShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   if (Math.abs(unit.shield - state.remaining) > SHIELD_EPSILON) {
@@ -3892,63 +3701,7 @@ function expireSacredOathAtOwnerTurnStart(unit, ownerStartPlan = null) {
     applierId: state.applierId, expiryClock: 'recipient_owner_turn_start' };
 }
 
-function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit, ownerStartPlan = null) {
-  if (ownerStartPlan) {
-    const plan = requireSupportShieldOwnerStartExpiryPlan(unit, ownerStartPlan);
-    const state = plan.supportBundle;
-    if (!state || state.remaining <= 0) {
-      return { expired: false, shieldRemoved: 0, shieldAfter: plan.shield };
-    }
-    const ledger = plan.ledger;
-    const otherActive = ledger.activeLayers.filter(layer => layer.key !== 'radiant_guard_sacred_oath_bundle');
-    const unsupported = otherActive.filter(layer => layer.key !== 'oathshield');
-    if (unsupported.length || ledger.genericRemaining > SHIELD_EPSILON
-        || Math.abs(ledger.aggregate - ledger.trackedTotal) > SHIELD_EPSILON) {
-      const error = new Error(`${plan.unitId || 'unit'} Radiant Guard/Sacred Oath composite cannot be isolated from unsupported shield sources at owner-turn start`);
-      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_OVERLAP_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.layers = otherActive.map(layer => layer.key);
-      error.genericRemaining = ledger.genericRemaining;
-      error.aggregateShield = ledger.aggregate;
-      error.trackedShield = ledger.trackedTotal;
-      throw error;
-    }
-    // Research.95 supports preservation of a separately tracked Oathshield
-    // after the opaque 12%+18% composite expires.
-    const oath = otherActive.find(layer => layer.key === 'oathshield');
-    const otherTracked = oath ? oath.remaining : 0;
-    if (Math.abs(plan.shield - (state.remaining + otherTracked)) > SHIELD_EPSILON) {
-      const error = new Error(`${plan.unitId || 'unit'} composite residual does not equal the aggregate shield after separately tracked Oathshield`);
-      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_RESIDUAL_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.shield = plan.shield;
-      error.compositeRemaining = state.remaining;
-      error.otherTrackedShield = otherTracked;
-      throw error;
-    }
-    const shieldRemoved = state.remaining;
-    const shieldAfter = plan.shield - shieldRemoved;
-    if (shieldAfter < -SHIELD_EPSILON || (oath && Math.abs(shieldAfter - oath.remaining) > SHIELD_EPSILON)) {
-      const error = new Error(`${plan.unitId || 'unit'} composite expiry would not preserve the independent Oathshield balance`);
-      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OWNER_START_RESIDUAL_UNRESOLVED';
-      error.unitId = plan.unitId;
-      error.shieldAfter = shieldAfter;
-      error.oathShieldRemaining = oath ? oath.remaining : 0;
-      throw error;
-    }
-    const committedShield = Math.max(0, shieldAfter);
-    unit.shield = committedShield;
-    unit.radiantGuardSacredOathBundle = null;
-    return {
-      expired: true,
-      shieldRemoved,
-      shieldAfter: committedShield,
-      applierId: state.applierId,
-      preservedLayers: oath ? [{ key: 'oathshield', remaining: oath.remaining }] : [],
-      expiryClock: 'recipient_owner_turn_start'
-    };
-  }
-
+function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
   const state = validateRadiantGuardSacredOathBundleState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
@@ -5521,7 +5274,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   assertNoActiveRunicSkillShieldCoGrantBundle,
   assertNoActiveReviveShieldLayer, assertNoActiveDivineBarrierShieldLayer, assertDivineBarrierGrantReady,
   validateDivineBarrierLayerState, applyDivineBarrierShield, applyDivineBarrierShieldToRecipients,
-  expireDivineBarrierAtOwnerTurnStart, createSupportShieldOwnerStartExpiryPlan,
+  expireDivineBarrierAtOwnerTurnStart,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   assertSupportShieldGrantReady, radiantGuardShieldAmount, sacredOathShieldAmount,
   applyRadiantGuardShield, expireRadiantGuardShieldAtOwnerTurnStart, applySacredOathShield, applyRadiantGuardSacredOathBundle, expireSacredOathAtOwnerTurnStart,
