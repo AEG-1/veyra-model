@@ -11,6 +11,7 @@ global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
 const Effects = require('../src/core/effects.js');
 
 const baselineState = [
@@ -1216,7 +1217,128 @@ async function verifyStochasticUnresolvedOutcomeBoundary() {
 }
 
 verifyStochasticUnresolvedOutcomeBoundary().then(() => {
-  console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
+  
+
+// End-to-end Engine consumer: the R267 scenario's own-data allocation policy
+// reaches the maintained Strategic Move attack preview. The caller's verified
+// candidate is unchanged, and the two explicit simulator worlds produce
+// different Engine state utilities without probabilities or submission rights.
+{
+  const policyRoster = [
+    Effects.makeCombatant({
+      id: 'policy-attacker', side: 'ally', maxHP: 100, hp: 100,
+      class: 'Warrior', position: 1, attack: 1000,
+      tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0, evadeChance: 0
+    }),
+    Effects.makeCombatant({
+      id: 'policy-recipient', side: 'enemy', maxHP: 100, hp: 1,
+      class: 'Warrior', position: 1, attack: 10,
+      tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100,
+      aegisProtections: [{
+        protectorId: 'policy-protector',
+        actionsRemaining: 1,
+        sacredOathExtended: false,
+        source: 'Aegis Intervention'
+      }]
+    }),
+    Effects.makeCombatant({
+      id: 'policy-protector', side: 'enemy', maxHP: 100000, hp: 100000,
+      class: 'Warrior', position: 2, attack: 10,
+      tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100
+    })
+  ];
+  const policyAction = {
+    actionId: 'policy-power-slash',
+    actorId: 'policy-attacker',
+    skill: { name: 'Power Slash' },
+    kind: 'atk',
+    targetId: 'policy-recipient'
+  };
+  const policyEvidenceRefs = ['live-response:7001:log:41'];
+  const policySet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'policy-attacker',
+    baselineState: policyRoster,
+    sourceCursor,
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The active Aegis ledger is present; only the Engine overkill allocation remains a simulator assumption.',
+      evidenceRefs: policyEvidenceRefs,
+      options: [{
+        id: 'cap-at-each-participant-hp',
+        assumption: 'Cap each participant share at its HP.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: policyEvidenceRefs,
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+      }, {
+        id: 'redistribute-overflow-to-other-participant',
+        assumption: 'Redistribute overflow to the other participant where HP capacity remains.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: policyEvidenceRefs,
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+      }]
+    }]
+  });
+  assert.equal(policySet.scenarios.length, 2);
+  const engineWorldScores = [];
+  const policyRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policySet,
+    actorId: 'policy-attacker',
+    legalActions: [policyAction],
+    scoreScenario({ initialState, legalActions: candidates, scenario }) {
+      const selected = PolicyRuntime.chooseMechanicsMove({
+        state: { combatants: initialState },
+        actorId: 'policy-attacker',
+        legalActions: candidates,
+        hypothesisScenario: scenario,
+        luckSamples: 0
+      });
+      assert.equal(selected.rankedActions.length, candidates.length);
+      assert.strictEqual(selected.rankedActions[0].action, candidates[0],
+        'Strategic Move must return the exact candidate supplied by the independent legal-action set');
+      engineWorldScores.push(selected.rankedActions[0].decisionScore);
+      return {
+        rankedActions: selected.rankedActions.map(row => ({
+          action: row.action,
+          decisionScore: row.decisionScore
+        }))
+      };
+    }
+  });
+  assert.equal(engineWorldScores.length, 2);
+  assert.ok(engineWorldScores.every(Number.isFinite));
+  assert.notEqual(engineWorldScores[0], engineWorldScores[1],
+    'the two policy worlds must produce different Engine-resolved state utilities');
+  assert.equal(policyRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(policyRanking.probabilitiesAssigned, false);
+  assert.equal(policyRanking.recommendation.liveSubmissionAuthorized, false);
+
+  // A forged/accessor-backed policy cannot be smuggled through the runtime
+  // scenario envelope, and its getter must not execute.
+  let policyGetterCalls = 0;
+  const forgedScenario = {};
+  Object.defineProperty(forgedScenario, 'simulationPolicies', {
+    enumerable: true,
+    get() {
+      policyGetterCalls += 1;
+      return { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' };
+    }
+  });
+  assert.throws(() => PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: policyRoster },
+    actorId: 'policy-attacker',
+    legalActions: [policyAction],
+    hypothesisScenario: forgedScenario,
+    luckSamples: 0
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID');
+  assert.equal(policyGetterCalls, 0);
+}
+
+console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;

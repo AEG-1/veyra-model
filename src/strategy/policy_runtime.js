@@ -157,6 +157,75 @@ function chooseStrategicMove(input = {}) {
 // Poison/Aegis alternatives score identically. Keep the baseline policy
 // unchanged and expose the deterministic Engine utility as a separate,
 // explicitly heuristic hypothesis scorer.
+
+const ALLOWED_AEGIS_OVERKILL_POLICIES = new Set([
+  'cap_at_each_participant_hp',
+  'redistribute_overflow_to_other_participant'
+]);
+
+function readHypothesisAegisOverkillPolicy(input) {
+  const reject = message => {
+    const error = new TypeError(message || 'hypothesis simulation policy is invalid');
+    error.code = 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID';
+    throw error;
+  };
+  let scenarioDescriptor;
+  try {
+    scenarioDescriptor = Object.getOwnPropertyDescriptor(input, 'hypothesisScenario');
+  } catch (_) {
+    reject('hypothesis scenario must be safely inspectable');
+  }
+  if (!scenarioDescriptor) return null;
+  if (!Object.prototype.hasOwnProperty.call(scenarioDescriptor, 'value')
+      || scenarioDescriptor.enumerable !== true) {
+    reject('hypothesisScenario must be an enumerable own data property');
+  }
+  const scenario = scenarioDescriptor.value;
+  if (scenario == null) return null;
+  if (typeof scenario !== 'object' || Array.isArray(scenario)) {
+    reject('hypothesisScenario must be a record');
+  }
+
+  let prototype, policyDescriptor, inheritedPolicy;
+  try {
+    prototype = Object.getPrototypeOf(scenario);
+    policyDescriptor = Object.getOwnPropertyDescriptor(scenario, 'simulationPolicies');
+    inheritedPolicy = !policyDescriptor && 'simulationPolicies' in scenario;
+  } catch (_) {
+    reject('hypothesis scenario policy fields must be safely inspectable');
+  }
+  if ((prototype !== Object.prototype && prototype !== null) || inheritedPolicy) {
+    reject('hypothesisScenario must be a plain own-data record');
+  }
+  if (!policyDescriptor) return null;
+  if (!Object.prototype.hasOwnProperty.call(policyDescriptor, 'value')
+      || policyDescriptor.enumerable !== true) {
+    reject('simulationPolicies must be an enumerable own data property');
+  }
+  const policies = policyDescriptor.value;
+  if (!policies || typeof policies !== 'object' || Array.isArray(policies)) {
+    reject('simulationPolicies must be a plain object');
+  }
+
+  let policyPrototype, keys, aegisDescriptor;
+  try {
+    policyPrototype = Object.getPrototypeOf(policies);
+    keys = Reflect.ownKeys(policies);
+    aegisDescriptor = Object.getOwnPropertyDescriptor(policies, 'aegisOverkillPolicy');
+  } catch (_) {
+    reject('simulationPolicies fields must be safely inspectable');
+  }
+  if ((policyPrototype !== Object.prototype && policyPrototype !== null)
+      || keys.length !== 1 || keys[0] !== 'aegisOverkillPolicy'
+      || !aegisDescriptor
+      || !Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')
+      || aegisDescriptor.enumerable !== true
+      || !ALLOWED_AEGIS_OVERKILL_POLICIES.has(aegisDescriptor.value)) {
+    reject('simulationPolicies may contain only a supported own-data aegisOverkillPolicy');
+  }
+  return aegisDescriptor.value;
+}
+
 function chooseMechanicsMove(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('mechanics hypothesis move input must be an object');
@@ -164,8 +233,10 @@ function chooseMechanicsMove(input = {}) {
   if (!Array.isArray(input.legalActions) || input.legalActions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
+  const aegisOverkillPolicy = readHypothesisAegisOverkillPolicy(input);
   const result = strategicPolicy.chooseStrategicMove({
     ...input,
+    aegisOverkillPolicy,
     actionValueModel: null,
     actionFeatureProvider: null
   });
