@@ -608,8 +608,9 @@ function createR173LegalActionSetFromR514({
 
   const dispositionBySkill = new Map();
   for (const row of receipt.skillDispositionReport) {
-    const name = String(row?.skillName ?? '');
-    if (!name || dispositionBySkill.has(name) || !allDeclaredNames.includes(name)) {
+    const name = requireStringIdentity(row?.skillName, 'R511 skillDispositionReport.skillName',
+      'R550_SKILL_NAME_INVALID');
+    if (dispositionBySkill.has(name) || !allDeclaredNames.includes(name)) {
       fail('R511 skill disposition report has a duplicate or non-catalog entry');
     }
     dispositionBySkill.set(name, row);
@@ -621,8 +622,9 @@ function createR173LegalActionSetFromR514({
 
   const auditBySkill = new Map();
   for (const row of audit.perSkill) {
-    const name = String(row?.skillName ?? '');
-    if (!name || auditBySkill.has(name)) fail('R514 per-skill audit contains duplicate or blank skill names');
+    const name = requireStringIdentity(row?.skillName, 'R514 perSkill.skillName',
+      'R550_AUDIT_SKILL_NAME_INVALID');
+    if (auditBySkill.has(name)) fail('R514 per-skill audit contains duplicate or blank skill names');
     auditBySkill.set(name, row);
   }
   if (auditBySkill.size !== manifestNames.length
