@@ -850,6 +850,19 @@ assert.deepEqual(
   })),
   'an unvalidated caller forecast is diagnostic-only and cannot change strategic utility, regret, ranking or action identity'
 );
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: Ensemble
+  },
+  candidateContinuationWprEvaluator: () => []
+}), /candidateContinuationWprEvaluator must return a structured forecast result/,
+'a forecast evaluator cannot return an array and have it treated as a structured record');
 
 assert.equal(consumerDecision.chosenAction.actionId, consumerDecisionWithoutContinuationWpr.chosenAction.actionId,
   'continuation WPR model-unavailable diagnostics do not change the selected verified action');
