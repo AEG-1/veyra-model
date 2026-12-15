@@ -836,15 +836,38 @@ for (const row of unvalidatedEvaluatorDecision.rankedActions) {
     assert.equal(candidateWpr.evaluatedReceiptCount, expectedIssuedCount);
     assert.equal(candidateWpr.availableForecastCount, 0);
     assert.equal(candidateWpr.unvalidatedEvaluatorOutputCount, expectedIssuedCount);
-    assert.ok(candidateWpr.dispositions.every(disposition =>
+    assert.equal(candidateWpr.dispositions.length, result.evaluation.worldCells.length,
+      'every world-policy cell has one explicit forecast-or-receipt disposition');
+    assert.equal(candidateWpr.receiptUnavailableCount,
+      result.evaluation.worldCells.length - expectedIssuedCount);
+    const rejectedForecastCount = candidateWpr.dispositions.filter(disposition =>
       disposition.status === 'unvalidated_evaluator_output'
-        && disposition.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
-        && !Object.hasOwn(disposition, 'forecast')),
-    'a caller-provided probability must be discarded rather than exposed as an authenticated forecast');
+    ).length;
+    assert.equal(rejectedForecastCount, expectedIssuedCount,
+      'only authentic simulator receipts reach the injected evaluator and become unvalidated-output rows');
+    assert.ok(candidateWpr.dispositions.every(disposition => {
+      const exactKeys = Object.keys(disposition).sort().join('|');
+      if (disposition.status === 'unvalidated_evaluator_output') {
+        return exactKeys === 'candidateHandle|opponentPolicyIdentity|reasonCode|status|worldId'
+          && disposition.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
+          && !Object.hasOwn(disposition, 'forecast');
+      }
+      return disposition.status === 'receipt_unavailable'
+        && exactKeys === 'candidateHandle|opponentPolicyIdentity|reasonCode|status|worldId'
+        && typeof disposition.reasonCode === 'string'
+        && disposition.reasonCode.length > 0
+        && !Object.hasOwn(disposition, 'forecast');
+    }), 'fabricated outputs are discarded and missing receipts remain distinct without carrying a forecast');
   } else {
     assert.equal(candidateWpr.status, 'no_authentic_receipts_available');
     assert.equal(candidateWpr.evaluatedReceiptCount, 0);
     assert.equal(candidateWpr.receiptUnavailableCount, result.evaluation.worldCells.length);
+    assert.ok(candidateWpr.dispositions.every(disposition =>
+      disposition.status === 'receipt_unavailable'
+        && typeof disposition.reasonCode === 'string'
+        && disposition.reasonCode.length > 0
+        && !Object.hasOwn(disposition, 'forecast')),
+    'a candidate without authentic receipts reports only explicit unavailability');
   }
 }
 assert.ok(unvalidatedCandidateCount > 0,
@@ -854,6 +877,16 @@ assert.equal(
     sum + row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0),
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount
 );
+const unvalidatedPlannerWpr = unvalidatedEvaluatorDecision.multiWorldPlanner.candidateContinuationWpr;
+assert.equal(unvalidatedPlannerWpr.status, 'unvalidated_evaluator_output');
+assert.equal(unvalidatedPlannerWpr.evaluatorInvoked, true);
+assert.equal(unvalidatedPlannerWpr.evaluatedReceiptCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.equal(unvalidatedPlannerWpr.unvalidatedEvaluatorOutputCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.equal(unvalidatedPlannerWpr.availableForecastCount, 0);
+assert.equal(unvalidatedPlannerWpr.receiptUnavailableCount,
+  result.evaluation.continuationReceiptCoverage.unavailableReceiptCount);
 assert.equal(unvalidatedEvaluatorDecision.chosenAction.actionId,
   consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
 assert.deepEqual(
