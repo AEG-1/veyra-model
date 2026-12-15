@@ -532,6 +532,39 @@ function normalizeHistoricalManifestLoadoutLedger(ledger, {
         || String(identity.slot) !== row.slot
         || row.unitKey !== row.side + ':' + row.slot) continue;
     const fields = normalizeHistoricalManifestLoadoutFields(row.history.value, row.unitKey);
+    const loadoutCoverage = ownField(row.history.value, 'coverage');
+    if (!loadoutCoverage.present || loadoutCoverage.status !== 'present' || !isRecord(loadoutCoverage.value)) {
+      throw new TypeError('historical manifest loadout requires R247 coverage counts');
+    }
+    const coverage = {};
+    for (const field of ['observedFieldCount', 'validNumericFieldCount', 'presentFieldCount',
+      'invalidFieldCount', 'expectedFieldCount']) {
+      const read = ownField(loadoutCoverage.value, field);
+      if (!read.present || read.status !== 'present'
+          || !Number.isSafeInteger(read.value) || read.value < 0 || read.value > 7) {
+        throw new TypeError('historical manifest loadout coverage counters must be bounded nonnegative integers');
+      }
+      coverage[field] = read.value;
+    }
+    const complete = ownField(loadoutCoverage.value, 'complete');
+    const containerState = ownField(loadoutCoverage.value, 'containerState');
+    const coverageTimestampStatus = ownField(loadoutCoverage.value, 'timestampStatus');
+    const numericFieldCount = Object.values(fields).filter(field =>
+      field.knownness === 'historical_numeric_zero' || field.knownness === 'historical_numeric_nonzero').length;
+    if (!complete.present || complete.status !== 'present' || typeof complete.value !== 'boolean'
+        || !containerState.present || containerState.status !== 'present' || typeof containerState.value !== 'string'
+        || !coverageTimestampStatus.present || coverageTimestampStatus.status !== 'present'
+        || coverageTimestampStatus.value !== 'no_field_specific_observation_timestamp'
+        || coverage.expectedFieldCount !== 7
+        || coverage.observedFieldCount !== coverage.validNumericFieldCount
+        || coverage.validNumericFieldCount !== numericFieldCount
+        || coverage.presentFieldCount !== coverage.validNumericFieldCount + coverage.invalidFieldCount
+        || complete.value !== (numericFieldCount === 7)) {
+      throw new TypeError('historical manifest loadout coverage counters contradict typed field knownness');
+    }
+    coverage.containerState = containerState.value;
+    coverage.complete = complete.value;
+    coverage.timestampStatus = coverageTimestampStatus.value;
     const evidence = {
       schema: 'veyra.historical_manifest_loadout_context.r247-r430.v1',
       actorRef: identity.ref,
@@ -553,6 +586,7 @@ function normalizeHistoricalManifestLoadoutLedger(ledger, {
         fieldTimestampStatus: timestampStatus.value,
         structuralJoin: 'same_match_manifest_observer_side_and_exact_r246_side_slot_reference'
       },
+      coverage,
       fields
     };
     evidence.revision = sha256(evidence);
@@ -1445,6 +1479,15 @@ function historicalManifestLoadoutKnownnessForDigest(evidence) {
     temporalScope: evidence.temporalScope,
     sourceAuthentication: evidence.sourceAuthentication,
     decisionEligible: evidence.decisionEligible,
+    coverage: evidence.coverage ? {
+      observedFieldCount: evidence.coverage.observedFieldCount,
+      validNumericFieldCount: evidence.coverage.validNumericFieldCount,
+      presentFieldCount: evidence.coverage.presentFieldCount,
+      invalidFieldCount: evidence.coverage.invalidFieldCount,
+      expectedFieldCount: evidence.coverage.expectedFieldCount,
+      complete: evidence.coverage.complete,
+      timestampStatus: evidence.coverage.timestampStatus
+    } : null,
     fields: Object.fromEntries(Object.entries(evidence.fields || {}).map(([field, item]) => [field, {
       knownness: item.knownness,
       valueKnownness: item.value === null ? 'explicit_unknown_null' : 'historical_numeric_value',
@@ -2225,6 +2268,7 @@ function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile
     engineRosterReady: false,
     simulatable: false,
     historicalLoadoutProfile: stableValue(evidence.fields),
+    historicalLoadoutCoverage: stableValue(evidence.coverage),
     historicalLoadoutEvidenceRevision: evidence.revision,
     evidenceRefs: [evidence.evidenceRef],
     probability: null,
@@ -3607,6 +3651,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             selectedLogIds: alternative.selectedLogIds || [],
             exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
             historicalLoadoutProfile: alternative.historicalLoadoutProfile || null,
+            historicalLoadoutCoverage: alternative.historicalLoadoutCoverage || null,
             historicalLoadoutEvidenceRevision: alternative.historicalLoadoutEvidenceRevision || null,
             currentProfilePromotion: alternative.currentProfilePromotion || null,
             evidenceRefs: alternative.evidenceRefs
