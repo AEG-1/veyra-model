@@ -367,6 +367,16 @@ function normalizeAction(action, expectedActorId = null) {
   if (turnBonus < 0) throw new RangeError('action.turnBonus cannot be negative');
   const procConfig = action.procConfig == null ? [] : action.procConfig;
   if (!Array.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
+  if (action.outcomeStatus != null) {
+    if (action.outcomeStatus !== 'unresolved'
+        || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
+        || !Array.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
+        || action.outcomeUnresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
+        || new Set(action.outcomeUnresolvedInputs).size !== action.outcomeUnresolvedInputs.length
+        || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
+      throw new TypeError('action outcomeStatus requires a complete unresolved-outcome reason, input list and evidence');
+    }
+  }
   return {
     ...action,
     actorId,
@@ -487,6 +497,14 @@ function settleDeterministicTokenTransition(afterState, ledger) {
 
 function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0) {
   const action = normalizeAction(actionInput);
+  if (action.outcomeStatus === 'unresolved') {
+    const error = new Error(`cannot simulate ${action.skill.name}: its action legality is known but its outcome mechanics are unresolved`);
+    error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
+    error.skillName = action.skill.name;
+    error.reasonCode = action.outcomeReasonCode;
+    error.unresolvedInputs = action.outcomeUnresolvedInputs.slice();
+    throw error;
+  }
   const tokenContext = prepareDeterministicTokenTransition(roster, action);
   const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
   const attacker = findUnit(executionRoster, action.actorId, 'actor');
@@ -1147,6 +1165,13 @@ async function chooseStrategicMoveStochastic({
   if (typeof yieldControl !== 'function') throw new TypeError('yieldControl must be a function');
 
   const actions = legalActions.map(action => normalizeAction(action, actorId));
+  const unresolvedActions = actions.filter(action => action.outcomeStatus === 'unresolved');
+  if (unresolvedActions.length) {
+    const error = new Error('stochastic search cannot rank candidates with unresolved action outcomes');
+    error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
+    error.unresolvedSkillNames = [...new Set(unresolvedActions.map(action => action.skill.name))];
+    throw error;
+  }
   const perspectiveSide = String(actor.side);
   const rootValueContext = resolvePublicValueContext(valueContextProvider, roster, {
     stage: 'stochastic_root_before_action', ply: 0, activeActorId: actorId,
@@ -3622,6 +3647,89 @@ function bindStrategicStateWprEvaluation({
   });
 }
 
+function buildUnresolvedActionOutcomeDecision({
+  normalizedActions,
+  unresolvedOutcomeActions,
+  actorId,
+  actor,
+  evaluatorDescriptor
+}) {
+  const unresolvedSet = new Set(unresolvedOutcomeActions);
+  const rankedActions = normalizedActions.map((action, candidateIndex) => {
+    const unresolved = unresolvedSet.has(action);
+    const row = {
+      action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
+      deterministic: {
+        status: unresolved ? 'outcome_unresolved' : 'not_scored_unresolved_candidate_set',
+        rankingEligible: false,
+        utilityBefore: null,
+        utilityAfter: null,
+        utilityDelta: null,
+        evaluator: evaluatorDescriptor,
+        reasonCode: unresolved ? action.outcomeReasonCode : null,
+        unresolvedInputs: unresolved ? action.outcomeUnresolvedInputs.slice() : []
+      },
+      luck: {
+        inputs: null,
+        matchup: null,
+        sampling: { status: 'not_evaluated_unresolved_action_outcome', samples: 0, rankingEligible: false },
+        separatedFromDeterministicUtility: true
+      },
+      search: { status: 'withheld_unresolved_action_outcomes' },
+      learnedActionValue: null,
+      multiWorld: null,
+      outcomeStatus: unresolved ? 'unresolved' : 'not_evaluated',
+      outcomeReasonCode: unresolved ? action.outcomeReasonCode : null,
+      outcomeUnresolvedInputs: unresolved ? action.outcomeUnresolvedInputs.slice() : [],
+      outcomeEvidence: unresolved ? action.outcomeEvidence : null,
+      rankingEligible: false,
+      decisionScore: null,
+      decisionBasis: 'unresolved_action_outcome',
+      _afterState: undefined
+    };
+    Object.defineProperty(row, '_sourceCandidateIndex', {
+      value: candidateIndex, enumerable: false, configurable: false, writable: false
+    });
+    return row;
+  });
+  return {
+    task: 'strategic_move_selection',
+    modelVersion: 'strategic_move_policy_v4_public_value_boundary',
+    scope: 'multi_world_minimax_over_actor_state_and_opponent_policy_cells',
+    perspective: { actorId, side: actor.side },
+    initialUtility: null,
+    evaluator: evaluatorDescriptor,
+    evaluatorQualification: null,
+    evaluatorDetails: null,
+    evaluatorModel: evaluatorDescriptor,
+    actionValueModel: null,
+    decisionPointIdentity: null,
+    valueContext: 'not_supplied',
+    assumptions: [
+      'The complete caller-supplied legal candidate set is retained for diagnostics.',
+      'A legally enumerated action with unresolved outcome mechanics is never sent to a simulator, feature provider, WPR evaluator or ranking callback.',
+      'An unresolved outcome in the complete root set withholds the candidate-set recommendation; no score from a resolvable subset is promoted.'
+    ],
+    search: { status: 'withheld_unresolved_action_outcomes' },
+    rankedActions,
+    stateWpr: {
+      status: 'withheld_unresolved_action_outcomes',
+      probability: null,
+      qualification: 'incomplete_candidate_outcome_set'
+    },
+    multiWorldPlanner: null,
+    selectionStatus: 'abstain_unresolved_action_outcomes',
+    selectionBlockers: unresolvedOutcomeActions.map(action => ({
+      skillName: action.skill.name,
+      reasonCode: action.outcomeReasonCode,
+      unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+    })),
+    chosenAction: null,
+    chosenScore: null,
+    chosenDecisionBasis: 'unresolved_action_outcome'
+  };
+}
+
 function chooseStrategicMove({
   state,
   actorId,
@@ -3678,11 +3786,41 @@ function chooseStrategicMove({
   }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
+  const unresolvedOutcomeActions = normalizedActions
+    .filter(action => action.outcomeStatus === 'unresolved');
+  const scoreableCandidateIndices = [];
+  const scoreableActions = normalizedActions.filter((action, index) => {
+    if (action.outcomeStatus === 'unresolved') return false;
+    scoreableCandidateIndices.push(index);
+    return true;
+  });
+  const scoreableIndexByCandidateIndex = new Map(
+    scoreableCandidateIndices.map((candidateIndex, scoreIndex) => [candidateIndex, scoreIndex])
+  );
+  const hasScoreableActions = scoreableActions.length > 0;
   if (multiWorldEvaluation != null && actionValueModel != null) {
     throw new TypeError('multiWorldEvaluation supplies candidate-conditioned rollout utility; do not silently combine a second local action-value model');
   }
   if (multiWorldEvaluation != null && stateEvaluator != null) {
     throw new TypeError('multiWorldEvaluation requires the public outcomeEvaluator or material reference; legacy full-state evaluation is not actor-safe');
+  }
+  if (multiWorldEvaluation != null && (scheduledSearchRequested || replyActorIds.length)) {
+    throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
+  }
+  if (stateWprEvaluation != null && multiWorldEvaluation == null) {
+    throw new TypeError('stateWprEvaluation requires the matching multiWorldEvaluation');
+  }
+  if (stateWprEvaluation != null && outcomeEvaluator != null) {
+    throw new TypeError('supply the aligned multi-world stateWprEvaluation or a single root outcomeEvaluator, not both');
+  }
+  if (multiWorldEvaluation != null && unresolvedOutcomeActions.length) {
+    return buildUnresolvedActionOutcomeDecision({
+      normalizedActions,
+      unresolvedOutcomeActions,
+      actorId,
+      actor,
+      evaluatorDescriptor
+    });
   }
   let multiWorldResult = null;
   let multiWorldDecisionPointIdentity = null;
@@ -3736,14 +3874,18 @@ function chooseStrategicMove({
     decisionPointIdentity: multiWorldDecisionPointIdentity,
     multiWorldResult
   });
-  const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
-    roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
-  }) : null;
-  const rootValueContext = resolvePublicValueContext(valueContextProvider, roster, {
-    stage: 'root_before_action', ply: 0, activeActorId: actorId,
-    legalActionCount: normalizedActions.length, legalActions: normalizedActions, perspectiveSide
-  });
-  const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
+  const actorObservableInput = actionValueModel && hasScoreableActions
+    ? buildActorObservableSelectorInput({
+      roster, actorId, legalActions: scoreableActions, perspectiveSide, ply: 0
+    }) : null;
+  const rootValueContext = hasScoreableActions
+    ? resolvePublicValueContext(valueContextProvider, roster, {
+      stage: 'root_before_action', ply: 0, activeActorId: actorId,
+      legalActionCount: scoreableActions.length, legalActions: scoreableActions, perspectiveSide
+    }) : null;
+  const initial = hasScoreableActions
+    ? scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext)
+    : null;
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   // Supplied world cells already contain candidate-conditioned continuation
   // utilities. Do not resolve the root action again against a single local
@@ -3772,10 +3914,38 @@ function chooseStrategicMove({
     })
     : (() => {
     return normalizedActions.map((action, candidateIndex) => {
-    let resolved;
-    try {
-      resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
-    } catch (error) {
+    const unresolvedOutcome = action.outcomeStatus === 'unresolved';
+    let resolved = null;
+    let report;
+    if (unresolvedOutcome) {
+      report = {
+        action: actionLineItem(action),
+        deterministic: {
+          status: 'outcome_unresolved',
+          rankingEligible: false,
+          utilityBefore: initial ? initial.score : null,
+          utilityAfter: null,
+          utilityDelta: null,
+          evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+          reasonCode: action.outcomeReasonCode,
+          unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+        },
+        luck: {
+          inputs: null,
+          matchup: null,
+          sampling: { status: 'not_evaluated_unresolved_action_outcome', samples: 0, rankingEligible: false },
+          separatedFromDeterministicUtility: true
+        },
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: action.outcomeReasonCode,
+        outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
+        outcomeEvidence: action.outcomeEvidence,
+        _afterState: undefined
+      };
+    } else {
+      try {
+        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+      } catch (error) {
       // Invalid caller-supplied proc records are rejected by the shared
       // descriptor-safe Engine snapshot. At the public decision boundary that
       // rejection must become an explicit no-score abstention, not escape as
@@ -3819,15 +3989,17 @@ function chooseStrategicMove({
         writable: false
       });
       return rejected;
+      }
+      report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
+        valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector);
     }
-    const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
-      valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
     let search = null;
-    let rankingEligible = report.deterministic.rankingEligible !== false;
+    let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
     let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
       ? report.deterministic.procResolutionUncertainty.slice() : [];
-    let decisionScore = rankingEligible ? report.deterministic.utilityAfter : null;
-    let decisionBasis = rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention';
+    let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
+    let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
+      : (rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention');
     let learnedActionValue = null;
 
     if (rankingEligible && actionValueModel) {
@@ -3836,7 +4008,7 @@ function chooseStrategicMove({
       // opponent-private fields are never passed to the feature callback.
       const features = actionFeatureProvider({
         observation: actorObservableInput.observation,
-        candidate: actorObservableInput.candidates[candidateIndex]
+        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex.get(candidateIndex)]
       });
       learnedActionValue = predictActionValue(actionValueModel, features);
       decisionScore = learnedActionValue;
@@ -3902,13 +4074,16 @@ function chooseStrategicMove({
 
     if (!rankingEligible) {
       decisionScore = null;
-      decisionBasis = 'unresolved_proc_outcome_abstention';
+      decisionBasis = unresolvedOutcome
+        ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention';
       report.deterministic.rankingEligible = false;
-      report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
-      report.deterministic.unpricedFutureEffects = [
-        ...(report.deterministic.unpricedFutureEffects || []),
-        ...procResolutionUncertainty
-      ];
+      if (!unresolvedOutcome) {
+        report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
+        report.deterministic.unpricedFutureEffects = [
+          ...(report.deterministic.unpricedFutureEffects || []),
+          ...procResolutionUncertainty
+        ];
+      }
     }
     const ranked = {
       ...report,
@@ -3935,6 +4110,7 @@ function chooseStrategicMove({
 
     })();
   const hasExcluded = !multiWorldResult && reports.some(report => report.rankingEligible === false);
+  const hasUnresolvedActionOutcomes = unresolvedOutcomeActions.length > 0;
   reports.sort((a, b) => {
     if (multiWorldResult) {
       const left = Number.isFinite(a.decisionScore) ? a.decisionScore : -Infinity;
@@ -3959,13 +4135,13 @@ function chooseStrategicMove({
       : (scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
         : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy')),
     perspective: { actorId, side: actor.side },
-    initialUtility: initial.score,
-    evaluator: initial.evaluator,
-    evaluatorQualification: initial.qualification,
+    initialUtility: initial ? initial.score : null,
+    evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+    evaluatorQualification: initial ? initial.qualification : null,
     // Expose the complete material-weight breakdown as well as candidate-model
     // diagnostics. Callers must be able to see the heuristic assumptions that
     // produced a ranking instead of mistaking the ranking for win probability.
-    evaluatorDetails: initial.breakdown ?? null,
+    evaluatorDetails: initial ? (initial.breakdown ?? null) : null,
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
     decisionPointIdentity: multiWorldDecisionPointIdentity,
@@ -4004,25 +4180,32 @@ function chooseStrategicMove({
       status: 'not_supplied', probability: null,
       qualification: 'no_public_state_outcome_evaluator_supplied'
     } : {
-      status: initial.breakdown?.terminal === true
-        ? 'terminal_state_outcome' : 'decision_point_state_probability_candidate',
-      probability: initial.score,
+      status: initial?.breakdown?.terminal === true
+        ? 'terminal_state_outcome' : (initial
+          ? 'decision_point_state_probability_candidate' : 'not_evaluated_unresolved_action_outcomes'),
+      probability: initial ? initial.score : null,
       evaluator: { id: evaluatorDescriptor.id, version: evaluatorDescriptor.version },
-      calibrationStatus: initial.breakdown?.calibrationStatus ?? evaluatorDescriptor.calibrationStatus ?? 'uncalibrated',
-      qualification: initial.qualification,
+      calibrationStatus: initial?.breakdown?.calibrationStatus ?? evaluatorDescriptor.calibrationStatus ?? 'uncalibrated',
+      qualification: initial ? initial.qualification : 'incomplete_candidate_outcome_set',
       scope: 'root_decision_point_before_candidate_action'
     }),
     multiWorldPlanner: multiWorldResult?.summary ?? null,
     ...(multiWorldResult ? {} : {
-      selectionStatus: hasExcluded || !singleWorldChosen
-        ? 'abstained_unresolved_proc_outcomes' : 'ranked'
+      selectionStatus: hasUnresolvedActionOutcomes ? 'abstain_unresolved_action_outcomes'
+        : (hasExcluded || !singleWorldChosen ? 'abstained_unresolved_proc_outcomes' : 'ranked'),
+      selectionBlockers: hasUnresolvedActionOutcomes ? unresolvedOutcomeActions.map(action => ({
+        skillName: action.skill.name,
+        reasonCode: action.outcomeReasonCode,
+        unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+      })) : []
     }),
     chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : (singleWorldChosen?.action ?? null),
     chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : (singleWorldChosen?.decisionScore ?? null),
     chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis
       ?? (multiWorldResult.summary?.worldPolicyDiversity?.recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE'
         ? 'multi_world_robust_tie_withheld' : 'multi_world_recommendation_withheld'))
-      : (singleWorldChosen?.decisionBasis ?? 'unresolved_proc_outcome_abstention')
+      : (singleWorldChosen?.decisionBasis ?? (hasUnresolvedActionOutcomes
+        ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention'))
   };
 }
 
