@@ -26,12 +26,15 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
 const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v2';
-// v1.6 is retained for already-shaped R558 projections; v1.9 adds the
-// same-response teammate feature rows. Both remain subject to the exact same
-// exclusive decision-cursor, readiness, world identity and privacy validation.
+// v1.6/v1.9 are retained R558 projections; v1.10 adds actor-scoped
+// private-domain unknowns and v1.11 adds same-response actor status rows.
+// Every schema remains subject to the same exclusive decision-cursor,
+// readiness, world identity and privacy validation.
 const R558_BELIEF_FEATURE_PROJECTION_SCHEMAS = Object.freeze([
   'veyra.opponent_runtime_state_features.v1.6.0',
-  'veyra.opponent_runtime_state_features.v1.9.0'
+  'veyra.opponent_runtime_state_features.v1.9.0',
+  'veyra.opponent_runtime_state_features.v1.10.0',
+  'veyra.opponent_runtime_state_features.v1.11.0'
 ]);
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
@@ -1510,7 +1513,8 @@ const WPR_NON_PUBLIC_FEATURE_FIELD_PREFIXES = Object.freeze([
   'skill_inventory.',
   'actor_skill.',
   'observed_combat_stat.',
-  'latent_profile.'
+  'latent_profile.',
+  'current_status.'
 ]);
 
 function isWprNonPublicFeatureField(field) {
@@ -1520,6 +1524,7 @@ function isWprNonPublicFeatureField(field) {
 function isWprNonDecisionTemporalScope(scope) {
   return typeof scope === 'string' && (
     scope === 'current_same_response_actor_inventory'
+    || scope === 'current_same_response_roster'
     || scope === 'current_same_response_roster_display_only'
     || scope === 'current_profile_unresolved'
     || scope.startsWith('conditional_')

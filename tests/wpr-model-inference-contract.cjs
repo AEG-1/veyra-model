@@ -441,9 +441,9 @@ let nonPublicOrConditionalFeatureRowsDeliveredToProvider = 0;
 let featureProviderInvocationCount = 0;
 function isNonPublicOrConditionalTestFeature(row) {
   return ['private.', 'private_', 'skill_inventory.', 'actor_skill.',
-    'observed_combat_stat.', 'latent_profile.'].some(prefix => row.field.startsWith(prefix))
-    || ['current_same_response_actor_inventory', 'current_same_response_roster_display_only',
-      'current_profile_unresolved'].includes(row.temporalScope)
+    'observed_combat_stat.', 'latent_profile.', 'current_status.'].some(prefix => row.field.startsWith(prefix))
+    || ['current_same_response_actor_inventory', 'current_same_response_roster',
+      'current_same_response_roster_display_only', 'current_profile_unresolved'].includes(row.temporalScope)
     || row.temporalScope?.startsWith('conditional_') === true
     || row.temporalScope?.startsWith('event_transition_') === true;
 }
@@ -1408,6 +1408,244 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
 'v1.9 schema acceptance must not make an unready producer projection consumable');
+
+// v1.10 adds typed null/unknown private-domain rows. Schema admission must
+// not weaken readiness, and the private_ namespace must remain excluded from
+// every trained feature-provider invocation.
+const v110PrivateDimensionProjection = structuredClone(teammateV19BeliefProjection);
+v110PrivateDimensionProjection.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110PrivateDimensionProjection.worldObservations[0].features.push(
+  {
+    field: 'private_unobserved_dimension.equipment.itemLevel',
+    value: null,
+    knownness: 'not_exposed_in_current_source_contract',
+    evidenceClass: 'unknown',
+    temporalScope: 'current_decision_state',
+    decisionEligible: false
+  },
+  {
+    field: 'actor_skill.0.descriptor.rate',
+    value: 0,
+    knownness: 'observed_numeric_zero',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_actor_inventory',
+    decisionEligible: false,
+    sourcePath: 'me.skills[0].rate',
+    evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
+    serverActionAcceptance: 'not_established_by_skill_descriptor'
+  }
+);
+const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
+const v110NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: v110PrivateDimensionProjection,
+  modelBundles: [
+    { id: 'private-dimension-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'private-dimension-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(v110ProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 18,
+  'R558 must account for both private unknown and actor descriptor rows as excluded inputs');
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v110IneligibleRowsBefore, 0,
+  'v1.10 private unknown and actor descriptor rows must not reach the trained feature provider');
+assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v110NonPublicRowsBefore, 0,
+  'no v1.10 private_ row may reach the trained feature provider');
+
+const v110DecisionNotReady = structuredClone(v110PrivateDimensionProjection);
+v110DecisionNotReady.decisionPointReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110DecisionNotReady,
+  modelBundles: [
+    { id: 'not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'not-ready-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.10 schema acceptance must not bypass decisionPointReady');
+
+const v110WprNotReady = structuredClone(v110PrivateDimensionProjection);
+v110WprNotReady.wprReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110WprNotReady,
+  modelBundles: [
+    { id: 'wpr-not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'wpr-not-ready-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.10 schema acceptance must not bypass wprReady');
+
+const v110ForgedPrivateEligibility = structuredClone(teammateV19BeliefProjection);
+v110ForgedPrivateEligibility.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110ForgedPrivateEligibility.worldObservations[0].features.push({
+  field: 'private_unobserved_dimension.pet.passives',
+  value: null,
+  knownness: 'not_exposed_in_current_source_contract',
+  evidenceClass: 'unknown',
+  temporalScope: 'current_decision_state',
+  decisionEligible: true
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110ForgedPrivateEligibility,
+  modelBundles: [
+    { id: 'forged-private-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-private-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'v1.10 private-domain unknown rows cannot be promoted to WPR decision eligibility');
+
+const v110ForgedActorSkillEligibility = structuredClone(teammateV19BeliefProjection);
+v110ForgedActorSkillEligibility.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110ForgedActorSkillEligibility.worldObservations[0].features.push({
+  field: 'actor_skill.0.descriptor.rate',
+  value: 0.75,
+  knownness: 'observed_numeric_positive',
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_same_response_actor_inventory',
+  decisionEligible: true,
+  sourcePath: 'me.skills[0].rate',
+  evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
+  serverActionAcceptance: 'not_established_by_skill_descriptor'
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110ForgedActorSkillEligibility,
+  modelBundles: [
+    { id: 'forged-actor-skill-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-actor-skill-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'the v1.10 actor_skill namespace cannot be caller-promoted into WPR decision eligibility');
+
+// v1.11 adds same-response actor-local status observations. They are
+// roster-bound diagnostics, not source-authenticated decision-time inputs.
+// Preserve the row values for audit, but never pass these rows to the trained
+// feature provider until an authenticated exclusive decision cursor exists.
+const v111CurrentStatusProjection = structuredClone(v110PrivateDimensionProjection);
+v111CurrentStatusProjection.schema = 'veyra.opponent_runtime_state_features.v1.11.0';
+const v111CurrentStatusRows = [
+  ['poisonTurns', 2, 'observed_numeric_positive', 'number_positive'],
+  ['poisoned', true, 'observed_boolean_true', 'boolean_true'],
+  ['bleedStacks', 1, 'observed_numeric_positive', 'number_positive'],
+  ['bleedTurns', 3, 'observed_numeric_positive', 'number_positive'],
+  ['reviveShieldAmount', 18, 'observed_numeric_positive', 'number_positive'],
+  ['reviveShieldTurns', 1, 'observed_numeric_positive', 'number_positive']
+].map(([field, value, knownness, sourceFieldState]) => ({
+  actorRef: 'enemy:1',
+  actorRole: 'opponent',
+  field: 'current_status.' + field,
+  value,
+  knownness,
+  sourceFieldState,
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_same_response_roster',
+  sourcePath: 'teams.enemy.players_by_num.1.' + field,
+  matchId: '7001',
+  turnNo: 7,
+  observedAtLogId: 5,
+  decisionEligible: false
+}));
+v111CurrentStatusProjection.worldObservations[0].features.push(...v111CurrentStatusRows);
+const v111IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
+const v111NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const v111ProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: v111CurrentStatusProjection,
+  modelBundles: [
+    { id: 'current-status-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'current-status-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(v111ProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(v111ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 24,
+  'R558 must count all six current-status rows as excluded alongside the v1.10 private/actor-skill rows');
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v111IneligibleRowsBefore, 0,
+  'same-response current_status rows must never reach the trained feature provider');
+assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v111NonPublicRowsBefore, 0,
+  'same-response current_status rows must remain excluded by the roster temporal-scope guard');
+
+const v111ForgedCurrentStatusEligibility = structuredClone(v111CurrentStatusProjection);
+const forgedCurrentStatusRow = v111ForgedCurrentStatusEligibility.worldObservations[0].features
+  .find(row => row.field === 'current_status.poisonTurns');
+assert.ok(forgedCurrentStatusRow, 'the v1.11 fixture must contain its source-bound current status row');
+forgedCurrentStatusRow.decisionEligible = true;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v111ForgedCurrentStatusEligibility,
+  modelBundles: [
+    { id: 'forged-current-status-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-current-status-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'caller-forged decision eligibility on current_same_response_roster must be rejected');
+
+for (const [label, mutate] of [
+  ['decision-time-scope substitution', row => { row.temporalScope = 'current_decision_state'; }],
+  ['removed temporal scope', row => { delete row.temporalScope; }]
+]) {
+  const forged = structuredClone(v111CurrentStatusProjection);
+  const row = forged.worldObservations[0].features
+    .find(feature => feature.field === 'current_status.poisonTurns');
+  assert.ok(row, label + ': expected the v1.11 status row');
+  row.decisionEligible = true;
+  mutate(row);
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: forged,
+    modelBundles: [
+      { id: 'forged-current-status-scope-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'forged-current-status-scope-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  'current_status namespace must remain non-public when temporal scope is forged/removed');
+}
+
+const v111DecisionNotReady = structuredClone(v111CurrentStatusProjection);
+v111DecisionNotReady.decisionPointReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v111DecisionNotReady,
+  modelBundles: [
+    { id: 'decision-not-ready-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'decision-not-ready-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.11 schema acceptance must not bypass decisionPointReady');
+
+const v111WprNotReady = structuredClone(v111CurrentStatusProjection);
+v111WprNotReady.wprReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v111WprNotReady,
+  modelBundles: [
+    { id: 'wpr-not-ready-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'wpr-not-ready-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.11 schema acceptance must not bypass wprReady');
 
 // Unknown intermediate/forward schemas stay closed until explicitly reviewed.
 const unsupportedBeliefProjection = {
