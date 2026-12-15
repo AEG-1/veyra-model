@@ -190,13 +190,14 @@ function compose(enginePolicy, gameManagedPolicy) {
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
 }
 
-// A Proxy has trap must not be able to hide a prototype-supplied stateful
-// pair. Inspect descriptors along the actual prototype chain without invoking
-// callbacks or trusting the Proxy's "has" answer.
+// A hostile Proxy cannot hide inherited state hooks with its has trap.
+// Native policy classification rejects the Proxy before any reflection trap,
+// selector, snapshot or restore callback can execute.
 {
   let selectionCalls = 0;
   let stateMutations = 0;
   let hasTrapCalls = 0;
+  let getPrototypeOfCalls = 0;
   const inheritedPolicyMethods = {
     snapshotState() {
       stateMutations += 1;
@@ -228,36 +229,34 @@ function compose(enginePolicy, gameManagedPolicy) {
         return false;
       }
       return Reflect.has(object, property);
+    },
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      return null;
     }
   });
-  assert.equal(Reflect.has(proxied, 'snapshotState'), false,
-    'the hostile Proxy fixture must actually hide the inherited snapshot method');
-  assert.equal(Reflect.has(proxied, 'restoreState'), false,
-    'the hostile Proxy fixture must actually hide the inherited restore method');
-  assert.equal(hasTrapCalls, 2);
-  hasTrapCalls = 0;
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /inherited|prototype/.test(error.message));
-  assert.equal(hasTrapCalls, 0,
-    'callback discovery must not consult the Proxy has trap');
-  assert.equal(selectionCalls, 0,
-    'the hidden inherited stateful pair must be rejected before selection');
-  assert.equal(stateMutations, 0,
-    'the rejected component must not mutate policy state');
+      && /must not be a Proxy object/.test(error.message));
+  assert.equal(hasTrapCalls, 0, 'native Proxy rejection must precede the has trap');
+  assert.equal(getPrototypeOfCalls, 0, 'native Proxy rejection must precede getPrototypeOf');
+  assert.equal(Object.isExtensible(target), true,
+    'rejecting the wrapper must not mutate caller-owned target extensibility');
+  assert.equal(selectionCalls, 0, 'the rejected component must not be selected');
+  assert.equal(stateMutations, 0, 'the rejected component must not mutate policy state');
 }
 
-// An extensible Proxy can also lie about its prototype. First make the
-// component target non-extensible so Proxy invariants anchor getPrototypeOf;
-// then the false null result must fail before the component can be treated as
-// stateless or selected.
+// Exact reviewed escape: an extensible target inherits a stateful snapshot /
+// restore pair, while its Proxy claims a null prototype and hides both names.
+// No descriptor walk through this untrusted Proxy is allowed to classify it
+// as stateless.
 {
+  let hasCalls = 0;
+  let prototypeCalls = 0;
   let selectionCalls = 0;
   let stateMutations = 0;
-  let hasTrapCalls = 0;
-  let getPrototypeOfCalls = 0;
-  const prototype = {
+  const inheritedStateful = {
     snapshotState() {
       stateMutations += 1;
       return { stateMutations };
@@ -266,13 +265,14 @@ function compose(enginePolicy, gameManagedPolicy) {
       stateMutations = snapshot.stateMutations;
     }
   };
-  const target = Object.create(prototype);
+  const target = Object.create(inheritedStateful);
   Object.defineProperties(target, {
     id: { value: 'engine', enumerable: true },
     version: { value: 'r377-identity-fixture-v1', enumerable: true },
     configSha256: { value: digest('a'), enumerable: true },
     selectAction: {
       enumerable: true,
+      configurable: true,
       value() {
         selectionCalls += 1;
         stateMutations += 1;
@@ -282,95 +282,86 @@ function compose(enginePolicy, gameManagedPolicy) {
   });
   assert.equal(Object.isExtensible(target), true);
   const proxied = new Proxy(target, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return null;
+    },
     has(object, property) {
       if (property === 'snapshotState' || property === 'restoreState') {
-        hasTrapCalls += 1;
+        hasCalls += 1;
         return false;
       }
       return Reflect.has(object, property);
-    },
-    getPrototypeOf() {
-      getPrototypeOfCalls += 1;
-      return null;
-    }
-  });
-  assert.equal(Reflect.has(proxied, 'snapshotState'), false);
-  assert.equal(Reflect.has(proxied, 'restoreState'), false);
-  assert.equal(hasTrapCalls, 2);
-  hasTrapCalls = 0;
-  const managed = makePolicy('managed');
-  assert.throws(() => compose(proxied, managed.policy),
-    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /stable non-extensible object and prototype/.test(error.message));
-  assert.equal(Object.isExtensible(target), false,
-    'the policy reflection boundary must anchor the Proxy target before prototype inspection');
-  assert.ok(getPrototypeOfCalls > 0);
-  assert.equal(hasTrapCalls, 0,
-    'the state-hook classification must never rely on the Proxy has trap');
-  assert.equal(selectionCalls, 0,
-    'a Proxy that lies about its prototype must be rejected before selection');
-  assert.equal(stateMutations, 0,
-    'the rejected Proxy must not snapshot, restore or mutate component state');
-}
-
-// Prototype inspection failures must fail closed rather than treating an
-// uninspectable hook surface as stateless.
-{
-  let selectionCalls = 0;
-  const target = {
-    id: 'engine',
-    version: 'r377-identity-fixture-v1',
-    configSha256: digest('a'),
-    selectAction() {
-      selectionCalls += 1;
-      return 'candidate:0';
-    }
-  };
-  const proxied = new Proxy(target, {
-    getPrototypeOf() {
-      throw new Error('prototype reflection blocked');
     }
   });
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /stable non-extensible object and prototype/.test(error.message));
-  assert.equal(selectionCalls, 0);
+      && /must not be a Proxy object/.test(error.message));
+  assert.equal(prototypeCalls, 0, 'do not trust a false null-prototype report');
+  assert.equal(hasCalls, 0, 'do not trust the Proxy has trap');
+  assert.equal(Object.isExtensible(target), true, 'do not seal or otherwise mutate the target');
+  assert.equal(selectionCalls, 0, 'reject before component selection');
+  assert.equal(stateMutations, 0, 'reject before snapshots, restores or state mutation');
 }
 
+// A Proxy prototype is equally untrusted even when the component itself is a
+// plain object. Reject the prototype before asking its own-property trap for
+// snapshotState or restoreState.
 {
+  let descriptorTrapCalls = 0;
+  let prototypeTrapCalls = 0;
   let selectionCalls = 0;
-  let stateMutations = 0;
-  const target = {
-    id: 'engine',
-    version: 'r377-identity-fixture-v1',
-    configSha256: digest('a'),
-    selectAction() {
-      selectionCalls += 1;
-      return 'candidate:0';
-    },
-    snapshotState() {
-      stateMutations += 1;
-      return { stateMutations };
-    },
-    restoreState(snapshot) {
-      stateMutations = snapshot.stateMutations;
-    }
-  };
-  const proxied = new Proxy(target, {
+  const proxyPrototype = new Proxy({}, {
     getOwnPropertyDescriptor(object, property) {
-      if (property === 'snapshotState') {
-        throw new Error('own callback descriptor reflection blocked');
+      if (property === 'snapshotState' || property === 'restoreState') {
+        descriptorTrapCalls += 1;
+        throw new Error('proxy prototype descriptor trap must not run');
       }
       return Reflect.getOwnPropertyDescriptor(object, property);
+    },
+    getPrototypeOf(object) {
+      prototypeTrapCalls += 1;
+      return Reflect.getPrototypeOf(object);
+    }
+  });
+  const target = Object.create(proxyPrototype);
+  Object.defineProperties(target, {
+    id: { value: 'engine', enumerable: true },
+    version: { value: 'r377-identity-fixture-v1', enumerable: true },
+    configSha256: { value: digest('a'), enumerable: true },
+    selectAction: {
+      enumerable: true,
+      value() {
+        selectionCalls += 1;
+        return 'candidate:0';
+      }
     }
   });
   const managed = makePolicy('managed');
-  assert.throws(() => compose(proxied, managed.policy),
+  assert.throws(() => compose(target, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /could not be inspected safely/.test(error.message));
+      && /prototype chain must not contain Proxy objects/.test(error.message));
+  assert.equal(descriptorTrapCalls, 0);
+  assert.equal(prototypeTrapCalls, 0);
   assert.equal(selectionCalls, 0);
-  assert.equal(stateMutations, 0);
+}
+
+// A revoked Proxy also fails closed without invoking its revoked traps.
+{
+  const pair = Proxy.revocable({
+    id: 'engine',
+    version: 'r377-identity-fixture-v1',
+    configSha256: digest('a'),
+    selectAction() {
+      throw new Error('revoked Proxy selector must not run');
+    }
+  }, {});
+  pair.revoke();
+  const managed = makePolicy('managed');
+  assert.throws(() => compose(pair.proxy, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
+      && /must not be a Proxy object/.test(error.message));
 }
 
 // A failing restore may mutate the public callback property before throwing.
