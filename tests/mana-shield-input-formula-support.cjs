@@ -448,6 +448,11 @@ function runNativeManaShieldDisposition({
     }],
     riderOutcomes: {}
   };
+  const beforeManaShieldState = {
+    shield: actor.shield,
+    manaShieldLayer: structuredClone(actor.manaShieldLayer),
+    manaShieldTurns: actor.manaShieldTurns
+  };
   const transition = createNativeActionTransition({
     publicEventProjector: ({ result }) => [{ procResults: structuredClone(result.procs) }]
   });
@@ -456,7 +461,7 @@ function runNativeManaShieldDisposition({
     eventKey: action.actionId
   });
   const procResult = result.events[0].procResults[0];
-  return { actor, target, action, result, procResult };
+  return { actor, target, action, result, procResult, beforeManaShieldState };
 }
 
 const nativeManaShieldCases = [
@@ -507,8 +512,12 @@ for (const row of nativeManaShieldCases) {
     reason: 'actor_trigger_profile_required_no_sample',
     sampled: false
   });
-  assert.equal(actual.actor.shield, 0);
-  assert.equal(actual.actor.manaShieldLayer, null);
+  assert.equal(actual.actor.shield, actual.beforeManaShieldState.shield,
+    'unbound trigger must not change any pre-existing aggregate shield');
+  assert.deepEqual(actual.actor.manaShieldLayer, actual.beforeManaShieldState.manaShieldLayer,
+    'unbound trigger must not change an existing Mana Shield layer');
+  assert.equal(actual.actor.manaShieldTurns, actual.beforeManaShieldState.manaShieldTurns,
+    'unbound trigger must not change the existing Mana Shield owner-turn clock');
   assert.ok(actual.result.uncertainty.some(item =>
     item.includes('proc resolution unresolved:') && item.includes(row.expected)),
   row.name + ' must remain in the explicit Native unresolved-proc ledger rather than being priced as no shield');
