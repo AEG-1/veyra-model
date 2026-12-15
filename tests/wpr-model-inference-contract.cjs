@@ -528,12 +528,41 @@ assert.throws(
 // producer-only continuation receipt issuer capability. External browser callers can validate
 // genuine R824 objects but cannot claim the one-time issuer or mint receipts.
 const browserDecisionKernel = global.__require('src/entry/player_decision_kernel.js');
+const browserReceiptVerifier = global.__require(
+  'src/strategy/candidate_continuation_receipt_verifier.js'
+);
+const browserStrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 assert.equal(browserDecisionKernel.wprModelInference, inference);
-assert.equal(Object.hasOwn(browserDecisionKernel, 'strategicPolicy'), false);
-assert.equal(Object.hasOwn(browserDecisionKernel.wprModelInference,
+assert.deepEqual(Object.keys(browserReceiptVerifier).sort(), [
+  'assertSimulatorCreatedContinuationReceipt',
+  'isSimulatorCreatedContinuationReceipt'
+]);
+assert.equal(Object.hasOwn(browserReceiptVerifier,
   'createCandidateContinuationReceiptIssuer'), false);
-assert.equal(Object.hasOwn(browserDecisionKernel.policy,
+assert.equal(Object.hasOwn(browserStrategicPolicy,
   'createCandidateContinuationReceiptIssuer'), false);
+
+// Traverse the complete value graph exposed by the browser entry point, not
+// only the WPR object itself. The internal issuer module is not in this public
+// object graph; browser consumers receive only the verify-only facade.
+function assertNoReceiptMintCapability(value, seen = new WeakSet()) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')
+      || seen.has(value)) return;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    const name = String(key);
+    assert.equal(
+      /createCandidateContinuationReceiptIssuer|register.*continuation.*receipt|mint.*continuation.*receipt/i.test(name),
+      false,
+      'browser-reachable exports must not expose a receipt mint/registration capability'
+    );
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor && Object.hasOwn(descriptor, 'value')) {
+      assertNoReceiptMintCapability(descriptor.value, seen);
+    }
+  }
+}
+assertNoReceiptMintCapability(browserDecisionKernel);
 // Root-state WPR remains available and unchanged; only the unsupported
 // candidate-conditioned continuation API is fail-closed.
 assert.equal(evaluatorA.evaluate(
