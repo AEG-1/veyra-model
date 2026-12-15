@@ -500,13 +500,17 @@ function selectR380HealRecipient(input, selected) {
   }
   const ranked = rows.map(row => {
     const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
+      && candidateIndex >= 0 && candidateIndex < input.candidates.length
+      && input.candidates[candidateIndex]?.handle === row.handle;
     const targetRef = String(row.target || '');
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
     const target = byRef.get(targetRef);
     const health = target?.public;
     const hp = health?.hp;
     const maxHP = health?.maxHP;
-    if (!handleMatch || !Number.isSafeInteger(Number(handleMatch[1]))
+    if (!handleMatch || !handleBoundToCurrentSet
         || !targetMatch || !target || target.side !== 'self'
         || !isRecord(health) || health.alive !== true
         || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
@@ -522,7 +526,7 @@ function selectR380HealRecipient(input, selected) {
       handle: row.handle,
       healthFraction: hp / maxHP,
       slot: Number(targetMatch[1]),
-      index: Number(handleMatch[1])
+      index: candidateIndex
     };
   });
   ranked.sort((left, right) => left.healthFraction - right.healthFraction
