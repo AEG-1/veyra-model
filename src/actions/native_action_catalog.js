@@ -787,6 +787,31 @@ function snapshotTargetProviderResult(value, skillName) {
     return null;
   }
 
+  // Preserve the pre-snapshot typed identity contract for malformed identity
+  // arrays themselves (for example, a sparse targetIds array) as well as for
+  // their individual elements.
+  function identityArrayErrorCode(path) {
+    // Element-descriptor failures are reported at parent[index]; normalize
+    // that suffix back to the semantic identity-array field.
+    const arrayPath = path.replace(/\[\d+\]$/, '');
+    if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
+        || arrayPath.endsWith('.coverage.eligibleUnitIds')
+        || arrayPath.endsWith('.coverage.excludedUnits')) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (arrayPath.endsWith('.metadata.aegisRecipientIds')) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
+  function failArray(path, detail) {
+    const identityCode = identityArrayErrorCode(path);
+    if (identityCode) fail(identityCode, path + ' ' + detail);
+    failResult(path, detail);
+  }
+
   function snapshot(node, path, depth) {
     const identityCode = identityErrorCode(path);
     if (identityCode) {
@@ -809,9 +834,11 @@ function snapshotTargetProviderResult(value, skillName) {
     if (active.has(node)) failResult(path, 'contains a cyclic data graph');
     active.add(node);
 
+    let isArray;
     let prototype;
     let keys;
     try {
+      isArray = Array.isArray(node);
       prototype = Object.getPrototypeOf(node);
       // Collect the own-key inventory and enforce count budgets before
       // requesting individual descriptors. Reflect.ownKeys necessarily
@@ -819,6 +846,10 @@ function snapshotTargetProviderResult(value, skillName) {
       // length is checked. Sparse arrays are rejected against their length.
       keys = Reflect.ownKeys(node);
     } catch (_reflectionError) {
+      const identityCode = identityArrayErrorCode(path);
+      if (identityCode) {
+        fail(identityCode, path + ' identity array could not be inspected');
+      }
       failResult(path, 'own keys or prototype could not be inspected');
     }
     totalProperties += keys.length;
@@ -827,29 +858,29 @@ function snapshotTargetProviderResult(value, skillName) {
     }
 
     let result;
-    if (Array.isArray(node)) {
-      if (prototype !== Array.prototype) failResult(path, 'array must use the ordinary Array prototype');
+    if (isArray) {
+      if (prototype !== Array.prototype) failArray(path, 'must use the ordinary Array prototype');
       let lengthDescriptor;
       try {
         lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
       } catch (_reflectionError) {
-        failResult(path, 'array length descriptor could not be inspected');
+        failArray(path, 'array length descriptor could not be inspected');
       }
       if (!lengthDescriptor
           || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
           || !Number.isSafeInteger(lengthDescriptor.value)
           || lengthDescriptor.value < 0
           || lengthDescriptor.value > maxArrayLength) {
-        failResult(path, 'array must have a bounded own safe-integer length');
+        failArray(path, 'must have a bounded own safe-integer length');
       }
       const length = lengthDescriptor.value;
-      if (keys.length !== length + 1) failResult(path, 'array must be dense and contain no extra properties');
+      if (keys.length !== length + 1) failArray(path, 'must be dense and contain no extra properties');
       const rows = [];
       for (const key of keys) {
         if (key === 'length') continue;
         if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
             || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
-          failResult(path, 'array must contain only in-range numeric indexes');
+          failArray(path, 'must contain only in-range numeric indexes');
         }
       }
       for (let index = 0; index < length; index += 1) {
@@ -857,16 +888,16 @@ function snapshotTargetProviderResult(value, skillName) {
         try {
           descriptor = Object.getOwnPropertyDescriptor(node, String(index));
         } catch (_reflectionError) {
-          failResult(path + '[' + index + ']', 'array element descriptor could not be inspected');
+          failArray(path + '[' + index + ']', 'array element descriptor could not be inspected');
         }
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
-          const identityCode = identityErrorCode(path + '[' + index + ']');
+          const identityCode = identityErrorCode(path + '[' + index + ']') || identityArrayErrorCode(path);
           if (identityCode) {
             fail(identityCode,
               path + '[' + index + '] must be an own enumerable primitive identity data element');
           }
-          failResult(path + '[' + index + ']', 'must be an own enumerable data element');
+          failArray(path + '[' + index + ']', 'must be an own enumerable data element');
         }
         rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
       }
