@@ -52,6 +52,7 @@
       ? (...args) => reflectApply(method, root, args) : null;
   };
   const fetchImpl = bindGlobalMethod('fetch');
+  const AbortControllerImpl = dataGlobal('AbortController');
   const setTimeoutImpl = bindGlobalMethod('setTimeout');
   const clearTimeoutImpl = bindGlobalMethod('clearTimeout');
   const setIntervalImpl = bindGlobalMethod('setInterval');
@@ -149,7 +150,9 @@
         ? 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE'
         : typeof fetchImpl !== 'function'
           ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
-          : typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function'
+          : typeof AbortControllerImpl !== 'function'
+            ? 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE'
+            : typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function'
               || typeof setIntervalImpl !== 'function' || typeof clearIntervalImpl !== 'function'
             ? 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE'
             : typeof nowImpl !== 'function'
@@ -302,6 +305,7 @@
       engineApi,
       locationRef,
       fetchImpl,
+      AbortControllerImpl,
       URLCtor,
       URLSearchParamsCtor,
       setTimeoutImpl,
