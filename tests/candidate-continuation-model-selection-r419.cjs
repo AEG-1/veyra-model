@@ -237,21 +237,28 @@ assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores
 
 const pooledSelectionFeatureNames = [
   'signal',
-  'sequence_lag_1_signal',
-  'sequence_lag_2_signal',
-  'sequence_lag_3_signal',
-  'sequence_lag_4_signal'
+  ...Array.from(
+    { length: ContinuationFeatures.SEQUENCE_ACTION_STEPS },
+    (_, stepIndex) => ContinuationFeatures.SEQUENCE_ACTION_FEATURES.map(name =>
+      'sequence_lag_' + (stepIndex + 1) + '_' + name
+    )
+  ).flat()
 ];
-const pooledSelectionRows = rows.map(row => ({
-  ...row,
-  features: {
-    signal: row.features.signal,
-    sequence_lag_1_signal: row.features.signal,
-    sequence_lag_2_signal: 0,
-    sequence_lag_3_signal: 0,
-    sequence_lag_4_signal: 0
+const pooledSelectionRows = rows.map(row => {
+  const features = { signal: row.features.signal };
+  for (let stepIndex = 0; stepIndex < ContinuationFeatures.SEQUENCE_ACTION_STEPS; stepIndex += 1) {
+    for (const name of ContinuationFeatures.SEQUENCE_ACTION_FEATURES) {
+      features['sequence_lag_' + (stepIndex + 1) + '_' + name] =
+        stepIndex === 0 && name === 'actor_is_opponent' ? row.features.signal : 0;
+    }
   }
-}));
+  return { ...row, features };
+});
+const pooledCoefficientWidth = ContinuationModel.projectCandidateContinuationVector(
+  pooledSelectionFeatureNames.map(() => 0),
+  pooledSelectionFeatureNames,
+  'identity_plus_recency_pooled_action_lags_v1'
+).length + 1;
 const pooledSelection = ContinuationModel.selectCandidateContinuationTrainer({
   candidateFits: [
     {
@@ -266,7 +273,7 @@ const pooledSelection = ContinuationModel.selectCandidateContinuationTrainer({
       modelFamily: 'linear_logistic',
       featureTransform: 'identity_plus_recency_pooled_action_lags_v1',
       trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 },
-      coefficients: [0, 0, 0]
+      coefficients: Array(pooledCoefficientWidth).fill(0)
     }
   ],
   selectionRows: pooledSelectionRows,
