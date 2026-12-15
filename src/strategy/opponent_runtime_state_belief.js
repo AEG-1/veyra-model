@@ -387,16 +387,16 @@ function makeHistoricalManifestCurrentRosterComparison(
       && currentPathRead.present && currentPathRead.status === 'present'
       && currentPathRead.value === expectedPath
       && currentTemporalRead.present && currentTemporalRead.status === 'present'
-      && currentTemporalRead.value === 'current_same_response_roster'
-      && currentClassRead.present && currentClassRead.status === 'present'
-      && currentClassRead.value === 'observed_context';
+      && currentTemporalRead.value === 'current_same_response_roster';
     const currentKnownness = currentKnownnessRead.present
       && currentKnownnessRead.status === 'present'
       && typeof currentKnownnessRead.value === 'string'
       ? currentKnownnessRead.value : 'current_field_knownness_unavailable';
-    const currentNumeric = currentIdentityBound
-      && currentPresenceRead.present && currentPresenceRead.status === 'present'
-      && currentPresenceRead.value === 'source_field_present'
+    const currentPresent = currentPresenceRead.present && currentPresenceRead.status === 'present'
+      && currentPresenceRead.value === 'source_field_present';
+    const currentNumeric = currentIdentityBound && currentPresent
+      && currentClassRead.present && currentClassRead.status === 'present'
+      && currentClassRead.value === 'observed_context'
       && currentValueRead.present && currentValueRead.status === 'present'
       && typeof currentValueRead.value === 'number'
       && Number.isFinite(currentValueRead.value) && currentValueRead.value >= 0
@@ -405,6 +405,7 @@ function makeHistoricalManifestCurrentRosterComparison(
     let status;
     if (!historicalNumeric) status = 'historical_base_component_not_numeric';
     else if (!currentIdentityBound) status = 'current_base_component_not_bound_to_same_response_actor';
+    else if (!currentPresent) status = 'current_base_component_not_observed';
     else if (!currentNumeric) status = 'current_base_component_not_numeric';
     else status = historicalValueRead.value === currentValueRead.value
       ? 'numeric_values_equal' : 'numeric_values_differ';
