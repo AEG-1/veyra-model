@@ -3434,9 +3434,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
   }
 
   // An incomplete but well-formed grid can still provide conditional
-  // candidate diagnostics. Selection is withheld later unless both diversity
-  // dimensions reach two; do not turn that abstention condition into an input
-  // error before the utility/rank ranges can be reported.
+  // candidate diagnostics, but cannot support an action recommendation. Keep
+  // the observed utility/rank ranges visible while withholding selection until
+  // every expected world-policy cell has been evaluated.
   if (worldById.size < 1 || policies.size < 1) {
     throw new Error('multi-world Strategic Move evaluation requires at least one state world and one opponent policy');
   }
@@ -3600,7 +3600,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     || first.worstCaseRegret !== second.worstCaseRegret
     || first.rankRange.worst !== second.rankRange.worst;
   let recommendationWithheldReasonCode = null;
-  if (!stateWorldDiversitySufficient && !opponentPolicyDiversitySufficient) {
+  if (missingCellKeys.length > 0) {
+    recommendationWithheldReasonCode = 'INCOMPLETE_WORLD_POLICY_GRID';
+  } else if (!stateWorldDiversitySufficient && !opponentPolicyDiversitySufficient) {
     recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY';
   } else if (!stateWorldDiversitySufficient) {
     recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_WORLD_DIVERSITY';
@@ -3678,8 +3680,10 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
       },
       recommendation: {
         status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells'
-          : (recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE' ? 'withheld_robust_tie'
-            : 'withheld_insufficient_state_policy_diversity'),
+          : (recommendationWithheldReasonCode === 'INCOMPLETE_WORLD_POLICY_GRID'
+            ? 'withheld_incomplete_world_policy_grid'
+            : (recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE' ? 'withheld_robust_tie'
+              : 'withheld_insufficient_state_policy_diversity')),
         reasonCode: recommendationWithheldReasonCode,
         candidateHandle: uniqueLeader ? first.candidateHandle : null,
         liveSubmissionAuthorized: false,
@@ -4708,8 +4712,10 @@ function chooseStrategicMove({
     chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : (singleWorldChosen?.action ?? null),
     chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : (singleWorldChosen?.decisionScore ?? null),
     chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis
-      ?? (multiWorldResult.summary?.worldPolicyDiversity?.recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE'
-        ? 'multi_world_robust_tie_withheld' : 'multi_world_recommendation_withheld'))
+      ?? (multiWorldResult.summary?.worldPolicyDiversity?.recommendationWithheldReasonCode === 'INCOMPLETE_WORLD_POLICY_GRID'
+        ? 'multi_world_incomplete_grid_withheld'
+        : (multiWorldResult.summary?.worldPolicyDiversity?.recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE'
+          ? 'multi_world_robust_tie_withheld' : 'multi_world_recommendation_withheld')))
       : (singleWorldChosen?.decisionBasis ?? (hasUnresolvedActionOutcomes
         ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention'))
   };
