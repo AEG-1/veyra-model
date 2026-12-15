@@ -217,8 +217,8 @@ assert.deepEqual(assessment, {
       return { rankedActions: worldActions.slice(0, scenario.hypothesisTrace[0].optionId === 'recipient-a' ? 2 : 1)
         .map((action, index) => ({ action, decisionScore: 1 - index })) };
     }
-  }), /complete current candidate set/,
-  'a scenario may not silently remove candidates from the verified live set');
+  }), /complete current candidate set of outcome-resolvable actions/,
+  'a scenario may not silently remove candidates from the verified scoreable live set');
 
   assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: {
@@ -235,6 +235,137 @@ assert.deepEqual(assessment, {
     }
   }), /actor identity, side or roster position/,
   'hypotheses cannot alter the decision actor identity or team');
+
+  // A legally enumerated action with an unknown effect magnitude remains in
+  // every world, but it is never assigned a score or allowed to produce a
+  // conditional recommendation from the remaining scored subset.
+  const legalActionsWithUnresolvedHeal = [
+    ...legalActions,
+    {
+      actionId: 'heal-unknown-outcome',
+      actorId: 'paladin-1',
+      skill: { name: 'Heal' },
+      kind: 'heal',
+      targetId: 'ally-2',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+      outcomeEvidence: 'synthetic fixture: pre-Poison multiplier intentionally absent'
+    }
+  ];
+  let unresolvedWorldCalls = 0;
+  const unresolvedAnalysis = scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: legalActionsWithUnresolvedHeal,
+    scoreScenario(context) {
+      unresolvedWorldCalls += 1;
+      const worldActions = context.legalActions;
+      assert.equal(Object.hasOwn(context, 'candidateSet'), false,
+        'the scorer cannot access the unresolved raw candidate set');
+      assert.equal(Object.hasOwn(context, 'unresolvedActions'), false,
+        'the scorer receives no side-channel unresolved action objects');
+      assert.equal(worldActions.length, legalActionsWithUnresolvedHeal.length - 1,
+        'the world scorer receives only candidates with modeled outcomes');
+      assert.equal(worldActions.some(action => action.skill.name === 'Heal'), false,
+        'the unresolved Heal action must never cross the score/simulation callback boundary');
+      return {
+        rankedActions: worldActions.map((action, index) =>
+          ({ action, decisionScore: index === 0 ? 1 : 0.5 }))
+      };
+    }
+  });
+  assert.equal(unresolvedWorldCalls, liveSet.scenarios.length);
+  assert.equal(unresolvedAnalysis.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(unresolvedAnalysis.rankedCandidates.length, legalActionsWithUnresolvedHeal.length);
+  const unresolvedHealRank = unresolvedAnalysis.rankedCandidates.find(row =>
+    row.status === 'outcome_unresolved');
+  assert.ok(unresolvedHealRank);
+  assert.equal(unresolvedHealRank.candidateHandle, 'candidate:2');
+  assert.equal(unresolvedHealRank.scoreRange, null);
+  assert.equal(unresolvedHealRank.rankRange, null);
+  assert.equal(unresolvedHealRank.worldCount, 0);
+  assert.equal(unresolvedAnalysis.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(unresolvedAnalysis.recommendation.candidateHandle, null);
+  assert.equal(unresolvedAnalysis.recommendation.unresolvedCandidates.length, 1);
+  assert.equal(unresolvedAnalysis.recommendation.liveSubmissionAuthorized, false);
+
+  const allUnresolvedActions = legalActions.map((action, index) => ({
+    ...action,
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'fixture_outcome_unresolved',
+    outcomeUnresolvedInputs: ['fixtureUnknownInput' + String(index)],
+    outcomeEvidence: 'synthetic test fixture: outcome deliberately unmodeled'
+  }));
+  let allUnresolvedScorerCalls = 0;
+  const allUnresolvedAnalysis = scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: allUnresolvedActions,
+    scoreScenario() {
+      allUnresolvedScorerCalls += 1;
+      throw new Error('an all-unresolved set must not invoke the generic scorer');
+    }
+  });
+  assert.equal(allUnresolvedScorerCalls, 0,
+    'all-unresolved legal candidates must not cross the score/simulation callback boundary');
+  assert.equal(allUnresolvedAnalysis.candidateCount, allUnresolvedActions.length);
+  assert.equal(allUnresolvedAnalysis.scoredCandidateCount, 0);
+  assert.equal(allUnresolvedAnalysis.unresolvedOutcomeCandidateCount, allUnresolvedActions.length);
+  assert.ok(allUnresolvedAnalysis.rankedCandidates.every(row =>
+    row.status === 'outcome_unresolved' && row.scoreRange === null
+      && row.rankRange === null && row.worldCount === 0));
+  assert.equal(allUnresolvedAnalysis.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(allUnresolvedAnalysis.recommendation.candidateHandle, null);
+  assert.equal(allUnresolvedAnalysis.liveSubmissionAuthorized, false);
+
+  let unsupportedStatusScorerCalls = 0;
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: [
+      { ...legalActions[0], outcomeStatus: 'partially_resolved' },
+      legalActions[1]
+    ],
+    scoreScenario() {
+      unsupportedStatusScorerCalls += 1;
+      throw new Error('unsupported status must fail before scoring');
+    }
+  }), /legal action has an unsupported outcome status/);
+  assert.equal(unsupportedStatusScorerCalls, 0,
+    'unsupported non-null outcome statuses fail before entering the generic scorer');
+
+  let malformedMetadataScorerCalls = 0;
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: [
+      {
+        ...legalActions[0],
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'heal_multiplier_incomplete',
+        outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+        // outcomeEvidence intentionally absent
+      },
+      legalActions[1]
+    ],
+    scoreScenario() {
+      malformedMetadataScorerCalls += 1;
+      throw new Error('malformed unresolved metadata must fail before scoring');
+    }
+  }), /malformed unresolved-outcome metadata/);
+  assert.equal(malformedMetadataScorerCalls, 0,
+    'unresolved candidates require complete reason/input/evidence metadata before any world scorer can run');
+
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: legalActionsWithUnresolvedHeal,
+    scoreScenario({ legalActions: worldActions }) {
+      return {
+        rankedActions: [
+          ...worldActions.map(action => ({ action, decisionScore: 1 })),
+          { action: legalActionsWithUnresolvedHeal[2], decisionScore: 1 }
+        ]
+      };
+    }
+  }), /did not score the complete current candidate set of outcome-resolvable actions/,
+  'the scorer cannot assign a score to an unresolved action or smuggle it through the scoreable result rows');
 }
 
 const truncated = buildHypothesisCompletionSetR267({
