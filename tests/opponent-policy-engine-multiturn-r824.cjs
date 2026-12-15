@@ -3107,59 +3107,11 @@ assert.deepEqual(
   rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
   'R381 must preserve the exact verified own action set after changing only the synthetic opponent-response survival margin'
 );
-};
-const r381RootPreflight = runner.runCounterfactualActionComparison({
-  scenarios: [r381Worlds[0].scenario],
-  legalActionsProvider: r381ResponseLegalActionsProvider,
-  opponentPolicy: actions => actions[0],
-  opponentPolicyId: 'r824-r381-engine-root-preflight',
-  opponentPolicyVersion: 'v1',
-  opponentPolicyConfigHash: DIGEST('e'),
-  legalActionProviderId: 'r824-r381-token-conservation-legal-actions',
-  legalActionProviderConfigHash: runner.hashJson({
-    id: 'r824-r381-token-conservation-legal-actions',
-    responseSkills: ['Power Slash', opponentSkill],
-    canonicalTokenCosts: {
-      'Power Slash': skillRules.getSkill('Power Slash').cost,
-      [opponentSkill]: skillRules.getSkill(opponentSkill).cost
-    }
-  }),
-  continuationPolicy: 'material_baseline',
-  informationMode: 'full_information_diagnostic',
-  perspectiveSide: 'ally',
-  searchPlies: 2,
-  nodeBudget: 1,
-  maxPlies: 32,
-  maxCandidates: 3,
-  maxTotalBranches: 3
-});
-assert.equal(r381RootPreflight.decisions.length, 1);
-const r381RootDecision = r381RootPreflight.decisions[0];
-const r381PreparedRootCandidates = r381RootDecision.rootLegalActions;
-assert.equal(r381PreparedRootCandidates.length, r381RootCandidates.length);
-assert.deepEqual(
-  r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-  r381RootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-  'R381 Strategic Move must bind the post-owner-start root to the same exact current-viewer candidate set'
-);
-assert.equal(r381RootDecisionPointIdentity.candidateCount, r381PreparedRootCandidates.length);
-assert.equal(r381RootDecisionPointIdentity.candidateSetSha256, runner.hashJson(r381PreparedRootCandidates));
-const r381PlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
-  state: { combatants: r381RootDecision.rootDecisionState },
-  actorId,
-  legalActions: r381PreparedRootCandidates,
-  decisionCursor: decisionPointIdentity.decisionCursor
-});
-const r381RootDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
-  plannerDecisionPointIdentity: r381PlannerDecisionPointIdentity,
-  verifiedRootActions: r381PreparedRootCandidates
-});
-const r381ProviderIdentity = {
 const r381ResponseLegalActionsProvider = (roster, currentActorId, context = {}) => {
   const base = legalActionsProvider(roster, currentActorId, context);
   if (String(currentActorId) === actorId) {
-    // The controlled actor's original verified root actions remain byte-for-byte
-    // the provider output used to create the decision-point candidate digest.
+    // The controlled actor's original verified root actions remain the same
+    // current-viewer candidates; simulated opponents receive a separate legal set.
     return base;
   }
   const r381ExpensiveSkill = 'Power Slash';
@@ -3174,8 +3126,6 @@ const r381ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
       evidence: FIXTURE_EVIDENCE
     }));
   const unitById = new Map(roster.map(unit => [String(unit.id), unit]));
-  // A fixed deterministic low-health-first ordering keeps the root owner
-  // from being the first tie-break target while a teammate is still exposed.
   const responseTargetIds = base.coverage.eligibleTargetIds.slice().sort((left, right) => {
     const leftUnit = unitById.get(String(left));
     const rightUnit = unitById.get(String(right));
@@ -3232,6 +3182,48 @@ const r381ProviderIdentity = {
     }
   })
 };
+// Build the planner identity from R173's actual post-owner-start root state.
+// This gives the producer and consumer the same prepared state and exact
+// verified current-viewer action array, rather than substituting a raw scenario.
+const r381RootPreflight = runner.runCounterfactualActionComparison({
+  scenarios: [r381Worlds[0].scenario],
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  opponentPolicy: actions => actions[0],
+  opponentPolicyId: 'r824-r381-engine-root-preflight',
+  opponentPolicyVersion: 'v1',
+  opponentPolicyConfigHash: DIGEST('e'),
+  legalActionProviderId: r381ProviderIdentity.id,
+  legalActionProviderConfigHash: r381ProviderIdentity.configSha256,
+  continuationPolicy: 'material_baseline',
+  informationMode: 'full_information_diagnostic',
+  perspectiveSide: 'ally',
+  searchPlies: 2,
+  nodeBudget: 1,
+  maxPlies: 32,
+  maxCandidates: 3,
+  maxTotalBranches: 3
+});
+assert.equal(r381RootPreflight.decisions.length, 1);
+const r381RootDecision = r381RootPreflight.decisions[0];
+const r381PreparedRootCandidates = r381RootDecision.rootLegalActions;
+assert.equal(r381PreparedRootCandidates.length, r381RootCandidates.length);
+assert.deepEqual(
+  r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  r381RootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R381 Strategic Move must bind the post-owner-start root to the same exact current-viewer candidate set'
+);
+const r381PlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+  state: { combatants: r381RootDecision.rootDecisionState },
+  actorId,
+  legalActions: r381PreparedRootCandidates,
+  decisionCursor: decisionPointIdentity.decisionCursor
+});
+const r381RootDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+  plannerDecisionPointIdentity: r381PlannerDecisionPointIdentity,
+  verifiedRootActions: r381PreparedRootCandidates
+});
+assert.equal(r381RootDecisionPointIdentity.candidateCount, r381PreparedRootCandidates.length);
+assert.equal(r381RootDecisionPointIdentity.candidateSetSha256, runner.hashJson(r381PreparedRootCandidates));
 const r381ExpensiveCostControl = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-token-spending-control',
   version: 'r376-token-spending-control-v1',
