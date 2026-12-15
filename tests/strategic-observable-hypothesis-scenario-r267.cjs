@@ -107,16 +107,51 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     burnTurns: 1,
     chaosMarks: 0,
     burnDamagePenaltyActive: false,
-    burnActionPending: true
+    burnActionPending: true,
+    effects: [{ kind: 'Burn', stacks: 2, turns: 3 }],
+    frostfireEffects: [{ remainingDamage: 12 }]
   };
   const validInput = buildSelector(validTarget);
   const validPublic = validInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
   assert.equal(validPublic.stunTurns, 2,
     'a valid own-data positive stun counter remains available to R376/R382');
   assert.equal(validPublic.burnTurns, 1);
+  assert.deepEqual(validPublic.effects, [{ kind: 'Burn', stacks: 2, turns: 3 }],
+    'descriptor snapshots must preserve valid nested public effect rows');
+  assert.equal(validPublic.frostfireRemaining, 12,
+    'descriptor snapshots must preserve valid nested Frostfire remaining-damage rows');
   assert.equal(Object.hasOwn(validPublic, 'chaosMarks'), false);
   assert.equal(Object.hasOwn(validPublic, 'burnDamagePenaltyActive'), false);
   assert.equal(Object.hasOwn(validPublic, 'burnActionPending'), false);
+
+  let nestedGetterCalls = 0;
+  const unsafeEffect = {};
+  Object.defineProperty(unsafeEffect, 'kind', {
+    enumerable: true,
+    get() { nestedGetterCalls += 1; return 'Burn'; }
+  });
+  const unsafeFrostfire = {};
+  Object.defineProperty(unsafeFrostfire, 'remainingDamage', {
+    enumerable: true,
+    get() { nestedGetterCalls += 1; return 12; }
+  });
+  const nestedAccessorTarget = {
+    id: 'target-nested-accessor',
+    side: 'enemy',
+    position: 1,
+    hp: 75,
+    maxHP: 100,
+    alive: true,
+    effects: [unsafeEffect],
+    frostfireEffects: [unsafeFrostfire]
+  };
+  const nestedAccessorInput = buildSelector(nestedAccessorTarget);
+  const nestedAccessorPublic = nestedAccessorInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  assert.equal(nestedGetterCalls, 0,
+    'nested effect/frostfire accessors must remain uninvoked while taking the selector snapshot');
+  assert.deepEqual(nestedAccessorPublic.effects, []);
+  assert.equal(Object.hasOwn(nestedAccessorPublic, 'frostfireRemaining'), false,
+    'an accessor-backed Frostfire amount is unknown rather than zero');
 
   const malformedTarget = {
     id: 'target-malformed',

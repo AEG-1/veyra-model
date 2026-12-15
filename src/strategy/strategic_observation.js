@@ -392,7 +392,7 @@ const SELECTOR_MECHANIC_FIELD_VALIDATORS = Object.freeze({
 });
 
 function selectorOwnDataDescriptor(record, field, enumerableOnly = true) {
-  if (!isRecord(record)) return null;
+  if (record == null || typeof record !== 'object') return null;
   let descriptor;
   try {
     descriptor = Object.getOwnPropertyDescriptor(record, field);
