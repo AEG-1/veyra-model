@@ -8,11 +8,20 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
+  StrategicPolicy.isSimulatorCreatedContinuationReceipt,
+  'R824 and browser WPR must share the same module-private receipt issuance registry');
+assert.throws(
+  () => StrategicPolicy.createCandidateContinuationReceiptIssuer(),
+  error => error.code === 'R824_CONTINUATION_RECEIPT_ISSUER_ALREADY_CLAIMED',
+  'the R824 receipt issuer can be claimed only once by the rollout producer'
+);
 const DIGEST = value => String(value).repeat(64);
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -592,6 +601,13 @@ try {
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
+  assert.equal(StrategicPolicy.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
+  assert.equal(typeof StrategicPolicy.assertSimulatorCreatedContinuationReceipt(authenticReceipt), 'string');
+  assert.throws(
+    () => StrategicPolicy.assertSimulatorCreatedContinuationReceipt({ ...authenticReceipt }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+    'cloning an authentic receipt does not clone its same-process issuance capability'
+  );
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt({
     ...authenticReceipt
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED');
