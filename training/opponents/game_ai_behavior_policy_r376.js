@@ -429,9 +429,44 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   return candidates;
 }
+function targetPosteriorError(message) {
+  const error = new TypeError(message);
+  error.code = 'R376_TARGET_POSTERIOR_INVALID';
+  return error;
+}
+function normalizeTargetPosterior(value) {
+  if (value == null) return null;
+  if (!isRecord(value)) {
+    throw targetPosteriorError('targetPosterior must be an object keyed by supported target types');
+  }
+  const keys = Reflect.ownKeys(value);
+  if (keys.some(key => typeof key !== 'string' || !TARGET_TYPES.includes(key))) {
+    throw targetPosteriorError('targetPosterior contains an unsupported target type key');
+  }
+  const normalized = {};
+  for (const type of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, type);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true
+        || typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)
+        || descriptor.value < 0) {
+      throw targetPosteriorError('targetPosterior.' + type + ' must be a finite nonnegative numeric weight');
+    }
+    normalized[type] = descriptor.value;
+  }
+  const total = TARGET_TYPES.reduce((sum, type) =>
+    sum + (Object.hasOwn(normalized, type) ? normalized[type] : TARGET_PRIOR[type]), 0);
+  if (!Number.isFinite(total) || !(total > 0)) {
+    throw targetPosteriorError('targetPosterior must retain positive finite effective weight');
+  }
+  return normalized;
+}
 function sampleTargetType(posterior, rng) {
   const rows = TARGET_TYPES.map(type => ({ value: type, weight: Number(posterior?.[type] ?? TARGET_PRIOR[type]) }));
-  return chooseWeighted(rows, rng) || 'st_low';
+  const selected = chooseWeighted(rows, rng);
+  if (selected == null) {
+    throw targetPosteriorError('targetPosterior has no positive finite weight');
+  }
+  return selected;
 }
 function makeActorProfile(profile = {}) {
   if (!isRecord(profile)) throw new TypeError('actor profile must be an object');
@@ -443,7 +478,7 @@ function makeActorProfile(profile = {}) {
   }
   const targetType = profile.targetType == null ? null : String(profile.targetType);
   if (targetType && !TARGET_TYPES.includes(targetType)) throw new TypeError(`invalid targetType: ${targetType}`);
-  if (profile.targetPosterior != null && !isRecord(profile.targetPosterior)) throw new TypeError('targetPosterior must be an object');
+  const targetPosterior = normalizeTargetPosterior(profile.targetPosterior);
   return {
     rotationSlots: slots,
     skipIfEffectActive: skip,
@@ -451,7 +486,7 @@ function makeActorProfile(profile = {}) {
     ownActionIndex: Number.isInteger(profile.ownActionIndex) && profile.ownActionIndex >= 0 ? profile.ownActionIndex : 0,
     lastUsed: isRecord(profile.lastUsed) ? { ...profile.lastUsed } : {},
     targetType,
-    targetPosterior: profile.targetPosterior ? { ...profile.targetPosterior } : null,
+    targetPosterior,
     targetLast: profile.targetLast == null ? null : String(profile.targetLast),
     supportTargetRule: profile.supportTargetRule || 'first_legal',
     rotationInference: profile.rotationInference || null,
