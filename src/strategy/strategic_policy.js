@@ -1927,8 +1927,10 @@ function chooseStrategicMove({
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
     const unresolvedOutcome = action.outcomeStatus === 'unresolved';
-    const resolved = unresolvedOutcome ? null : resolveDeterministicAction(roster, action, actionResolvers, 0);
-    const report = unresolvedOutcome ? {
+    let resolved = null;
+    let report;
+    if (unresolvedOutcome) {
+      report = {
       action: actionLineItem(action),
       deterministic: {
         status: 'outcome_unresolved',
@@ -1951,8 +1953,56 @@ function chooseStrategicMove({
       outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
       outcomeEvidence: action.outcomeEvidence,
       _afterState: undefined
-    } : buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
-      valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector);
+
+    } else {
+      try {
+        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+      } catch (error) {
+        // Invalid caller proc input must become a no-score candidate row. It
+        // cannot make a different candidate appear to be the complete set.
+        if (error?.code !== 'STRATEGY_PROC_CONFIG_INVALID') throw error;
+        const field = typeof error.field === 'string' ? error.field : 'unknown';
+        const uncertainty = ['invalid caller proc configuration field: ' + field];
+        const rejected = {
+          action: actionLineItem(action),
+          deterministic: {
+            rankingEligible: false,
+            procResolutionUncertainty: uncertainty,
+            unpricedFutureEffects: uncertainty
+          },
+          luck: {
+            inputs: null,
+            matchup: null,
+            sampling: {
+              status: 'not_sampled_invalid_proc_config',
+              samples: 0,
+              rankingEligible: false
+            },
+            separatedFromDeterministicUtility: true
+          },
+          inputValidation: {
+            status: 'rejected',
+            code: error.code,
+            field
+          },
+          search: null,
+          learnedActionValue: null,
+          rankingEligible: false,
+          procResolutionUncertainty: uncertainty,
+          decisionScore: null,
+          decisionBasis: 'invalid_proc_configuration_abstention'
+        };
+        Object.defineProperty(rejected, '_sourceCandidateIndex', {
+          value: candidateIndex,
+          enumerable: false,
+          configurable: false,
+          writable: false
+        });
+        return rejected;
+      }
+      report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
+        valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector);
+    }
     let search = null;
     let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
     let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
