@@ -410,6 +410,7 @@ function exerciseMissingSchedulerRejectedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('missing scheduler must stop before requests'); },
     clearTimeout() {},
@@ -442,6 +443,72 @@ function exerciseMissingSchedulerRejectedAtBootstrap() {
 }
 exerciseMissingSchedulerRejectedAtBootstrap();
 
+function exerciseAbortControllerAccessorRejectedAtBootstrap() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('AbortController accessor must fail before fetch'); },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {}
+  };
+  Object.defineProperty(sandbox, 'AbortController', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('AbortController accessor must not execute');
+    }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0, 'the AbortController accessor is rejected by descriptor inspection');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode,
+    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseAbortControllerAccessorRejectedAtBootstrap();
+
+function exerciseMissingAbortControllerRejectedAtBootstrap() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('missing AbortController must fail before fetch'); },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {}
+  });
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode,
+    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseMissingAbortControllerRejectedAtBootstrap();
+
 function exerciseReflectApplyAccessorRejectedAtBootstrap() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
@@ -450,6 +517,7 @@ function exerciseReflectApplyAccessorRejectedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     fetch: async () => { throw new Error('unavailable apply must stop bootstrap'); },
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -491,6 +559,7 @@ function exerciseInheritedFetchAccessorRejected() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -544,6 +613,7 @@ function exerciseFetchPrototypeWalkIsBounded() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -613,6 +683,7 @@ function exerciseLifecyclePrototypeWalkStopsOnCycle() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -689,6 +760,7 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -789,6 +861,13 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
       return 4321;
     }
   };
+  let abortControllerConstructions = 0;
+  class PinnedAbortController extends AbortController {
+    constructor() {
+      super();
+      abortControllerConstructions += 1;
+    }
+  }
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   const browserHostApi = {
@@ -817,6 +896,7 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController: PinnedAbortController,
     performance: performanceObject,
     __VEYRA_ORIGINAL_PERFORMANCE: performanceObject,
     VEYRA_DECISION_KERNEL_R508: {},
@@ -966,6 +1046,14 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
             (globalThis.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS || 0) + 1;
           throw new Error('page performance accessor must not execute after bootstrap');
         }
+      },
+      AbortController: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS || 0) + 1;
+          throw new Error('page AbortController accessor must not execute after bootstrap');
+        }
       }
     });
   `, context);
@@ -993,6 +1081,14 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     'the page-replaced fetch accessor is never invoked after bootstrap');
   assert.equal(hostOptions.nowImpl(), 4321,
     'the clock uses the exact performance.now function captured before page replacement');
+  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController,
+    'the host receives the exact AbortController constructor captured at bootstrap');
+  const pinnedAbortController = new hostOptions.AbortControllerImpl();
+  assert(pinnedAbortController instanceof PinnedAbortController,
+    'the captured AbortController constructor remains callable after global replacement');
+  assert.equal(abortControllerConstructions, 1);
+  assert.equal(context.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS, undefined,
+    'the page-replaced AbortController accessor is never invoked after bootstrap');
   assert.equal(performanceReceiverOK, true,
     'the pinned performance clock preserves its original receiver');
   hostOptions.setTimeoutImpl(() => {
@@ -1060,6 +1156,7 @@ function exercisePagehideStopsShadowSession() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
@@ -1181,6 +1278,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
     Reflect,
     Date,
     performance: { now: () => 1000 },
