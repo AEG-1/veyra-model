@@ -1106,6 +1106,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       sacredOathExtended: sacredOathShield != null
     });
   }
+  // Establish the direct Runic/Runebound descriptor-safe shield boundary before
+  // any later combatant projection spreads the original attacker. A spread
+  // would execute unrelated own shield-ledger accessors before the shared
+  // validator could reject them.
+  const attackerResource = attackerResourceState || readAdvancedResource(attacker);
+  const fullResource = attackerResource.value >= attackerResource.max;
+  const runicResourceName = attacker.advanced_resource_name ?? attacker.advancedResourceName ?? null;
+  const isRunicMomentumAction = resolveCombatClass(attacker) === 'Magic Knight'
+    && runicResourceName === 'Runic Energy' && fullResource;
+  // The ordinary expiry validators below predate the complete grant snapshot
+  // and read source properties directly. For either direct Runic/Runebound
+  // action, validate and detach the full ledger first, then run those existing
+  // source-specific checks against only that detached own-data projection.
+  const completeShieldPreflight = isRunicMomentumAction || sk.name === 'Runebound Slash'
+    ? validateCompleteShieldLedgerState(attacker, { deferReviveOverlap: true })
+    : null;
+  const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attacker;
   const attackerCurrent = { ...attacker,
     attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
     attackEquipment: (attacker.attackEquipment || 0) * activeModifier(attacker, 'attack_equipment'),
@@ -1143,19 +1160,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const aBase = exchangeBase({ family: sk.family || 'std', attacker: attackerWithCurrentPet,
     defender: defenderWithCurrentPet, attackerWins, defenseWins });
 
-  const attackerResource = attackerResourceState || readAdvancedResource(attacker);
-  const fullResource = attackerResource.value >= attackerResource.max;
-  const runicResourceName = attacker.advanced_resource_name ?? attacker.advancedResourceName ?? null;
-  const isRunicMomentumAction = resolveCombatClass(attacker) === 'Magic Knight'
-    && runicResourceName === 'Runic Energy' && fullResource;
-  // The ordinary expiry validators below predate the complete grant snapshot
-  // and read source properties directly. For either direct Runic/Runebound
-  // action, validate and detach the full ledger first, then run those existing
-  // source-specific checks against only that detached own-data projection.
-  const completeShieldPreflight = isRunicMomentumAction || sk.name === 'Runebound Slash'
-    ? validateCompleteShieldLedgerState(attacker, { deferReviveOverlap: true })
-    : null;
-  const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attacker;
   const currentRunicLayer = validateRunicMomentumLayerState(shieldValidationUnit);
   const currentRuneboundLayer = validateRuneboundSlashLayerState(shieldValidationUnit);
   const currentRunicSkillBundle = validateRunicSkillCoGrantBundleState(shieldValidationUnit);
