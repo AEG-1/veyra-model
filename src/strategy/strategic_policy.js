@@ -3773,7 +3773,7 @@ function projectUnresolvedActionHypothesis(action) {
     optionIds.add(option.id);
     const projected = {};
     for (const [key, value] of Object.entries(option)) {
-      if (/^(?:probability|probabilities|weight|likelihood|confidence)$/i.test(key)) {
+      if (/(?:probab|weight|likelihood|confidence)/i.test(key)) {
         throw new TypeError('unresolved action hypothesis options must not assign probabilities or weights');
       }
       if (value === null || typeof value === 'string' || typeof value === 'boolean'
