@@ -1631,3 +1631,104 @@ for (const [event, expectedActorId, expectedBefore, expectedCost, expectedAfter]
   assert.equal(afterActor.tokens, expectedAfter,
     'the Engine roster must reconcile to the explicit per-action token ledger');
 }
+
+// Pair the same Taunt root and first opponent reply with and without an
+// explicitly source-owned Oathshield on the caster. This keeps root legality,
+// policy identities, scenario seed and the incoming response damage equal;
+// only the recipient shield ledger differs between the two R173 traces.
+const tauntShieldScenario = structuredClone(tauntScenarios[0]);
+const tauntShieldedCaster = tauntShieldScenario.initialState.find(unit =>
+  String(unit.id) === 'ally-paladin-1');
+assert.ok(tauntShieldedCaster);
+tauntShieldedCaster.shield = 5;
+tauntShieldedCaster.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 1 };
+const tauntShieldRootProvided = tauntTargetLegalActionsProvider(
+  structuredClone(tauntShieldScenario.initialState),
+  actorId,
+  { scenarioId: tauntShieldScenario.scenarioId, phase: 'taunt_shield_fixture_root_preflight' }
+);
+assert.equal(tauntShieldRootProvided.complete, true);
+const tauntShieldRootCandidates = runner.validateActionSet(
+  tauntShieldScenario.initialState, actorId, tauntShieldRootProvided
+);
+assert.deepEqual(
+  tauntShieldRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'introducing a defensive shield must not alter the verified own Taunt root candidate identity'
+);
+const tauntShieldTrace = runner.runCounterfactualActionComparison({
+  scenarios: [tauntShieldScenario],
+  legalActionsProvider: tauntTargetLegalActionsProvider,
+  opponentPolicy: actions => actions[0],
+  opponentPolicyId: tauntTokenLedgerOpponentIdentity.id,
+  opponentPolicyVersion: 'v1',
+  opponentPolicyConfigHash: tauntTokenLedgerOpponentIdentity.configSha256,
+  legalActionProviderId: tauntTokenLedgerProviderIdentity.id,
+  legalActionProviderConfigHash: tauntTokenLedgerProviderIdentity.configSha256,
+  continuationPolicy: 'actor_observable_policy',
+  informationMode: 'full_information_diagnostic',
+  actorObservablePolicy: () => 'candidate:0',
+  actorObservablePolicyId: tauntTokenLedgerControlledPolicyIdentity.id,
+  actorObservablePolicyVersion: 'v1',
+  actorObservablePolicyConfigHash: tauntTokenLedgerControlledPolicyIdentity.configSha256,
+  perspectiveSide: 'ally',
+  searchPlies: 2,
+  nodeBudget: 8,
+  maxPlies: 32,
+  maxCandidates: 1,
+  maxTotalBranches: 1
+});
+assert.equal(tauntShieldTrace.metadata.syntheticOnly, true);
+assert.equal(tauntShieldTrace.decisions.length, 1);
+assert.deepEqual(
+  tauntShieldTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntTokenLedgerTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action))
+);
+const tauntShieldEvents = tauntShieldTrace.traces[0].events.filter(event => event.type === 'attack_action');
+const tauntShieldRootEvent = tauntShieldEvents.find(event =>
+  event.actorId === 'ally-paladin-1' && event.skill === 'Taunt');
+const tauntShieldResponseEvent = tauntShieldEvents.find(event =>
+  event.actorId === 'enemy-paladin-1' && event.skill === 'Judgment Bash');
+const tauntBaselineResponseEvent = tauntTokenLedgerTrace.traces[0].events.find(event =>
+  event.type === 'attack_action'
+    && event.actorId === 'enemy-paladin-1'
+    && event.skill === 'Judgment Bash'
+    && event.tokenTransition != null);
+assert.ok(tauntShieldRootEvent, 'the shielded trace must execute the same Taunt root');
+assert.ok(tauntShieldResponseEvent, 'the shielded trace must execute the opponent Judgment Bash response');
+assert.ok(tauntBaselineResponseEvent, 'the unshielded paired control must contain the same opponent response');
+assert.equal(tauntShieldResponseEvent.targetId, 'ally-paladin-1');
+assert.equal(tauntBaselineResponseEvent.targetId, tauntShieldResponseEvent.targetId,
+  'the shielded and unshielded controls must retain the same response target');
+assert.ok(tauntShieldEvents.indexOf(tauntShieldResponseEvent) > tauntShieldEvents.indexOf(tauntShieldRootEvent),
+  'the shield absorption must occur after the exact Taunt root action');
+const shieldedResponseDamage = tauntShieldResponseEvent.targetDamageTransaction;
+const unshieldedResponseDamage = tauntBaselineResponseEvent.targetDamageTransaction;
+assert.equal(unshieldedResponseDamage.blocked, 0,
+  'the paired control must begin with no shield source');
+assert.equal(shieldedResponseDamage.input, unshieldedResponseDamage.input,
+  'the same opponent response must supply the same incoming damage before shield absorption');
+assert.equal(shieldedResponseDamage.blocked, 5,
+  'the R173 opponent attack must consume exactly the five-point Oathshield layer');
+assert.ok(shieldedResponseDamage.postShieldDamage > 0,
+  'the response must continue through the shield into HP damage');
+assert.equal(shieldedResponseDamage.dealt, unshieldedResponseDamage.dealt - 5,
+  'the source-owned shield must reduce the same response HP damage by exactly its absorbed amount');
+const shieldedTargetBefore = tauntShieldResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-1');
+const shieldedTargetAfter = tauntShieldResponseEvent.stateAfterSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-1');
+assert.equal(shieldedTargetBefore.shield, 5);
+assert.equal(shieldedTargetBefore.oathShieldLayer.remaining, 5);
+assert.equal(shieldedTargetAfter.shield, 0);
+assert.equal(shieldedTargetAfter.oathShieldLayer.remaining, 0);
+assert.equal(shieldedTargetAfter.hp, shieldedTargetBefore.hp - shieldedResponseDamage.dealt);
+const shieldLedgerBefore = tauntShieldResponseEvent.shieldLedgersBefore.find(row =>
+  row.unitId === 'ally-paladin-1');
+const shieldLedgerAfter = tauntShieldResponseEvent.shieldLedgersAfter.find(row =>
+  row.unitId === 'ally-paladin-1');
+assert.equal(shieldLedgerBefore.activeSource, 'oathshield');
+assert.equal(shieldLedgerBefore.aggregate, 5);
+assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
+assert.equal(shieldLedgerAfter.aggregate, 0);
+assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').remaining, 0);
