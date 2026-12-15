@@ -1347,6 +1347,30 @@ for (const [field, inheritedValue] of [
   assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
 }
 
+// Native Poison/Bleed inputs live only in the opaque Native sidecar.
+// Preserve the public R244 six-field source-state contract for Revive and
+// existing consumers; private Engine state does not widen this object.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.poisonTurns = 2;
+  enemyRow.poisoned = true;
+  enemyRow.bleedStacks = 2;
+  enemyRow.bleedTurns = 8;
+  const normalized = normalize(payload);
+  const normalizedEnemy = normalized.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.deepEqual(Object.keys(normalizedEnemy.sourceFieldStates).sort(), [
+    'alive', 'hp', 'hp_max', 'reviveShieldAmount', 'reviveShieldTurns', 'shield'
+  ], 'Native status evidence must not widen the public R244 source-state object');
+  for (const field of ['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']) {
+    assert.equal(Object.hasOwn(normalizedEnemy.sourceFieldStates, field), false,
+      field + ' remains outside public R244 sourceFieldStates');
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(normalizedEnemy, field),
+      'uninspectable',
+      field + ' private Native evidence must not be exposed by the public R244 reader');
+  }
+}
+
 // Reflection failures while reading either Bleed counter are normalized
 // without inspecting the thrown value or leaving an incomplete roster.
 {
