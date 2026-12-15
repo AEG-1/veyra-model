@@ -1,5 +1,10 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+const ContinuationReceiptCapability = __require('src/strategy/candidate_continuation_receipt_capability.js');
+const ContinuationReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
+const continuationReceiptIssuer = ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer();
+const candidateSetBindingReceiptIssuer =
+  ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
@@ -99,6 +104,256 @@ function validateDecisionPoint(value) {
     candidateCount: value.candidateCount
   };
 }
+const ROOT_CANDIDATE_SET_BINDING_SCHEMA = 'veyra.r824.verified_root_candidate_set_binding.v1';
+const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA = 'veyra.r824.root_candidate_execution_identity.v1';
+const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v1';
+
+function candidateSetBindingError(message) {
+  const error = new Error(message);
+  error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+  return error;
+}
+
+function createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys) {
+  const orderedCandidateExecutionIdentitySha256s = verifiedCandidateKeys.map(executionKey =>
+    R173.hashJson({
+      schema: ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA,
+      executionKey
+    })
+  );
+  if (new Set(orderedCandidateExecutionIdentitySha256s).size
+      !== orderedCandidateExecutionIdentitySha256s.length) {
+    throw candidateSetBindingError('verified root candidate execution identities are not unique');
+  }
+  const payload = {
+    schema: ROOT_CANDIDATE_SET_BINDING_SCHEMA,
+    decisionPointSha256: R173.hashJson(decisionPoint),
+    candidateSetSha256: decisionPoint.candidateSetSha256,
+    candidateCount: decisionPoint.candidateCount,
+    orderedCandidateExecutionIdentitySha256s
+  };
+  return deepFreeze({ ...payload, bindingSha256: R173.hashJson(payload) });
+}
+
+function validateWorldCellCandidateRows(cell, candidateCount) {
+  if (!isRecord(cell) || !Array.isArray(cell.candidateOutcomes)
+      || cell.candidateOutcomes.length !== candidateCount) {
+    throw candidateSetBindingError('completed world/policy cell does not contain one row per root candidate');
+  }
+  for (let index = 0; index < candidateCount; index += 1) {
+    const row = cell.candidateOutcomes[index];
+    if (!isRecord(row) || row.candidateHandle !== 'candidate:' + String(index)) {
+      throw candidateSetBindingError(
+        'completed world/policy candidate rows are missing or reordered at index ' + String(index)
+      );
+    }
+  }
+  return cell;
+}
+
+function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, decisionPointIdentity) {
+  const decisionPoint = validateDecisionPoint(decisionPointIdentity);
+  if (!Array.isArray(verifiedRootLegalActions)
+      || verifiedRootLegalActions.length !== decisionPoint.candidateCount) {
+    throw candidateSetBindingError('candidate-binding receipt requires the exact verified root candidate array');
+  }
+  const verifiedRootActions = verifiedRootLegalActions.map((action, index) => {
+    const snapshot = clone(action);
+    if (!isRecord(snapshot)) {
+      throw new TypeError('verifiedRootLegalActions[' + index + '] must be a structured action object');
+    }
+    return snapshot;
+  });
+  if (R173.hashJson(verifiedRootActions) !== decisionPoint.candidateSetSha256) {
+    throw candidateSetBindingError('candidate-binding receipt input does not match the decision-point candidate digest');
+  }
+  const verifiedCandidateKeys = verifiedRootActions.map(action =>
+    R173.counterfactualActionExecutionKey(action));
+  if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
+    throw candidateSetBindingError('candidate-binding receipt input contains duplicate execution identities');
+  }
+  const candidateSetBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
+  const evaluation = output?.evaluation;
+  if (!isRecord(evaluation) || evaluation.schema !== EVALUATION_SCHEMA
+      || R173.hashJson(evaluation.decisionPoint) !== R173.hashJson(decisionPoint)
+      || !Array.isArray(evaluation.worldCells)) {
+    throw candidateSetBindingError('producer output does not contain the matching R558 v3 evaluation');
+  }
+  const cells = evaluation.worldCells.map((cell, cellIndex) => {
+    validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
+    return {
+      worldId: requiredText(cell.worldId, 'evaluation.worldCells[' + cellIndex + '].worldId'),
+      opponentPolicyIdentity: clone(cell.opponentPolicyIdentity),
+      cellSha256: R173.hashJson(cell),
+      candidateSetBindingSha256: candidateSetBinding.bindingSha256,
+      candidateRows: cell.candidateOutcomes.map((row, index) => ({
+        candidateIndex: index,
+        candidateHandle: row.candidateHandle,
+        candidateExecutionIdentitySha256:
+          candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index],
+        candidateOutcomeSha256: R173.hashJson(row)
+      }))
+    };
+  });
+  const payload = {
+    schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    evaluationSchema: EVALUATION_SCHEMA,
+    decisionPointSha256: candidateSetBinding.decisionPointSha256,
+    candidateSetBinding,
+    cells
+  };
+  return deepFreeze({ ...payload, envelopeSha256: R173.hashJson(payload) });
+}
+
+function runOpponentPolicyEnsembleWithCandidateSetBinding(options = {}) {
+  const output = runOpponentPolicyEnsemble(options);
+  const receipt = createCandidateSetBindingReceipt(
+    output,
+    options.verifiedRootLegalActions,
+    options.decisionPointIdentity
+  );
+  candidateSetBindingReceiptIssuer.register(receipt);
+  return Object.freeze({
+    schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    output,
+    receipt
+  });
+}
+
+function validateCandidateSetBindingEnvelope(envelope, {
+  verifiedRootLegalActions,
+  decisionPointIdentity
+} = {}) {
+  try {
+    exactKeys(envelope, ['schema', 'output', 'receipt'], 'candidateSetBindingEnvelope');
+    if (envelope.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
+        || !isRecord(envelope.output)) {
+      throw candidateSetBindingError('candidate-binding envelope schema is invalid');
+    }
+    const evaluation = envelope.output.evaluation;
+    exactKeys(evaluation, [
+      'schema', 'decisionPoint', 'worldInventory', 'coverage',
+      'continuationReceiptCoverage', 'worldCells'
+    ], 'candidateSetBindingEnvelope.output.evaluation');
+    if (evaluation.schema !== EVALUATION_SCHEMA || !Array.isArray(evaluation.worldCells)) {
+      throw candidateSetBindingError('candidate-binding envelope must wrap an unchanged R558 v3 evaluation');
+    }
+    const decisionPoint = validateDecisionPoint(decisionPointIdentity);
+    if (R173.hashJson(evaluation.decisionPoint) !== R173.hashJson(decisionPoint)) {
+      throw candidateSetBindingError('wrapped evaluation does not match the caller decision point');
+    }
+    if (!Array.isArray(verifiedRootLegalActions)
+        || verifiedRootLegalActions.length !== decisionPoint.candidateCount) {
+      throw candidateSetBindingError('caller must supply the exact independently verified root candidate array');
+    }
+    const verifiedRootActions = verifiedRootLegalActions.map((action, index) => {
+      const snapshot = clone(action);
+      if (!isRecord(snapshot)) {
+        throw new TypeError('verifiedRootLegalActions[' + index + '] must be a structured action object');
+      }
+      return snapshot;
+    });
+    if (R173.hashJson(verifiedRootActions) !== decisionPoint.candidateSetSha256) {
+      throw candidateSetBindingError('caller candidate array does not match the decision-point candidate digest');
+    }
+    const verifiedCandidateKeys = verifiedRootActions.map(action =>
+      R173.counterfactualActionExecutionKey(action));
+    if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
+      throw candidateSetBindingError('caller candidate array contains duplicate execution identities');
+    }
+    const expectedBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
+    const receipt = envelope.receipt;
+    exactKeys(receipt, [
+      'schema', 'evaluationSchema', 'decisionPointSha256',
+      'candidateSetBinding', 'cells', 'envelopeSha256'
+    ], 'candidateSetBindingEnvelope.receipt');
+    if (receipt.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
+        || receipt.evaluationSchema !== EVALUATION_SCHEMA
+        || receipt.decisionPointSha256 !== expectedBinding.decisionPointSha256
+        || R173.hashJson(receipt.candidateSetBinding) !== R173.hashJson(expectedBinding)
+        || !Array.isArray(receipt.cells)
+        || receipt.cells.length !== evaluation.worldCells.length) {
+      throw candidateSetBindingError('candidate-binding receipt does not match the caller candidate set and wrapped evaluation');
+    }
+    const receiptPayload = {
+      schema: receipt.schema,
+      evaluationSchema: receipt.evaluationSchema,
+      decisionPointSha256: receipt.decisionPointSha256,
+      candidateSetBinding: receipt.candidateSetBinding,
+      cells: receipt.cells
+    };
+    if (receipt.envelopeSha256 !== R173.hashJson(receiptPayload)) {
+      throw candidateSetBindingError('candidate-binding receipt envelope digest is invalid');
+    }
+    const worldCellKeys = [
+      'worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
+      'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity', 'decisionCursor',
+      'opponentPolicyIdentity', 'simulatorIdentity', 'utilityEvaluatorIdentity',
+      'horizonPlies', 'candidateOutcomes'
+    ];
+    const candidateOutcomeKeys = [
+      'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+      'finalStateSha256', 'trajectorySha256', 'terminalOutcome', 'continuationReceipt',
+      'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
+    ];
+    const seenCells = new Set();
+    for (let cellIndex = 0; cellIndex < evaluation.worldCells.length; cellIndex += 1) {
+      const cell = evaluation.worldCells[cellIndex];
+      const cellBinding = receipt.cells[cellIndex];
+      exactKeys(cell, worldCellKeys, 'evaluation.worldCells[' + cellIndex + ']');
+      validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
+      if (!Array.isArray(cell.candidateOutcomes)) {
+        throw candidateSetBindingError('wrapped v3 cell candidate outcomes are missing');
+      }
+      for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
+        exactKeys(cell.candidateOutcomes[rowIndex], candidateOutcomeKeys,
+          'evaluation.worldCells[' + cellIndex + '].candidateOutcomes[' + rowIndex + ']');
+      }
+      exactKeys(cellBinding, [
+        'worldId', 'opponentPolicyIdentity', 'cellSha256',
+        'candidateSetBindingSha256', 'candidateRows'
+      ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex + ']');
+      const cellKey = JSON.stringify([cell.worldId, cell.opponentPolicyIdentity]);
+      if (seenCells.has(cellKey)
+          || cellBinding.worldId !== cell.worldId
+          || R173.hashJson(cellBinding.opponentPolicyIdentity)
+            !== R173.hashJson(cell.opponentPolicyIdentity)
+          || cellBinding.cellSha256 !== R173.hashJson(cell)
+          || cellBinding.candidateSetBindingSha256 !== expectedBinding.bindingSha256
+          || !Array.isArray(cellBinding.candidateRows)
+          || cellBinding.candidateRows.length !== decisionPoint.candidateCount) {
+        throw candidateSetBindingError('candidate-binding receipt cell identity or coverage does not match the wrapped evaluation');
+      }
+      seenCells.add(cellKey);
+      for (let rowIndex = 0; rowIndex < decisionPoint.candidateCount; rowIndex += 1) {
+        const rowBinding = cellBinding.candidateRows[rowIndex];
+        const outputRow = cell.candidateOutcomes[rowIndex];
+        exactKeys(rowBinding, [
+          'candidateIndex', 'candidateHandle', 'candidateExecutionIdentitySha256',
+          'candidateOutcomeSha256'
+        ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex
+          + '].candidateRows[' + rowIndex + ']');
+        if (rowBinding.candidateIndex !== rowIndex
+            || rowBinding.candidateHandle !== 'candidate:' + String(rowIndex)
+            || rowBinding.candidateHandle !== outputRow.candidateHandle
+            || rowBinding.candidateExecutionIdentitySha256
+              !== expectedBinding.orderedCandidateExecutionIdentitySha256s[rowIndex]
+            || rowBinding.candidateOutcomeSha256 !== R173.hashJson(outputRow)) {
+          throw candidateSetBindingError(
+            'candidate-binding receipt row identity does not match the exact ordered v3 outcome at index '
+              + String(rowIndex)
+          );
+        }
+      }
+    }
+    ContinuationReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt(receipt);
+    return receipt.candidateSetBinding;
+  } catch (error) {
+    if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH') throw error;
+    throw candidateSetBindingError(String(error?.message || error));
+  }
+}
+
 function policyDescriptor(value, index) {
   if (! isRecord(value) || typeof value.createPolicy !== 'function') {
     throw new TypeError(`opponentPolicies[${index}] requires createPolicy()`);
@@ -1261,7 +1516,6 @@ const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation
 const CONTINUATION_TERMINAL_OUTCOME_SCHEMA = 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const ACTION_EVENT_TYPES = new Set(['attack_action', 'native_action']);
-const ISSUED_CONTINUATION_RECEIPTS = new WeakMap();
 
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -1701,138 +1955,12 @@ function createCandidateContinuationReceipt({
 
   const receiptSha256 = R173.hashJson(payload);
   const receipt = deepFreeze({ ...payload, receiptSha256 });
-  ISSUED_CONTINUATION_RECEIPTS.set(receipt, receiptSha256);
+  continuationReceiptIssuer.register(receipt, receiptSha256);
   return { receipt, unavailableReason: null };
 }
 
-function isSimulatorCreatedContinuationReceipt(receipt) {
-  return Boolean(receipt && typeof receipt === 'object'
-    && ISSUED_CONTINUATION_RECEIPTS.has(receipt));
-}
-
 function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
-  const issuedSha256 = receipt && typeof receipt === 'object'
-    ? ISSUED_CONTINUATION_RECEIPTS.get(receipt) : null;
-  if (!issuedSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
-      'candidate continuation receipt was not issued by this loaded R824 simulator module');
-  }
-  const expectedFields = new Set([
-    'candidateHandle',
-    'rootActionSha256',
-    'verifiedRootActionSha256',
-    'rootActionExecutionKey',
-    'rootActionExecutionEventSha256',
-    'rootCandidateSetIdentity',
-    'sourceWorldId',
-    'sourceWorldStateSha256',
-    'knownnessSha256',
-    'sourceWorldIdentity',
-    'beliefProviderIdentity',
-    'scenarioMaterializationIdentity',
-    'rootDecisionPointIdentity',
-    'rootDecisionPointSha256',
-    'opponentPolicyIdentity',
-    'simulatorIdentity',
-    'rolloutConfiguration',
-    'rolloutConfigurationSha256',
-    'utilityEvaluatorIdentity',
-    'trajectorySha256',
-    'trajectoryEventCount',
-    'terminalStateSha256',
-    'terminalOutcome',
-    'continuationDecisionPointIdentity',
-    'continuationCursor',
-    'continuationStateSha256',
-    'continuationObservationSha256',
-    'continuationObservation',
-    'continuationLegalCandidateSetSha256',
-    'continuationLegalCandidateCount',
-    'continuationPrefixEventCount',
-    'continuationPrefixSha256',
-    'featureCutoff',
-    'postDecisionOutcomeIncluded'
-  ]);
-  if (!isRecord(expected) || Object.keys(expected).some(key => !expectedFields.has(key))) {
-    throw new TypeError('continuation receipt expected bindings contain unsupported fields');
-  }
-  const payload = { ...receipt };
-  delete payload.receiptSha256;
-  if (receipt.receiptSha256 !== issuedSha256 || R173.hashJson(payload) !== issuedSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt failed its immutable content digest');
-  }
-  if (receipt.schema !== CONTINUATION_RECEIPT_SCHEMA) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_SCHEMA_UNSUPPORTED',
-      'simulator-created continuation receipt must use the full-verified-action-bound v3 schema');
-  }
-  validateCandidateTerminalOutcome(
-    receipt.terminalOutcome, receipt.rootDecisionPointIdentity, receipt.terminalStateSha256
-  );
-  const receiptRootActionSha256 = receipt.rootCandidate?.action
-    ? R173.hashJson(receipt.rootCandidate.action) : null;
-  if (receipt.rootCandidate?.actionSha256 !== receiptRootActionSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt root-action digest does not match its stored action');
-  }
-  let receiptVerifiedRootActionSha256 = null;
-  try {
-    if (isRecord(receipt.rootCandidate?.verifiedRootAction)
-        && R173.counterfactualActionExecutionKey(receipt.rootCandidate.verifiedRootAction)
-          === receipt.rootCandidate.executionKey) {
-      receiptVerifiedRootActionSha256 = R173.hashJson(receipt.rootCandidate.verifiedRootAction);
-    }
-  } catch (_error) {
-    receiptVerifiedRootActionSha256 = null;
-  }
-  if (!receiptVerifiedRootActionSha256
-      || receipt.rootCandidate?.verifiedRootActionSha256 !== receiptVerifiedRootActionSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt original verified-action digest is invalid');
-  }
-  const actual = {
-    candidateHandle: receipt.rootCandidate?.candidateHandle,
-    rootActionSha256: receiptRootActionSha256,
-    verifiedRootActionSha256: receiptVerifiedRootActionSha256,
-    rootActionExecutionKey: receipt.rootCandidate?.executionKey,
-    rootActionExecutionEventSha256: receipt.rootCandidate?.executionEvent?.eventSha256,
-    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
-    sourceWorldId: receipt.sourceWorldIdentity?.worldId,
-    sourceWorldStateSha256: receipt.sourceWorldIdentity?.worldStateSha256,
-    knownnessSha256: receipt.sourceWorldIdentity?.knownnessSha256,
-    sourceWorldIdentity: receipt.sourceWorldIdentity,
-    beliefProviderIdentity: receipt.sourceWorldIdentity?.beliefProviderIdentity,
-    scenarioMaterializationIdentity: receipt.sourceWorldIdentity?.scenarioMaterializationIdentity,
-    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
-    rootDecisionPointSha256: R173.hashJson(receipt.rootDecisionPointIdentity),
-    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
-    simulatorIdentity: receipt.simulatorIdentity,
-    rolloutConfiguration: receipt.rolloutConfiguration,
-    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-    utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
-    trajectorySha256: receipt.trajectorySha256,
-    trajectoryEventCount: receipt.trajectoryEventCount,
-    terminalStateSha256: receipt.terminalStateSha256,
-    terminalOutcome: receipt.terminalOutcome,
-    continuationDecisionPointIdentity: receipt.continuation?.decisionPointIdentity,
-    continuationCursor: receipt.continuation?.cursor,
-    continuationStateSha256: receipt.continuation?.stateSha256,
-    continuationObservationSha256: receipt.continuation?.observationSha256,
-    continuationObservation: receipt.continuation?.observation,
-    continuationLegalCandidateSetSha256: receipt.continuation?.legalCandidateSetSha256,
-    continuationLegalCandidateCount: receipt.continuation?.legalCandidateCount,
-    continuationPrefixEventCount: receipt.continuation?.prefixEventCount,
-    continuationPrefixSha256: receipt.continuation?.prefixSha256,
-    featureCutoff: receipt.continuation?.featureCutoff,
-    postDecisionOutcomeIncluded: receipt.continuation?.postDecisionOutcomeIncluded
-  };
-  for (const [key, value] of Object.entries(expected)) {
-    if (R173.hashJson(actual[key]) !== R173.hashJson(value)) {
-      throw continuationReceiptError('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
-        'simulator-created continuation receipt does not match expected ' + key);
-    }
-  }
-  return receipt;
+  return ContinuationReceiptVerifier.validateSimulatorCreatedContinuationReceipt(receipt, expected);
 }
 
 function runOpponentPolicyEnsemble({
@@ -1888,10 +2016,17 @@ function runOpponentPolicyEnsemble({
     }
     return deepFreeze(snapshot);
   });
+  if (R173.hashJson(verifiedRootActions) !== point.candidateSetSha256) {
+    const error = new Error('decision-point candidate digest does not match the exact ordered verified root action objects');
+    error.code = 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH';
+    throw error;
+  }
   const verifiedCandidateKeys = verifiedRootActions.map(action =>
     R173.counterfactualActionExecutionKey(action));
   if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
-    throw new TypeError('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
+    const error = new Error('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
+    error.code = 'R824_ROOT_CANDIDATE_SET_DUPLICATE';
+    throw error;
   }
   const legalProvider = validateIdentity(legalActionProviderIdentity,
   ['id',
@@ -2129,6 +2264,7 @@ function runOpponentPolicyEnsemble({
       : null;
     const cachedCell = cellResultCacheKey ? getCachedCellResult(cellResultCacheKey) : null;
     if (cachedCell) {
+      validateWorldCellCandidateRows(cachedCell, point.candidateCount);
       cellCacheHits += 1;
       if (candidateActionKeysByIndex.size === 0) {
         verifiedCandidateKeys.forEach((actionKey, index) => candidateActionKeysByIndex.set(index, actionKey));
@@ -2233,20 +2369,61 @@ function runOpponentPolicyEnsemble({
         }
       }
       const rowsByIndex = new Map();
-      for (const row of decision.rankedActions || []) {
-        if (! Number.isSafeInteger(row.candidateIndex) || row.candidateIndex < 0 || row.candidateIndex >= rootActions.length || rowsByIndex.has(row.candidateIndex)) {
-          throw new TypeError('R173 decision has an invalid or duplicate root candidate index');
-        }
-        rowsByIndex.set(row.candidateIndex,
-        row);
+      if (!Array.isArray(decision.rankedActions)) {
+        const error = new Error('R173 decision did not return its ordered ranked candidate rows');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        error.bindingField = 'rankedActions';
+        throw error;
       }
-      if (rowsByIndex.size !== rootActions.length || ! Array.isArray(result.traces)) {
-        throw new TypeError('R173 decision did not produce one complete branch for every root candidate');
+      for (const row of decision.rankedActions) {
+        if (!isRecord(row) || !Number.isSafeInteger(row.candidateIndex)
+            || row.candidateIndex < 0 || row.candidateIndex >= rootActions.length
+            || rowsByIndex.has(row.candidateIndex)) {
+          const error = new Error('R173 decision has a malformed or duplicate root candidate index');
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.bindingField = 'candidateIndex';
+          throw error;
+        }
+        rowsByIndex.set(row.candidateIndex, row);
+      }
+      if (rowsByIndex.size !== rootActions.length || !Array.isArray(result.traces)
+          || result.traces.length !== rootActions.length) {
+        const error = new Error('R173 decision did not produce one complete ordered branch for every root candidate');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        error.bindingField = 'rankedActions-or-traces';
+        throw error;
       }
       const candidateOutcomes = [];
+      const usedTraceIndexes = new Set();
       for (let index = 0; index < rootActions.length; index += 1) {
         const row = rowsByIndex.get(index);
-        const trace = result.traces[row.traceIndex];
+        const expectedActionKey = verifiedCandidateKeys[index];
+        const rootActionBindingPresent = Object.prototype.hasOwnProperty.call(row, 'rootAction');
+        const rootActionBindingValid = !rootActionBindingPresent
+          || (isRecord(row.rootAction) && row.rootAction.actionKey === expectedActionKey);
+        if (!isRecord(row) || row.actionKey !== expectedActionKey || !rootActionBindingValid) {
+          const error = new Error(
+            'R173 ranked candidate row does not identify the verified root action at index ' + String(index)
+          );
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.candidateIndex = index;
+          error.bindingField = rootActionBindingValid ? 'actionKey' : 'rootAction.actionKey';
+          throw error;
+        }
+        const traceIndex = row.traceIndex;
+        if (!Number.isSafeInteger(traceIndex) || traceIndex !== index
+            || traceIndex < 0 || traceIndex >= result.traces.length
+            || usedTraceIndexes.has(traceIndex)) {
+          const error = new Error(
+            'R173 ranked candidate row does not map to its unique original root trace at index ' + String(index)
+          );
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.candidateIndex = index;
+          error.bindingField = 'traceIndex';
+          throw error;
+        }
+        usedTraceIndexes.add(traceIndex);
+        const trace = result.traces[traceIndex];
         if (! trace || ! Array.isArray(trace.events) || ! Array.isArray(trace.finalState) || row.outcomeKnown !== true || !['ally',
         'enemy',
         'draw'].includes(row.winnerSide) || ! Number.isSafeInteger(row.actionCount) || row.actionCount < 1 || row.actionCount > horizonPlies || ! Number.isFinite(row.terminalUtility) || row.terminalUtility < 0 || row.terminalUtility > 1) {
@@ -2325,6 +2502,7 @@ function runOpponentPolicyEnsemble({
         horizonPlies,
         candidateOutcomes
       };
+      validateWorldCellCandidateRows(cell, point.candidateCount);
       let cellCacheStatus = 'disabled';
       if (enableCellResultCache) {
         const cacheWrite = cacheCellResult(
@@ -2352,7 +2530,13 @@ function runOpponentPolicyEnsemble({
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
       });
     } catch (error) {
-      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
+      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
+          || error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE'
+          || error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH'
+          || error?.code === 'R824_ROOT_ACTOR_MISMATCH'
+          || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH'
+          || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH'
+          || error?.code === 'R824_POLICY_IDENTITY_MISMATCH') throw error;
       const durationMs = Date.now() - cellStartedAt;
       attemptedCellLatenciesMs.push(durationMs);
       diagnostics.push({
@@ -2531,8 +2715,13 @@ module.exports = Object.freeze({
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
+  ROOT_CANDIDATE_SET_BINDING_SCHEMA,
+  ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA,
+  CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+  runOpponentPolicyEnsembleWithCandidateSetBinding,
+  validateCandidateSetBindingEnvelope,
   CONTINUATION_RECEIPT_SCHEMA,
   CONTINUATION_TERMINAL_OUTCOME_SCHEMA,
-  isSimulatorCreatedContinuationReceipt,
+  isSimulatorCreatedContinuationReceipt: ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
   validateSimulatorCreatedContinuationReceipt
 });

@@ -431,7 +431,28 @@ function validateWprTrainerOptions(value) {
 }
 
 function validateWprModel(model) {
-  if(model?.kind!=='engine_self_play_wpr'||model.version!==6)fail('unsupported or invalid WPR model; retraining is required under feature-provider-bound WPR model version 6');
+  if(model?.kind!=='engine_self_play_wpr'||![6,7].includes(model.version)) {
+    fail('unsupported or invalid WPR model; feature-provider-bound WPR model version 6 or full-simulator-identity version 7 is required');
+  }
+  const simulatorIdentityBound = model.version === 7;
+  const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity');
+  const hasSimulatorIdentitySha256 = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentitySha256');
+  let simulatorIdentity = null;
+  if (simulatorIdentityBound) {
+    if (!hasSimulatorIdentity || !hasSimulatorIdentitySha256) {
+      fail('WPR v7 requires a full semantic simulator identity and digest',
+        'SELFPLAY_WPR_SIMULATOR_IDENTITY_REQUIRED');
+    }
+    simulatorIdentity = validateWprSimulatorIdentity(model.simulatorIdentity, 'model.simulatorIdentity');
+    if (simulatorIdentity.version !== model.simulatorVersion
+        || digest(simulatorIdentity) !== String(model.simulatorIdentitySha256).toLowerCase()) {
+      fail('WPR v7 semantic simulator identity digest/version mismatch',
+        'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (hasSimulatorIdentity || hasSimulatorIdentitySha256) {
+    fail('WPR v6 cannot carry an unbound full simulator identity; retrain as v7',
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH');
+  }
   if (model.outcomeTarget !== WPR_OUTCOME_TARGET || model.drawTreatment !== WPR_DRAW_TREATMENT) {
     fail('WPR model outcome target or draw treatment is invalid', 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
   }
@@ -487,7 +508,12 @@ function validateWprModel(model) {
   const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
     ? validateWprTrainerOptions(model.trainerOptions) : null;
   const core={policyId:model.policyId,policyVersion:model.policyVersion,policyConfigSha256:model.policyConfigSha256,
-    simulatorVersion:model.simulatorVersion,rolloutFeatureProviderIdentity:featureProvider.identity,
+    simulatorVersion:model.simulatorVersion,
+    ...(simulatorIdentityBound ? {
+      simulatorIdentity,
+      simulatorIdentitySha256: digest(simulatorIdentity)
+    } : {}),
+    rolloutFeatureProviderIdentity:featureProvider.identity,
     rolloutFeatureProviderIdentitySha256:featureProvider.identitySha256,featureNames:model.featureNames,coefficients:model.coefficients,
     outcomeTarget:model.outcomeTarget,drawTreatment:model.drawTreatment,trainingOutcomeCounts:model.trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount:model.trainingDecisiveInitialStateClusterCount,
@@ -968,6 +994,26 @@ function evaluateActionPolicy({
   };
 }
 
+function validateWprSimulatorIdentity(value, label = 'simulatorIdentity') {
+  const keys = ['configSha256', 'id', 'sourceSha256', 'version'];
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join('|') !== keys.join('|')) {
+    fail(`${label} must contain exactly id, version, configSha256 and sourceSha256`,
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_INVALID');
+  }
+  if (typeof value.id !== 'string' || !value.id.trim()
+      || typeof value.version !== 'string' || !value.version.trim()
+      || !/^[a-f0-9]{64}$/i.test(value.configSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(value.sourceSha256 || '')) {
+    fail(`${label} fields are invalid`, 'SELFPLAY_WPR_SIMULATOR_IDENTITY_INVALID');
+  }
+  return Object.freeze({
+    id: value.id.trim(),
+    version: value.version.trim(),
+    configSha256: value.configSha256.toLowerCase(),
+    sourceSha256: value.sourceSha256.toLowerCase()
+  });
+}
 function validateRollout(r) {
   if(r?.provenance?.kind!=='engine_self_play') fail('WPR accepts engine self-play rollouts only','SELFPLAY_PROVENANCE_REJECTED');
   if(r.provenance.historicalWinnerLabel===true || r.provenance.humanActionLabels===true) fail('historical labels are forbidden','SELFPLAY_LABEL_LEAKAGE');
@@ -976,6 +1022,20 @@ function validateRollout(r) {
   if(typeof r.policyId!=='string'||!r.policyId.trim()) fail('policyId is required');
   if(!/^[a-f0-9]{64}$/i.test(r.policyConfigSha256||'')) fail('policyConfigSha256 must be SHA-256');
   if(typeof r.simulatorVersion!=='string'||!r.simulatorVersion) fail('simulatorVersion is required');
+  const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity');
+  const hasSimulatorIdentitySha256 = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentitySha256');
+  if (hasSimulatorIdentity !== hasSimulatorIdentitySha256) {
+    fail('simulatorIdentity and simulatorIdentitySha256 must be supplied together',
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_INVALID');
+  }
+  if (hasSimulatorIdentity) {
+    const simulatorIdentity = validateWprSimulatorIdentity(r.simulatorIdentity, 'rollout.simulatorIdentity');
+    if (simulatorIdentity.version !== r.simulatorVersion
+        || digest(simulatorIdentity) !== String(r.simulatorIdentitySha256).toLowerCase()) {
+      fail('rollout simulator identity digest/version does not match its descriptor',
+        'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  }
   if(r.deterministicNoLuck!==true) fail('WPR training currently requires explicitly deterministic no-luck self-play');
   if(typeof r.initialStateCluster!=='string'||!r.initialStateCluster) fail('initialStateCluster is required');
   if(!/^[a-f0-9]{64}$/i.test(r.initialStateSha256||'')) fail('initialStateSha256 must bind the rollout to its actual initial state');
@@ -1004,6 +1064,8 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   if(typeof policyId!=='string'||!policyId.trim())fail('policyId must be a nonempty string');
   if(!/^[a-f0-9]{64}$/i.test(policyConfigSha256||''))fail('policyConfigSha256 must be SHA-256');
   const simulatorVersions=new Set();
+  const simulatorIdentityDigests = new Set();
+  let simulatorIdentity = null;
   let rolloutFeatureProviderIdentity = null;
   let rolloutFeatureProviderIdentitySha256 = null;
   for(const r of rollouts){
@@ -1023,8 +1085,32 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     if(r.policyId!==policyId)fail('WPR training data must belong to one frozen policy id');
     if(r.policyConfigSha256!==policyConfigSha256)fail('WPR training data must belong to one frozen policy config');
     simulatorVersions.add(r.simulatorVersion);
+    if (Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity')) {
+      const normalizedSimulatorIdentity = validateWprSimulatorIdentity(
+        r.simulatorIdentity, 'WPR training rollout simulatorIdentity'
+      );
+      const identitySha256 = String(r.simulatorIdentitySha256).toLowerCase();
+      simulatorIdentityDigests.add(identitySha256);
+      if (simulatorIdentity == null) simulatorIdentity = normalizedSimulatorIdentity;
+      else if (stable(simulatorIdentity) !== stable(normalizedSimulatorIdentity)) {
+        fail('WPR training data must use one exact semantic simulator identity',
+          'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH');
+      }
+    }
   }
   if(simulatorVersions.size!==1)fail('WPR training data must use one simulator version');
+  const identityBoundRolloutCount = rollouts.filter(row =>
+    Object.prototype.hasOwnProperty.call(row, 'simulatorIdentity')).length;
+  if (identityBoundRolloutCount !== 0 && identityBoundRolloutCount !== rollouts.length) {
+    fail('WPR training data cannot mix full-identity and version-only simulator rollouts',
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_MIXED');
+  }
+  if (simulatorIdentityDigests.size > 1
+      || (simulatorIdentity && (simulatorIdentity.version !== [...simulatorVersions][0]
+        || digest(simulatorIdentity) !== [...simulatorIdentityDigests][0]))) {
+    fail('WPR training data simulator identity is inconsistent',
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH');
+  }
   const trainingInitialStateClusters=[...new Set(rollouts.map(row=>row.initialStateCluster))].sort();
   if(trainingInitialStateClusters.length<5)fail('WPR training requires at least five independent initial-state clusters');
   const rootClusterByHash=new Map();
@@ -1060,13 +1146,19 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     for(let j=0;j<w.length;j++)w[j]-=learningRate*(grad[j]/X.length+(j?lambda*w[j]:0));
   }
   const trainingRowsSha256=digest(rollouts);
+  const simulatorIdentityCore = simulatorIdentity ? {
+    simulatorIdentity,
+    simulatorIdentitySha256: digest(simulatorIdentity)
+  } : {};
   const modelCore={policyId,policyVersion,policyConfigSha256,simulatorVersion,
+    ...simulatorIdentityCore,
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames,coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,trainingRootIdentities,
     trainerOptions: { epochs, learningRate, lambda }};
-  return {kind:'engine_self_play_wpr',version:6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
+  return {kind:'engine_self_play_wpr',version:simulatorIdentity ? 7 : 6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
+    ...simulatorIdentityCore,
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,

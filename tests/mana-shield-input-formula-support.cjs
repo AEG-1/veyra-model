@@ -191,10 +191,8 @@ function runManaShieldEngineProc(proc) {
     procConfig: [proc],
     combatants: [attacker, defender]
   });
-  return {
-    attacker, defender, result,
-    applied: result.procs.find(row => row.effect === 'mana_shield')?.applied
-  };
+  const procResult = result.procs.find(row => row.effect === 'mana_shield');
+  return { attacker, defender, applied: procResult?.applied, procResult };
 }
 function manaShieldProc(extra = {}) {
   return {
@@ -207,40 +205,99 @@ function manaShieldProc(extra = {}) {
   };
 }
 {
-  const noSampleExpected = 'trigger_eligibility_unknown_no_sample';
-  const noSampleReason = 'actor_trigger_profile_required_no_sample';
-  const assertNoManaTrigger = (actual, label) => {
-    const proc = actual.result.procs.find(row => row.effect === 'mana_shield');
-    assert.equal(proc.status, 'unknown_probability', label + ' must retain unknown trigger probability');
-    assert.equal(proc.triggered, null, label + ' must not expose a sampled trigger');
-    assert.equal(proc.reason, noSampleReason);
-    assert.equal(proc.recipientId, null);
-    assert.equal(Object.hasOwn(proc, 'probability'), false);
-    assert.deepEqual(proc.applied, {
-      status: noSampleExpected,
-      reason: noSampleReason,
-      sampled: false
-    });
-    assert.equal(actual.attacker.shield, 0, label + ' must not grant a shield from an unbound trigger');
-    assert.equal(actual.attacker.manaShieldLayer, null);
-  };
-
   const missing = runManaShieldEngineProc(manaShieldProc());
-  assertNoManaTrigger(missing, 'missing amount payload');
+  assert.equal(missing.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(missing.attacker.shield, 0);
+  assert.equal(missing.attacker.manaShieldLayer, null,
+    'missing event-time core input must not synthesize the flat-bonus shield grant');
 
   const explicit = runManaShieldEngineProc(manaShieldProc({
-    coreAttackUsed: 120,
-    rate: 0.25,
-    flatBonus: 1
+    coreAttackUsed: 120, rate: 0.25, flatBonus: 1
   }));
-  assertNoManaTrigger(explicit, 'fully specified amount payload with caller chance=1');
+  assert.equal(explicit.procResult.status, 'unknown_probability');
+  assert.equal(explicit.procResult.triggered, null);
+  assert.equal(explicit.procResult.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(explicit.procResult.recipientId, null);
+  assert.equal(Object.hasOwn(explicit.procResult, 'probability'), false);
+  assert.deepEqual(explicit.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  }, 'complete amount fields and caller chance do not substitute for the actor trigger profile');
+  assert.equal(explicit.attacker.shield, 0);
+  assert.equal(explicit.attacker.manaShieldLayer, null);
 
-  const malformed = runManaShieldEngineProc(manaShieldProc({
-    coreAttackUsed: 120,
-    rate: 0.25,
-    flatBonus: '7.5'
-  }));
-  assertNoManaTrigger(malformed, 'malformed payload without an actor trigger profile');
+  const inheritedProc = Object.assign(Object.create({ coreAttackUsed: 120 }), manaShieldProc());
+  const inherited = runManaShieldEngineProc(inheritedProc);
+  assert.equal(inherited.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(inherited.attacker.shield, 0);
+
+  let coreGetterCalls = 0;
+  const accessorProc = manaShieldProc();
+  Object.defineProperty(accessorProc, 'coreAttackUsed', {
+    get() { coreGetterCalls += 1; return 120; }
+  });
+  const accessor = runManaShieldEngineProc(accessorProc);
+  assert.equal(accessor.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(coreGetterCalls, 0, 'accessor-backed event inputs must not be invoked');
+  assert.equal(accessor.attacker.shield, 0);
+
+  const missingRate = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, rate: undefined }));
+  assert.equal(missingRate.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(missingRate.attacker.shield, 0);
+
+  let rateGetterCalls = 0;
+  const accessorRateProc = manaShieldProc({ coreAttackUsed: 120 });
+  Object.defineProperty(accessorRateProc, 'rate', {
+    get() { rateGetterCalls += 1; return 0.25; }
+  });
+  const accessorRate = runManaShieldEngineProc(accessorRateProc);
+  assert.equal(accessorRate.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(rateGetterCalls, 0);
+  assert.equal(accessorRate.attacker.shield, 0);
+
+  let flatBonusGetterCalls = 0;
+  const accessorBonusProc = manaShieldProc({ coreAttackUsed: 120 });
+  Object.defineProperty(accessorBonusProc, 'flatBonus', {
+    get() { flatBonusGetterCalls += 1; return 7.5; }
+  });
+  const accessorBonus = runManaShieldEngineProc(accessorBonusProc);
+  assert.equal(accessorBonus.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(flatBonusGetterCalls, 0);
+  assert.equal(accessorBonus.attacker.shield, 0);
+
+  const inheritedRateProc = Object.assign(
+    Object.create({ rate: 0.25 }),
+    manaShieldProc({ coreAttackUsed: 120 })
+  );
+  delete inheritedRateProc.rate;
+  const inheritedRate = runManaShieldEngineProc(inheritedRateProc);
+  assert.equal(inheritedRate.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(inheritedRate.attacker.shield, 0);
+
+  const inheritedBonusProc = Object.assign(
+    Object.create({ flatBonus: 7.5 }),
+    manaShieldProc({ coreAttackUsed: 120 })
+  );
+  const inheritedBonus = runManaShieldEngineProc(inheritedBonusProc);
+  assert.equal(inheritedBonus.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(inheritedBonus.attacker.shield, 0);
+
+  const malformedCore = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: '120' }));
+  assert.equal(malformedCore.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(malformedCore.attacker.shield, 0);
+
+  const negativeRate = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, rate: -0.25 }));
+  assert.equal(negativeRate.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(negativeRate.attacker.shield, 0);
+
+  const malformedBonus = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, flatBonus: '7.5' }));
+  assert.equal(malformedBonus.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(malformedBonus.attacker.shield, 0);
+
+  const nullBonus = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, flatBonus: null }));
+  assert.equal(nullBonus.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(nullBonus.attacker.shield, 0);
 }
 
 for (const field of ['coreAttackUsed', 'rate', 'flatBonus']) {
@@ -332,9 +389,9 @@ for (const [coreAttackUsed, rate, flatBonus] of [
 }
 
 
-// Native must preserve the profile-required Mana Shield trigger uncertainty.
- // The Engine cannot activate this proc from a caller chance; the amount/lifecycle
- // helpers below remain independently testable without claiming a live trigger.
+// The Native transition must retain each unresolved Mana Shield disposition
+// as decision uncertainty. These are not harmless "no shield applied" outcomes:
+// an unknown trigger amount, source overlap or lower refresh can change rankings.
 function nativeManaShieldFighter(id, side, shield = 0) {
   const unit = api.effects.makeCombatant({
     id, side, class: 'Warrior', maxHP: 100000, hp: 100000, shield,
@@ -404,29 +461,34 @@ function runNativeManaShieldDisposition({
 
 const nativeManaShieldCases = [
   {
-    name: 'missing-rate-still-no-profile',
+    name: 'missing-rate',
     procFields: { coreAttackUsed: 120 },
     expected: 'trigger_eligibility_unknown_no_sample'
   },
   {
-    name: 'missing-core-attack-used-still-no-profile',
+    name: 'missing-core-attack-used',
     procFields: { rate: 0.25 },
     expected: 'trigger_eligibility_unknown_no_sample'
   },
   {
-    name: 'missing-flat-bonus-still-no-profile',
+    name: 'missing-flat-bonus',
     procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: null },
     expected: 'trigger_eligibility_unknown_no_sample'
   },
   {
-    name: 'generic-overlap-still-no-profile',
+    name: 'generic-overlap',
     shield: 25,
     procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
     expected: 'trigger_eligibility_unknown_no_sample'
   },
   {
-    name: 'lower-refresh-still-no-profile',
+    name: 'lower-refresh',
     existingManaShield: { coreAttackUsed: 400, rate: 0.25, flatBonus: 1 },
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
+    expected: 'trigger_eligibility_unknown_no_sample'
+  },
+  {
+    name: 'fully-specified-but-unbound-trigger',
     procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
     expected: 'trigger_eligibility_unknown_no_sample'
   }
@@ -435,32 +497,46 @@ const nativeManaShieldCases = [
 const nativeManaShieldRuns = [];
 for (const row of nativeManaShieldCases) {
   const actual = runNativeManaShieldDisposition(row);
-  assert.equal(actual.procResult.applied.status, row.expected,
-    row.name + ' must retain its precise Engine disposition in Native public events');
+  assert.equal(actual.procResult.status, 'unknown_probability');
+  assert.equal(actual.procResult.triggered, null);
+  assert.equal(actual.procResult.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(actual.procResult.recipientId, null);
+  assert.equal(Object.hasOwn(actual.procResult, 'probability'), false);
+  assert.deepEqual(actual.procResult.applied, {
+    status: row.expected,
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
+  assert.equal(actual.actor.shield, 0);
+  assert.equal(actual.actor.manaShieldLayer, null);
   assert.ok(actual.result.uncertainty.some(item =>
     item.includes('proc resolution unresolved:') && item.includes(row.expected)),
   row.name + ' must remain in the explicit Native unresolved-proc ledger rather than being priced as no shield');
   nativeManaShieldRuns.push({ ...actual, name: row.name, expected: row.expected });
 }
 
-// Even complete amount operands plus a caller-supplied chance cannot stand in
-// for the missing actor/profile-bound trigger. Direct activateManaShield()
-// above remains the deterministic amount/lifecycle positive control.
+// A complete amount payload and chance-1 caller value still cannot replace
+// a same-event actor trigger profile. Direct activation helpers remain separate.
 {
   const actual = runNativeManaShieldDisposition({
     name: 'fully-specified-but-unbound-trigger',
     procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
   });
-  assert.equal(actual.procResult.triggered, null);
   assert.equal(actual.procResult.status, 'unknown_probability');
-  assert.equal(actual.procResult.recipientId, null);
+  assert.equal(actual.procResult.triggered, null);
   assert.equal(actual.procResult.reason, 'actor_trigger_profile_required_no_sample');
-  assert.equal(actual.procResult.applied.status, 'trigger_eligibility_unknown_no_sample');
+  assert.equal(actual.procResult.recipientId, null);
+  assert.equal(Object.hasOwn(actual.procResult, 'probability'), false);
+  assert.deepEqual(actual.procResult.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
   assert.equal(actual.actor.shield, 0);
   assert.equal(actual.actor.manaShieldLayer, null);
   assert.ok(actual.result.uncertainty.some(item =>
     item.includes('trigger_eligibility_unknown_no_sample')),
-  'Native must retain the typed unresolved trigger status in its decision ledger');
+  'Native must preserve unbound trigger uncertainty when amount payload is complete');
 }
 
 // Native owner-turn finalization must preserve the Engine's positive-residual
@@ -484,9 +560,10 @@ for (const row of nativeManaShieldCases) {
     'unresolved Mana Shield residual expiry must reject before any owner-turn field mutates');
 }
 
-// The real Strategic Move consumers must abstain before ranking a legal action
-// with a profile-required, non-sampled Mana Shield trigger. Exercise the same
-// boundary for incomplete amount payloads and pre-existing shield ledgers.
+// The real Strategic Move consumer must abstain before ranking a legal action
+// whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
+// each disposition, not only a missing core input: amount, source overlap and
+// lower-regrant alternatives all affect the candidate's simulated continuation.
 (async () => {
   const policy = global.__require('src/strategy/strategic_policy.js');
   for (const row of nativeManaShieldRuns) {
@@ -533,7 +610,7 @@ for (const row of nativeManaShieldCases) {
   // the winner. Keep the full exact set and abstain globally until every
   // candidate outcome is scoreable (or complete bounded worlds are supplied).
   {
-    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used-still-no-profile');
+    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used');
     const resolvedSibling = structuredClone(row.action);
     resolvedSibling.actionId = 'mana-shield-resolved-sibling';
     resolvedSibling.procConfig = [];
@@ -556,7 +633,7 @@ for (const row of nativeManaShieldCases) {
     assert.equal(decision.rankedActions[1].decisionScore, null);
   }
 
-  console.log('Mana Shield input support passed: standalone amount/lifecycle validation, raw R246 preservation, profile-required Engine no-sampling, Native projection, Strategic Move abstention and sibling preservation');
+  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native and deterministic unresolved dispositions, sibling preservation, and Strategic Move abstention');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

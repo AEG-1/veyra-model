@@ -92,7 +92,7 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   cleric_passive: 'trigger_eligibility_unknown',
   keraunion_thunder_chain: 'estimate_only_do_not_sample',
   // Catalog rates are not tied to a same-event actor trigger profile. A caller
-  // chance must not stand in for that required source-bound observation.
+  // chance must not stand in for that source-bound observation.
   mana_shield: 'actor_trigger_profile_required_no_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
