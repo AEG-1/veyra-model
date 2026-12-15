@@ -152,6 +152,7 @@ function testBootstrapFailureVisibility() {
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
+      AbortController,
       performance: { now: () => 1000 },
       setTimeout: () => 1,
       clearTimeout: () => {},
