@@ -286,8 +286,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 263631,
-      "sha256": "094b286e63c561bc7f0cbff3e9099c8f3abbcbd133f98087318f6050d878654a"
+      "bytes": 264135,
+      "sha256": "fd3bbb4f752130865053be6d36437f507819bda678a301190aa035d6df7a48bf"
     },
     {
       "id": "src/core/engine.js",
@@ -431,8 +431,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 104239,
-      "sha256": "2b156ae721efc880e2912ed9b8a8e8dcaad694feeb0185f98a417d7669315283",
+      "bytes": 110693,
+      "sha256": "0630616fabcb7a96500fcbcf8f851202d74d2d0c327023b45d3fccc847f69722",
       "added": true
     },
     {

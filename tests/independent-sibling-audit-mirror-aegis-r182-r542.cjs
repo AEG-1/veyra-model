@@ -507,6 +507,56 @@ assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
   'cyclic prototype rejection must precede all target mutation');
 }
 
+// A hostile Proxy can synthesize a fresh prototype at every step, so
+// cycle detection alone is insufficient. The 64-level bound must stop the
+// walk with a typed rejection and leave the recipient unchanged.
+{
+ const target = damageTarget({ id: 'proxy-prototype-depth-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ let prototypeReads = 0;
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ function freshPrototype() {
+  return new Proxy({}, {
+   getPrototypeOf() {
+    prototypeReads += 1;
+    return freshPrototype();
+   }
+  });
+ }
+ const options = new Proxy({
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('has trap must not run');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('get trap must not run');
+  },
+  getPrototypeOf() {
+   prototypeReads += 1;
+   return freshPrototype();
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(options),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.ok(prototypeReads > 1 && prototypeReads <= 65,
+  'fresh prototype synthesis must be stopped by the 64-level ceiling with a finite trap count');
+ assert.equal(hasTrapCalls, 0,
+  'fresh prototype rejection must not invoke Proxy has');
+ assert.equal(getTrapCalls, 0,
+  'fresh prototype rejection must not read Proxy values');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'fresh prototype rejection must precede all HP/shield mutation');
+}
+
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
 const zeroFactor = api.effects.mirrorAegisCounter({
