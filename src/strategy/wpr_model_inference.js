@@ -1343,12 +1343,16 @@ function createPopulationBoundWprEvaluator(input = {}) {
   }
 
   function prepareFeatureVector(observation, featureContext) {
-    const safeObservation = immutableSnapshot(observation);
+    let safeObservation = immutableSnapshot(observation);
     const safeFeatureContext = immutableSnapshot(featureContext);
     if (!isRecord(safeObservation) || !isRecord(safeFeatureContext)) {
       fail('WPR feature observation/context must be plain objects',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // The exported per-observation evaluator is also a public WPR entrypoint.
+    // Apply the same private/exchange/conditional-row boundary here rather
+    // than relying on callers to have used evaluateWprBeliefProjection().
+    safeObservation = sanitizeWprObservationFeatureRows(safeObservation);
     const providerOutput = featureProvider(safeObservation, safeFeatureContext);
     const features = immutableSnapshot(providerOutput);
     if (!isRecord(features)) {
@@ -1467,7 +1471,7 @@ function createPopulationBoundWprEvaluator(input = {}) {
     evaluate(observation, context) {
       const input = validateObservationContext(observation, context);
       const prepared = prepareFeatureVector(input.safeObservation, input.safeContext);
-      return predictionFromPrepared(prepared, input.safeObservation, input.safeContext);
+      return predictionFromPrepared(prepared, prepared.observation, input.safeContext);
     },
     evaluateCandidateContinuation
   });
@@ -1533,6 +1537,25 @@ function isWprDecisionIneligibleFeature(row) {
   return row.decisionEligible === false
     || isWprNonPublicFeatureField(row.field)
     || isWprNonDecisionTemporalScope(row.temporalScope);
+}
+
+function sanitizeWprObservationFeatureRows(observation) {
+  if (!Array.isArray(observation.features)) return observation;
+  const features = observation.features;
+  if (features.some(row => !isRecord(row)
+      || typeof row.field !== 'string' || !row.field.trim()
+      || (Object.prototype.hasOwnProperty.call(row, 'decisionEligible')
+        && typeof row.decisionEligible !== 'boolean')
+      || (Object.prototype.hasOwnProperty.call(row, 'temporalScope')
+        && typeof row.temporalScope !== 'string'))) {
+    fail('WPR feature rows must use typed field names and Boolean decisionEligible flags when supplied',
+      'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+  }
+  validateWprFeatureProjectionRows(features);
+  const decisionEligibleFeatures = features.filter(row =>
+    !isWprExchangeScopedFeature(row) && !isWprDecisionIneligibleFeature(row));
+  return decisionEligibleFeatures.length === features.length
+    ? observation : immutableSnapshot({ ...observation, features: decisionEligibleFeatures });
 }
 
 function validateWprFeatureProjectionRows(features) {
