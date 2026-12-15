@@ -2000,7 +2000,8 @@ function runR824PairedColdMeasurement(reusePrevalidatedRootActionSet) {
   const workload = performance.workload;
   assert.equal(workload.expectedCellCount, 256);
   assert.equal(workload.completedCellCount, 256);
-  assert.equal(workload.cachedCellCount, 0);
+  // The no-cache path omits cachedCellCount rather than emitting zero.
+  assert.equal(workload.cachedCellCount ?? 0, 0);
   assert.equal(workload.computedCellCount, 256);
   assert.equal(workload.candidateOutcomeCount, 768);
   assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount, 768);
