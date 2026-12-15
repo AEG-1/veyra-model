@@ -14,6 +14,7 @@ const DecisionBenchmark = __require('training/evaluation/strategic_decision_benc
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const HybridPolicy = __require('training/opponents/engine_hybrid_policy_r377.js');
 const Counterfactual = __require('src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 
 function fail(message, code = 'ENGINE_LEARNING_PIPELINE_INVALID', details = null) {
   const error = new Error(message);
@@ -407,6 +408,7 @@ function probabilityLogit(value) {
 }
 
 const WPR_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_binding.v1';
+const WPR_CALIBRATION_MODEL_BINDING_SCHEMA_V2 = 'veyra.r369.wpr_calibration_model_binding.v2';
 const WPR_CALIBRATION_EVALUATOR_SCHEMA = 'veyra.r369.wpr_calibration_evaluator_identity.v2';
 
 function normalizedWprCalibrationTrainerOptions(options = {}) {
@@ -519,8 +521,9 @@ function buildWprCalibrationModelBinding({
   rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256,
   foldCount, foldAssignments, method
 }) {
+  const identityBound = model.version === 7;
   const core = {
-    schema: WPR_CALIBRATION_MODEL_BINDING_SCHEMA,
+    schema: identityBound ? WPR_CALIBRATION_MODEL_BINDING_SCHEMA_V2 : WPR_CALIBRATION_MODEL_BINDING_SCHEMA,
     modelSha256: model.modelSha256,
     trainingRowsSha256,
     trainingInitialStateClusters,
@@ -533,6 +536,12 @@ function buildWprCalibrationModelBinding({
       id: policy.id, version: policy.version, configSha256: policy.configSha256
     },
     simulatorVersion,
+    ...(identityBound ? {
+      simulatorIdentity: EngineSimulatorIdentity.validateSimulatorIdentity(
+        model.simulatorIdentity, 'model.simulatorIdentity'
+      ),
+      simulatorIdentitySha256: model.simulatorIdentitySha256
+    } : {}),
     trainerOptions,
     trainerOptionsSha256: Learning.digest(trainerOptions),
     rolloutFeatureProviderIdentity,
@@ -549,7 +558,7 @@ function buildWprCalibrationModelBinding({
 function validateWprCalibrationModelBindingArtifact(calibration) {
   const binding = calibration?.modelBinding;
   if (!binding || typeof binding !== 'object' || Array.isArray(binding)
-      || binding.schema !== WPR_CALIBRATION_MODEL_BINDING_SCHEMA
+      || ![WPR_CALIBRATION_MODEL_BINDING_SCHEMA, WPR_CALIBRATION_MODEL_BINDING_SCHEMA_V2].includes(binding.schema)
       || !/^[a-f0-9]{64}$/i.test(binding.modelSha256 || '')
       || !/^[a-f0-9]{64}$/i.test(binding.trainingRowsSha256 || '')
       || !/^[a-f0-9]{64}$/i.test(binding.trainingRootIdentitiesSha256 || '')
@@ -577,6 +586,22 @@ function validateWprCalibrationModelBindingArtifact(calibration) {
       || !['platt', 'isotonic'].includes(binding.calibrationMethod)
       || !binding.rolloutFeatureProviderIdentity
       || !binding.evaluatorIdentity || typeof binding.bindingSha256 !== 'string') return false;
+
+  const identityBound = binding.schema === WPR_CALIBRATION_MODEL_BINDING_SCHEMA_V2;
+  if (identityBound) {
+    try {
+      const normalizedIdentity = EngineSimulatorIdentity.validateSimulatorIdentity(
+        binding.simulatorIdentity, 'calibration.modelBinding.simulatorIdentity'
+      );
+      if (normalizedIdentity.version !== binding.simulatorVersion
+          || Learning.digest(normalizedIdentity) !== binding.simulatorIdentitySha256) return false;
+    } catch (_) {
+      return false;
+    }
+  } else if (Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentity')
+      || Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentitySha256')) {
+    return false;
+  }
 
   const clusters = binding.trainingInitialStateClusters;
   const hashes = binding.trainingInitialStateHashes;
@@ -634,6 +659,14 @@ function validateWprCalibrationModelBinding({ model, calibration } = {}) {
     && binding.policyIdentity.version === model.policyVersion
     && binding.policyIdentity.configSha256 === model.policyConfigSha256
     && binding.simulatorVersion === model.simulatorVersion
+    && (model.version === 7
+      ? binding.schema === WPR_CALIBRATION_MODEL_BINDING_SCHEMA_V2
+        && EngineSimulatorIdentity.sameSimulatorIdentity(binding.simulatorIdentity, model.simulatorIdentity)
+        && binding.simulatorIdentitySha256 === model.simulatorIdentitySha256
+        && binding.simulatorIdentitySha256 === Learning.digest(binding.simulatorIdentity)
+      : binding.schema === WPR_CALIBRATION_MODEL_BINDING_SCHEMA
+        && !Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentity')
+        && !Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentitySha256'))
     && Learning.digest(binding.trainerOptions) === Learning.digest(model.trainerOptions)
     && binding.trainerOptionsSha256 === Learning.digest(model.trainerOptions)
     && binding.rolloutFeatureProviderIdentitySha256 === model.rolloutFeatureProviderIdentitySha256
@@ -693,6 +726,27 @@ function fitCrossFittedWprCalibration({ model, rollouts, featureNames, policy, t
   }
   const simulatorVersions = [...new Set(rollouts.map(row => row.simulatorVersion))];
   const simulatorVersion = simulatorVersions.length === 1 ? simulatorVersions[0] : null;
+  const simulatorIdentityRows = rollouts.filter(row =>
+    Object.prototype.hasOwnProperty.call(row, 'simulatorIdentity'));
+  const simulatorIdentityDigests = [...new Set(simulatorIdentityRows.map(row =>
+    String(row.simulatorIdentitySha256 || '').toLowerCase()))];
+  if ((simulatorIdentityRows.length !== 0 && simulatorIdentityRows.length !== rollouts.length)
+      || simulatorIdentityDigests.length > 1
+      || (model.version === 7 && simulatorIdentityRows.length !== rollouts.length)
+      || (model.version === 6 && simulatorIdentityRows.length !== 0)) {
+    fail('WPR calibration rows mix full-identity and version-only simulator evidence',
+      'SELFPLAY_WPR_SIMULATOR_IDENTITY_MIXED');
+  }
+  if (model.version === 7) {
+    const identity = EngineSimulatorIdentity.validateSimulatorIdentity(model.simulatorIdentity,
+      'model.simulatorIdentity');
+    if (!EngineSimulatorIdentity.sameSimulatorIdentity(identity, rollouts[0].simulatorIdentity)
+        || model.simulatorIdentitySha256 !== Learning.digest(identity)
+        || simulatorIdentityDigests[0] !== model.simulatorIdentitySha256) {
+      fail('WPR calibration rows do not reproduce the exact model semantic simulator identity',
+        'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  }
   const trainingRowsSha256 = Learning.digest(rollouts);
   const effectiveTrainerOptions = normalizedWprCalibrationTrainerOptions(trainingOptions);
   if (simulatorVersion == null

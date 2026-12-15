@@ -8,11 +8,25 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const ContinuationReceiptCapability = global.__require('src/strategy/candidate_continuation_receipt_capability.js');
 const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
+  ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
+  'R824 and browser WPR must share the same producer-only capability registry');
+assert.equal(typeof StrategicPolicy.createCandidateContinuationReceiptIssuer, 'undefined');
+assert.equal(typeof StrategicPolicy.assertSimulatorCreatedContinuationReceipt, 'undefined');
+const WprInference = global.__require('src/strategy/wpr_model_inference.js');
+assert.equal(typeof WprInference.createCandidateContinuationReceiptIssuer, 'undefined');
+assert.throws(
+  () => ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer(),
+  error => error.code === 'R824_CONTINUATION_RECEIPT_ISSUER_ALREADY_CLAIMED',
+  'the R824 receipt issuer can be claimed only once by the rollout producer'
+);
 const DIGEST = value => String(value).repeat(64);
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -592,6 +606,38 @@ try {
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
+  const callerCreatedFrozenReceiptPayload = { ...authenticReceipt };
+  delete callerCreatedFrozenReceiptPayload.receiptSha256;
+  const callerCreatedFrozenReceipt = Object.freeze({
+    ...callerCreatedFrozenReceiptPayload,
+    receiptSha256: runner.hashJson(callerCreatedFrozenReceiptPayload)
+  });
+  assert.equal(Object.isFrozen(callerCreatedFrozenReceipt), true);
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(
+    callerCreatedFrozenReceipt
+  ), false,
+  'a caller-created frozen receipt with a self-computed valid digest has no simulator issuance capability');
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(
+      callerCreatedFrozenReceipt
+    ),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
+  );
+  assert.throws(
+    () => WprInference.validateCandidateContinuationReceipt({
+      receipt: callerCreatedFrozenReceipt,
+      expectedBindings: {}
+    }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+    'browser-facing WPR rejects a frozen caller-constructed receipt before field-binding validation'
+  );
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
+  assert.equal(typeof ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(authenticReceipt), 'string');
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt({ ...authenticReceipt }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+    'cloning an authentic receipt does not clone its same-process issuance capability'
+  );
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt({
     ...authenticReceipt
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED');

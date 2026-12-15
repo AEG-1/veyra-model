@@ -11,6 +11,7 @@ on:
       - src/core/**
       - src/strategy/**
       - runtime/**
+      - training/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
       - data/**
@@ -40,6 +41,7 @@ on:
       - src/core/**
       - src/strategy/**
       - runtime/**
+      - training/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
       - data/**

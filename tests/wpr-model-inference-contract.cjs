@@ -12,8 +12,27 @@ const inference = global.__require('src/strategy/wpr_model_inference.js');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
+assert.equal(typeof inference.buildCandidateContinuationFeatures, 'function');
+assert.equal(inference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.featureProvider, inference.buildCandidateContinuationFeatures);
+assert.equal(inference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.sourceSha256.length, 64);
 
 const digest = Learning.digest;
+function rehashBoundCalibration(boundModel) {
+  const calibrationBinding = boundModel.calibrationBinding;
+  const calibration = calibrationBinding.calibration;
+  const modelBinding = calibration.modelBinding;
+  const { bindingSha256: ignoredModelBindingSha256, ...modelBindingCore } = modelBinding;
+  modelBinding.bindingSha256 = digest(modelBindingCore);
+  const { calibrationSha256: ignoredCalibrationSha256, ...calibrationCore } = calibration;
+  calibration.calibrationSha256 = digest(calibrationCore);
+  calibrationBinding.calibrationSha256 = calibration.calibrationSha256;
+  const { bindingSha256: ignoredCalibrationBindingSha256, ...calibrationBindingCore } = calibrationBinding;
+  calibrationBinding.bindingSha256 = digest(calibrationBindingCore);
+  boundModel.calibrationBindingSha256 = calibrationBinding.bindingSha256;
+  const { bindingSha256: ignoredBoundModelSha256, ...boundModelCore } = boundModel;
+  boundModel.bindingSha256 = digest(boundModelCore);
+  return boundModel;
+}
 const providerIdentity = Object.freeze({
   schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
   id: 'r558-synthetic-belief-sequence-features',
@@ -39,9 +58,11 @@ const controllerCounts = {
 };
 const startingAliveCounts = { ally: 1, enemy: 1 };
 
-function makeDomain(opponentId, configChar) {
+function makeDomain(opponentId, configChar, identityBound = false) {
   return {
-    schema: 'veyra.wpr.population_domain.r419.v1',
+    schema: identityBound
+      ? 'veyra.wpr.population_domain.r419.v2'
+      : 'veyra.wpr.population_domain.r419.v1',
     populationId: 'engine_vs_engine',
     matchMode: '1v1',
     sourceKind: 'engine_simulator',
@@ -51,6 +72,10 @@ function makeDomain(opponentId, configChar) {
     policyVersion: ownPolicy.version,
     policyConfigSha256: ownPolicy.configSha256,
     simulatorVersion: simulatorIdentity.version,
+    ...(identityBound ? {
+      simulatorIdentity,
+      simulatorIdentitySha256: digest(simulatorIdentity)
+    } : {}),
     opponentPolicyId: opponentId,
     opponentPolicyVersion: '1.0.0',
     opponentPolicyConfigSha256: configChar.repeat(64),
@@ -91,6 +116,10 @@ function makeRows(domain) {
         policyVersion: ownPolicy.version,
         policyConfigSha256: ownPolicy.configSha256,
         simulatorVersion: simulatorIdentity.version,
+        ...(domain.schema === 'veyra.wpr.population_domain.r419.v2' ? {
+          simulatorIdentity,
+          simulatorIdentitySha256: digest(simulatorIdentity)
+        } : {}),
         deterministicNoLuck: true,
         initialStateCluster: cluster,
         initialStateSha256,
@@ -110,8 +139,8 @@ function makeRows(domain) {
   return rows;
 }
 
-function makeBoundModel(opponentId, configChar) {
-  const domain = makeDomain(opponentId, configChar);
+function makeBoundModel(opponentId, configChar, identityBound = false) {
+  const domain = makeDomain(opponentId, configChar, identityBound);
   const trainingRollouts = makeRows(domain);
   const model = Learning.trainWpr({
     rollouts: trainingRollouts,
@@ -151,6 +180,8 @@ const opponentB = Object.freeze({
 });
 const boundA = makeBoundModel(opponentA.id, '6');
 const boundB = makeBoundModel(opponentB.id, '7');
+const boundV7A = makeBoundModel(opponentA.id, '6', true);
+const boundV7B = makeBoundModel(opponentB.id, '7', true);
 
 assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.modelSha256);
 assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
@@ -161,6 +192,196 @@ assert.throws(() => inference.verifyBoundWprModel({
   calibrationBindingSha256: 'f'.repeat(64)
 }), error => error.code === 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH',
 'R419 calibrationBindingSha256 must match the nested calibration artifact digest');
+
+assert.equal(boundV7A.model.version, 7);
+assert.equal(boundV7A.domain.schema, 'veyra.wpr.population_domain.r419.v2');
+assert.equal(boundV7A.calibration.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v2');
+assert.equal(boundV7A.boundModel.schema, 'veyra.wpr.population_bound_model.r419.v2');
+assert.equal(boundV7A.boundModel.calibrationBinding.schema, 'veyra.wpr.population_calibration_binding.r419.v2');
+assert.deepEqual(boundV7A.boundModel.calibrationBinding.calibration, boundV7A.calibration.calibration);
+assert.equal(boundV7A.boundModel.calibrationBinding.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v2');
+assert.deepEqual(boundV7A.boundModel.calibrationBinding.simulatorIdentity, simulatorIdentity);
+assert.equal(boundV7A.boundModel.calibrationBinding.simulatorIdentitySha256, digest(simulatorIdentity));
+assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
+assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
+
+// Model v6 remains bound to the original version-only R369 contract.
+assert.equal(boundA.model.version, 6);
+assert.equal(boundA.calibration.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v1');
+assert.equal(boundA.boundModel.calibrationBinding.calibration.modelBinding.schema,
+  'veyra.r369.wpr_calibration_model_binding.v1');
+assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.identityBound, false);
+
+// Rehash every enclosing envelope after each mutation so that failures exercise
+// the v6/v7 contract itself, rather than stopping at a stale outer digest.
+const downgradedV7Calibration = structuredClone(boundV7A.boundModel);
+downgradedV7Calibration.calibrationBinding.calibration.modelBinding.schema =
+  'veyra.r369.wpr_calibration_model_binding.v1';
+rehashBoundCalibration(downgradedV7Calibration);
+assert.throws(
+  () => inference.verifyBoundWprModel(downgradedV7Calibration),
+  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
+  'WPR v7 rejects a downgraded R369 v1 calibration binding'
+);
+
+const missingV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
+const missingV7ModelBinding = missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding;
+delete missingV7ModelBinding.simulatorIdentity;
+delete missingV7ModelBinding.simulatorIdentitySha256;
+rehashBoundCalibration(missingV7CalibrationIdentity);
+assert.throws(
+  () => inference.verifyBoundWprModel(missingV7CalibrationIdentity),
+  error => /simulatorIdentity/i.test(String(error.message)),
+  'WPR v7 rejects a missing full simulator identity in the R369 binding'
+);
+
+const wrongV7CalibrationSource = structuredClone(boundV7A.boundModel);
+const wrongV7SourceBinding = wrongV7CalibrationSource.calibrationBinding.calibration.modelBinding;
+wrongV7SourceBinding.simulatorIdentity.sourceSha256 = 'f'.repeat(64);
+wrongV7SourceBinding.simulatorIdentitySha256 = digest(wrongV7SourceBinding.simulatorIdentity);
+rehashBoundCalibration(wrongV7CalibrationSource);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationSource),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects an otherwise self-consistent R369 binding for another R173 source identity'
+);
+
+const wrongV7CalibrationConfig = structuredClone(boundV7A.boundModel);
+const wrongV7ConfigBinding = wrongV7CalibrationConfig.calibrationBinding.calibration.modelBinding;
+wrongV7ConfigBinding.simulatorIdentity.configSha256 = 'e'.repeat(64);
+wrongV7ConfigBinding.simulatorIdentitySha256 = digest(wrongV7ConfigBinding.simulatorIdentity);
+rehashBoundCalibration(wrongV7CalibrationConfig);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationConfig),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects an otherwise self-consistent R369 binding for another R173 semantic configuration'
+);
+
+const wrongV7CalibrationIdentityDigest = structuredClone(boundV7A.boundModel);
+wrongV7CalibrationIdentityDigest.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256 =
+  'f'.repeat(64);
+rehashBoundCalibration(wrongV7CalibrationIdentityDigest);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationIdentityDigest),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects a valid descriptor with a mismatched canonical simulator identity digest'
+);
+
+const unexpectedV6CalibrationIdentity = structuredClone(boundA.boundModel);
+const unexpectedV6ModelBinding = unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding;
+unexpectedV6ModelBinding.simulatorIdentity = simulatorIdentity;
+unexpectedV6ModelBinding.simulatorIdentitySha256 = digest(simulatorIdentity);
+rehashBoundCalibration(unexpectedV6CalibrationIdentity);
+assert.throws(
+  () => inference.verifyBoundWprModel(unexpectedV6CalibrationIdentity),
+  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
+  'WPR v6 rejects unexpected full simulator identity fields in the R369 v1 binding'
+);
+
+const unexpectedV6BindingSchema = structuredClone(boundA.boundModel);
+unexpectedV6BindingSchema.calibrationBinding.calibration.modelBinding.schema =
+  'veyra.r369.wpr_calibration_model_binding.v2';
+rehashBoundCalibration(unexpectedV6BindingSchema);
+assert.throws(
+  () => inference.verifyBoundWprModel(unexpectedV6BindingSchema),
+  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
+  'WPR v6 rejects the R369 v2 calibration binding schema'
+);
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: boundV7A.trainingRollouts.map((row, index) => {
+    if (index !== 0) return row;
+    const copy = { ...row };
+    delete copy.simulatorIdentity;
+    delete copy.simulatorIdentitySha256;
+    return copy;
+  }),
+  featureNames: ['self_hp_fraction', 'opponent_pressure'],
+  policyId: ownPolicy.id,
+  policyVersion: ownPolicy.version,
+  policyConfigSha256: ownPolicy.configSha256,
+  epochs: 10
+}), error => error.code === 'SELFPLAY_WPR_SIMULATOR_IDENTITY_MIXED',
+'mixed version-only and full-identity training rows are rejected');
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: boundV7A.trainingRollouts.map((row, index) => index === 0
+    ? { ...row, simulatorIdentitySha256: 'f'.repeat(64) } : row),
+  featureNames: ['self_hp_fraction', 'opponent_pressure'],
+  policyId: ownPolicy.id,
+  policyVersion: ownPolicy.version,
+  policyConfigSha256: ownPolicy.configSha256,
+  epochs: 10
+}), error => error.code === 'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH',
+'training rows with an incorrect full simulator identity digest are rejected');
+
+const versionOnlyDomain = makeDomain(opponentA.id, '6', false);
+const versionOnlyDomainIdentity = R419.validatePopulationDomain(versionOnlyDomain);
+const fullIdentityRowsUnderVersionOnlyDomain = boundV7A.trainingRollouts.map(row => ({
+  ...row,
+  populationContractSha256: versionOnlyDomainIdentity.sha256
+}));
+assert.throws(() => R419.bindWprModelToPopulation({
+  model: boundV7A.model,
+  trainingRollouts: fullIdentityRowsUnderVersionOnlyDomain,
+  domainContract: versionOnlyDomain,
+  calibration: null
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH',
+'a version-only R419 v1 population rejects full-identity WPR v7 rollout rows');
+
+assert.throws(() => R419.validatePopulationDomain({
+  ...boundV7A.domain,
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 population validates the four-field descriptor digest');
+
+// A v7 model may be internally self-consistent and still belong to another
+// simulator implementation. R419 must compare the complete model identity to
+// the population contract before examining rollout rows or binding it.
+const foreignSimulatorModel = structuredClone(boundV7A.model);
+foreignSimulatorModel.simulatorIdentity.configSha256 = 'e'.repeat(64);
+foreignSimulatorModel.simulatorIdentitySha256 = digest(foreignSimulatorModel.simulatorIdentity);
+const foreignSimulatorModelCore = {
+  policyId: foreignSimulatorModel.policyId,
+  policyVersion: foreignSimulatorModel.policyVersion,
+  policyConfigSha256: foreignSimulatorModel.policyConfigSha256,
+  simulatorVersion: foreignSimulatorModel.simulatorVersion,
+  simulatorIdentity: foreignSimulatorModel.simulatorIdentity,
+  simulatorIdentitySha256: foreignSimulatorModel.simulatorIdentitySha256,
+  rolloutFeatureProviderIdentity: foreignSimulatorModel.rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: foreignSimulatorModel.rolloutFeatureProviderIdentitySha256,
+  featureNames: foreignSimulatorModel.featureNames,
+  coefficients: foreignSimulatorModel.coefficients,
+  outcomeTarget: foreignSimulatorModel.outcomeTarget,
+  drawTreatment: foreignSimulatorModel.drawTreatment,
+  trainingOutcomeCounts: foreignSimulatorModel.trainingOutcomeCounts,
+  trainingDecisiveInitialStateClusterCount: foreignSimulatorModel.trainingDecisiveInitialStateClusterCount,
+  trainingDecisiveInitialStateClustersSha256: foreignSimulatorModel.trainingDecisiveInitialStateClustersSha256,
+  trainingDrawOnlyInitialStateClusterCount: foreignSimulatorModel.trainingDrawOnlyInitialStateClusterCount,
+  trainingRowsSha256: foreignSimulatorModel.trainingRowsSha256,
+  trainingInitialStateClusters: foreignSimulatorModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: foreignSimulatorModel.trainingInitialStateHashes,
+  ...(foreignSimulatorModel.trainingRootIdentities
+    ? { trainingRootIdentities: foreignSimulatorModel.trainingRootIdentities } : {}),
+  ...(foreignSimulatorModel.trainerOptions
+    ? { trainerOptions: foreignSimulatorModel.trainerOptions } : {})
+};
+foreignSimulatorModel.modelSha256 = digest(foreignSimulatorModelCore);
+assert.equal(inference.validateWprModel(foreignSimulatorModel).modelVersion, 7);
+assert.throws(() => R419.bindWprModelToPopulation({
+  model: foreignSimulatorModel,
+  trainingRollouts: boundV7A.trainingRollouts,
+  domainContract: boundV7A.domain,
+  calibration: null
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 rejects a self-consistent WPR v7 model from another simulator configuration before row validation');
+
+assert.throws(() => inference.verifyBoundWprModel({
+  ...boundV7A.boundModel,
+  simulatorIdentity: { ...simulatorIdentity, configSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH'
+  || error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'bound WPR v7 cannot replace its full semantic simulator identity');
 
 const decisionPointIdentity = Object.freeze({
   schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
@@ -215,10 +436,15 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   };
 }
 let exchangeFeatureRowsDeliveredToProvider = 0;
+let decisionIneligibleFeatureRowsDeliveredToProvider = 0;
+let featureProviderInvocationCount = 0;
 function featureProvider(observation) {
+  featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
-      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+    decisionIneligibleFeatureRowsDeliveredToProvider += observation.features.filter(row =>
+      row.decisionEligible === false).length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
   }
   return observation.features;
@@ -250,6 +476,214 @@ const observations = new Map([
     features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 }
   }]
 ]);
+
+// Prepared WPR features are bound to the complete immutable source observation,
+// not only its world/cursor labels. A prepared vector cannot be relabelled onto
+// a different payload that happens to reuse the same declared world identity.
+const preparedWorldA = observations.get(worldA.worldId);
+const preparedContextA = makeContext(boundA.domain, opponentA, worldA);
+const preparedFeaturesA = evaluatorA.extractFeatures(preparedWorldA, preparedContextA);
+const preparedPredictionA = evaluatorA.evaluateWithPreparedFeatures(
+  preparedFeaturesA, preparedFeaturesA.observation, preparedContextA
+);
+const ordinaryPredictionA = evaluatorA.evaluate(preparedWorldA, preparedContextA);
+assert.equal(preparedPredictionA.probability, ordinaryPredictionA.probability,
+  'exact immutable prepared-observation reuse preserves WPR prediction parity');
+const sameWorldDifferentPayload = {
+  ...preparedWorldA,
+  features: { ...preparedWorldA.features, self_hp_fraction: 0.01 }
+};
+assert.throws(() => evaluatorA.evaluateWithPreparedFeatures(
+  preparedFeaturesA, sameWorldDifferentPayload, preparedContextA
+), error => error.code === 'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH',
+'prepared features reject another payload with the same world and decision-point identities');
+
+// WPR owns a private same-process capability check. A clone or caller-authored
+// object cannot be promoted by supplying a validator callback.
+assert.equal(typeof evaluatorA.evaluateCandidateContinuation, 'function');
+assert.throws(
+  () => evaluatorA.evaluateCandidateContinuation({ receipt: {}, expectedBindings: {} }),
+  error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+  'browser-safe WPR rejects receipts not issued by the loaded R824 producer'
+);
+assert.throws(
+  () => inference.evaluateCandidateContinuation({
+    receipt: {}, expectedBindings: {}, receiptValidator: () => ({})
+  }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATION_INPUT_INVALID',
+  'WPR rejects caller-supplied receipt validator injection'
+);
+assert.throws(
+  () => inference.createPopulationBoundWprEvaluator({ continuationReceiptValidator: () => ({}) }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
+  'population-bound WPR factory rejects caller-supplied receipt validator injection'
+);
+assert.throws(
+  () => inference.createPopulationBoundWprEvaluator({ receiptValidator: () => ({}) }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
+  'population-bound WPR factory also rejects legacy receiptValidator injection'
+);
+
+// The browser entry exposes the maintained WPR surface, not the internal
+// producer-only continuation receipt issuer capability. External browser callers can validate
+// genuine R824 objects but cannot claim the one-time issuer or mint receipts.
+const browserDecisionKernel = global.__require('src/entry/player_decision_kernel.js');
+const browserReceiptVerifier = global.__require(
+  'src/strategy/candidate_continuation_receipt_verifier.js'
+);
+const browserStrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+assert.equal(browserDecisionKernel.wprModelInference, inference);
+assert.deepEqual(Object.keys(browserReceiptVerifier).sort(), [
+  'assertSimulatorCreatedContinuationReceipt',
+  'isSimulatorCreatedContinuationReceipt',
+  'validateSimulatorCreatedContinuationReceipt'
+]);
+assert.equal(Object.hasOwn(browserReceiptVerifier,
+  'createCandidateContinuationReceiptIssuer'), false);
+assert.equal(Object.hasOwn(browserStrategicPolicy,
+  'createCandidateContinuationReceiptIssuer'), false);
+const wprSource = require('node:fs').readFileSync(
+  require.resolve('../src/strategy/wpr_model_inference.js'), 'utf8'
+);
+assert.match(wprSource, /candidate_continuation_receipt_verifier\.js/);
+assert.doesNotMatch(wprSource, /candidate_continuation_receipt_capability\.js/,
+  'browser WPR imports only the verify-only facade, never the producer capability module');
+
+// Traverse the complete value graph exposed by the browser entry point, not
+// only the WPR object itself. The internal issuer module is not in this public
+// object graph; browser consumers receive only the verify-only facade.
+function assertNoReceiptMintCapability(value, seen = new WeakSet()) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')
+      || seen.has(value)) return;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    const name = String(key);
+    assert.equal(
+      /createCandidateContinuationReceiptIssuer|register.*continuation.*receipt|mint.*continuation.*receipt/i.test(name),
+      false,
+      'browser-reachable exports must not expose a receipt mint/registration capability'
+    );
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor && Object.hasOwn(descriptor, 'value')) {
+      assertNoReceiptMintCapability(descriptor.value, seen);
+    }
+  }
+}
+assertNoReceiptMintCapability(browserDecisionKernel);
+// Root-state WPR remains available and unchanged; only the unsupported
+// candidate-conditioned continuation API is fail-closed.
+assert.equal(evaluatorA.evaluate(
+  preparedWorldA,
+  preparedContextA
+).probability, ordinaryPredictionA.probability);
+
+const evaluatorV7A = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundV7A.boundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-wpr-v7-evaluator-opponent-a'
+});
+const v7Prediction = evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundV7A.domain, opponentA, worldA)
+);
+assert.equal(v7Prediction.modelVersion, 7);
+assert.equal(v7Prediction.simulatorTrainingBinding.trainingBoundField,
+  'full_r173_semantic_identity_v1');
+assert.equal(v7Prediction.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+assert.deepEqual(v7Prediction.simulatorIdentity, simulatorIdentity);
+
+const populationV7Evaluator = R419.createWprPopulationEvaluator({
+  boundModel: boundV7A.boundModel,
+  featureProvider: observation => observation.features
+});
+const v7PopulationContext = {
+  populationContractSha256: boundV7A.boundModel.populationContractSha256,
+  matchMode: boundV7A.domain.matchMode,
+  controllerCounts,
+  startingAliveCounts,
+  simulatorIdentity
+};
+const v7PopulationPrediction = populationV7Evaluator.evaluate({
+  features: { self_hp_fraction: 0.82, opponent_pressure: 0.21 }
+}, v7PopulationContext);
+assert.equal(typeof v7PopulationPrediction.probability, 'number');
+assert.equal(populationV7Evaluator.simulatorTrainingBinding.modelVersion, 7);
+assert.equal(populationV7Evaluator.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+assert.deepEqual(populationV7Evaluator.simulatorIdentity, simulatorIdentity);
+
+// The R419 evaluation report uses the same verified v7 identity binding as
+// the runtime evaluator. These small synthetic rows test the report contract
+// only; the evaluation remains below its independent-outcome qualification floor.
+const uncalibratedV7Binding = R419.bindWprModelToPopulation({
+  model: boundV7A.model,
+  trainingRollouts: boundV7A.trainingRollouts,
+  domainContract: boundV7A.domain,
+  calibration: null
+});
+const v7EvaluationRows = boundV7A.trainingRollouts.map((row, index) => {
+  const cluster = 'r558-v7-evaluation-cluster-' + String(Math.floor(index / 2)).padStart(2, '0');
+  const initialStateSnapshot = {
+    schema: 'r558.synthetic.training-root.v1',
+    cluster,
+    fixtureVersion: 2
+  };
+  const features = {
+    ...row.features,
+    self_hp_fraction: Math.max(0.05, Math.min(0.95,
+      row.features.self_hp_fraction + (index % 2 ? 0.01 : -0.01)))
+  };
+  return {
+    ...row,
+    initialStateCluster: cluster,
+    initialStateSha256: digest(initialStateSnapshot),
+    initialStateSnapshot,
+    stateFeaturesSha256: digest(features),
+    features
+  };
+});
+const v7PopulationReport = R419.evaluateWprPopulation({
+  boundModel: uncalibratedV7Binding,
+  rollouts: v7EvaluationRows,
+  domainContract: boundV7A.domain,
+  bootstrapReplicates: 200,
+  minimumEvaluationOutcomes: 100,
+  minimumIndependentClusters: 10,
+  minimumClusterBootstrapReplicates: 200
+});
+assert.deepEqual(v7PopulationReport.simulatorIdentity, simulatorIdentity);
+assert.deepEqual(v7PopulationReport.simulatorTrainingBinding, {
+  modelVersion: 7,
+  trainingBoundField: 'full_r173_semantic_identity_v1',
+  exactSimulatorSourceIdentityBoundToTraining: true
+});
+assert.equal(v7PopulationReport.calibration, null);
+assert.equal(v7PopulationReport.gates.populationWprQualified, false,
+  'small synthetic v7 evaluation rows cannot qualify WPR quality');
+assert.throws(() => populationV7Evaluator.evaluate({
+  features: { self_hp_fraction: 0.82, opponent_pressure: 0.21 }
+}, {
+  ...v7PopulationContext,
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 runtime evaluator rejects a simulator source digest that differs from training');
+
+assert.throws(() => evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  {
+    ...makeContext(boundV7A.domain, opponentA, worldA),
+    simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+  }
+), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'WPR v7 inference rejects a runtime source digest that differs from training');
+
+assert.throws(() => evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundV7A.domain, opponentB, worldA)
+), error => error.code === 'WPR_RUNTIME_OPPONENT_POLICY_MISMATCH',
+'WPR v7 inference remains bound to its exact opponent-policy training population');
+
 // The evaluator owns an immutable, verified copy of its model and calibration.
 // Mutating the caller's original JSON objects after construction must not alter
 // the prediction or invalidate the evaluator's prevalidated model identity.
@@ -279,6 +713,33 @@ const afterCallerMutationProbability = snapshotEvaluator.evaluate(
 assert.equal(afterCallerMutationProbability, snapshotReferenceProbability,
   'model weights and calibration must be isolated after the evaluator validates its snapshot');
 
+// Snapshot budgets apply to the complete graph, not independently to each
+// container. The legal maximum depth remains usable; the next level is rejected.
+function nestedSnapshot(depth) {
+  let value = {};
+  for (let index = 0; index < depth; index += 1) value = { child: value };
+  return value;
+}
+assert.doesNotThrow(() => inference.immutableSnapshot(nestedSnapshot(64)),
+  'the declared maximum JSON nesting depth remains accepted');
+assert.throws(() => inference.immutableSnapshot(nestedSnapshot(65)),
+  error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+  'one level beyond the global nesting limit is rejected before deeper recursion');
+
+// Every individual child array is far below the per-container ceiling. The
+// second case exceeds only the aggregate node budget, proving that nested
+// containers cannot multiply the amount of snapshot work without bound.
+const withinAggregateSnapshotBudget = Array.from(
+  { length: 127 }, () => new Array(1024).fill(0)
+);
+assert.doesNotThrow(() => inference.immutableSnapshot(withinAggregateSnapshotBudget),
+  'a multi-container graph below the aggregate entry limit remains accepted');
+const overAggregateSnapshotBudget = Array.from(
+  { length: 128 }, () => new Array(1024).fill(0)
+);
+assert.throws(() => inference.immutableSnapshot(overAggregateSnapshotBudget),
+  error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+  'many individually small containers cannot exceed the aggregate entry budget');
 
 const accessorBoundModel = structuredClone(boundA.boundModel);
 let modelGetterCalls = 0;
@@ -472,6 +933,9 @@ const matrix = inference.evaluateWprConditionalWorldMatrix({
   predictions: predictionRows
 });
 assert.equal(matrix.status, 'complete_conditional_world_matrix');
+assert.equal(matrix.schema, 'veyra.wpr.conditional_world_matrix.r558.v2');
+assert.equal(matrix.stateWorldCount, 2);
+assert.equal(matrix.worldIdCount, 2);
 assert.equal(matrix.expectedCellCount, 4);
 assert.equal(matrix.completedCellCount, 4);
 assert.equal(matrix.probabilitiesAssigned, false);
@@ -479,8 +943,89 @@ assert.equal(matrix.worldLikelihoodsAssigned, false);
 assert.equal(matrix.weightedProbability, null);
 assert.equal(matrix.predictions.length, 4);
 assert.equal(matrix.perWorld.length, 2);
+assert.deepEqual(matrix.worldKnownness, worlds.map(world => ({
+  worldId: world.worldId,
+  worldStateSha256: world.worldStateSha256,
+  knownnessSha256: world.knownnessSha256
+})), 'the normalized WPR matrix must preserve each exact source-world state and knownness identity');
+assert.equal(matrix.predictions.every(row => {
+  const sourceWorld = worlds.find(world => world.worldId === row.worldId);
+  return typeof row.worldStateSha256 === 'string'
+    && row.worldStateSha256 === sourceWorld.worldStateSha256
+    && typeof row.knownnessSha256 === 'string'
+    && row.knownnessSha256 === sourceWorld.knownnessSha256
+    && ['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+      'cluster_cross_fitted_isotonic'].includes(row.calibrationKind);
+}), true, 'per-cell WPR predictions must retain exact state/knownness identity and calibration kind');
+assert.deepEqual(matrix.perWorld.map(row => ({
+  worldId: row.worldId,
+  worldStateSha256: row.worldStateSha256,
+  knownnessSha256: row.knownnessSha256,
+  cellCount: row.cellCount
+})), worlds.map(world => ({
+  worldId: world.worldId,
+  worldStateSha256: world.worldStateSha256,
+  knownnessSha256: world.knownnessSha256,
+  cellCount: 2
+})));
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
+
+// Distinct source IDs can be aliases of the same semantic state/knownness
+// materialization. Preserve both source-ID × policy cells and provenance rows,
+// but report one semantic state world to consumers.
+const aliasWorldId = 'world-observed-high-hp-alias';
+const aliasEvidenceRef = 'fixture://r558/' + aliasWorldId;
+const aliasWorldA = Object.freeze({
+  ...worldA,
+  worldId: aliasWorldId,
+  evidenceRef: aliasEvidenceRef,
+  evidenceSha256: digest({ evidenceRef: aliasEvidenceRef })
+});
+const aliasObservationA = Object.freeze({
+  ...observations.get(worldA.worldId),
+  worldIdentity: aliasWorldA
+});
+const aliasPredictionA = evaluatorA.evaluate(
+  aliasObservationA, makeContext(boundA.domain, opponentA, aliasWorldA)
+);
+const aliasPredictionB = evaluatorB.evaluate(
+  aliasObservationA, makeContext(boundB.domain, opponentB, aliasWorldA)
+);
+const aliasMatrix = inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: [worldA, aliasWorldA],
+  opponentPolicies: [opponentA, opponentB],
+  predictions: [
+    predictionRows[0],
+    predictionRows[1],
+    { worldId: aliasWorldId, opponentPolicyIdentity: opponentA, prediction: aliasPredictionA },
+    { worldId: aliasWorldId, opponentPolicyIdentity: opponentB, prediction: aliasPredictionB }
+  ]
+});
+assert.equal(aliasMatrix.stateWorldCount, 1,
+  'identical state and knownness digests count as one semantic WPR world');
+assert.equal(aliasMatrix.worldIdCount, 2,
+  'distinct source IDs remain present for exact WPR prediction/provenance joins');
+assert.equal(aliasMatrix.expectedCellCount, 4);
+assert.equal(aliasMatrix.completedCellCount, 4);
+assert.equal(aliasMatrix.worldKnownness.length, 2);
+assert.equal(aliasMatrix.perWorld.length, 2);
+assert.deepEqual(aliasMatrix.worldKnownness.map(row => row.worldId),
+  [worldA.worldId, aliasWorldId]);
+assert.deepEqual(aliasMatrix.worldKnownness[0], {
+  worldId: worldA.worldId,
+  worldStateSha256: worldA.worldStateSha256,
+  knownnessSha256: worldA.knownnessSha256
+});
+assert.deepEqual(aliasMatrix.worldKnownness[1], {
+  worldId: aliasWorldId,
+  worldStateSha256: aliasWorldA.worldStateSha256,
+  knownnessSha256: aliasWorldA.knownnessSha256
+});
+assert.equal(aliasMatrix.probabilitiesAssigned, false);
+assert.equal(aliasMatrix.worldLikelihoodsAssigned, false);
+assert.equal(aliasMatrix.weightedProbability, null);
 
 // The feature payload itself must be bound to the declared state world
 // and exclusive decision point, not merely accompanied by side metadata.
@@ -520,6 +1065,52 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 }), error => error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_DIGEST_MISMATCH'
   || error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
 
+// Each opponent policy remains bound to one exact trained model,
+ // calibration and population contract across every enumerated state world.
+const mixedModelBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, modelSha256: '9'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedModelBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch model weights between state worlds');
+
+const mixedCalibrationBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, calibrationSha256: '8'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedCalibrationBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch calibration between state worlds');
+
+const mixedPopulationBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, populationContractSha256: '7'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedPopulationBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch the trained population contract between worlds');
+
+const unsupportedCalibrationKindRows = predictionRows.map((row, index) => index === 0
+  ? { ...row, prediction: { ...row.prediction, calibrationKind: 'uncalibrated_guess' } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: unsupportedCalibrationKindRows
+}), error => error.code === 'WPR_RUNTIME_PREDICTION_INVALID',
+'conditional WPR rows must carry one declared supported calibration kind');
+
 // Every world-policy cell must be present exactly once.
 assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
   decisionPointIdentity,
@@ -539,9 +1130,28 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 
+const beliefProjectionSourceResponseRef = 'fixture://r558/single-source-response';
+const beliefProjectionSourceResponseSha256 = digest({
+  responseRef: beliefProjectionSourceResponseRef,
+  matchId: decisionPointIdentity.actorId,
+  fixture: 'one-response-many-state-worlds'
+});
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
+  sourceEvidence: {
+    source: 'synthetic_r558_source_response_fixture',
+    responseRef: beliefProjectionSourceResponseRef,
+    responseCursor: {
+      sinceLogId: 3,
+      lastLogId: 5,
+      status: 'contiguous_response_batch_only',
+      contiguous: true
+    },
+    evidenceClass: 'observed_context',
+    sha256: beliefProjectionSourceResponseSha256,
+    evidenceRefs: []
+  },
   decisionPointIdentity,
   decisionPointReady: true,
   wprReady: true,
@@ -561,7 +1171,11 @@ const beliefProjection = {
     };
     return {
       schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
-      worldIdentity: world,
+      worldIdentity: {
+        ...world,
+        evidenceRef: beliefProjectionSourceResponseRef,
+        evidenceSha256: beliefProjectionSourceResponseSha256
+      },
       decisionPointIdentity,
       observationCursor: decisionPointIdentity.decisionCursor,
       featureCutoff: 'pre_action_exclusive',
@@ -587,6 +1201,184 @@ const beliefProjection = {
     };
   })
 };
+
+// The v1.9 teammate projection schema is accepted only when the complete
+// R558 decision-point and world-observation contract is also present. This is
+// a synthetic adapter-boundary test, not evidence that the live producer has
+// authenticated a decision cursor or is currently WPR-ready.
+const teammateV19BeliefProjection = structuredClone(beliefProjection);
+teammateV19BeliefProjection.schema = 'veyra.opponent_runtime_state_features.v1.9.0';
+const v19TeammateCombatStatFields = [
+  'attack_core', 'attack_core_base', 'attack_core_effective',
+  'equipment_attack', 'equipment_attack_base',
+  'defense_core', 'defense_core_base', 'defense_core_effective',
+  'equipment_defense', 'equipment_defense_base',
+  'pet_attack', 'pet_attack_raw_total', 'pet_attack_contribution',
+  'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
+];
+teammateV19BeliefProjection.worldObservations[0].features.push(
+  ...v19TeammateCombatStatFields.map(field => ({
+    actorRef: 'ally:2',
+    actorRole: 'teammate',
+    field: 'observed_combat_stat.' + field,
+    value: 10,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: 'teams.ally.players_by_num.2.' + field,
+    decisionEligible: false
+  })),
+  {
+    actorRef: 'ally:2',
+    actorRole: 'teammate',
+    field: 'exchange.teammate_formula_operand',
+    value: 42,
+    knownness: 'observed_value',
+    evidenceClass: 'observed_context',
+    temporalScope: 'this_exchange_only'
+  }
+);
+const evaluateTeammateV19Projection = featureProjection => inference.evaluateWprBeliefProjection({
+  featureProjection,
+  modelBundles: [
+    {
+      id: 'teammate-v1.9-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'teammate-v1.9-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+const ineligibleProviderRowsBeforeV19 = decisionIneligibleFeatureRowsDeliveredToProvider;
+const exchangeProviderRowsBeforeV19 = exchangeFeatureRowsDeliveredToProvider;
+const teammateV19ProjectedMatrix = evaluateTeammateV19Projection(teammateV19BeliefProjection);
+assert.equal(teammateV19ProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.eventCursorBindingsAccepted, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 16);
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - ineligibleProviderRowsBeforeV19, 0,
+  'the 16 v1.9 teammate direct-stat rows remain diagnostic and never reach the R419 feature provider');
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsExcluded, 1);
+assert.equal(exchangeFeatureRowsDeliveredToProvider - exchangeProviderRowsBeforeV19, 0,
+  'v1.9 exchange-only teammate operands are stripped before the R419 feature provider');
+
+// The expanded allowlist does not bypass any R558 ready/cursor/actor/provider
+// or source-world coverage checks. Reuse the v1.9 schema on each invalid case.
+const v19DecisionNotReady = structuredClone(teammateV19BeliefProjection);
+v19DecisionNotReady.decisionPointReady = false;
+assert.throws(() => evaluateTeammateV19Projection(v19DecisionNotReady),
+  error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+
+const v19CursorMismatch = structuredClone(teammateV19BeliefProjection);
+v19CursorMismatch.decisionCursor = {
+  ...v19CursorMismatch.decisionCursor,
+  eventOrder: v19CursorMismatch.decisionCursor.eventOrder + 1
+};
+assert.throws(() => evaluateTeammateV19Projection(v19CursorMismatch),
+  error => error.code === 'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
+
+const v19ActorMismatch = structuredClone(teammateV19BeliefProjection);
+v19ActorMismatch.decisionPointIdentity = {
+  ...v19ActorMismatch.decisionPointIdentity,
+  actorId: 'r558-other-actor'
+};
+assert.throws(() => evaluateTeammateV19Projection(v19ActorMismatch),
+  error => error.code === 'WPR_RUNTIME_DECISION_POINT_MISMATCH');
+
+const v19ProviderMismatch = structuredClone(teammateV19BeliefProjection);
+v19ProviderMismatch.provider = {
+  ...v19ProviderMismatch.provider,
+  sourceSha256: 'a'.repeat(64)
+};
+assert.throws(() => evaluateTeammateV19Projection(v19ProviderMismatch),
+  error => error.code === 'WPR_RUNTIME_BELIEF_PROVIDER_MISMATCH');
+
+const v19ResponseIdentityMismatch = structuredClone(teammateV19BeliefProjection);
+const mixedResponseRef = 'fixture://r558/another-source-response';
+v19ResponseIdentityMismatch.worldObservations[1].worldIdentity.evidenceRef = mixedResponseRef;
+v19ResponseIdentityMismatch.worldObservations[1].worldIdentity.evidenceSha256 = digest({
+  responseRef: mixedResponseRef,
+  fixture: 'different-response'
+});
+assert.throws(() => evaluateTeammateV19Projection(v19ResponseIdentityMismatch),
+  error => error.code === 'WPR_RUNTIME_SOURCE_RESPONSE_MISMATCH',
+  'a v1.9 world from a different source response cannot be mixed into this decision projection');
+
+const v19CoverageMismatch = structuredClone(teammateV19BeliefProjection);
+v19CoverageMismatch.coverage.worldCount += 1;
+assert.throws(() => evaluateTeammateV19Projection(v19CoverageMismatch),
+  error => error.code === 'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID');
+assert.equal(teammateV19ProjectedMatrix.qualification,
+  'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+
+// v1.9 does not bypass the source-authenticated decision-time readiness gates.
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: { ...teammateV19BeliefProjection, wprReady: false },
+  modelBundles: [
+    { id: 'not-ready-v1.9-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'not-ready-v1.9-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.9 schema acceptance must not make an unready producer projection consumable');
+
+// Unknown intermediate/forward schemas stay closed until explicitly reviewed.
+const unsupportedBeliefProjection = {
+  ...beliefProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.8.0'
+};
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: unsupportedBeliefProjection,
+  modelBundles: [
+    { id: 'unsupported-v1.8-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'unsupported-v1.8-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'WPR inference rejects unsupported #823 projection schema versions');
+
+// v1.5 is retired. This synthetic receipt exercises schema admission only;
+// it does not assert that the live producer has an authenticated cursor.
+const legacyBeliefProjection = {
+  ...beliefProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.5.0'
+};
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: legacyBeliefProjection,
+  modelBundles: [
+    {
+      id: 'legacy-v1.5-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'legacy-v1.5-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'WPR inference rejects the retired #823 v1.5 projection schema');
+
 const projectedMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
@@ -610,6 +1402,7 @@ const projectedMatrix = inference.evaluateWprBeliefProjection({
 assert.equal(projectedMatrix.expectedCellCount, 4);
 assert.equal(projectedMatrix.completedCellCount, 4);
 assert.equal(projectedMatrix.stateWorldCount, 2);
+assert.equal(projectedMatrix.worldIdCount, 2);
 assert.equal(projectedMatrix.opponentPolicyCount, 2);
 assert.equal(projectedMatrix.worldInventory.complete, true);
 assert.equal(projectedMatrix.worldInventory.generatedWorldCount, 2);
@@ -619,7 +1412,150 @@ assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
 assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
-  'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
+  'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+assert.deepEqual(teammateV19ProjectedMatrix.predictions, projectedMatrix.predictions,
+  'v1.9 schema synchronization does not change model inputs or prediction semantics');
+
+// Exercise semantic alias counting through the maintained belief-projection
+// inference path, not only the lower-level matrix constructor. Both source IDs
+// intentionally reference one identical state/knownness materialization. The
+// WPR producer must preserve both ID × policy cells and their provenance rows.
+const aliasedBeliefProjection = structuredClone(beliefProjection);
+const aliasedSourceObservation = aliasedBeliefProjection.worldObservations[0];
+const projectedAliasWorldId = 'r558-projection-alias-world-a';
+const projectedAliasWorldIdentity = Object.freeze({
+  ...aliasedSourceObservation.worldIdentity,
+  worldId: projectedAliasWorldId,
+  evidenceRef: beliefProjectionSourceResponseRef,
+  evidenceSha256: beliefProjectionSourceResponseSha256
+});
+aliasedBeliefProjection.worldObservations[1] = {
+  ...structuredClone(aliasedSourceObservation),
+  worldIdentity: projectedAliasWorldIdentity
+};
+const aliasedProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: aliasedBeliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-alias-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-alias-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(aliasedProjectedMatrix.schema, 'veyra.wpr.conditional_world_matrix.r558.v2');
+assert.equal(aliasedProjectedMatrix.stateWorldCount, 1,
+  'the projection path counts identical state/knownness materializations once');
+assert.equal(aliasedProjectedMatrix.worldIdCount, 2,
+  'the projection path retains the distinct source IDs');
+assert.equal(aliasedProjectedMatrix.opponentPolicyCount, 2);
+assert.equal(aliasedProjectedMatrix.expectedCellCount, 4);
+assert.equal(aliasedProjectedMatrix.completedCellCount, 4);
+assert.equal(aliasedProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(aliasedProjectedMatrix.worldInventory.generatedWorldCount, 2,
+  'world inventory is measured by source IDs, not semantic materializations');
+assert.equal(aliasedProjectedMatrix.worldInventory.complete, true);
+assert.deepEqual(aliasedProjectedMatrix.worldKnownness.map(row => row.worldId), [
+  aliasedSourceObservation.worldIdentity.worldId,
+  projectedAliasWorldId
+]);
+assert.equal(aliasedProjectedMatrix.worldKnownness[0].worldStateSha256,
+  aliasedProjectedMatrix.worldKnownness[1].worldStateSha256);
+assert.equal(aliasedProjectedMatrix.worldKnownness[0].knownnessSha256,
+  aliasedProjectedMatrix.worldKnownness[1].knownnessSha256);
+assert.equal(aliasedProjectedMatrix.perWorld.length, 2);
+assert.equal(aliasedProjectedMatrix.predictions.length, 4);
+assert.equal(aliasedProjectedMatrix.predictions.every(row =>
+  row.worldStateSha256 === aliasedProjectedMatrix.worldKnownness.find(world =>
+    world.worldId === row.worldId).worldStateSha256), true);
+assert.equal(aliasedProjectedMatrix.probabilitiesAssigned, false);
+assert.equal(aliasedProjectedMatrix.worldLikelihoodsAssigned, false);
+assert.equal(aliasedProjectedMatrix.weightedProbability, null);
+assert.equal(aliasedProjectedMatrix.liveSubmissionAuthorized, false);
+
+// Full-grid R419 v2 inference is separately trained and calibrated under the
+// exact R173 semantic simulator identity. Every opponent-policy model must use
+// the same training-identity version and exact runtime simulator descriptor.
+const projectedV7Matrix = inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-v7-opponent-a',
+      boundModel: boundV7A.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(projectedV7Matrix.expectedCellCount, 4);
+assert.equal(projectedV7Matrix.completedCellCount, 4);
+assert.equal(projectedV7Matrix.predictions.length, 4);
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.modelVersion, 7);
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.trainingBoundField,
+  'full_r173_semantic_identity_v1');
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+
+assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    {
+      id: 'mixed-v6-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'mixed-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED',
+'one WPR world-policy grid cannot mix version-only and full-simulator-identity training contracts');
+
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'wrong-simulator-v7-opponent-a',
+      boundModel: boundV7A.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'wrong-simulator-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'the WPR v7 world-policy session rejects a runtime simulator source digest that differs from training');
 
 
 let sharedProviderCalls = 0;
@@ -773,6 +1709,132 @@ assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsInc
 assert.equal(exchangeFeatureRowsDeliveredToProvider, 0,
   'diagnostic exchange-scoped fields must be stripped before invoking any model feature provider');
 
+// The field prefix alone is authoritative for exchange scope. Optional
+// temporalScope/decisionEligible metadata must not be needed to keep a
+// same-exchange formula operand out of the decision-time feature provider.
+const prefixOnlyExchangeLeak = structuredClone(beliefProjection);
+prefixOnlyExchangeLeak.worldObservations[0].features.push({
+  field: 'exchange.damage_formula_value',
+  value: 123,
+  knownness: 'observed_value',
+  evidenceClass: 'observed_context'
+});
+const exchangeProviderRowsBeforePrefixOnlyLeak = exchangeFeatureRowsDeliveredToProvider;
+const prefixOnlyExchangeLeakResult = inference.evaluateWprBeliefProjection({
+  featureProjection: prefixOnlyExchangeLeak,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(prefixOnlyExchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsExcluded, 1,
+  'an exchange.-prefixed row is excluded even without temporalScope metadata');
+assert.equal(prefixOnlyExchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
+assert.equal(exchangeFeatureRowsDeliveredToProvider - exchangeProviderRowsBeforePrefixOnlyLeak, 0,
+  'an exchange.-prefixed row without optional scope metadata never reaches either model feature provider');
+
+const conditionalLatestExchangeProfileRow = {
+  actorRef: 'enemy:1',
+  actorRole: 'opponent',
+  field: 'latent_profile.conditional-latest-exchange-profile',
+  value: null,
+  knownness: 'conditional_hypothesis',
+  evidenceClass: 'simulator_assumption',
+  temporalScope: 'conditional_composite_exchange_profile',
+  decisionEligible: false,
+  profileValues: { attackCore: 80, defenseCore: 44 },
+  missingEngineFields: ['petAttackContribution'],
+  alternativeKind: 'conditional_latest_exchange_profile',
+  sourceEventChronologyAuthenticated: false,
+  probability: null,
+  probabilityStatus: 'uncalibrated_not_assigned'
+};
+const conditionalProfileLeak = structuredClone(beliefProjection);
+conditionalProfileLeak.worldObservations[0].features.push({
+  ...conditionalLatestExchangeProfileRow
+});
+const conditionalProfileResult = inference.evaluateWprBeliefProjection({
+  featureProjection: conditionalProfileLeak,
+  modelBundles: [
+    { id: 'conditional-profile-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'conditional-profile-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 1);
+assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider, 0,
+  'conditional exchange-derived profile hypotheses must be removed before any trained WPR feature provider');
+
+const malformedConditionalProfileVariants = [
+  {
+    name: 'decision-eligible latest-exchange profile',
+    alter: row => ({ ...row, decisionEligible: true })
+  },
+  {
+    name: 'latest-exchange profile missing decision eligibility',
+    alter: row => {
+      const altered = { ...row };
+      delete altered.decisionEligible;
+      return altered;
+    }
+  },
+  {
+    name: 'latest-exchange profile with asserted chronology',
+    alter: row => ({ ...row, sourceEventChronologyAuthenticated: true })
+  },
+  {
+    name: 'latest-exchange profile with assigned probability',
+    alter: row => ({ ...row, probability: 0.5, probabilityStatus: 'calibrated' })
+  },
+  {
+    name: 'latest-exchange profile relabelled as observed',
+    alter: row => ({ ...row, evidenceClass: 'observed_context' })
+  },
+  {
+    name: 'latest-exchange profile with downgraded temporal scope',
+    alter: row => ({ ...row, temporalScope: 'current_profile_unresolved' })
+  }
+];
+for (const variant of malformedConditionalProfileVariants) {
+  const malformed = structuredClone(beliefProjection);
+  malformed.worldObservations[0].features.push(
+    variant.alter(conditionalLatestExchangeProfileRow)
+  );
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: malformed,
+    modelBundles: [
+      { id: 'malformed-conditional-a', boundModel: boundA.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'malformed-conditional-b', boundModel: boundB.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  variant.name + ' must fail closed before WPR feature projection');
+}
+
+const malformedDecisionEligibility = structuredClone(beliefProjection);
+malformedDecisionEligibility.worldObservations[0].features.push({
+  field: 'latent_profile.malformed-decision-eligibility',
+  value: 1,
+  decisionEligible: 'false'
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: malformedDecisionEligibility,
+  modelBundles: [
+    { id: 'malformed-eligibility-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'malformed-eligibility-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'non-Boolean decisionEligible feature flags must fail closed');
+
 const partialWorldInventory = structuredClone(beliefProjection);
 partialWorldInventory.coverage = {
   worldCount: 2,
@@ -843,12 +1905,17 @@ const scaleWorldObservations = [];
 for (let index = 0; index < 32; index++) {
   const hpFraction = 0.25 + (index % 8) * 0.09;
   const opponentPressure = 0.75 - (index % 8) * 0.08;
-  const worldIdentity = world(
-    'r558-scale-world-' + String(index).padStart(2, '0'),
-    scaleEvidenceClasses[index % scaleEvidenceClasses.length],
-    hpFraction,
-    opponentPressure
-  );
+  const sourceBoundWorldIdentity = Object.freeze({
+    ...world(
+      'r558-scale-world-' + String(index).padStart(2, '0'),
+      scaleEvidenceClasses[index % scaleEvidenceClasses.length],
+      hpFraction,
+      opponentPressure
+    ),
+    evidenceRef: beliefProjection.sourceEvidence.responseRef,
+    evidenceSha256: beliefProjection.sourceEvidence.sha256
+  });
+  const worldIdentity = sourceBoundWorldIdentity;
   const knownnessMap = {
     knownFields: ['self_hp_fraction', 'opponent_pressure']
   };
@@ -880,8 +1947,9 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
+  sourceEvidence: beliefProjection.sourceEvidence,
   decisionPointIdentity,
   decisionPointReady: true,
   wprReady: true,
@@ -917,18 +1985,77 @@ const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparation
 const coldCallStart = process.hrtime.bigint();
 const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
 const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
+const sessionProviderCallsBefore = featureProviderInvocationCount;
 const sessionParityResult = scaleSession.evaluate(scaleProjection);
+assert.equal(featureProviderInvocationCount - sessionProviderCallsBefore, scaleWorldObservations.length,
+  'the prepared session extracts and vectorizes one feature projection per world, not once per policy cell');
 assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
   'prepared-session predictions must exactly match one-shot population-bound evaluation');
 
+const scaleBaselineEvaluators = scaleWorkload.modelBundles.map((bundle, index) => {
+  const domain = scaleBoundModels[index].domain;
+  const opponentPolicyIdentity = {
+    id: domain.opponentPolicyId,
+    version: domain.opponentPolicyVersion,
+    configSha256: domain.opponentPolicyConfigSha256
+  };
+  const contextTemplate = makeContext(domain, opponentPolicyIdentity, scaleWorldObservations[0].worldIdentity);
+  const { worldIdentity: ignoredWorldIdentity, ...contextBase } = contextTemplate;
+  return {
+    id: bundle.id,
+    domain,
+    opponentPolicyIdentity,
+    contextBase: Object.freeze(contextBase),
+    evaluator: inference.createPopulationBoundWprEvaluator({
+      boundModel: bundle.boundModel,
+      featureProvider: bundle.featureProvider,
+      featureProviderIdentity: bundle.featureProviderIdentity,
+      featureProviderIdentitySha256: bundle.featureProviderIdentitySha256,
+      id: bundle.id
+    })
+  };
+});
+function evaluateScalePerPolicyBaseline() {
+  const predictions = [];
+  for (const observation of scaleWorldObservations) {
+    for (const bundle of scaleBaselineEvaluators) {
+      const prediction = bundle.evaluator.evaluate(observation, {
+        ...bundle.contextBase,
+        worldIdentity: observation.worldIdentity
+      });
+      predictions.push({
+        worldId: observation.worldIdentity.worldId,
+        opponentPolicyIdentity: bundle.opponentPolicyIdentity,
+        prediction
+      });
+    }
+  }
+  return inference.evaluateWprConditionalWorldMatrix({
+    decisionPointIdentity,
+    stateWorlds: scaleWorldObservations.map(observation => observation.worldIdentity),
+    opponentPolicies: scaleBaselineEvaluators.map(bundle => bundle.opponentPolicyIdentity),
+    predictions
+  });
+}
+const baselineProviderCallsBefore = featureProviderInvocationCount;
+const scalePerPolicyBaseline = evaluateScalePerPolicyBaseline();
+assert.equal(featureProviderInvocationCount - baselineProviderCallsBefore, 256,
+  'the direct per-policy evaluator rebuilds the feature projection for every world-policy cell');
+assert.deepEqual(scalePerPolicyBaseline.predictions, sessionParityResult.predictions,
+  'shared numeric-vector preparation preserves every per-policy WPR prediction exactly');
+assert.equal(scalePerPolicyBaseline.completedCellCount, 256);
+
 const scaleLatenciesMs = [];
+const baselineLatenciesMs = [];
 const scaleCpuStart = process.cpuUsage();
 const scaleMemoryStart = process.memoryUsage();
 const scaleWallStart = process.hrtime.bigint();
 for (let attempt = 0; attempt < 55; attempt++) {
-  const started = process.hrtime.bigint();
+  let callsBefore = featureProviderInvocationCount;
+  let started = process.hrtime.bigint();
   const result = scaleSession.evaluate(scaleProjection);
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  let elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(featureProviderInvocationCount - callsBefore, 32);
   assert.equal(result.expectedCellCount, 256);
   assert.equal(result.completedCellCount, 256);
   assert.equal(result.worldPolicyGridComplete, true);
@@ -937,6 +2064,16 @@ for (let attempt = 0; attempt < 55; attempt++) {
   assert.equal(result.weightedProbability, null);
   assert.equal(result.predictions.length, 256);
   if (attempt >= 5) scaleLatenciesMs.push(elapsedMs);
+
+  callsBefore = featureProviderInvocationCount;
+  started = process.hrtime.bigint();
+  const baseline = evaluateScalePerPolicyBaseline();
+  elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(featureProviderInvocationCount - callsBefore, 256);
+  assert.equal(baseline.completedCellCount, 256);
+  assert.deepEqual(baseline.predictions, result.predictions,
+    'the per-policy reference remains prediction-identical to the shared-vector path');
+  if (attempt >= 5) baselineLatenciesMs.push(elapsedMs);
 }
 const scaleWallMs = Number(process.hrtime.bigint() - scaleWallStart) / 1e6;
 const scaleCpu = process.cpuUsage(scaleCpuStart);
@@ -947,6 +2084,9 @@ function nearestRankPercentile(values, fraction) {
 }
 const scaleTotalCells = 256 * scaleLatenciesMs.length;
 const scaleTotalMeasuredMs = scaleLatenciesMs.reduce((sum, value) => sum + value, 0);
+const baselineTotalMeasuredMs = baselineLatenciesMs.reduce((sum, value) => sum + value, 0);
+const sessionP50 = nearestRankPercentile(scaleLatenciesMs, 0.50);
+const baselineP50 = nearestRankPercentile(baselineLatenciesMs, 0.50);
 const scaleBenchmark = {
   evidenceClass: 'synthetic_development_host_only',
   qualification: 'not_qualified',
@@ -958,13 +2098,26 @@ const scaleBenchmark = {
   measuredRepetitions: scaleLatenciesMs.length,
   sessionPreparationMs,
   coldOneShotLatencyMs,
+  featureProviderExtractionsPerRun: {
+    sharedSession: 32,
+    directPerPolicyReference: 256,
+    reductionPercent: 87.5
+  },
   steadyStateSessionLatencyMs: {
-    p50: nearestRankPercentile(scaleLatenciesMs, 0.50),
+    p50: sessionP50,
     p95: nearestRankPercentile(scaleLatenciesMs, 0.95),
     p99: nearestRankPercentile(scaleLatenciesMs, 0.99),
     mean: scaleTotalMeasuredMs / scaleLatenciesMs.length
   },
+  directPerPolicyReferenceLatencyMs: {
+    p50: baselineP50,
+    p95: nearestRankPercentile(baselineLatenciesMs, 0.95),
+    p99: nearestRankPercentile(baselineLatenciesMs, 0.99),
+    mean: baselineTotalMeasuredMs / baselineLatenciesMs.length
+  },
+  p50SpeedupAgainstDirectPerPolicyReference: baselineP50 / sessionP50,
   throughputCellsPerSecond: scaleTotalCells / (scaleTotalMeasuredMs / 1000),
+  directPerPolicyReferenceCellsPerSecond: (256 * baselineLatenciesMs.length) / (baselineTotalMeasuredMs / 1000),
   cpuMsIncludingWarmup: (scaleCpu.user + scaleCpu.system) / 1000,
   rssBytesAfter: scaleMemoryEnd.rss,
   heapUsedDeltaBytes: scaleMemoryEnd.heapUsed - scaleMemoryStart.heapUsed,
