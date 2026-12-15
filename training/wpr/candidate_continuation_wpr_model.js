@@ -14,12 +14,15 @@ const MINIMUM_DECISIVE_ROWS = 20;
 const MINIMUM_DECISIVE_MATCH_CLUSTERS = 5;
 const MINIMUM_MODEL_SELECTION_ROWS = 20;
 const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
-const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v3';
+const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v4';
 const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
 const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-sequence-and-interaction-grid';
-const MODEL_SELECTION_POLICY_VERSION = '2.3.0';
+const MODEL_SELECTION_POLICY_VERSION = '2.4.0';
 const MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD =
   'descriptive_between_source_match_cluster_standard_error_not_a_confidence_interval';
+const MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD =
+  'paired_source_match_candidate_minus_selected_log_loss_descriptive_not_inferential';
+const MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE = 1e-12;
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
@@ -433,6 +436,8 @@ function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet(
     minimumNonlinearTrainingMatchClusters: MINIMUM_DECISIVE_MATCH_CLUSTERS,
     minimumNonlinearSelectionMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS,
     clusterUncertaintyMethod: MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
+    pairedClusterComparisonMethod: MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD,
+    pairedClusterTieTolerance: MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE,
     interactionBasis: {
       schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
       featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
@@ -454,6 +459,91 @@ function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet(
  * draws remain in the selection-row provenance digest but are excluded from
  * binary log-loss. This helper never admits receipts or enables scoring.
  */
+/**
+ * Compare every non-selected candidate against the selected candidate on the
+ * same held-out source matches. Positive candidate-minus-selected loss means
+ * the selected candidate did better on that match. Counts use a fixed,
+ * scale-aware floating-point tie tolerance. These are descriptive comparisons,
+ * not inferential tests or a confidence interval.
+ */
+function buildCandidateSelectionPairwiseComparisons(candidateScores, selectedCandidateId) {
+  if (!Array.isArray(candidateScores)) {
+    fail('candidate selection scores are required for paired comparison',
+      'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+  }
+  const selected = candidateScores.find(score => score.candidateId === selectedCandidateId);
+  if (!selected || !Array.isArray(selected.sourceMatchClusterLosses)
+      || selected.sourceMatchClusterLosses.length < MINIMUM_MODEL_SELECTION_CLUSTERS) {
+    fail('selected candidate is missing paired source-match loss evidence',
+      'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+  }
+  const comparisons = candidateScores.filter(score => score.candidateId !== selectedCandidateId)
+    .slice().sort((left, right) => left.candidateId.localeCompare(right.candidateId))
+    .map(candidate => {
+      if (!Array.isArray(candidate.sourceMatchClusterLosses)
+          || candidate.sourceMatchClusterLosses.length !== selected.sourceMatchClusterLosses.length) {
+        fail('candidate scores do not share the selected source-match comparison grid',
+          'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+      }
+      let selectedBetterClusterCount = 0;
+      let equalLossClusterCount = 0;
+      let selectedWorseClusterCount = 0;
+      const sourceMatchClusterLossDifferences = candidate.sourceMatchClusterLosses.map(
+        (row, index) => {
+          const selectedRow = selected.sourceMatchClusterLosses[index];
+          if (!selectedRow || row.sourceMatchClusterId !== selectedRow.sourceMatchClusterId
+              || !Number.isFinite(row.meanLogLoss)
+              || !Number.isFinite(selectedRow.meanLogLoss)) {
+            fail('candidate scores cannot be paired by the same ordered source-match clusters',
+              'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+          }
+          const candidateMinusSelectedMeanLogLoss = row.meanLogLoss - selectedRow.meanLogLoss;
+          if (!Number.isFinite(candidateMinusSelectedMeanLogLoss)) {
+            fail('paired candidate loss difference is non-finite',
+              'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+          }
+          const tolerance = MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE
+            * Math.max(1, Math.abs(row.meanLogLoss), Math.abs(selectedRow.meanLogLoss));
+          if (candidateMinusSelectedMeanLogLoss > tolerance) selectedBetterClusterCount += 1;
+          else if (candidateMinusSelectedMeanLogLoss < -tolerance) selectedWorseClusterCount += 1;
+          else equalLossClusterCount += 1;
+          return Object.freeze({
+            sourceMatchClusterId: row.sourceMatchClusterId,
+            candidateMinusSelectedMeanLogLoss
+          });
+        });
+      const differences = sourceMatchClusterLossDifferences.map(row =>
+        row.candidateMinusSelectedMeanLogLoss);
+      const meanDifference = differences.reduce((sum, value) => sum + value, 0) / differences.length;
+      const sampleDeviation = Math.sqrt(differences.reduce((sum, value) =>
+        sum + (value - meanDifference) ** 2, 0) / (differences.length - 1));
+      const standardError = sampleDeviation / Math.sqrt(differences.length);
+      const minimum = Math.min(...differences);
+      const maximum = Math.max(...differences);
+      if (![meanDifference, sampleDeviation, standardError, minimum, maximum].every(Number.isFinite)
+          || selectedBetterClusterCount + equalLossClusterCount + selectedWorseClusterCount
+            !== differences.length) {
+        fail('paired candidate comparison summaries are invalid',
+          'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+      }
+      return Object.freeze({
+        candidateId: candidate.candidateId,
+        selectedCandidateId,
+        comparisonMethod: MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD,
+        sourceMatchClusterLossDifferences: Object.freeze(sourceMatchClusterLossDifferences),
+        selectedBetterClusterCount,
+        equalLossClusterCount,
+        selectedWorseClusterCount,
+        equalClusterMeanLogLossDifference: meanDifference,
+        betweenClusterLogLossDifferenceStandardDeviation: sampleDeviation,
+        betweenClusterLogLossDifferenceStandardError: standardError,
+        betweenClusterLogLossDifferenceMinimum: minimum,
+        betweenClusterLogLossDifferenceMaximum: maximum
+      });
+    });
+  return Object.freeze(comparisons);
+}
+
 function selectCandidateContinuationTrainer({
   candidateFits,
   selectionRows,
@@ -632,6 +722,7 @@ function selectCandidateContinuationTrainer({
     decisiveSourceMatchClusterIds: Object.freeze(decisiveClusters),
     outcomeCounts: Object.freeze(outcomeCounts),
     candidateScores: Object.freeze(candidateScores),
+    pairwiseComparisons: buildCandidateSelectionPairwiseComparisons(candidateScores, selected.candidateId),
     selectedCandidateId: selected.candidateId,
     selectedModelFamily: selected.modelFamily,
     selectedFeatureTransform: selected.featureTransform,
@@ -649,7 +740,7 @@ function validateCandidateContinuationModelSelection(
     'partition', 'rowsSha256', 'decisiveRowsSha256', 'rowCount', 'decisiveRowCount',
     'drawExcludedRowCount', 'sourceMatchClusterCount', 'sourceMatchClusterIds',
     'decisiveSourceMatchClusterCount', 'decisiveSourceMatchClusterIds',
-    'outcomeCounts', 'candidateScores', 'selectedCandidateId', 'selectedModelFamily',
+    'outcomeCounts', 'candidateScores', 'pairwiseComparisons', 'selectedCandidateId', 'selectedModelFamily',
     'selectedFeatureTransform', 'selectedTrainerOptions', 'selectedLogLoss',
     'selectedCoefficientsSha256', 'tieBreak'
   ], 'candidateContinuationModelSelection');
@@ -789,6 +880,55 @@ function validateCandidateContinuationModelSelection(
     left.weightedLogLoss - right.weightedLogLoss
       || left.candidateId.localeCompare(right.candidateId)
   )[0];
+  const expectedPairwiseComparisons = buildCandidateSelectionPairwiseComparisons(
+    selection.candidateScores, winner.candidateId
+  );
+  if (!Array.isArray(selection.pairwiseComparisons)
+      || selection.pairwiseComparisons.length !== expectedPairwiseComparisons.length) {
+    fail('candidate-continuation paired comparisons do not cover every alternative candidate',
+      'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+  }
+  selection.pairwiseComparisons.forEach((comparison, index) => {
+    exactKeys(comparison, [
+      'candidateId', 'selectedCandidateId', 'comparisonMethod', 'sourceMatchClusterLossDifferences',
+      'selectedBetterClusterCount', 'equalLossClusterCount', 'selectedWorseClusterCount',
+      'equalClusterMeanLogLossDifference', 'betweenClusterLogLossDifferenceStandardDeviation',
+      'betweenClusterLogLossDifferenceStandardError', 'betweenClusterLogLossDifferenceMinimum',
+      'betweenClusterLogLossDifferenceMaximum'
+    ], 'modelSelection.pairwiseComparison');
+    if (!Array.isArray(comparison.sourceMatchClusterLossDifferences)) {
+      fail('candidate-continuation paired per-match differences are missing',
+        'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+    }
+    comparison.sourceMatchClusterLossDifferences.forEach((row, rowIndex) => {
+      exactKeys(row, ['sourceMatchClusterId', 'candidateMinusSelectedMeanLogLoss'],
+        'modelSelection.pairwiseComparison.sourceMatchClusterLossDifference');
+      digest(row.sourceMatchClusterId,
+        'modelSelection.pairwiseComparison.sourceMatchClusterId');
+      if (!Number.isFinite(row.candidateMinusSelectedMeanLogLoss)
+          || row.sourceMatchClusterId !== selection.decisiveSourceMatchClusterIds[rowIndex]) {
+        fail('candidate-continuation paired per-match difference is malformed or out of order',
+          'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+      }
+    });
+    if (comparison.sourceMatchClusterLossDifferences.length !== selection.decisiveSourceMatchClusterCount
+        || ![comparison.equalClusterMeanLogLossDifference,
+          comparison.betweenClusterLogLossDifferenceStandardDeviation,
+          comparison.betweenClusterLogLossDifferenceStandardError,
+          comparison.betweenClusterLogLossDifferenceMinimum,
+          comparison.betweenClusterLogLossDifferenceMaximum].every(Number.isFinite)
+        || ![comparison.selectedBetterClusterCount, comparison.equalLossClusterCount,
+          comparison.selectedWorseClusterCount].every(value => Number.isSafeInteger(value) && value >= 0)
+        || comparison.selectedBetterClusterCount + comparison.equalLossClusterCount
+          + comparison.selectedWorseClusterCount !== selection.decisiveSourceMatchClusterCount) {
+      fail('candidate-continuation paired comparison summaries are invalid',
+        'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+    }
+  });
+  if (sha(selection.pairwiseComparisons) !== sha(expectedPairwiseComparisons)) {
+    fail('candidate-continuation paired comparisons do not reconcile to per-match candidate losses',
+      'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+  }
   const selectedCandidate = expectedCandidateSet.find(candidate => candidate.id === winner.candidateId);
   const selectedOptions = validateTrainerOptions(selection.selectedTrainerOptions);
   if (selection.selectedCandidateId !== winner.candidateId
@@ -1090,6 +1230,7 @@ function fitCandidateContinuationWprModel(input = {}) {
     decisiveSourceMatchClusterCount: selection.decisiveSourceMatchClusterCount,
     decisiveSourceMatchClusterIds: selection.decisiveSourceMatchClusterIds,
     outcomeCounts: selection.outcomeCounts,
+    pairwiseComparisons: selection.pairwiseComparisons,
     candidateScores: selection.candidateScores.map(score => ({
       candidateId: score.candidateId,
       modelFamily: score.modelFamily,
@@ -1735,6 +1876,8 @@ module.exports = Object.freeze({
   MODEL_SELECTION_METRIC,
   MODEL_SELECTION_TIE_BREAK,
   MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
+  MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD,
+  MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE,
   modelSelectionCandidateSet,
   modelSelectionPolicyIdentity,
   minimumModelFamilyRows,
