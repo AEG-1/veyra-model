@@ -950,7 +950,10 @@ function calibrationPredictions(model, rows) {
     const rawProbability = sigmoid(logit);
     return {
       rawProbability,
-      logit,
+      // Fit and inference must transform saturated raw probabilities through
+      // the identical clipping rule; otherwise extreme logits would be fit
+      // on a different scale than the one used by the runtime calibrator.
+      logit: probabilityLogit(rawProbability),
       outcome: row.terminalOutcome,
       sourceMatchClusterId: row.sourceMatchClusterId
     };
