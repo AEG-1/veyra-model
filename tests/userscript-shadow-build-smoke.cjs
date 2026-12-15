@@ -185,12 +185,13 @@ class Element {
 function testBootstrapFailureVisibility() {
   const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
 
-  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount, schedulersAvailable = true }) {
+  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount, schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false }) {
     const body = new Element('body');
     const doc = { body, createElement: tag => new Element(tag) };
     let requests = 0;
     let stopCalls = 0;
-    const context = vm.createContext({
+    let abortControllerGetterCalls = 0;
+    const sandbox = {
       document: doc,
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
@@ -202,7 +203,18 @@ function testBootstrapFailureVisibility() {
       setInterval: () => 1,
       clearInterval: () => {},
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
-    });
+    };
+    if (!abortControllerAvailable) delete sandbox.AbortController;
+    if (abortControllerAccessor) {
+      Object.defineProperty(sandbox, 'AbortController', {
+        configurable: true,
+        get() {
+          abortControllerGetterCalls += 1;
+          throw new Error('AbortController accessor must not execute during bootstrap');
+        }
+      });
+    }
+    const context = vm.createContext(sandbox);
     if (!schedulersAvailable) context.setInterval = undefined;
     context.VEYRA_DECISION_KERNEL_R508 = kernel;
     context.__VEYRA_BROWSER_SHADOW_HOST_R508 = expectedCode === 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
@@ -245,7 +257,7 @@ function testBootstrapFailureVisibility() {
     assert.equal(installed.destroy(), false, 'fallback teardown is idempotent');
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
       'fallback teardown releases the duplicate-install guard');
-    return { stopCalls };
+    return { stopCalls, abortControllerGetterCalls };
   }
 
   exercise({
@@ -256,6 +268,16 @@ function testBootstrapFailureVisibility() {
     expectedCode: 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE',
     schedulersAvailable: false
   });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
+    abortControllerAvailable: false
+  });
+  const abortControllerAccessorFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
+    abortControllerAccessor: true
+  });
+  assert.equal(abortControllerAccessorFailure.abortControllerGetterCalls, 0,
+    'the AbortController accessor is rejected from its descriptor without invoking the getter');
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE',
     hostFactory: null
