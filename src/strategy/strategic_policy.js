@@ -3781,7 +3781,7 @@ function projectUnresolvedActionHypothesis(action) {
           || (typeof value === 'number' && Number.isFinite(value))
           || (Array.isArray(value) && value.every(item => item === null
             || typeof item === 'string' || typeof item === 'boolean'
-            || (typeof item === 'number' && Number.isFinite(item)))) {
+            || (typeof item === 'number' && Number.isFinite(item))))) {
         projected[key] = Array.isArray(value) ? value.slice() : value;
       } else {
         throw new TypeError('unresolved action hypothesis option values must be scalar or flat primitive arrays');
