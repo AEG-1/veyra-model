@@ -721,21 +721,21 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     rootActionSha256: runner.hashJson({ ...wprRootAction, actionId: 'swapped-root-action' }) }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a caller-supplied root action digest that differs from the original candidate');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     sourceWorldIdentity: { ...wprExpectedBindings.sourceWorldIdentity,
       evidenceRef: 'fixture://substituted-world-evidence' } }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a receipt rebound to another source-world evidence reference');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     opponentPolicyIdentity: { ...wprExpectedBindings.opponentPolicyIdentity,
       id: 'substituted-opponent-policy' } }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a receipt rebound to another opponent-policy identity');
 const substitutedRolloutConfiguration = {
   ...wprExpectedBindings.rolloutConfiguration,
@@ -746,7 +746,7 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   expectedBindings: { ...wprExpectedBindings,
     rolloutConfiguration: substitutedRolloutConfiguration,
     rolloutConfigurationSha256: runner.hashJson(substitutedRolloutConfiguration) }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a receipt rebound to another independently hashed rollout configuration');
 assert.throws(() => WprInference.evaluateCandidateContinuation({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
