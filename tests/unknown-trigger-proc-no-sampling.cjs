@@ -55,6 +55,13 @@ const unknownTriggerCases = [
     reason: 'trigger_eligibility_unknown'
   },
   {
+    name: 'Mana Shield actor trigger profile required',
+    effect: 'mana_shield',
+    chance: 1,
+    reason: 'actor_trigger_profile_required_no_sample',
+    payload: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
+  },
+  {
     name: 'Cleric Passive',
     effect: 'cleric_passive',
     chance: 1,
@@ -198,9 +205,9 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'deterministic preview must complete using the descriptor-only proc snapshot');
 }
 
-// Mana Shield's optional flatBonus preserves its established unresolved
-// disposition when inherited. Descriptor inspection must recognize that
-// inheritance without invoking a Proxy has/get trap or applying a shield.
+// The Mana Shield profile gate precedes amount validation. Inherited fields
+// remain descriptor-only: caller Proxy traps are never invoked and the
+// chance-1 proc remains explicitly unresolved without a shield grant.
 {
   const baseline = runProcProxyEngineAttack(() => [], 'proc-proxy-mana-inherited-flat-bonus');
   const counters = { has: 0, get: 0 };
@@ -222,7 +229,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
   const row = actual.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row);
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
 }
 
 // The same inherited optional payload remains unresolved through deterministic
@@ -245,8 +261,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0);
   const row = actual.preview.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row, 'deterministic preview must retain the Mana Shield proc result');
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus',
-    'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
 }
 
 // Proxy-wrapped arrays still satisfy Array.isArray. The proc snapshot must
@@ -1013,7 +1037,8 @@ for (const row of knownNoApplicationCases) {
       procConfig: unknownTriggerCases.map(row => ({
         name: row.name,
         effect: row.effect,
-        chance: row.chance
+        chance: row.chance,
+        ...(row.payload || {})
       })),
       riderOutcomes: {}
     };
@@ -1083,7 +1108,7 @@ for (const row of knownNoApplicationCases) {
     && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
   'stochastic strategic move policy must also abstain rather than rank unresolved proc effects');
-  console.log('Unknown-trigger proc policy passed: five named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
+  console.log('Unknown-trigger proc policy passed: six named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
