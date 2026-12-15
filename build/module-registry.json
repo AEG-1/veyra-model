@@ -293,8 +293,8 @@
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 148174,
-      "sha256": "9ba522aa0d560b49719abb484dcad175c7a2960caaf8b71d2912b538e9d6cb2a"
+      "bytes": 148421,
+      "sha256": "099226edd3591a893548181c5f763335b809c21276898c927eb3ba3cbf4d17f0"
     },
     {
       "id": "src/core/frostfire_profiles.js",
