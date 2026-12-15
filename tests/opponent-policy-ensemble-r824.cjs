@@ -76,6 +76,19 @@ function makeR376RestoreSnapshot(policy, targetPosterior) {
     }
   };
 }
+// A revoked Proxy throws from Array.isArray() itself. The record/array
+// classification is part of the typed boundary and must normalize this before
+// policy creation, rather than leaking the host's raw TypeError.
+{
+  const revoked = Proxy.revocable({ st_low: 1 }, {});
+  revoked.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(revoked.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'a revoked Proxy must fail through the typed target-posterior configuration contract'
+  );
+}
+
 const descriptorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
 const descriptorTrapPosterior = new Proxy({ st_low: 1 }, {
   getPrototypeOf(target) { return Reflect.getPrototypeOf(target); },
