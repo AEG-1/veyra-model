@@ -543,6 +543,325 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
 }
 
+
+/*
+ * Burn's clock and two penalty latches are one atomic Engine state. These
+ * alternatives test a fresh first application at two distinct owner-turn
+ * boundaries plus a still-ticking but already-cleansed penalty. They do not
+ * model a refresh over a longer pre-existing counter: that remains unbounded
+ * and explicitly outside this finite sensitivity set.
+ */
+{
+  const burnTargetId = 'ally-2';
+  const burnBaseline = structuredClone(baseline);
+  burnBaseline.scenarioId = 'r267-burn-first-application-baseline';
+  const burnWorlds = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-first-application-clock-and-penalty-sensitivity',
+    baselineScenario: burnBaseline,
+    hypothesisGroups: [{
+      id: 'burn-clock-and-penalty-state',
+      rationale: 'The Engine defines Burn refresh as max(existing burnTurns, applied duration) and updates burnDamagePenaltyActive/burnActionPending atomically. The current R246 event row does not reveal a prior longer counter or the complete latch tuple, so only bounded first-application and cleanse alternatives are explored; longer refresh history remains unmodeled.',
+      evidenceRefs: [
+        'src/core/effects.js#addBurn',
+        'src/core/effects.js#tickBurnWhenDue',
+        'src/core/effects.js#advanceOwnerTurn',
+        'tests/burn-counter-own-data-contract.cjs',
+        'docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md'
+      ],
+      options: [
+        {
+          id: 'baseline-state-unobserved',
+          assumption: 'Keep all three Burn fields absent; do not treat absence as an explicit no-Burn state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'fresh-two-turn-first-application',
+          assumption: 'Simulator alternative: a first application has two Burn owner turns remaining and the outgoing penalty is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        },
+        {
+          id: 'one-owner-turn-already-consumed',
+          assumption: 'Simulator alternative: one Burn owner-start tick/action boundary has already been consumed, leaving one active turn.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        },
+        {
+          id: 'burn-penalty-cleansed-clock-remains',
+          assumption: 'Simulator alternative: the Burn damage-penalty latches were cleansed while the independent Burn damage clock continues.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }
+          }]
+        }
+      ]
+    }]
+  });
+
+  assert.equal(burnWorlds.coverage.generatedScenarioCount, 4);
+  assert.equal(burnWorlds.hiddenStateSet.complete, false);
+  assert.equal(burnWorlds.coverage.probabilitiesAssigned, false);
+  assert.equal(burnWorlds.coverage.truncated, false);
+  const baselineBurn = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'baseline-state-unobserved');
+  assert.ok(baselineBurn);
+  assert.equal(['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+    .some(field => Object.hasOwn(baselineBurn.initialState.find(unit => unit.id === burnTargetId), field)), false);
+  assert.equal(['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+    .some(field => Object.hasOwn(burnBaseline.initialState.find(unit => unit.id === burnTargetId), field)), false,
+  'R267 must never mutate the source baseline while constructing Burn alternatives');
+
+  function runBurnOwnerTurn(world) {
+    const worldTarget = world.initialState.find(unit => unit.id === burnTargetId);
+    const unit = effects.makeCombatant({
+      id: burnTargetId, side: 'ally', maxHP: 1000, hp: 1000, shield: 0,
+      resource: 0, resourceMax: 100, tokens: 40, tokensMax: 40
+    });
+    Object.assign(unit, {
+      burnTurns: worldTarget.burnTurns,
+      burnDamagePenaltyActive: worldTarget.burnDamagePenaltyActive,
+      burnActionPending: worldTarget.burnActionPending
+    });
+    const ownerStartEvents = effects.tickStartOfOwnerTurn(unit, {
+      burnOutgoingPenaltyForAction: true
+    });
+    const burnEvent = ownerStartEvents.find(event => event.source === 'burn');
+    assert.ok(burnEvent, 'the modeled active Burn state must reach the maintained owner-start tick');
+    const ownerEnd = effects.advanceOwnerTurn(unit);
+    return {
+      tickDamage: burnEvent.dealt,
+      tickTurnsRemaining: burnEvent.turnsRemaining,
+      outgoingDamageReduction: burnEvent.outgoingDamageReduction,
+      burnTurnsAfterOwnerEnd: unit.burnTurns,
+      penaltyActiveAfterOwnerEnd: unit.burnDamagePenaltyActive,
+      actionPendingAfterOwnerEnd: unit.burnActionPending,
+      hpAfterOwnerStart: unit.hp,
+      ownerEndClock: ownerEnd.dotDurationAfter.burnTurns
+    };
+  }
+
+  const freshWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'fresh-two-turn-first-application');
+  const consumedWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'one-owner-turn-already-consumed');
+  const cleansedWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'burn-penalty-cleansed-clock-remains');
+  const fresh = runBurnOwnerTurn(freshWorld);
+  const consumed = runBurnOwnerTurn(consumedWorld);
+  const cleansed = runBurnOwnerTurn(cleansedWorld);
+
+  assert.equal(fresh.tickDamage, 10);
+  assert.equal(fresh.tickTurnsRemaining, 2);
+  assert.equal(fresh.outgoingDamageReduction, 0.1);
+  assert.equal(fresh.burnTurnsAfterOwnerEnd, 1);
+  assert.equal(fresh.penaltyActiveAfterOwnerEnd, true);
+
+  assert.equal(consumed.tickDamage, 10);
+  assert.equal(consumed.tickTurnsRemaining, 1);
+  assert.equal(consumed.outgoingDamageReduction, 0.1);
+  assert.equal(consumed.burnTurnsAfterOwnerEnd, 0);
+  assert.equal(consumed.penaltyActiveAfterOwnerEnd, false);
+  assert.equal(consumed.actionPendingAfterOwnerEnd, false);
+
+  assert.equal(cleansed.tickDamage, 10);
+  assert.equal(cleansed.tickTurnsRemaining, 2);
+  assert.equal(cleansed.outgoingDamageReduction, 0);
+  assert.equal(cleansed.burnTurnsAfterOwnerEnd, 1);
+  assert.equal(cleansed.penaltyActiveAfterOwnerEnd, false);
+
+  // A refresh may preserve a longer, previously existing Burn counter. That
+  // input is not bounded by the event duration and is intentionally not
+  // synthesized into a third numeric ceiling.
+  assert.equal(burnWorlds.coverage.unmodeledGroups.length, 0,
+    'the first-application sensitivity itself is valid; refresh history is disclosed in the group rationale');
+  console.log('R267 Burn sensitivity passed: bounded first-application owner-turn and cleansed-penalty alternatives run through the maintained Engine lifecycle; longer refresh history remains unmodeled, no probabilities or completeness claim.');
+}
+
+// Burn hypotheses are an atomic three-field state tuple. Invalid candidates
+// must reject as a whole, preserve the source baseline and never invoke
+// accessors while inspecting caller-supplied tuple values.
+{
+  const baselineBefore = JSON.stringify(baseline);
+  let burnTupleGetterCalls = 0;
+  const accessorBurnTuple = {
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  };
+  Object.defineProperty(accessorBurnTuple, 'burnTurns', {
+    enumerable: true,
+    get() {
+      burnTupleGetterCalls += 1;
+      return 2;
+    }
+  });
+
+  const invalidBurnOptions = [
+    {
+      id: 'unsafe-duration',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: Number.MAX_SAFE_INTEGER + 1, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'pending-with-multiple-turns',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true }
+      }
+    },
+    {
+      id: 'zero-clock-with-active-penalty',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'accessor-backed-tuple',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: accessorBurnTuple
+      }
+    },
+    {
+      id: 'partial-clock-only-write',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns'],
+        op: 'set',
+        value: 2
+      }
+    }
+  ];
+  const invalidBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-invalid-tuple-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-atomic-tuple',
+      rationale: 'The Burn clock and penalty latches must be a coherent atomic tuple; incomplete or malformed alternatives are not modeled.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [{
+        id: 'unpatched-baseline',
+        assumption: 'Preserve the unobserved Burn state without inventing a zero or active clock.',
+        evidenceClass: 'observed_context',
+        patches: []
+      }, ...invalidBurnOptions.map(({ id, patch }) => ({
+        id,
+        assumption: 'This malformed tuple must be rejected in full.',
+        evidenceClass: 'simulator_assumption',
+        patches: [patch]
+      }))]
+    }]
+  });
+  assert.equal(invalidBurnSet.scenarios.length, 1,
+    'only the unpatched baseline may survive malformed Burn alternatives');
+  assert.equal(invalidBurnSet.coverage.rejectedCombinations.length, invalidBurnOptions.length,
+    'every malformed or partial Burn tuple must be reported as a rejected combination');
+  assert.equal(invalidBurnSet.hiddenStateSet.complete, false);
+  assert.equal(burnTupleGetterCalls, 0,
+    'an accessor-backed Burn tuple must be rejected without invoking its getter');
+  assert.equal(JSON.stringify(baseline), baselineBefore,
+    'rejected Burn hypotheses must not mutate the caller source baseline');
+
+  const maximumBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-maximum-safe-integer-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-maximum-safe-clock',
+      rationale: 'The maintained Engine accepts any nonnegative safe-integer Burn clock; the hypothesis adapter must not add an unsupported duration ceiling.',
+      evidenceRefs: ['src/core/effects.js#inspectBurnStatus', 'src/core/effects.js#addBurn'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Preserve the unobserved Burn state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'maximum-safe-integer-clock',
+          assumption: 'Representation-boundary control only: the Engine state contract accepts the largest safe integer; this is not a claim about a plausible observed duration.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: {
+              burnTurns: Number.MAX_SAFE_INTEGER,
+              burnDamagePenaltyActive: true,
+              burnActionPending: false
+            }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(maximumBurnSet.scenarios.length, 2);
+  assert.equal(maximumBurnSet.coverage.rejectedCombinations.length, 0,
+    'the maximum safe-integer Burn clock must not be rejected by an invented upper bound');
+  const maximumBurnWorld = maximumBurnSet.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'maximum-safe-integer-clock');
+  assert.equal(maximumBurnWorld.initialState.find(unit => unit.id === 'ally-2').burnTurns,
+    Number.MAX_SAFE_INTEGER);
+
+  const sourcePresentBurnBaseline = structuredClone(baseline);
+  const sourcePresentBurnTarget = sourcePresentBurnBaseline.initialState.find(unit => unit.id === 'ally-2');
+  sourcePresentBurnTarget.burnTurns = 1;
+  const sourcePresentBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-source-present-overwrite-contract',
+    baselineScenario: sourcePresentBurnBaseline,
+    hypothesisGroups: [{
+      id: 'burn-source-present',
+      rationale: 'A hypothesis cannot replace a Burn clock already present in the source state.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [
+        {
+          id: 'retain-source-present-clock',
+          assumption: 'Keep the already present Burn clock unchanged.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'attempt-source-overwrite',
+          assumption: 'A caller cannot overwrite the source-present Burn clock with a different tuple.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(sourcePresentBurnSet.scenarios.length, 1);
+  assert.equal(sourcePresentBurnSet.coverage.rejectedCombinations.length, 1);
+  assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
