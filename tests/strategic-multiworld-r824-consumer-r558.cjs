@@ -424,8 +424,8 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
     rolloutConfiguration: substitutedContinuationPolicyConfiguration,
     rolloutConfigurationSha256: runner.hashJson(substitutedContinuationPolicyConfiguration)
   }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
-'R419 cannot relabel the genuine controlled-actor continuation policy by recomputing a caller-supplied rollout digest');
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
+'R419 rejects a genuine receipt rebound to a caller-supplied controlled-actor continuation policy by recomputing the rollout digest');
 
 
 // The training-row boundary must unwrap and validate the continuation
