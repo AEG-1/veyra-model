@@ -800,12 +800,15 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
   },
   candidateContinuationWprEvaluator
 });
-assert.equal(continuationWprEvaluatorCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
-  'the maintained planner invokes continuation WPR exactly once for each validated original receipt');
-assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.status, 'model_unavailable');
-assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, true);
-assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUnavailableCount,
+assert.equal(continuationWprEvaluatorCalls, 0,
+  'the maintained planner must not invoke a caller-injected continuation evaluator');
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.status, 'untrusted_evaluator_not_invoked');
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorSupplied, true);
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, false);
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatedReceiptCount, 0);
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.untrustedEvaluatorCallbackCount,
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUnavailableCount, 0);
 const issuedReceiptCountByCandidate = new Map(
   rootCandidates.map((_, index) => [`candidate:${index}`, 0])
 );
@@ -824,19 +827,25 @@ for (const row of consumerDecision.rankedActions) {
   const expectedIssuedCount = issuedReceiptCountByCandidate.get(candidateHandle);
   assert.notEqual(expectedIssuedCount, undefined);
   if (expectedIssuedCount > 0) {
-    assert.equal(row.multiWorld.candidateContinuationWpr.status, 'model_unavailable');
-    assert.equal(row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, expectedIssuedCount);
-    assert.equal(row.multiWorld.candidateContinuationWpr.modelUnavailableCount, expectedIssuedCount);
+    assert.equal(row.multiWorld.candidateContinuationWpr.status, 'untrusted_evaluator_not_invoked');
+    assert.equal(row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0);
+    assert.equal(row.multiWorld.candidateContinuationWpr.untrustedEvaluatorCallbackCount, expectedIssuedCount);
+    assert.equal(row.multiWorld.candidateContinuationWpr.receiptUnavailableCount,
+      result.evaluation.worldCells.length - expectedIssuedCount);
+    assert.ok(row.multiWorld.candidateContinuationWpr.dispositions.every(disposition =>
+      disposition.status === 'untrusted_evaluator_not_invoked'
+        || disposition.status === 'receipt_unavailable'));
   } else {
     assert.equal(row.multiWorld.candidateContinuationWpr.status, 'no_authentic_receipts_available');
     assert.equal(row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0);
+    assert.equal(row.multiWorld.candidateContinuationWpr.untrustedEvaluatorCallbackCount, 0);
     assert.equal(row.multiWorld.candidateContinuationWpr.receiptUnavailableCount,
       result.evaluation.worldCells.length);
   }
 }
 assert.equal(
   consumerDecision.rankedActions.reduce((sum, row) =>
-    sum + row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0),
+    sum + row.multiWorld.candidateContinuationWpr.untrustedEvaluatorCallbackCount, 0),
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount
 );
 
@@ -867,44 +876,38 @@ const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
     return fabricatedContinuationForecast;
   }
 });
-assert.equal(fabricatedEvaluatorCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
-  'the injected evaluator is invoked only for authenticated continuation receipts');
-let unvalidatedCandidateCount = 0;
+assert.equal(fabricatedEvaluatorCalls, 0,
+  'caller-authored forecast payloads are never observed because the injected callback is not invoked');
+let untrustedCandidateCount = 0;
 for (const row of unvalidatedEvaluatorDecision.rankedActions) {
   const expectedIssuedCount = issuedReceiptCountByCandidate.get(row.multiWorld.candidateHandle);
   assert.notEqual(expectedIssuedCount, undefined);
   const candidateWpr = row.multiWorld.candidateContinuationWpr;
+  assert.equal(candidateWpr.decisionInfluenceAuthorized, false);
+  assert.equal(candidateWpr.availableForecastCount, 0);
+  assert.equal(candidateWpr.calibratedDiagnosticCount, 0);
   if (expectedIssuedCount > 0) {
-    unvalidatedCandidateCount += 1;
-    assert.equal(candidateWpr.status, 'unvalidated_evaluator_output');
-    assert.equal(candidateWpr.evaluatedReceiptCount, expectedIssuedCount);
-    assert.equal(candidateWpr.availableForecastCount, 0);
-    assert.equal(candidateWpr.unvalidatedEvaluatorOutputCount, expectedIssuedCount);
+    untrustedCandidateCount += 1;
+    assert.equal(candidateWpr.status, 'untrusted_evaluator_not_invoked');
+    assert.equal(candidateWpr.evaluatedReceiptCount, 0);
+    assert.equal(candidateWpr.untrustedEvaluatorCallbackCount, expectedIssuedCount);
     assert.equal(candidateWpr.dispositions.length, result.evaluation.worldCells.length,
-      'every world-policy cell has one explicit forecast-or-receipt disposition');
+      'every world-policy cell has one explicit evaluator-or-receipt-unavailable disposition');
     assert.equal(candidateWpr.receiptUnavailableCount,
       result.evaluation.worldCells.length - expectedIssuedCount);
-    const rejectedForecastCount = candidateWpr.dispositions.filter(disposition =>
-      disposition.status === 'unvalidated_evaluator_output'
-    ).length;
-    assert.equal(rejectedForecastCount, expectedIssuedCount,
-      'only authentic simulator receipts reach the injected evaluator and become unvalidated-output rows');
     assert.ok(candidateWpr.dispositions.every(disposition => {
       const exactKeys = Object.keys(disposition).sort().join('|');
-      if (disposition.status === 'unvalidated_evaluator_output') {
-        return exactKeys === 'candidateHandle|opponentPolicyIdentity|reasonCode|status|worldId'
-          && disposition.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
-          && !Object.hasOwn(disposition, 'forecast');
-      }
-      return disposition.status === 'receipt_unavailable'
-        && exactKeys === 'candidateHandle|opponentPolicyIdentity|reasonCode|status|worldId'
+      return exactKeys === 'candidateHandle|opponentPolicyIdentity|reasonCode|status|worldId'
+        && (disposition.status === 'untrusted_evaluator_not_invoked'
+          || disposition.status === 'receipt_unavailable')
         && typeof disposition.reasonCode === 'string'
         && disposition.reasonCode.length > 0
         && !Object.hasOwn(disposition, 'forecast');
-    }), 'fabricated outputs are discarded and missing receipts remain distinct without carrying a forecast');
+    }), 'caller-authored forecasts are not evaluated or surfaced; missing receipts remain distinct');
   } else {
     assert.equal(candidateWpr.status, 'no_authentic_receipts_available');
     assert.equal(candidateWpr.evaluatedReceiptCount, 0);
+    assert.equal(candidateWpr.untrustedEvaluatorCallbackCount, 0);
     assert.equal(candidateWpr.receiptUnavailableCount, result.evaluation.worldCells.length);
     assert.ok(candidateWpr.dispositions.every(disposition =>
       disposition.status === 'receipt_unavailable'
@@ -914,19 +917,19 @@ for (const row of unvalidatedEvaluatorDecision.rankedActions) {
     'a candidate without authentic receipts reports only explicit unavailability');
   }
 }
-assert.ok(unvalidatedCandidateCount > 0,
-  'the fabricated-output quarantine must cover at least one candidate with authentic receipts');
+assert.ok(untrustedCandidateCount > 0,
+  'the caller-supplied forecast must be ignored for candidates with authentic receipts');
 assert.equal(
   unvalidatedEvaluatorDecision.rankedActions.reduce((sum, row) =>
-    sum + row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0),
+    sum + row.multiWorld.candidateContinuationWpr.untrustedEvaluatorCallbackCount, 0),
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount
 );
 const unvalidatedPlannerWpr = unvalidatedEvaluatorDecision.multiWorldPlanner.candidateContinuationWpr;
-assert.equal(unvalidatedPlannerWpr.status, 'unvalidated_evaluator_output');
-assert.equal(unvalidatedPlannerWpr.evaluatorInvoked, true);
-assert.equal(unvalidatedPlannerWpr.evaluatedReceiptCount,
-  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
-assert.equal(unvalidatedPlannerWpr.unvalidatedEvaluatorOutputCount,
+assert.equal(unvalidatedPlannerWpr.status, 'untrusted_evaluator_not_invoked');
+assert.equal(unvalidatedPlannerWpr.evaluatorSupplied, true);
+assert.equal(unvalidatedPlannerWpr.evaluatorInvoked, false);
+assert.equal(unvalidatedPlannerWpr.evaluatedReceiptCount, 0);
+assert.equal(unvalidatedPlannerWpr.untrustedEvaluatorCallbackCount,
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
 assert.equal(unvalidatedPlannerWpr.availableForecastCount, 0);
 assert.equal(unvalidatedPlannerWpr.receiptUnavailableCount,
