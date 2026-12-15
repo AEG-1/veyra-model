@@ -331,8 +331,8 @@ function assertCode(callback, code, label) {
     ...fixture,
     targetSpec: { targetIds: sparse },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
-  'sparse attacker-controlled targetIds length must fail before allocation');
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'sparse attacker-controlled targetIds length must fail at the bounded graph snapshot before allocation');
 }
 
 // Every roster partition identity is validated before any String conversion:
