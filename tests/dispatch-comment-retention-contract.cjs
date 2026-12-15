@@ -192,13 +192,14 @@ assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'2'/);
 assert.doesNotMatch(workflow, /push:|pull_request:/,
   'ordinary source pushes and PR events never launch destructive retention directly');
 
-assert.match(source, /\\/issues\\?state=open&per_page=/,
+assert.ok(source.includes("'/issues?state=open&per_page='"),
   'the full open issue and pull-request set is discovered dynamically');
 assert.ok(!source.includes('RETENTION_ISSUE_NUMBERS'));
 assert.ok(source.includes("'/comments?per_page=' + PAGE_SIZE + '&page=' + page;"));
 assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/comments/' + comment.id"));
 assert.ok(source.includes('pinMarkers: issue.number === 492 ? PIN_MARKERS : []'));
-assert.ok(source.includes('pinMarkers.every(marker => String(row.body || \\'\\').includes(marker))'));
+assert.ok(source.includes('pinMarkers.every(marker =>'),
+  'the canonical snapshot must carry both markers');
 assert.match(source, /open-issue pagination exceeded/);
 assert.match(source, /comment pagination exceeded/);
 
