@@ -4,6 +4,10 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { performance } = require('node:perf_hooks');
+require('../scripts/test-support/register-source-loader.cjs');
+global.nativeRequire = require;
+global.__nativeRequire = require;
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 const Quality = require('../training/evaluation/strategic_multiworld_quality.js');
 
 function sha(value) {
@@ -430,3 +434,262 @@ runProbe('synthetic-stress-grid', {
 }, 12);
 
 process.stdout.write('R558 evaluator-only scale probe passed; all timing is synthetic CI-host diagnostic evidence only.\n');
+
+ 
+// Measure the maintained Strategic Move runtime aggregator separately from
+// the offline quality evaluator above. This deliberately uses a synthetic
+// R558 v2 grid: no R824 receipts, live source state, forecast or action-write
+// capability is fabricated by this capacity probe.
+function makeStrategicPlannerWorkload({ candidateCount, worldCount, policyCount, horizonPlies }) {
+  assert.ok(Number.isSafeInteger(candidateCount) && candidateCount >= 2 && candidateCount <= 512);
+  assert.ok(Number.isSafeInteger(worldCount) && worldCount >= 2 && worldCount <= 32);
+  assert.ok(Number.isSafeInteger(policyCount) && policyCount >= 2 && policyCount <= 8);
+  assert.ok(worldCount * policyCount <= 256);
+  assert.ok(Number.isSafeInteger(horizonPlies) && horizonPlies >= 2 && horizonPlies <= 32);
+  assert.ok(candidateCount * worldCount * policyCount <= 131072);
+
+  const actorId = 'r558-synthetic-strategic-consumer-actor';
+  const decisionCursor = { turnNo: 17, actionIndex: 2, eventOrder: 41 };
+  const candidateHandles = Array.from({ length: candidateCount }, (_, index) => 'candidate:' + index);
+  const decisionPointIdentity = {
+    schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+    actorId,
+    side: 'ally',
+    decisionCursor,
+    rootStateSha256: sha({ actorId, rootState: 'synthetic pre-action state' }),
+    candidateSetSha256: sha(candidateHandles),
+    candidateCount
+  };
+  const beliefProviderIdentity = {
+    id: 'r558-synthetic-belief-provider',
+    version: '1.0.0',
+    configSha256: sha({ provider: 'synthetic actor belief projection' }),
+    sourceSha256: sha('synthetic provider fixture; not production source')
+  };
+  const simulatorIdentity = {
+    id: 'r173-synthetic-rollout-simulator',
+    version: '1.0.0',
+    configSha256: sha({ horizonPlies, semantics: 'synthetic fixed horizon' }),
+    sourceSha256: sha('synthetic simulator fixture; not production source')
+  };
+  const utilityEvaluatorIdentity = {
+    id: 'r558-synthetic-utility-evaluator',
+    version: '1.0.0',
+    configSha256: sha({ aggregation: 'conditional terminal utility fixture' })
+  };
+  const opponentPolicyIdentities = Array.from({ length: policyCount }, (_, policyIndex) => ({
+    id: 'synthetic-opponent-policy-' + String(policyIndex).padStart(2, '0'),
+    version: '1.0.0',
+    configSha256: sha({ policyIndex, behavior: 'distinct deterministic fixture policy' })
+  }));
+  const worldCells = [];
+
+  for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
+    const worldId = 'synthetic-runtime-world-' + String(worldIndex).padStart(3, '0');
+    const worldStateSha256 = sha({ worldId, state: 'distinct synthetic opponent runtime state' });
+    const evidenceRef = 'fixture://r558-runtime-consumer/' + worldId;
+    const evidenceSha256 = sha({ evidenceRef, evidenceClass: 'simulator_assumption' });
+
+    for (let policyIndex = 0; policyIndex < policyCount; policyIndex += 1) {
+      const policy = opponentPolicyIdentities[policyIndex];
+      const cellIndex = worldIndex * policyCount + policyIndex;
+      const candidateOutcomes = candidateHandles.map((candidateHandle, candidateIndex) => ({
+        candidateHandle,
+        utility: (candidateCount - candidateIndex) * 10 + ((cellIndex * 7 + candidateIndex) % 11) / 1000,
+        complete: true,
+        completedPlies: horizonPlies,
+        terminal: true,
+        finalStateSha256: sha({ worldId, policyId: policy.id, candidateIndex, state: 'synthetic terminal' }),
+        trajectorySha256: sha({ worldId, policyId: policy.id, candidateIndex, trace: 'synthetic trajectory' })
+      }));
+
+      worldCells.push({
+        worldId,
+        worldStateSha256,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef,
+        evidenceSha256,
+        knownnessSha256: null,
+        beliefProviderIdentity,
+        decisionCursor,
+        opponentPolicyIdentity: policy,
+        simulatorIdentity,
+        utilityEvaluatorIdentity,
+        horizonPlies,
+        candidateOutcomes
+      });
+    }
+  }
+
+  const cellCount = worldCount * policyCount;
+  return {
+    decisionPointIdentity,
+    evaluation: {
+      schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+      decisionPoint: decisionPointIdentity,
+      worldInventory: { complete: false },
+      coverage: {
+        expectedCellCount: cellCount,
+        completedCellCount: cellCount,
+        missingCellKeys: [],
+        gridComplete: true
+      },
+      worldCells
+    },
+    identities: {
+      decisionPointIdentity,
+      beliefProviderIdentity,
+      simulatorIdentity,
+      utilityEvaluatorIdentity,
+      opponentPolicyIdentities
+    },
+    workload: {
+      candidateCount,
+      worldCount,
+      policyCount,
+      cellCount,
+      horizonPlies,
+      candidateOutcomeCount: cellCount * candidateCount
+    }
+  };
+}
+
+function runStrategicMoveConsumerProbe(name, dimensions, repetitions) {
+  const fixture = makeStrategicPlannerWorkload(dimensions);
+  const evaluate = () => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: fixture.evaluation,
+    decisionPointIdentity: fixture.decisionPointIdentity
+  });
+  const warmupRepetitions = 3;
+  for (let index = 0; index < warmupRepetitions; index += 1) evaluate();
+
+  const memoryBefore = process.memoryUsage();
+  let maximumObservedHeapUsed = memoryBefore.heapUsed;
+  let maximumObservedRssBytes = memoryBefore.rss;
+  let cpuUserMicroseconds = 0;
+  let cpuSystemMicroseconds = 0;
+  const samplesMs = [];
+
+  for (let index = 0; index < repetitions; index += 1) {
+    const cpuBefore = process.cpuUsage();
+    const started = performance.now();
+    const result = evaluate();
+    samplesMs.push(performance.now() - started);
+    const cpuSample = process.cpuUsage(cpuBefore);
+    cpuUserMicroseconds += cpuSample.user;
+    cpuSystemMicroseconds += cpuSample.system;
+
+    assert.equal(result.summary.schema, StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA);
+    assert.equal(result.summary.completedCellCount, fixture.workload.cellCount);
+    assert.equal(result.summary.expectedCellCount, fixture.workload.cellCount);
+    assert.equal(result.summary.gridComplete, true);
+    assert.equal(result.summary.stateWorldCount, fixture.workload.worldCount);
+    assert.equal(result.summary.worldIdCount, fixture.workload.worldCount);
+    assert.equal(result.summary.opponentPolicyCount, fixture.workload.policyCount);
+    assert.equal(result.summary.horizonPlies, fixture.workload.horizonPlies);
+    assert.equal(result.summary.candidateOutcomeCount, fixture.workload.candidateOutcomeCount);
+    assert.equal(result.summary.worldInventoryComplete, false);
+    assert.equal(result.summary.probabilitiesAssigned, false);
+    assert.equal(result.summary.candidateContinuationWpr.status, 'not_requested');
+    assert.equal(result.summary.candidateContinuationWpr.evaluatorInvoked, false);
+    assert.equal(result.summary.recommendation.liveSubmissionAuthorized, false);
+    assert.equal(result.summary.recommendation.status, 'conditional_robust_candidate_over_enumerated_cells');
+    assert.equal(result.chosenCandidateHandle, 'candidate:0');
+    assert.equal(result.rankedCandidates.length, fixture.workload.candidateCount);
+    assert.equal(result.summary.workBudget.maxCandidateOutcomes, 131072);
+
+    const memorySample = process.memoryUsage();
+    maximumObservedHeapUsed = Math.max(maximumObservedHeapUsed, memorySample.heapUsed);
+    maximumObservedRssBytes = Math.max(maximumObservedRssBytes, memorySample.rss);
+  }
+
+  const cpuTotalMs = (cpuUserMicroseconds + cpuSystemMicroseconds) / 1000;
+  const meanLatencyMs = samplesMs.reduce((sum, value) => sum + value, 0) / samplesMs.length;
+  const memoryAfter = process.memoryUsage();
+  const medianMs = nearestRank(samplesMs, 0.50);
+  const workload = fixture.workload;
+  const cpuMeanMs = cpuTotalMs / repetitions;
+  const report = {
+    probe: name,
+    evidenceClass: 'synthetic_capacity_diagnostic_not_product_evidence',
+    measurementPath: 'StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds (maintained runtime ranking consumer)',
+    environment: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      availableParallelism: typeof os.availableParallelism === 'function'
+        ? os.availableParallelism() : os.cpus().length
+    },
+    workload: {
+      ...workload,
+      synthetic: true,
+      evidenceClass: 'simulator_assumption',
+      expectedWorldPolicyCells: workload.cellCount,
+      completedWorldPolicyCells: workload.cellCount,
+      omittedWorldPolicyCells: 0,
+      expectedCandidateOutcomes: workload.candidateOutcomeCount,
+      completedCandidateOutcomes: workload.candidateOutcomeCount,
+      omittedCandidateOutcomes: 0,
+      worldInventoryComplete: false
+    },
+    identities: {
+      decisionPoint: fixture.identities.decisionPointIdentity,
+      beliefProvider: fixture.identities.beliefProviderIdentity,
+      simulator: fixture.identities.simulatorIdentity,
+      utilityEvaluator: fixture.identities.utilityEvaluatorIdentity,
+      opponentPolicies: fixture.identities.opponentPolicyIdentities
+    },
+    warmupRepetitions,
+    measuredRepetitions: repetitions,
+    latencyMs: {
+      p50: Number(nearestRank(samplesMs, 0.50).toFixed(3)),
+      p95: Number(nearestRank(samplesMs, 0.95).toFixed(3)),
+      p99: Number(nearestRank(samplesMs, 0.99).toFixed(3)),
+      mean: Number(meanLatencyMs.toFixed(3)),
+      maximum: Number(Math.max(...samplesMs).toFixed(3))
+    },
+    cpuMs: {
+      user: Number((cpuUserMicroseconds / 1000).toFixed(3)),
+      system: Number((cpuSystemMicroseconds / 1000).toFixed(3)),
+      total: Number(cpuTotalMs.toFixed(3)),
+      meanPerEvaluation: Number(cpuMeanMs.toFixed(3))
+    },
+    throughputAtP50: {
+      completeWorldPolicyCellsPerSecond: Math.round(workload.cellCount * 1000 / medianMs),
+      completeCandidateOutcomesPerSecond: Math.round(workload.candidateOutcomeCount * 1000 / medianMs)
+    },
+    memoryBytes: {
+      rssBefore: memoryBefore.rss,
+      rssAfter: memoryAfter.rss,
+      rssDelta: memoryAfter.rss - memoryBefore.rss,
+      heapUsedBefore: memoryBefore.heapUsed,
+      heapUsedAfter: memoryAfter.heapUsed,
+      heapUsedDelta: memoryAfter.heapUsed - memoryBefore.heapUsed,
+      maximumObservedHeapUsed,
+      maximumObservedRssBytes
+    },
+    decisionBoundary: {
+      recommendation: 'conditional_robust_candidate_over_enumerated_cells',
+      probabilitiesAssigned: false,
+      continuationWprRequested: false,
+      continuationWprDecisionInfluenceAuthorized: false,
+      liveSubmissionAuthorized: false,
+      qualification: 'not_qualified'
+    }
+  };
+
+  process.stdout.write('[R558-STRATEGIC-CONSUMER-SCALE] ' + JSON.stringify(report) + '\n');
+}
+
+// Separate representative and stress envelopes exercise the complete 32×8
+// world-policy grid. The stress case covers 32,768 candidate outcomes per
+// invocation while staying below the maintained 131,072-outcome hard bound.
+runStrategicMoveConsumerProbe('synthetic-representative-consumer-grid', {
+  candidateCount: 32, worldCount: 32, policyCount: 8, horizonPlies: 6
+}, 50);
+
+runStrategicMoveConsumerProbe('synthetic-stress-consumer-grid', {
+  candidateCount: 128, worldCount: 32, policyCount: 8, horizonPlies: 8
+}, 15);
+
+process.stdout.write('R558 Strategic Move runtime-consumer scale probe passed; all timing is synthetic diagnostic evidence only.\n');
