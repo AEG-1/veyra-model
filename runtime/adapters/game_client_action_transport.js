@@ -1043,7 +1043,7 @@ function readOwnPageCsrfToken() {
 }
 
 function parseCsrfToken(html) {
-  const match = /PVP_ACTION_CSRF\\s*=\\s*["']([0-9a-fA-F]+)["']/.exec(String(html || ''));
+  const match = /PVP_ACTION_CSRF\s*=\s*["']([0-9a-fA-F]+)["']/.exec(String(html || ''));
   if (!match) fail('GAME_CLIENT_ACTION_CSRF_NOT_FOUND', 'PVP_ACTION_CSRF token was not present in the battle page HTML');
   return match[1];
 }
