@@ -1853,9 +1853,35 @@ function makeHistoricalManifestLedger({
   const actualWorldEnemy = actualHistoricalWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
   assert.equal(actualWorldEnemy.historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status,
     'numeric_values_differ');
-  assert.equal(actualHistoricalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
-    .historicalManifestLoadout.currentRosterComparison.fields.attackCoreBase.status,
-  'numeric_values_differ');
+
+  const equalCurrentState = payload();
+  Object.assign(equalCurrentState.teams.enemy.players_by_num['1'], {
+    attack_core_base: 125,
+    equipment_attack_base: 24,
+    defense_core_base: 90,
+    equipment_defense_base: null
+  });
+  const equalCurrentBelief = makeBelief(equalCurrentState, {
+    historicalManifestLoadoutLedger: actualCapture.turnCycleLedger
+  });
+  const equalCurrentWorld = equalCurrentBelief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(equalCurrentWorld);
+  const equalCurrentWorldEnemy = equalCurrentWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(equalCurrentWorldEnemy.historicalManifestLoadoutEvidence.currentRosterComparison
+    .fields.attackCoreBase.status, 'numeric_values_equal');
+  assert.notEqual(equalCurrentWorld.worldStateSha256, actualHistoricalWorld.worldStateSha256);
+  assert.equal(equalCurrentWorld.knownnessSha256, actualHistoricalWorld.knownnessSha256,
+    'equal-versus-different observed values change exact world identity but not field-knownness');
+  const actualComparisonKnownness = actualHistoricalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
+    .historicalManifestLoadout.currentRosterComparison;
+  assert.equal(Object.hasOwn(actualComparisonKnownness.fields.attackCoreBase, 'status'), false,
+    'numeric comparison outcomes must stay out of the knownness-only projection');
+  assert.equal(actualComparisonKnownness.fields.attackCoreBase.historicalKnownness,
+    'historical_numeric_nonzero');
+  assert.equal(actualComparisonKnownness.fields.attackCoreBase.currentKnownness,
+    'observed_numeric_positive');
 
   const actualFeatureProjection = projectOpponentRuntimeStateFeatures(actualBelief);
   assert.equal(actualFeatureProjection.decisionPointReady, false);
@@ -2041,31 +2067,6 @@ function makeHistoricalManifestLedger({
     'a historical numeric value change must alter exact world identity');
   assert.equal(changedHistoricalWorld.knownnessSha256, originalHistoricalWorld.knownnessSha256,
     'historical numeric value changes must not alter value-independent knownness when field states are unchanged');
-
-  const currentBaseSource = payload();
-  currentBaseSource.teams.enemy.players_by_num['1'].attack_core_base = 125;
-  const equalComparisonBelief = makeBelief(currentBaseSource, {
-    historicalManifestLoadoutLedger: ledger
-  });
-  const differingComparisonBelief = makeBelief(currentBaseSource, {
-    historicalManifestLoadoutLedger: changedHistoricalLedger
-  });
-  const equalComparisonWorld = equalComparisonBelief.worlds.find(world =>
-    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
-      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
-  const differingComparisonWorld = differingComparisonBelief.worlds.find(world =>
-    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
-      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
-  assert.ok(equalComparisonWorld && differingComparisonWorld);
-  const equalComparisonStatus = equalComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
-    .historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status;
-  const differingComparisonStatus = differingComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
-    .historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status;
-  assert.equal(equalComparisonStatus, 'numeric_values_equal');
-  assert.equal(differingComparisonStatus, 'numeric_values_differ');
-  assert.notEqual(differingComparisonWorld.worldStateSha256, equalComparisonWorld.worldStateSha256);
-  assert.equal(differingComparisonWorld.knownnessSha256, equalComparisonWorld.knownnessSha256,
-    'numeric comparison outcomes belong in world evidence, not the field-knownness digest');
 
   const historicalWorld = belief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
