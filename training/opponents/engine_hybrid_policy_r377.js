@@ -31,6 +31,38 @@ function descriptorError(label, field, reason) {
   return error;
 }
 
+function hasPrototypeDataProperty(value, field, label) {
+  const visited = new Set();
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch (_error) {
+    throw descriptorError(label, field, 'prototype chain could not be inspected safely');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if ((typeof prototype !== 'object' && typeof prototype !== 'function')
+        || visited.has(prototype) || depth >= 64) {
+      throw descriptorError(label, field, 'prototype chain is invalid or exceeds the inspection bound');
+    }
+    visited.add(prototype);
+    depth += 1;
+    let inheritedDescriptor;
+    try {
+      inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_error) {
+      throw descriptorError(label, field, 'prototype property could not be inspected safely');
+    }
+    if (inheritedDescriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_error) {
+      throw descriptorError(label, field, 'prototype chain could not be inspected safely');
+    }
+  }
+  return false;
+}
+
 function ownDataProperty(value, field, label, optional = false) {
   let descriptor;
   try {
@@ -39,12 +71,7 @@ function ownDataProperty(value, field, label, optional = false) {
     throw descriptorError(label, field, 'could not be inspected safely');
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = Reflect.has(value, field);
-    } catch (_error) {
-      throw descriptorError(label, field, 'could not be inspected safely');
-    }
+    const inherited = hasPrototypeDataProperty(value, field, label);
     if (optional && !inherited) return undefined;
     throw descriptorError(label, field, inherited
       ? 'must be an own data property; inherited callbacks are not accepted'
