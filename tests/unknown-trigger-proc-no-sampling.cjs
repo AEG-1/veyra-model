@@ -240,6 +240,65 @@ for (const row of knownNoApplicationCases) {
   assert.equal(decision.rankedActions[0].procResolutionUncertainty.length, 0);
 }
 
+// An invalid own-accessor proc operand is rejected by the descriptor-safe
+// Engine snapshot without invoking caller code. The exported Strategic Move
+// consumer must surface that rejection and suppress selection across the
+// entire candidate set rather than allowing a valid sibling to win alone.
+{
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  const actor = fighter('policy-invalid-proc-actor', 'ally');
+  const target = fighter('policy-invalid-proc-target', 'enemy');
+  let chanceGetterCalls = 0;
+  const invalidProc = { name: 'Accessor Poison', effect: 'poison' };
+  Object.defineProperty(invalidProc, 'chance', {
+    enumerable: true,
+    configurable: false,
+    get() {
+      chanceGetterCalls += 1;
+      throw new Error('caller accessor must not execute');
+    }
+  });
+  const invalidAction = createKnownNoApplicationAction(actor, target, 'invalid-proc-config');
+  invalidAction.actionId = 'invalid-proc-config-action';
+  invalidAction.procConfig = [invalidProc];
+  const validSiblingAction = createKnownNoApplicationAction(actor, target, 'valid-sibling');
+  validSiblingAction.actionId = 'valid-sibling-action';
+  validSiblingAction.procConfig = [];
+
+  const decision = policy.chooseStrategicMove({
+    state: { combatants: [actor, target] },
+    actorId: actor.id,
+    legalActions: [invalidAction, validSiblingAction],
+    luckSamples: 0,
+    randomSeed: 81019
+  });
+
+  assert.equal(chanceGetterCalls, 0,
+    'descriptor validation must reject the proc accessor without executing it');
+  assert.equal(decision.chosenAction, null,
+    'a rejected candidate must suppress selection across the whole candidate set');
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
+  assert.equal(decision.rankedActions.length, 2);
+
+  const rejected = decision.rankedActions.find(row => row.action.actionId === invalidAction.actionId);
+  const sibling = decision.rankedActions.find(row => row.action.actionId === validSiblingAction.actionId);
+  assert.ok(rejected);
+  assert.equal(rejected.rankingEligible, false);
+  assert.equal(rejected.decisionScore, null);
+  assert.equal(rejected.decisionBasis, 'invalid_proc_configuration_abstention');
+  assert.deepEqual(rejected.inputValidation, {
+    status: 'rejected',
+    code: 'STRATEGY_PROC_CONFIG_INVALID',
+    field: 'chance'
+  });
+  assert.equal(rejected.luck.sampling.status, 'not_sampled_invalid_proc_config');
+  assert.equal(rejected.luck.sampling.samples, 0);
+  assert.ok(sibling);
+  assert.equal(sibling.rankingEligible, true,
+    'the valid sibling remains diagnostic-only; it must not become a partial-set recommendation');
+}
+
 // The native strategy transition must carry the unresolved result into its
 // decision uncertainty ledger rather than price it as a harmless no-op.
 {
