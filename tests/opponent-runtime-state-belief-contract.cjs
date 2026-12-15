@@ -1739,7 +1739,11 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(emptyDescriptorEvent.skillDescriptorKnownness, 'projected_skill_descriptor_object');
   assert.deepEqual(emptyDescriptorEvent.skillId, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
   assert.deepEqual(emptyDescriptorEvent.skillName, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
-  for (const row of [statusActor, statusTarget, resourceActor, attackTarget, healTarget]) {
+  assert.equal(attackActor.participantAttributionKnownness,
+    'participant_role_bound_to_attack_log_actor');
+  assert.equal(attackTarget.participantAttributionKnownness,
+    'participant_role_bound_to_attack_log_target');
+  for (const row of [statusActor, statusTarget, resourceActor, healTarget]) {
     assert.equal(row.participantAttributionKnownness,
       'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role');
     assert.equal(row.temporalScope, 'historical_event_descriptor_only_same_response');
