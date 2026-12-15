@@ -956,6 +956,296 @@ assert.ok(targetSelectionDifference.high.candidateTargets.includes(
 ));
 
 
+
+// R378 multi-skill rotation: infer the observed two-slot policy, then execute
+// it through the same maintained R824 -> R173 Engine path. The only expanded
+// inventory belongs to the synthetic opposing responder; the controlled
+// actor's verified root candidate set remains unchanged.
+const observedTimeoutMultiSkillRotationTrace = observedTimeoutTargetTrace.map((row, index) => ({
+  ...row,
+  skillName: index % 2 === 0 ? 'Judgment Bash' : 'Slash'
+}));
+const multiSkillRotationPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+  idPrefix: 'r824-engine-multiturn-r378-two-skill-rotation',
+  actorRef: 'self:1',
+  traceRows: observedTimeoutMultiSkillRotationTrace,
+  sourceEvidenceRef: 'fixture://r824-engine-multiturn-observed-two-skill-rotation',
+  sourceEvidenceSha256: DIGEST('8'),
+  sourceEvidenceClass: 'simulator_assumption',
+  sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
+  side: 'foe',
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
+assert.equal(multiSkillRotationPolicySet.inference.enumerationComplete, true);
+assert.equal(multiSkillRotationPolicySet.inference.rotationHypothesisCount, 1);
+assert.equal(multiSkillRotationPolicySet.inference.minimalSlotCount, 2);
+assert.equal(multiSkillRotationPolicySet.inference.targetPolicyAlternativeCount, 7);
+assert.equal(multiSkillRotationPolicySet.worldProbabilitiesAssigned, false);
+const lowMultiSkillHypothesis = multiSkillRotationPolicySet.hypotheses.find(hypothesis =>
+  hypothesis.targetType === 'st_low'
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Judgment Bash', 'Slash'])
+);
+const highMultiSkillHypothesis = multiSkillRotationPolicySet.hypotheses.find(hypothesis =>
+  hypothesis.targetType === 'st_high'
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Judgment Bash', 'Slash'])
+);
+assert.ok(lowMultiSkillHypothesis && highMultiSkillHypothesis,
+  'R378 must retain the exact observed Judgment Bash -> Slash rotation under both target-rule alternatives');
+const lowMultiSkillDescriptor =
+  multiSkillRotationPolicySet.policies[lowMultiSkillHypothesis.hypothesisIndex];
+const highMultiSkillDescriptor =
+  multiSkillRotationPolicySet.policies[highMultiSkillHypothesis.hypothesisIndex];
+assert.notEqual(lowMultiSkillDescriptor.configSha256, highMultiSkillDescriptor.configSha256);
+assert.equal(lowMultiSkillDescriptor.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+assert.equal(highMultiSkillDescriptor.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+
+function multiSkillRotationLegalActionsProvider(roster, currentActorId, context = {}) {
+  const provided = legalActionsProvider(roster, currentActorId, context);
+  if (String(currentActorId) !== 'enemy-paladin-1') return provided;
+
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  assert.ok(actor, 'the multi-skill continuation actor must exist in the cloned Engine roster');
+  const slashActions = provided.coverage.eligibleTargetIds.map(targetId => ({
+    actionId: 'r824-multiskill:' + context.scenarioId + ':' + currentActorId + ':Slash:' + targetId,
+    actorId: String(currentActorId),
+    skill: 'Slash',
+    kind: 'atk',
+    targetId,
+    turnBonus: 1
+  }));
+  return {
+    ...provided,
+    coverage: {
+      ...provided.coverage,
+      skillNames: ['Judgment Bash', 'Slash'],
+      excludedSkills: provided.coverage.excludedSkills.filter(row => row.skillName !== 'Slash')
+    },
+    actions: [...provided.actions, ...slashActions]
+  };
+}
+const multiSkillRootProvided = multiSkillRotationLegalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  actorId,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r378_multi_skill_root_preflight' }
+);
+assert.equal(multiSkillRootProvided.complete, true);
+const multiSkillRootCandidates = runner.validateActionSet(
+  scenarios[0].initialState,
+  actorId,
+  multiSkillRootProvided
+);
+assert.deepEqual(
+  multiSkillRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'adding the opposing responder Slash slot must not change any controlled-actor root candidate'
+);
+const multiSkillLegalActionProviderIdentity = {
+  id: 'r824-test-local-synthetic-multi-skill-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-test-local-synthetic-multi-skill-legal-actions',
+    responderActorId: 'enemy-paladin-1',
+    responderSkills: ['Judgment Bash', 'Slash'],
+    fixtureEvidence: FIXTURE_EVIDENCE
+  })
+};
+
+const lowMultiSkillSelections = [];
+const highMultiSkillSelections = [];
+const lowMultiSkillInstancesCreated = [];
+const highMultiSkillInstancesCreated = [];
+function trackMultiSkillRotationPolicy(descriptor, observations, createdInstances) {
+  let nextPolicyInstanceId = 0;
+  return Object.freeze({
+    id: descriptor.id,
+    version: descriptor.version,
+    configSha256: descriptor.configSha256,
+    createPolicy() {
+      const delegate = descriptor.createPolicy();
+      const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      createdInstances.push(policyInstanceId);
+      let decisionsSinceRestore = 0;
+      const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
+      return {
+        id: delegate.id,
+        version: delegate.version,
+        configSha256: delegate.configSha256,
+        selectAction(input) {
+          const branchDecisionOrdinal = decisionsSinceRestore;
+          const stateBefore = delegate.snapshotState();
+          const actorRef = input.observation.perspective.actorRef;
+          const profileBefore = stateBefore.actors?.[actorRef] || null;
+          const selectedHandle = delegate.selectAction(input);
+          const stateAfter = delegate.snapshotState();
+          const profileAfter = stateAfter.actors?.[actorRef] || null;
+          const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
+          const actor = input.observation.units.find(unit => unit.ref === actorRef);
+          observations.push({
+            policyInstanceId,
+            branchDecisionOrdinal,
+            stateBeforeSha256: runner.hashJson(stateBefore),
+            initialDelegateStateSha256,
+            actorRef,
+            actorAlive: actor?.public?.alive === true,
+            actorHp: actor?.public?.hp ?? null,
+            ply: input.ply,
+            candidateSkills: [...new Set(input.candidates.map(candidate => candidate.skill))].sort(),
+            selectedHandle,
+            selectedSkill: selected?.skill ?? null,
+            selectedTarget: selected?.target ?? null,
+            rotationSlots: profileAfter?.rotationSlots ?? null,
+            rotationPointerBefore: profileBefore?.pointer ?? 0,
+            rotationPointerAfter: profileAfter?.pointer ?? null,
+            ownActionIndexBefore: profileBefore?.ownActionIndex ?? 0,
+            ownActionIndexAfter: profileAfter?.ownActionIndex ?? null,
+            targetType: profileAfter?.targetType ?? null
+          });
+          decisionsSinceRestore += 1;
+          return selectedHandle;
+        },
+        snapshotState() {
+          return {
+            delegate: delegate.snapshotState(),
+            decisionsSinceRestore
+          };
+        },
+        restoreState(snapshot) {
+          assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore),
+            'R378 multi-skill instrumentation must restore its branch-local decision ordinal');
+          delegate.restoreState(snapshot.delegate);
+          decisionsSinceRestore = snapshot.decisionsSinceRestore;
+        }
+      };
+    }
+  });
+}
+const trackedLowMultiSkillPolicy = trackMultiSkillRotationPolicy(
+  lowMultiSkillDescriptor, lowMultiSkillSelections, lowMultiSkillInstancesCreated
+);
+const trackedHighMultiSkillPolicy = trackMultiSkillRotationPolicy(
+  highMultiSkillDescriptor, highMultiSkillSelections, highMultiSkillInstancesCreated
+);
+const multiSkillResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowMultiSkillPolicy, trackedHighMultiSkillPolicy],
+  legalActionsProvider: multiSkillRotationLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: multiSkillLegalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+assert.deepEqual(multiSkillResult.evaluation.coverage, {
+  expectedCellCount: 4,
+  completedCellCount: 4,
+  missingCellKeys: [],
+  gridComplete: true
+});
+assert.ok(multiSkillResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === rootCandidates.length
+    && cell.candidateOutcomes.every(row =>
+      row.complete === true && row.terminal === true && row.completedPlies >= 2 && row.completedPlies <= 32
+    )
+), 'each R378 multi-skill world-policy cell must complete every fixed root candidate');
+assert.ok(multiSkillResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.map(row => row.candidateHandle).join('|')
+    === rootCandidates.map((_action, index) => 'candidate:' + index).join('|')
+), 'the exact controlled-actor root candidate identity/order must remain constant across all cells');
+
+for (const [label, rows] of [
+  ['R378 low multi-skill rotation', lowMultiSkillSelections],
+  ['R378 high multi-skill rotation', highMultiSkillSelections]
+]) {
+  assertStatefulTargetPolicyBranchIsolation(rows, label);
+  const instances = new Map();
+  for (const row of rows) {
+    if (!instances.has(row.policyInstanceId)) instances.set(row.policyInstanceId, []);
+    instances.get(row.policyInstanceId).push(row);
+  }
+  assert.equal(instances.size, 2,
+    label + ' must create one independent policy instance per opponent-state world');
+  for (const [instanceId, instanceRows] of instances) {
+    let branchIndex = -1;
+    const branchSelections = new Map();
+    for (const row of instanceRows) {
+      if (row.branchDecisionOrdinal === 0) {
+        branchIndex += 1;
+        branchSelections.set(branchIndex, []);
+      }
+      if (row.actorRef === 'self:1' && row.selectedSkill) {
+        branchSelections.get(branchIndex).push(row);
+      }
+    }
+    const repeatedTurnBranch = [...branchSelections.values()].find(branchRows =>
+      branchRows.length >= 2
+    );
+    assert.ok(repeatedTurnBranch,
+      label + ' policy instance ' + instanceId + ' must execute at least two turns for the same self:1 responder');
+    const firstTwo = repeatedTurnBranch.slice(0, 2);
+    assert.deepEqual(firstTwo.map(row => row.selectedSkill), ['Judgment Bash', 'Slash'],
+      label + ' must execute the inferred two-slot skill rotation in order on repeated Engine turns');
+    assert.ok(firstTwo.every(row => row.actorAlive === true
+      && row.candidateSkills.includes('Judgment Bash')
+      && row.candidateSkills.includes('Slash')),
+    label + ' must choose only from the same current Engine continuation inventory containing both skills');
+    assert.deepEqual(firstTwo.map(row => row.rotationSlots), [['Judgment Bash', 'Slash'], ['Judgment Bash', 'Slash']]);
+    assert.deepEqual(firstTwo.map(row => row.rotationPointerBefore), [0, 1]);
+    assert.deepEqual(firstTwo.map(row => row.rotationPointerAfter), [1, 0]);
+    assert.deepEqual(firstTwo.map(row => row.ownActionIndexAfter), [1, 2]);
+  }
+}
+assert.deepEqual(lowMultiSkillInstancesCreated.length, 2);
+assert.deepEqual(highMultiSkillInstancesCreated.length, 2);
+const multiSkillReceipts = multiSkillResult.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
+);
+assert.ok(multiSkillReceipts.length > 0,
+  'R378 multi-skill Engine branches must issue at least one later same-actor continuation receipt');
+assert.ok(multiSkillReceipts.every(receipt =>
+  receipt.syntheticOnly === true
+    && receipt.continuation.featureCutoff === 'pre_action_exclusive'
+    && receipt.continuation.postDecisionOutcomeIncluded === false
+    && Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
+));
+assert.ok(multiSkillReceipts.every(receipt =>
+  Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+    rootDecisionPointSha256: runner.hashJson(receipt.rootDecisionPointIdentity),
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    simulatorIdentity: receipt.simulatorIdentity,
+    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+    trajectorySha256: receipt.trajectorySha256,
+    terminalStateSha256: receipt.terminalStateSha256,
+    continuationStateSha256: receipt.continuation.stateSha256,
+    continuationObservationSha256: receipt.continuation.observationSha256,
+    continuationCursor: receipt.continuation.cursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false
+  }) === receipt
+));
+assert.equal(multiSkillResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  multiSkillReceipts.length);
+assert.equal(multiSkillResult.evaluation.worldCells.length, 4);
+assert.ok(multiSkillResult.evaluation.worldCells.every(cell =>
+  cell.opponentPolicyIdentity.id === lowMultiSkillDescriptor.id
+    || cell.opponentPolicyIdentity.id === highMultiSkillDescriptor.id
+));
+const multiSkillStandardCells = multiSkillResult.evaluation.worldCells.filter(cell =>
+  cell.worldId === worlds[0].worldId
+);
+assert.equal(multiSkillStandardCells.length, 2);
+assert.notEqual(
+  multiSkillStandardCells[0].candidateOutcomes[1].trajectorySha256,
+  multiSkillStandardCells[1].candidateOutcomes[1].trajectorySha256,
+  'different R378 target alternatives must retain distinct multi-turn trajectories for the same root candidate'
+);
+
 const engineActorRefs = [];
 const gameManagedActorRefs = [];
 const engineComponentSelections = [];
