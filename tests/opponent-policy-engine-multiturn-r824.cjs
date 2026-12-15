@@ -1287,12 +1287,19 @@ assert.notEqual(
 );
 const engineLastReceipts = hybridEngineLastResult.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
-assert.ok(engineLastReceipts.length > 0);
+assert.equal(engineLastReceipts.length,
+  hybridEngineLastResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  'Engine-last terminal outcomes must report any continuation receipts they actually issued');
 assert.ok(engineLastReceipts.every(receipt =>
   Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
     && receipt.opponentPolicyIdentity.id.startsWith('r824-r377-engine-last-')
     && receipt.terminalOutcome.terminalStateSha256 === receipt.terminalStateSha256
 ));
+assert.ok(hybridEngineLastResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.every(row => row.terminalOutcome
+    && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256
+    && Object.isFrozen(row.terminalOutcome))
+), 'R377 Engine-last branches must preserve digest-bound immutable terminal outcomes even when the last actor has no subsequent decision receipt');
 
 const stressScenarios = Array.from({ length: 32 }, (_unused, index) =>
   makeScenario(
