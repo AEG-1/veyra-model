@@ -603,5 +603,62 @@ for (let candidateIndex = 0; candidateIndex < plannerDecisionPoint.candidateCoun
 }
 assert.deepEqual(plannerAggregation(), plannerAggregateResult,
   'a second evaluation must not observe sorted scratch data from the prior call');
+assert.deepEqual(plannerAggregateResult.summary.worldPolicyDiversity, {
+  minimumStateWorldCount: 2,
+  minimumOpponentPolicyCount: 2,
+  stateWorldDiversitySufficient: true,
+  opponentPolicyDiversitySufficient: true,
+  recommendationWithheldReasonCode: null
+});
+
+// A pair of cells is not automatically a multi-world comparison. One state
+// world × two policies and two state worlds × one policy both retain their
+// diagnostic ranking but must withhold a chosen action.
+function aggregatePlannerCells(cells) {
+  return StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: {
+      ...plannerEvaluation,
+      coverage: {
+        expectedCellCount: cells.length,
+        completedCellCount: cells.length,
+        missingCellKeys: [],
+        gridComplete: true
+      },
+      worldCells: cells
+    },
+    decisionPointIdentity: plannerDecisionPoint
+  });
+}
+const oneWorldTwoPolicies = aggregatePlannerCells(plannerWorldCells.slice(0, 2));
+assert.equal(oneWorldTwoPolicies.summary.stateWorldCount, 1);
+assert.equal(oneWorldTwoPolicies.summary.opponentPolicyCount, 2);
+assert.equal(oneWorldTwoPolicies.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate rankings remain available as diagnostics when state-world diversity is insufficient');
+assert.equal(oneWorldTwoPolicies.chosenCandidateHandle, null);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.candidateHandle, null);
+
+const twoWorldsOnePolicy = aggregatePlannerCells(plannerWorldCells.filter((_, index) => index % 2 === 0));
+assert.equal(twoWorldsOnePolicy.summary.stateWorldCount, 2);
+assert.equal(twoWorldsOnePolicy.summary.opponentPolicyCount, 1);
+assert.equal(twoWorldsOnePolicy.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate rankings remain available as diagnostics when policy diversity is insufficient');
+assert.equal(twoWorldsOnePolicy.chosenCandidateHandle, null);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, false);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.reasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.candidateHandle, null);
 
 console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');

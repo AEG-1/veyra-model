@@ -3161,9 +3161,22 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     || a.candidateIndex - b.candidateIndex);
   const first = rankedCandidates[0];
   const second = rankedCandidates[1];
-  const uniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
+  const stateWorldDiversitySufficient = worldById.size >= 2;
+  const opponentPolicyDiversitySufficient = policies.size >= 2;
+  const uniqueRobustLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
     || first.worstCaseRegret !== second.worstCaseRegret
     || first.rankRange.worst !== second.rankRange.worst;
+  let recommendationWithheldReasonCode = null;
+  if (!stateWorldDiversitySufficient && !opponentPolicyDiversitySufficient) {
+    recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY';
+  } else if (!stateWorldDiversitySufficient) {
+    recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_WORLD_DIVERSITY';
+  } else if (!opponentPolicyDiversitySufficient) {
+    recommendationWithheldReasonCode = 'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY';
+  } else if (!uniqueRobustLeader) {
+    recommendationWithheldReasonCode = 'ROBUST_LEADER_TIE';
+  }
+  const uniqueLeader = recommendationWithheldReasonCode === null;
   return {
     rankedCandidates,
     chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
@@ -3193,6 +3206,13 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       stateWorldCount: worldById.size,
       worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
       opponentPolicyCount: policies.size,
+      worldPolicyDiversity: {
+        minimumStateWorldCount: 2,
+        minimumOpponentPolicyCount: 2,
+        stateWorldDiversitySufficient,
+        opponentPolicyDiversitySufficient,
+        recommendationWithheldReasonCode
+      },
       completedCellCount: cells.length,
       expectedCellCount,
       candidateOutcomeCount: cells.length * point.candidateCount,
@@ -3220,7 +3240,10 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
         decisionInfluenceAuthorized: false
       },
       recommendation: {
-        status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
+        status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells'
+          : (recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE' ? 'withheld_robust_tie'
+            : 'withheld_insufficient_state_policy_diversity'),
+        reasonCode: recommendationWithheldReasonCode,
         candidateHandle: uniqueLeader ? first.candidateHandle : null,
         liveSubmissionAuthorized: false,
         qualification: 'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation'
