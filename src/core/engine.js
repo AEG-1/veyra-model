@@ -2177,17 +2177,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   for (const proc of procConfig) {
     const nonSampledReason = Object.prototype.hasOwnProperty.call(NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS, proc.effect)
       ? NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS[proc.effect] : null;
-    // Do not sample an unverified trigger merely because a caller supplied a
-    // numeric chance. Keep the probability absent and the recipient unresolved.
+    // Only effects with a maintained trigger/consumer contract may sample.
+    // Unknown and estimate-only named effects retain their distinct
+    // unknown-probability disposition above; every other unregistered effect
+    // is unsupported and must not perturb the action's random stream either.
+    const unsupportedEffect = nonSampledReason == null
+      && !Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, proc.effect);
+    const unsupportedReason = unsupportedEffect ? 'effect_not_registered_no_sample' : null;
     const out = nonSampledReason != null
       ? { status: 'unknown_probability', triggered: null, label: proc.name, reason: nonSampledReason }
-      : (stunProcTriggerOutcomes.has(proc)
-        ? stunProcTriggerOutcomes.get(proc)
-        : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
+      : (unsupportedEffect
+        ? { status: 'unsupported_proc_effect', triggered: null, label: proc.name,
+          reason: unsupportedReason, sampled: false }
+        : (stunProcTriggerOutcomes.has(proc)
+          ? stunProcTriggerOutcomes.get(proc)
+          : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name)));
     const procTarget = proc.recipient === 'attacker' ? attacker : defender;
     let applied = null;
     if (nonSampledReason != null) {
       applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
+    } else if (unsupportedEffect) {
+      applied = { status: 'unsupported_proc_effect', effect: proc.effect || null,
+        reason: unsupportedReason, sampled: false };
     } else if (out.triggered === true && evaded) {
       applied = { status: 'not_applied_evaded' };
     } else if (out.triggered === true && procTarget.alive !== true) {
@@ -2294,7 +2305,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       } else applied = { status: 'unsupported_proc_effect', effect: proc.effect || null };
     }
     procs.push({ ...out, effect: proc.effect || null,
-      recipientId: nonSampledReason != null ? null : procTarget.id, applied });
+      recipientId: nonSampledReason != null || unsupportedEffect ? null : procTarget.id, applied });
   }
   // Meteor Sigil's delayed explosion already has a native owner-turn resolver.
   // The attack path previously failed to enqueue it, so the skill could deal its
@@ -2338,7 +2349,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
-    uncertainty: [crit, retaliationCrit, evade, ...procs].filter(x => x.status === 'unknown_probability').map(x => x.label || x.name),
+    uncertainty: [crit, retaliationCrit, evade, ...procs]
+      .filter(x => x.status === 'unknown_probability' || x.status === 'unsupported_proc_effect')
+      .map(x => x.status === 'unsupported_proc_effect'
+        ? (x.effect || 'unknown_effect') + ':unsupported_proc_effect'
+        : (x.label || x.name)),
     // Keep this separate from action-preview uncertainty: the immediate hit is
     // fully deterministic, while only the future dormant-link lifecycle is not.
     lifecycleUncertainty: aegisLifecycleUncertainty

@@ -53,8 +53,71 @@ const unknownTriggerCases = [
     effect: 'varkhoryn_crit_curse',
     chance: 0.3,
     reason: 'trigger_eligibility_unknown'
+  },
+  {
+    name: 'Unregistered caller proc',
+    effect: 'unregistered_passive_effect',
+    chance: 0.3,
+    status: 'unsupported_proc_effect',
+    reason: 'effect_not_registered_no_sample',
+    applied: {
+      status: 'unsupported_proc_effect',
+      effect: 'unregistered_passive_effect',
+      reason: 'effect_not_registered_no_sample',
+      sampled: false
+    }
   }
 ];
+
+
+ 
+// Accessor-backed unregistered proc discriminators and chances are rejected
+// before the Engine can inspect them, draw randomness or mutate participants.
+for (const accessorField of ['effect', 'chance']) {
+  const attacker = fighter('no-sample-accessor-attacker', 'ally');
+  const defender = fighter('no-sample-accessor-defender', 'enemy');
+  let getterCalls = 0;
+  let draws = 0;
+  const proc = {
+    name: 'unregistered accessor ' + accessorField,
+    effect: 'unregistered_passive_effect',
+    chance: 0.3
+  };
+  Object.defineProperty(proc, accessorField, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return accessorField === 'effect' ? 'unregistered_passive_effect' : 0.3;
+    }
+  });
+  const before = structuredClone([attacker, defender]);
+  const originalNext = RuntimeRandomStream.prototype.next;
+  RuntimeRandomStream.prototype.next = function countedAccessorNext() {
+    draws += 1;
+    return originalNext.call(this);
+  };
+  try {
+    assert.throws(() => api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'no-sample-accessor:' + accessorField,
+      rng: new RuntimeRandomStream(81014),
+      procConfig: [proc],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID'
+      && error.field === accessorField);
+  } finally {
+    RuntimeRandomStream.prototype.next = originalNext;
+  }
+  assert.equal(getterCalls, 0, accessorField + ' getter must not execute');
+  assert.equal(draws, 0, accessorField + ' accessor rejection must consume no random draws');
+  assert.deepEqual([attacker, defender], before,
+    accessorField + ' accessor rejection must happen before combatant mutation');
+}
 
 function runDirect(procConfig, eventKey, prepare = null) {
   const attacker = fighter('no-sample-attacker', 'ally');
@@ -96,20 +159,22 @@ for (const row of unknownTriggerCases) {
     row.effect + ' must not mutate combatants without an event-bound trigger');
   assert.equal(actual.result.procs.length, 1);
   const proc = actual.result.procs[0];
-  assert.equal(proc.status, 'unknown_probability');
+  assert.equal(proc.status, row.status ?? 'unknown_probability');
   assert.equal(proc.triggered, null);
   assert.equal(proc.reason, row.reason);
   assert.equal(Object.hasOwn(proc, 'probability'), false,
     row.effect + ' must not echo a caller chance as an accepted probability');
   assert.equal(proc.recipientId, null,
     row.effect + ' must not invent a proc recipient');
-  assert.deepEqual(proc.applied, {
+  assert.deepEqual(proc.applied, row.applied ?? {
     status: 'trigger_eligibility_unknown_no_sample',
     reason: row.reason,
     sampled: false
   });
-  assert.ok(actual.result.uncertainty.includes(row.name),
-    row.effect + ' must remain visible in Engine uncertainty');
+  const expectedUncertainty = row.status === 'unsupported_proc_effect'
+    ? row.effect + ':unsupported_proc_effect' : row.name;
+  assert.ok(actual.result.uncertainty.includes(expectedUncertainty),
+    row.effect + ' must remain visible in Engine uncertainty with its unresolved disposition');
 }
 
 // A normal source-configured proc retains the existing deterministic path.
@@ -268,13 +333,30 @@ for (const row of knownNoApplicationCases) {
       name: 'Keraunion estimate-only',
       effect: 'keraunion_thunder_chain',
       chance: 0.3
+    }, {
+      name: 'Unregistered caller proc',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
     }],
     riderOutcomes: {}
   };
-  const result = transition([actor, target], action, {
-    rng: new NativeRandomStream(81015),
-    eventKey: action.actionId
-  });
+  let nativeDraws = 0;
+  const originalNativeNext = NativeRandomStream.prototype.next;
+  NativeRandomStream.prototype.next = function countedNativeNext() {
+    nativeDraws += 1;
+    return originalNativeNext.call(this);
+  };
+  let result;
+  try {
+    result = transition([actor, target], action, {
+      rng: new NativeRandomStream(81015),
+      eventKey: action.actionId
+    });
+  } finally {
+    NativeRandomStream.prototype.next = originalNativeNext;
+  }
+  assert.equal(nativeDraws, 0,
+    'native transition must not consume random draws for an unregistered proc effect');
   assert.ok(result.uncertainty.some(item =>
     item === 'Keraunion estimate-only'),
   'native transition must preserve the Engine trigger label in decision uncertainty');
@@ -283,6 +365,14 @@ for (const row of knownNoApplicationCases) {
     && item.includes('trigger_eligibility_unknown_no_sample')),
   'native transition must preserve the explicit non-sampled disposition keyed by effect');
   assert.equal(result.events[0].procResults[0].recipientId, null);
+  assert.equal(result.events[0].procResults[1].status, 'unsupported_proc_effect');
+  assert.equal(result.events[0].procResults[1].triggered, null);
+  assert.equal(result.events[0].procResults[1].recipientId, null);
+  assert.equal(result.events[0].procResults[1].applied.reason, 'effect_not_registered_no_sample');
+  assert.ok(result.uncertainty.some(item =>
+    item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+  'native transition must retain an unregistered proc effect as unresolved mechanics');
 }
 
 (async () => {
@@ -309,6 +399,10 @@ for (const row of knownNoApplicationCases) {
       name: 'Keraunion estimate-only',
       effect: 'keraunion_thunder_chain',
       chance: 0.3
+    }, {
+      name: 'Unregistered caller proc',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
     }],
     riderOutcomes: {}
   };
@@ -325,8 +419,10 @@ for (const row of knownNoApplicationCases) {
     randomSeed: 81016
   }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
     && error.uncertainty.some(item => item === 'Keraunion estimate-only')
-    && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample')),
-  'strategic move policy must abstain rather than rank an action with an unknown trigger');
+    && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample'))
+    && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+  'strategic move policy must abstain rather than rank actions with unknown or unregistered proc effects');
   console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
 })().catch(error => {
   console.error(error);
