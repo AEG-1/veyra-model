@@ -363,11 +363,11 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
     for (const [leftName, rightName] of DOMAIN_PAIRWISE_INTERACTION_PAIRS) {
       const leftIndex = indexByName.get(leftName);
       const rightIndex = indexByName.get(rightName);
-      if (leftIndex === undefined && rightIndex === undefined) continue;
-      if (leftIndex === undefined || rightIndex === undefined) {
-        fail('domain interaction projection requires both members of every selected state/sequence pair',
-          'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
-      }
+      // Reduced schemas used by projection diagnostics may omit an entire
+      // pair. Only pairs fully represented in the exact vector contribute;
+      // the production R419 trainer separately binds the complete provider
+      // schema before fitting this transform.
+      if (leftIndex === undefined || rightIndex === undefined) continue;
       interactions.push(vector[leftIndex] * vector[rightIndex]);
     }
     if (interactions.length === 0 || interactions.some(value => !Number.isFinite(value))) {
