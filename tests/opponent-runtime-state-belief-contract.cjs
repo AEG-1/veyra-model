@@ -311,7 +311,8 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').directCombatStats;
   assert.equal(directKnownness.length, 16);
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
-    'observed_numeric_zero');
+    'observed_numeric',
+    'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const alternateDirectStatSource = structuredClone(directStatSource);
   alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
