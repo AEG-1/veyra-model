@@ -173,9 +173,26 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const before = structuredClone(source);
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const belief = makeBelief(source);
+  assert.equal(Object.isFrozen(belief), true,
+    'the exact source-issued belief envelope must be immutable');
+  assert.equal(Object.isFrozen(belief.controlledActor), true);
+  assert.equal(Object.isFrozen(belief.controlledActor.statusObservations), true);
+  const frozenPoisonStatus = belief.controlledActor.statusObservations
+    .find(row => row.field === 'poisonTurns');
+  assert.ok(frozenPoisonStatus);
+  assert.equal(Object.isFrozen(frozenPoisonStatus), true);
+  assert.equal(Reflect.set(frozenPoisonStatus, 'value', 999), false,
+    'a current status observation cannot be edited after its evidence digest is issued');
+  assert.equal(Object.isFrozen(belief.worlds), true);
+  assert.equal(Object.isFrozen(belief.worlds[0].worldState), true);
+  assert.equal(Object.isFrozen(belief.worlds[0].worldState.opponents), true);
+  const frozenWorldHp = belief.worlds[0].worldState.opponents[0].publicState.hp;
+  assert.equal(Object.isFrozen(frozenWorldHp), true);
+  assert.equal(Reflect.set(frozenWorldHp, 'value', 1), false,
+    'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.28.0');
+  assert.equal(belief.provider.version, '1.29.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -467,6 +484,34 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a copied observed-status inventory must not suppress the controlled actor private-inventory unknown');
   assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory), true);
   assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory.skills), true);
+
+  // A copied wrapper may borrow the genuine R244 inventory object, but it
+  // cannot substitute other actor rows while retaining the issued belief
+  // identity and source digest.
+  const forgedOpponentSnapshot = {
+    ...belief.opponents[0],
+    statusObservations: belief.opponents[0].statusObservations.map(row =>
+      row.field === 'poisonTurns'
+        ? { ...row, value: 999, knownness: 'observed_numeric_positive',
+          sourceFieldState: 'number_positive' }
+        : row),
+    directCombatStatObservations: belief.opponents[0].directCombatStatObservations.map(row =>
+      row.field === 'attack_core'
+        ? { ...row, value: 999 }
+        : row)
+  };
+  const forgedBelief = {
+    ...belief,
+    opponents: belief.opponents.map(actor => actor.ref === forgedOpponentSnapshot.ref
+      ? forgedOpponentSnapshot : actor)
+  };
+  assert.equal(forgedBelief.controlledActor.actorSkillInventory,
+    belief.controlledActor.actorSkillInventory,
+    'the adversarial wrapper deliberately retains the source-issued inventory capability');
+  assert.throws(() => projectOpponentRuntimeStateFeatures(forgedBelief),
+    error => error instanceof TypeError
+      && error.message === 'belief must retain exact source-issued immutable R246 actor-world snapshot',
+    'a borrowed inventory capability must not authorize modified actor status/stat values');
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
@@ -1182,7 +1227,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.28.0');
+  assert.equal(belief.provider.version, '1.29.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1628,7 +1673,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.28.0');
+  assert.equal(belief.provider.version, '1.29.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
