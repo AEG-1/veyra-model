@@ -1637,6 +1637,52 @@ function copyEvaluationPreservingReceiptReferences() {
     }
   };
 }
+// R558 v3 must require the row/cell sidecar even when the raw producer's
+// root digest is made equal to the planner's normalized digest. Root-array
+// equality alone does not authenticate candidate-outcome utility/trace rows.
+{
+  const unboundEqualDigestEvaluation = copyEvaluationPreservingReceiptReferences();
+  const firstOutcome = unboundEqualDigestEvaluation.worldCells[0].candidateOutcomes[0];
+  const retainedCandidateHandle = firstOutcome.candidateHandle;
+  firstOutcome.utility += 0.125;
+  unboundEqualDigestEvaluation.decisionPoint = {
+    ...unboundEqualDigestEvaluation.decisionPoint,
+    candidateSetSha256: decisionPointIdentity.candidateSetSha256
+  };
+  assert.equal(
+    unboundEqualDigestEvaluation.decisionPoint.candidateSetSha256,
+    decisionPointIdentity.candidateSetSha256,
+    'the adversarial raw R558 v3 result uses the same root candidate digest as the planner'
+  );
+  assert.equal(firstOutcome.candidateHandle, retainedCandidateHandle,
+    'the mutated row keeps its original candidate handle');
+  const equalDigestDiagnostics = {
+    ...result.diagnostics,
+    worldProvenance: result.diagnostics.worldProvenance.map(row => ({
+      ...row,
+      decisionPointIdentity: { ...decisionPointIdentity }
+    }))
+  };
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId,
+    legalActions: rootCandidates,
+    luckSamples: 0,
+    multiWorldEvaluation: {
+      evaluation: unboundEqualDigestEvaluation,
+      diagnostics: equalDigestDiagnostics
+    }
+  }), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
+  'direct R558 v3 ranking rejects a same-digest raw result whose candidate outcome row is unbound');
+}
+
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne, pageTwo],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
+'R824 v3 page assembly rejects producer pages when their candidate binding envelopes are omitted');
+
 function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
   rootActions = rootCandidates, expectedCodes = ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
     'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']) {
