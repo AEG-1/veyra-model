@@ -1444,6 +1444,11 @@ function createNativeTurnLifecycle({
     // re-entrant mutation from the first pass before simulation or mutation.
     revalidateCapturedState();
     revalidateCapturedState();
+    // A descriptor trap in the second sweep can re-enter after an earlier
+    // nested operand has already been checked in that sweep. A third complete
+    // graph/descriptor sweep must observe that late mutation before simulation
+    // or commit proceeds.
+    revalidateCapturedState();
 
     const noExpiry = () => ({
       expired: false, shieldRemoved: 0,
@@ -1500,6 +1505,11 @@ function createNativeTurnLifecycle({
     // The helpers above touched only the detached copy. Reconcile the complete
     // live snapshot again immediately before the commit writes.
     revalidateCapturedState();
+    revalidateCapturedState();
+    // A descriptor trap in the second sweep can re-enter after an earlier
+    // nested operand has already been checked in that sweep. A third complete
+    // graph/descriptor sweep must observe that late mutation before simulation
+    // or commit proceeds.
     revalidateCapturedState();
 
     const committed = [];
