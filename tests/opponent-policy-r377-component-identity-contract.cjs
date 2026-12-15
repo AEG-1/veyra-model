@@ -294,6 +294,10 @@ function compose(enginePolicy, gameManagedPolicy) {
       return null;
     }
   });
+  assert.equal(Reflect.has(proxied, 'snapshotState'), false);
+  assert.equal(Reflect.has(proxied, 'restoreState'), false);
+  assert.equal(hasTrapCalls, 2);
+  hasTrapCalls = 0;
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
