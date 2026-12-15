@@ -80,6 +80,7 @@ function readDeterministicSourceFieldState(unit, label, field) {
 }
 
 function validateDeterministicMechanicState(unit, label) {
+  const values = Object.create(null);
   for (const field of REQUIRED_MECHANIC_STATE_FIELDS) {
     let descriptor;
     try {
@@ -110,6 +111,7 @@ function validateDeterministicMechanicState(unit, label) {
       deterministicMechanicStateFailure(unit, label, field, 'accessor');
     }
     const value = descriptor.value;
+    values[field] = value;
     const valueType = MECHANIC_STATE_TYPES[field];
     const valid = valueType === 'boolean'
       ? typeof value === 'boolean'
@@ -127,6 +129,23 @@ function validateDeterministicMechanicState(unit, label) {
         deterministicMechanicStateFailure(unit, label, field, 'source_state_value_mismatch');
       }
     }
+  }
+
+  // Burn's action-phase snapshot can represent either the one-turn active
+  // final tick or the explicit terminal-action tuple retained by R246.
+  // Cleansing may leave a positive clock with both penalty latches false.
+  const burnTurns = values.burnTurns;
+  const burnPenaltyActive = values.burnDamagePenaltyActive;
+  const burnActionPending = values.burnActionPending;
+  if (burnTurns === 0 && burnPenaltyActive === true) {
+    deterministicMechanicStateFailure(unit, label, 'burnDamagePenaltyActive',
+      'inconsistent_burn_lifecycle_tuple');
+  }
+  const validPendingBurnTuple = (burnTurns === 0 && burnPenaltyActive === false)
+    || (burnTurns === 1 && burnPenaltyActive === true);
+  if (burnActionPending === true && !validPendingBurnTuple) {
+    deterministicMechanicStateFailure(unit, label, 'burnActionPending',
+      'inconsistent_burn_lifecycle_tuple');
   }
 }
 

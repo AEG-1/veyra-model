@@ -152,6 +152,49 @@ function assertMechanicError(fn, field, reason) {
   assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
 }
 
+// Burn lifecycle snapshots distinguish an active final tick, the
+// accepted terminal-action tuple, a cleared clock, and a cleansed positive clock.
+{
+  const validTuples = [
+    { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false },
+    { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true },
+    { burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: true },
+    { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false },
+    { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }
+  ];
+  for (const tuple of validTuples) {
+    const attacker = makeUnit('attacker-valid-burn-tuple', 'ally');
+    const defender = makeUnit('defender-valid-burn-tuple', 'enemy');
+    Object.assign(attacker, tuple);
+    setSourceStates(attacker);
+    setSourceStates(defender);
+    assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
+  }
+
+  const invalidTuples = [
+    { burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false,
+      field: 'burnDamagePenaltyActive' },
+    { burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: true,
+      field: 'burnDamagePenaltyActive' },
+    { burnTurns: 1, burnDamagePenaltyActive: false, burnActionPending: true,
+      field: 'burnActionPending' },
+    { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true,
+      field: 'burnActionPending' },
+    { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true,
+      field: 'burnActionPending' }
+  ];
+  for (const tuple of invalidTuples) {
+    const attacker = makeUnit('attacker-invalid-burn-tuple', 'ally');
+    const defender = makeUnit('defender-invalid-burn-tuple', 'enemy');
+    const { field, ...state } = tuple;
+    Object.assign(attacker, state);
+    setSourceStates(attacker);
+    setSourceStates(defender);
+    assertMechanicError(() => preview(attacker, defender),
+      field, 'inconsistent_burn_lifecycle_tuple');
+  }
+}
+
 // Absent, inherited, accessor-backed, malformed and sidecar-mismatched fields
 // are rejected before the Engine preview can coerce or default them.
 {

@@ -315,6 +315,7 @@ async function runScenario({
   expectedEligibilityReason = null,
   expectedErrorCode = 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   seedSyntheticProfile = true,
+  omitMechanicState = false,
   asyncLifecycle = null,
   stateReadFailures = 0,
   httpStatusFailures = []
@@ -483,7 +484,21 @@ async function runScenario({
             ...unit,
             // Explicit synthetic combat-profile inputs for the positive
             // controlled fixture only; these are not R244 source claims.
-            chaosMarks: 0,
+            ...(omitMechanicState ? {} : {
+              chaosMarks: 0,
+              stunTurns: 0,
+              burnTurns: 0,
+              burnDamagePenaltyActive: false,
+              burnActionPending: false,
+              sourceFieldStates: {
+                ...unit.sourceFieldStates,
+                chaosMarks: 'number_zero',
+                stunTurns: 'number_zero',
+                burnTurns: 'number_zero',
+                burnDamagePenaltyActive: 'boolean_false',
+                burnActionPending: 'boolean_false'
+              }
+            }),
             // Preserve the controlled actor's same-response R244 resource;
             // only non-viewer synthetic combatants receive a test default.
             resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
@@ -1038,6 +1053,14 @@ async function runScenario({
       'an incomplete supported-scope set never produces a decision');
     assert.equal(observedStatus.lastError?.code, expectedErrorCode,
       'the incomplete-set failure is the explicitly expected fixed diagnostic');
+  } else if (expectedStatus === 'mechanic_state_incomplete') {
+    assert.equal(observedStatus.lastError, null,
+      'incomplete mechanic state is a structured abstention, not a browser runtime error');
+    assert.equal(observedStatus.lastResult?.status, 'shadow_only');
+    assert.equal(observedStatus.lastResult?.selectedAction?.status,
+      'withheld_incomplete_engine_state');
+    assert.equal(observedStatus.shadowRunning, true);
+    assert.equal(observedStatus.requestSent, false);
   } else if (expectedStatus === 'heal_outcome_unresolved') {
     assert.equal(observedStatus.lastError, null,
       'an unresolved effect outcome is a policy abstention, not a candidate-legality failure');
@@ -1076,6 +1099,13 @@ async function runScenario({
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
+  } else if (expectedStatus === 'mechanic_state_incomplete') {
+    const result = installed.getStatus().lastResult;
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.candidateAvailability, 'available');
+    assert.equal(result?.selectedAction?.status, 'withheld_incomplete_engine_state');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false });
   } else if (expectedStatus === 'shadow_only' || expectedStatus === 'team_shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',
@@ -1293,7 +1323,11 @@ async function runScenario({
   }
   return {
     fetchCalls, prompts, engineModes, engineInputBuildCalls, enginePageUserIdTypes,
-    engineActorClasses, engineActorResources, failedHttpResponses, failedHttpResponseBodyReads
+    engineActorClasses, engineActorResources, failedHttpResponses, failedHttpResponseBodyReads,
+    lastError: observedStatus.lastError,
+    lastResult: observedStatus.lastResult,
+    shadowRunning: observedStatus.shadowRunning,
+    requestSent: observedStatus.requestSent
   };
 }
 
@@ -1629,6 +1663,25 @@ async function main() {
     expectedStatus: 'shadow_only'
   });
   assert.equal(positiveMatch.prompts.length, 0);
+  assert.equal(positiveMatch.lastResult?.selectedAction?.status, 'selected',
+    'the complete test-only mechanic profile remains a positive selection control');
+
+  const missingMechanicState = await runScenario({
+    meUserId: 4401,
+    turnUserId: 4401,
+    turnSide: 'ally',
+    pinAccountId: '4401',
+    pinSide: 'ally',
+    expectedStatus: 'mechanic_state_incomplete',
+    omitMechanicState: true
+  });
+  assert.equal(missingMechanicState.lastError, null,
+    'an incomplete mechanic snapshot is reported as a policy abstention');
+  assert.equal(missingMechanicState.lastResult?.selectedAction?.candidateHandle, null);
+  assert.equal(missingMechanicState.shadowRunning, true);
+  assert.equal(missingMechanicState.requestSent, false);
+  assert.equal(missingMechanicState.fetchCalls.some(call =>
+    String(call.options.method || 'GET').toUpperCase() !== 'GET'), false);
 
   // Exercise Stop across an async continuation at the host's final transport
   // seam while retaining the normal installed userscript start/state-read path.

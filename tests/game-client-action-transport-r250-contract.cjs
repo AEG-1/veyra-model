@@ -5537,11 +5537,15 @@ async function main() {
     const rankedSlash = mixedDecision.rankedActions.filter(row => row.action.skill.name === 'Slash');
     assert.equal(rankedHeal.length, 5);
     assert.equal(rankedHeal.every(row => row.decisionScore === null
-      && row.decisionBasis === 'unresolved_action_outcome'), true);
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true);
     assert.equal(rankedSlash.length, 5);
-    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
-      'the test proves abstention even when an independently legal sibling action is scoreable');
-    assert.equal(mixedDecision.selectionBlockers.length, 5);
+    assert.equal(rankedSlash.every(row => row.decisionScore === null
+      && row.rankingEligible === false
+      && row.deterministic?.status === 'inputs_unavailable'
+      && row.decisionBasis === 'unresolved_action_outcome'), true,
+      'unknown mechanic state preserves legal Slash candidates without ranking them');
+    assert.equal(mixedDecision.selectionBlockers.length, 6,
+      'five unresolved Heal outcomes and the independent mechanic-state blocker remain visible');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,

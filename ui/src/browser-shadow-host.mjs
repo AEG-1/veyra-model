@@ -1005,6 +1005,10 @@ export function createVeyraBrowserShadowHost({
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
       && Array.isArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
+    const incompleteMechanicStateAbstention = !chosenAction
+      && result?.decision?.selectionStatus === 'abstain_incomplete_mechanic_state'
+      && Array.isArray(result?.decision?.selectionBlockers)
+      && result.decision.selectionBlockers.length > 0;
     const reasons = Array.isArray(result?.reasons)
       ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
@@ -1026,7 +1030,8 @@ export function createVeyraBrowserShadowHost({
       candidateSetCoverage,
       selectedAction: Object.freeze({
         status: chosenAction ? 'selected'
-          : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome' : 'not_selected',
+          : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome'
+            : incompleteMechanicStateAbstention ? 'withheld_incomplete_engine_state' : 'not_selected',
         actionType: chosenAction
           ? selectedSkill ? 'skill' : 'other' : 'not_observed',
         candidateHandle: selectedCandidateHandle,
