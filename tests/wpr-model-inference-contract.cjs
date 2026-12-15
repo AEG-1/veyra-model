@@ -1408,6 +1408,90 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
 'v1.9 schema acceptance must not make an unready producer projection consumable');
+ 
+// v1.10 adds typed null/unknown private-domain rows. Schema admission must
+// not weaken readiness, and the private_ namespace must remain excluded from
+// every trained feature-provider invocation.
+const v110PrivateDimensionProjection = structuredClone(teammateV19BeliefProjection);
+v110PrivateDimensionProjection.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110PrivateDimensionProjection.worldObservations[0].features.push({
+  field: 'private_unobserved_dimension.equipment.itemLevel',
+  value: null,
+  knownness: 'not_exposed_in_current_source_contract',
+  evidenceClass: 'unknown',
+  temporalScope: 'current_decision_state',
+  decisionEligible: false
+});
+const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
+const v110NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: v110PrivateDimensionProjection,
+  modelBundles: [
+    { id: 'private-dimension-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'private-dimension-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(v110ProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 17,
+  'R558 must account for the new private-domain unknown row as an excluded input');
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v110IneligibleRowsBefore, 0,
+  'the v1.10 private-domain unknown row must not reach the trained feature provider');
+assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v110NonPublicRowsBefore, 0,
+  'no v1.10 private_ row may reach the trained feature provider');
+
+const v110DecisionNotReady = structuredClone(v110PrivateDimensionProjection);
+v110DecisionNotReady.decisionPointReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110DecisionNotReady,
+  modelBundles: [
+    { id: 'not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'not-ready-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.10 schema acceptance must not bypass decisionPointReady');
+
+const v110WprNotReady = structuredClone(v110PrivateDimensionProjection);
+v110WprNotReady.wprReady = false;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110WprNotReady,
+  modelBundles: [
+    { id: 'wpr-not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'wpr-not-ready-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.10 schema acceptance must not bypass wprReady');
+
+const v110ForgedPrivateEligibility = structuredClone(teammateV19BeliefProjection);
+v110ForgedPrivateEligibility.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110ForgedPrivateEligibility.worldObservations[0].features.push({
+  field: 'private_unobserved_dimension.pet.passives',
+  value: null,
+  knownness: 'not_exposed_in_current_source_contract',
+  evidenceClass: 'unknown',
+  temporalScope: 'current_decision_state',
+  decisionEligible: true
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110ForgedPrivateEligibility,
+  modelBundles: [
+    { id: 'forged-private-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-private-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'v1.10 private-domain unknown rows cannot be promoted to WPR decision eligibility');
+
 
 // Unknown intermediate/forward schemas stay closed until explicitly reviewed.
 const unsupportedBeliefProjection = {
