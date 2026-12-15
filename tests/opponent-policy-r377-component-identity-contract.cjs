@@ -1,0 +1,166 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
+
+const digest = value => String(value).repeat(64);
+const input = {
+  observation: { perspective: { actorRef: 'self:1' } },
+  candidates: [{ handle: 'candidate:0' }, { handle: 'candidate:1' }]
+};
+
+function makePolicy(id, selectedHandle = 'candidate:0') {
+  let selections = 0;
+  let restores = 0;
+  const policy = {
+    id,
+    version: 'r377-identity-fixture-v1',
+    configSha256: digest(id === 'engine' ? 'a' : 'b'),
+    selectAction() {
+      selections += 1;
+      return selectedHandle;
+    },
+    snapshotState() {
+      return { selections };
+    },
+    restoreState(snapshot) {
+      restores += 1;
+      selections = snapshot.selections;
+    }
+  };
+  return {
+    policy,
+    get selections() { return selections; },
+    get restores() { return restores; }
+  };
+}
+
+function compose(enginePolicy, gameManagedPolicy) {
+  return Hybrid.createEnginePlusGameManagedSidePolicy({
+    id: 'r377-component-identity-fixture',
+    version: 'r377-component-identity-fixture-v1',
+    engineActorRef: 'self:1',
+    rosterSize: 1,
+    enginePolicy,
+    gameManagedPolicy
+  });
+}
+
+// Stable callbacks retain the existing selector and branch-state round-trip.
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed', 'candidate:1');
+  const hybrid = compose(engine.policy, managed.policy);
+  const baseline = hybrid.snapshotState();
+  assert.equal(hybrid.selectAction(input), 'candidate:0');
+  assert.equal(engine.selections, 1);
+  hybrid.restoreState(baseline);
+  assert.equal(engine.selections, 0);
+  assert.equal(engine.restores, 1);
+  assert.deepEqual(hybrid.snapshotState(), baseline);
+}
+
+// Replacing selectAction while preserving the public identity must fail before
+// the replacement callback can change any branch's selected action.
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed');
+  const hybrid = compose(engine.policy, managed.policy);
+  let replacementCalls = 0;
+  const originalConfigDigest = engine.policy.configSha256;
+  engine.policy.selectAction = function replacementSelectAction() {
+    replacementCalls += 1;
+    return 'candidate:1';
+  };
+  assert.equal(engine.policy.configSha256, originalConfigDigest);
+  assert.throws(() => hybrid.selectAction(input),
+    error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+      && error.changedCallbacks.selectAction === true);
+  assert.equal(replacementCalls, 0);
+  assert.equal(engine.selections, 0);
+}
+
+// Snapshot and restore callbacks are part of the same immutable identity.
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed');
+  const hybrid = compose(engine.policy, managed.policy);
+  let replacementSnapshotCalls = 0;
+  engine.policy.snapshotState = function replacementSnapshotState() {
+    replacementSnapshotCalls += 1;
+    return { selections: 999 };
+  };
+  assert.throws(() => hybrid.snapshotState(),
+    error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+      && error.changedCallbacks.snapshotState === true);
+  assert.equal(replacementSnapshotCalls, 0);
+}
+
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed');
+  const hybrid = compose(engine.policy, managed.policy);
+  const baseline = hybrid.snapshotState();
+  let replacementRestoreCalls = 0;
+  engine.policy.restoreState = function replacementRestoreState() {
+    replacementRestoreCalls += 1;
+  };
+  assert.throws(() => hybrid.restoreState(baseline),
+    error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+      && error.changedCallbacks.restoreState === true);
+  assert.equal(replacementRestoreCalls, 0);
+}
+
+// Accessor-backed callback surfaces are rejected without invoking getters.
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed');
+  let getterCalls = 0;
+  Object.defineProperty(engine.policy, 'selectAction', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return () => 'candidate:0';
+    }
+  });
+  assert.throws(() => compose(engine.policy, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const engine = makePolicy('engine');
+  const managed = makePolicy('managed');
+  let getterCalls = 0;
+  Object.defineProperty(engine.policy, 'snapshotState', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return () => ({ selections: 0 });
+    }
+  });
+  assert.throws(() => compose(engine.policy, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
+  assert.equal(getterCalls, 0);
+}
+
+// A prototype-supplied selector is not an immutable own-data callback.
+{
+  const managed = makePolicy('managed');
+  const inherited = Object.create({
+    selectAction() {
+      return 'candidate:0';
+    }
+  });
+  Object.defineProperties(inherited, {
+    id: { value: 'engine', enumerable: true },
+    version: { value: 'r377-identity-fixture-v1', enumerable: true },
+    configSha256: { value: digest('a'), enumerable: true }
+  });
+  assert.throws(() => compose(inherited, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
+}
+
+process.stdout.write('R377 component callback identity contract passed.\n');
