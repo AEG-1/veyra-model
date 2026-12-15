@@ -3873,9 +3873,9 @@ async function main() {
     assert.match(result.gates.resourceReadiness.reason, /JSON-number field/);
   }
 
-  // R385 must inspect own property descriptors before reading descriptor
-  // costs. An own getter is not a JSON number and must never be invoked to
-  // decide whether the skill is affordable.
+  // R385 consumes the detached same-response descriptor snapshot captured
+  // before the callback boundary. A later page mutation to an accessor must
+  // not replace that already-observed JSON-number evidence or execute a getter.
   let resourceCostGetterCalls = 0;
   const accessorCost = assessR385Resource({
     resource_cost: 5,
@@ -3893,10 +3893,10 @@ async function main() {
       });
     }
   });
-  assert.equal(accessorCost.gates.resourceReadiness.status, 'unknown',
-    'an accessor-backed resource_cost is not decision-time JSON-number evidence');
+  assert.equal(accessorCost.gates.resourceReadiness.status, 'satisfied',
+    'a post-snapshot accessor mutation must not replace pre-callback JSON-number evidence');
   assert.equal(resourceCostGetterCalls, 0,
-    'R385 must reject an accessor-backed resource_cost without invoking its getter');
+    'R385 must consume the detached descriptor snapshot without invoking later page getters');
 
   // R422 retains these same-response descriptor fields as observations, but
   // R385 must not promote page UI affordances into canonical legality gates.
