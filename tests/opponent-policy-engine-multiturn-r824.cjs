@@ -1935,6 +1935,163 @@ assert.equal(defaultOffRootProviderCalls.preflight, 256);
 assert.equal(defaultOffRootProviderCalls.forcedRootSimulation, 768,
   'the full default-off control must preserve one branch-local root provider/validator call per candidate');
 
+// Compare cold, non-cached execution in the same process with the same
+// worlds, policies, candidate set, provider and horizon. Alternate mode order
+// so a single warm/cold ordering effect cannot consistently favor one mode.
+function comparableR824Receipt(receipt) {
+  if (!receipt) return null;
+  const comparable = structuredClone(receipt);
+  // These fields intentionally bind the execution mode, rather than gameplay
+  // semantics. Everything else in the receipt remains under equality review.
+  delete comparable.rolloutConfiguration;
+  delete comparable.rolloutConfigurationSha256;
+  delete comparable.receiptSha256;
+  return comparable;
+}
+function comparableR824Cells(result) {
+  return result.evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    candidateOutcomes: cell.candidateOutcomes.map(outcome => ({
+      ...outcome,
+      continuationReceipt: comparableR824Receipt(outcome.continuationReceipt)
+    }))
+  }));
+}
+assert.deepEqual(
+  comparableR824Cells(defaultOffStressResult),
+  comparableR824Cells(stressResult),
+  'cached cold default-off and opt-in runs must preserve every semantic outcome and receipt field'
+);
+
+function runR824PairedColdMeasurement(reusePrevalidatedRootActionSet) {
+  const rootProviderCalls = { preflight: 0, forcedRootSimulation: 0 };
+  const measuredLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') rootProviderCalls.preflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0) rootProviderCalls.forcedRootSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const memoryBefore = process.memoryUsage();
+  const cpuBefore = process.cpuUsage();
+  const wallStartedAt = process.hrtime.bigint();
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds: stressWorlds,
+    opponentPolicies: stressPolicies,
+    legalActionsProvider: measuredLegalActionsProvider,
+    verifiedRootLegalActions: hybridRootCandidates,
+    verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: hybridDecisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 3,
+    maxCells: 256,
+    maxTotalBranches: 10000,
+    enableCellResultCache: false,
+    reusePrevalidatedRootActionSet
+  });
+  const wallElapsedMs = Number(process.hrtime.bigint() - wallStartedAt) / 1e6;
+  const cpuElapsed = process.cpuUsage(cpuBefore);
+  const memoryAfter = process.memoryUsage();
+  const performance = result.diagnostics.performance;
+  const workload = performance.workload;
+  assert.equal(workload.expectedCellCount, 256);
+  assert.equal(workload.completedCellCount, 256);
+  assert.equal(workload.cachedCellCount, 0);
+  assert.equal(workload.computedCellCount, 256);
+  assert.equal(workload.candidateOutcomeCount, 768);
+  assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount, 768);
+  assert.equal(rootProviderCalls.preflight, 256);
+  assert.equal(rootProviderCalls.forcedRootSimulation,
+    reusePrevalidatedRootActionSet ? 0 : 768);
+  return {
+    result,
+    measurement: {
+      mode: reusePrevalidatedRootActionSet ? 'opt_in' : 'default_off',
+      cacheEnabled: false,
+      wallElapsedMs,
+      runnerElapsedMs: performance.latencyMs.total,
+      harnessAndSetupOverheadMs: wallElapsedMs - performance.latencyMs.total,
+      cellLatencyMs: {
+        p50: performance.latencyMs.p50,
+        p95: performance.latencyMs.p95,
+        p99: performance.latencyMs.p99
+      },
+      throughputCellsPerSecond: performance.throughput.cellsPerSecond,
+      runnerCpuMs: {
+        user: performance.resources.cpuUserMs,
+        system: performance.resources.cpuSystemMs
+      },
+      processCpuMs: {
+        user: cpuElapsed.user / 1000,
+        system: cpuElapsed.system / 1000
+      },
+      processMemoryDeltaBytes: {
+        rss: memoryAfter.rss - memoryBefore.rss,
+        heapUsed: memoryAfter.heapUsed - memoryBefore.heapUsed
+      },
+      runnerRssDeltaBytes: performance.resources.rssDeltaBytes,
+      rootProviderCalls
+    }
+  };
+}
+const pairedR824Measurements = [];
+for (const order of [
+  [false, true],
+  [true, false],
+  [false, true]
+]) {
+  const runs = order.map(runR824PairedColdMeasurement);
+  const defaultOff = runs.find(run => !run.result.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet);
+  const optIn = runs.find(run => run.result.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet);
+  assert.ok(defaultOff && optIn);
+  assert.deepEqual(
+    comparableR824Cells(defaultOff.result),
+    comparableR824Cells(optIn.result),
+    'paired default-off and opt-in rollouts must preserve every semantic outcome and receipt field'
+  );
+  pairedR824Measurements.push({
+    order: order.map(enabled => enabled ? 'opt_in' : 'default_off'),
+    defaultOff: defaultOff.measurement,
+    optIn: optIn.measurement,
+    optInToDefaultOffWallRatio:
+      optIn.measurement.wallElapsedMs / defaultOff.measurement.wallElapsedMs,
+    optInToDefaultOffRunnerRatio:
+      optIn.measurement.runnerElapsedMs / defaultOff.measurement.runnerElapsedMs
+  });
+}
+
+function profileR824Operation(operation, iterations = 400) {
+  const samplesUs = [];
+  let sink = null;
+  for (let index = 0; index < iterations; index += 1) {
+    const startedAt = process.hrtime.bigint();
+    sink = operation();
+    samplesUs.push(Number(process.hrtime.bigint() - startedAt) / 1000);
+  }
+  const sorted = samplesUs.slice().sort((a, b) => a - b);
+  const percentile = q => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
+  return {
+    iterations,
+    totalMs: samplesUs.reduce((sum, value) => sum + value, 0) / 1000,
+    meanUs: samplesUs.reduce((sum, value) => sum + value, 0) / samplesUs.length,
+    p50Us: percentile(0.50),
+    p95Us: percentile(0.95),
+    p99Us: percentile(0.99),
+    sinkDigestOrCount: typeof sink === 'string' ? sink : Array.isArray(sink) ? sink.length : null
+  };
+}
+const rootDigestProfileRoster = stressWorlds[0].scenario.initialState;
+const rootActionCloneProfile = profileR824Operation(
+  () => structuredClone(hybridRootCandidates)
+);
+const preparedRosterHashProfile = profileR824Operation(
+  () => runner.hashJson(rootDigestProfileRoster)
+);
+
 process.stdout.write(
   'R824 synthetic 5v5 stress profile (capacity evidence only): '
   + JSON.stringify({
@@ -1984,6 +2141,20 @@ process.stdout.write(
       optimizedVsDefaultOffThroughputRatio: stressPerformance.throughput.cellsPerSecond
         / defaultOffStressPerformance.throughput.cellsPerSecond,
       comparisonLimit: 'synthetic_single_host_sequential_control; not a balanced production benchmark'
+    },
+    pairedColdNoCacheMeasurements: {
+      workload: '32 state worlds × 8 response policies × 3 root candidates × 32 plies',
+      repeats: pairedR824Measurements.length,
+      measurements: pairedR824Measurements,
+      semanticEquality: 'all candidate outcomes and continuation receipt payloads equal after excluding only mode-bound rollout config/digest fields',
+      qualification: 'not_qualified_synthetic_only'
+    },
+    addedOperationMicroprofile: {
+      sourceSemantics: 'hashJson uses stable JSON serialization plus SHA-256; clone is structuredClone',
+      preparedRosterHash: preparedRosterHashProfile,
+      perBranchRootActionSetClone: rootActionCloneProfile,
+      additionalPreparedStateRehashesAfterSchedulerDigestReuse: 0,
+      qualification: 'synthetic operation microprofile; not a production workload SLA'
     },
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
