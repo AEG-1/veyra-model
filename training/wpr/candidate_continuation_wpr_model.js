@@ -3,6 +3,7 @@
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
+const ModelInference = __require('src/strategy/model_inference.js');
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
 const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
@@ -1319,6 +1320,128 @@ function predictCandidateContinuationWpr({ model, calibration, features } = {}) 
   });
 }
 
+function createCandidateContinuationWprEvaluator({
+  model,
+  calibration,
+  featureProvider,
+  featureProviderIdentity,
+  featureProviderIdentitySha256,
+  receiptValidator,
+  id = null
+} = {}) {
+  // The evaluator lives beside the training model, not in the browser-safe
+  // inference module. It joins the training-only artifact to the Node-side
+  // same-process R824 validator only when the caller explicitly constructs it.
+  const WprInference = __require('src/strategy/wpr_model_inference.js');
+  const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
+  const immutableModel = WprInference.immutableSnapshot(model);
+  const immutableCalibration = WprInference.immutableSnapshot(calibration);
+  validateCandidateContinuationWprModel(immutableModel);
+  validateCandidateContinuationWprCalibration(immutableCalibration, immutableModel);
+  if (typeof receiptValidator !== 'function') {
+    const error = new TypeError('candidate-continuation scoring requires the exact loaded R824 simulator receipt validator');
+    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE';
+    throw error;
+  }
+  if (featureProvider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures) {
+    const error = new TypeError('candidate-continuation scoring requires the exact registered R419 feature-provider implementation');
+    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH';
+    throw error;
+  }
+  const provider = WprInference.validateFeatureProviderIdentity(
+    featureProviderIdentity, featureProviderIdentitySha256,
+    'candidateContinuation.runtime.featureProviderIdentity'
+  );
+  if (sha(provider.identity) !== sha(immutableModel.featureProviderIdentity)
+      || provider.identitySha256 !== immutableModel.featureProviderIdentitySha256) {
+    const error = new TypeError('candidate-continuation runtime feature provider differs from the calibrated R419 model');
+    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH';
+    throw error;
+  }
+  const evaluatorId = id == null
+    ? 'r419-candidate-continuation-' + immutableModel.modelSha256.slice(0, 12)
+    : id;
+  if (typeof evaluatorId !== 'string' || !evaluatorId.trim()) {
+    throw new TypeError('candidate-continuation evaluator id must be a nonempty string');
+  }
+
+  return function evaluateCandidateContinuation(input = {}) {
+    if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
+      throw new TypeError('candidate-continuation evaluator input must contain exact receipt and expectedBindings fields');
+    }
+    const validated = WprInference.validateCandidateContinuationReceipt({
+      receipt: input.receipt,
+      expectedBindings: input.expectedBindings,
+      receiptValidator
+    });
+    if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
+        || validated.syntheticOnly) {
+      const error = new TypeError('candidate-continuation prediction requires a non-synthetic simulator-issued R824 v3 receipt');
+      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVIDENCE_INELIGIBLE';
+      throw error;
+    }
+    if (sha(immutableModel.policyIdentity) !== sha(validated.continuationPolicyIdentity)
+        || sha(immutableModel.opponentPolicyIdentity) !== sha(validated.opponentPolicyIdentity)
+        || !EngineSimulatorIdentity.sameSimulatorIdentity(immutableModel.simulatorIdentity,
+          validated.simulatorIdentity)
+        || immutableModel.simulatorIdentitySha256 !== sha(validated.simulatorIdentity)
+        || immutableModel.rolloutConfigurationSha256 !== validated.rolloutConfigurationSha256
+        || sha(immutableModel.utilityEvaluatorIdentity) !== sha(input.receipt.utilityEvaluatorIdentity)) {
+      const error = new TypeError('R419 continuation model does not match receipt-bound controlled/opponent policies, simulator, rollout and utility identities');
+      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_IDENTITY_MISMATCH';
+      throw error;
+    }
+    const featureContext = WprInference.immutableSnapshot({
+      schema: 'veyra.wpr.candidate_continuation_feature_context.r419.v1',
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false,
+      rootDecisionPointIdentity: validated.rootDecisionPointIdentity,
+      sourceWorldIdentity: validated.sourceWorldIdentity,
+      opponentPolicyIdentity: validated.opponentPolicyIdentity,
+      simulatorIdentity: validated.simulatorIdentity,
+      rolloutConfigurationSha256: validated.rolloutConfigurationSha256,
+      continuationDecisionPointIdentity: validated.continuationDecisionPointIdentity,
+      continuationCursor: validated.continuationCursor,
+      continuationObservationSha256: validated.continuationObservationSha256
+    });
+    const featureOutput = WprInference.immutableSnapshot(featureProvider(
+      validated.continuationObservation, featureContext
+    ));
+    if (!isRecord(featureOutput)
+        || Object.keys(featureOutput).sort().join('|') !== immutableModel.featureNames.slice().sort().join('|')
+        || immutableModel.featureNames.some(name => !Number.isFinite(featureOutput[name]))) {
+      const error = new TypeError('R419 continuation feature provider output differs from the exact model schema');
+      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_SCHEMA_MISMATCH';
+      throw error;
+    }
+    const prediction = predictCandidateContinuationWpr({
+      model: immutableModel,
+      calibration: immutableCalibration,
+      features: featureOutput
+    });
+    const forecast = Object.freeze({
+      schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
+      evaluatorId,
+      ...prediction,
+      worldId: validated.sourceWorldIdentity.worldId,
+      knownnessSha256: validated.sourceWorldIdentity.knownnessSha256,
+      candidateHandle: validated.candidateHandle,
+      rootActionSha256: validated.rootActionSha256,
+      verifiedRootActionSha256: validated.verifiedRootActionSha256,
+      rootDecisionPointIdentity: validated.rootDecisionPointIdentity,
+      sourceWorldIdentity: validated.sourceWorldIdentity,
+      continuationPolicyIdentity: validated.continuationPolicyIdentity,
+      continuationDecisionPointIdentity: validated.continuationDecisionPointIdentity,
+      continuationCursor: validated.continuationCursor,
+      continuationObservationSha256: validated.continuationObservationSha256,
+      syntheticOnly: false,
+      liveSubmissionAuthorized: false
+    });
+    ModelInference.brandValidatedCandidateContinuationForecast(forecast);
+    return forecast;
+  };
+}
+
 module.exports = Object.freeze({
   MODEL_SCHEMA,
   MODEL_TARGET,
@@ -1334,5 +1457,6 @@ module.exports = Object.freeze({
   applyCandidateContinuationWprCalibration,
   fitCandidateContinuationWprCalibration,
   validateCandidateContinuationWprCalibration,
-  predictCandidateContinuationWpr
+  predictCandidateContinuationWpr,
+  createCandidateContinuationWprEvaluator
 });
