@@ -1220,6 +1220,20 @@ function assertAegisOptionsRejectedWithoutMutation(pair, options, expectedCode, 
   assert.equal(getterCalls, 0, 'inherited recipient-pierce getter must not execute');
 }
 
+// Array.isArray throws for a revoked Proxy. Normalize that early reflection
+// failure to the same fixed typed options error before either participant is
+// inspected or mutated.
+{
+  const pair = makeRedirectPair();
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, revocable.proxy,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'revoked options Proxy'
+  );
+}
+
 // Own-property and inherited-descriptor reflection failures are normalized to
 // typed preflight errors rather than escaping after either participant moves.
 {
