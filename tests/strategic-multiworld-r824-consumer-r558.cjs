@@ -1416,6 +1416,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   multiWorldEvaluation: fullyResealedCandidateSetEnvelope
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
 'fully recomputed public sidecar hashes cannot authenticate a caller-modified producer receipt');
+assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(fullyResealedCandidateSetEnvelope, {
+  verifiedRootLegalActions: rootCandidates,
+  decisionPointIdentity: producerDecisionPointIdentity
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'the producer-side validator also rejects a copied receipt whose public hashes were fully recomputed');
 
 assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
   verifiedRootLegalActions: rootCandidates.slice().reverse(),

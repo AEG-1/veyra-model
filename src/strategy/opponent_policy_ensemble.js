@@ -346,6 +346,7 @@ function validateCandidateSetBindingEnvelope(envelope, {
         }
       }
     }
+    ContinuationReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt(receipt);
     return receipt.candidateSetBinding;
   } catch (error) {
     if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH') throw error;
