@@ -84,8 +84,8 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       side: 'enemy',
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
-      hp: position === 5 ? 0 : 60000,
-      maxHP: position === 5 ? 1500000 : 100000,
+      hp: position === 5 ? 0 : position === 1 ? 80000 : 15000,
+      maxHP: position === 5 ? 1500000 : position === 1 ? 80000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
@@ -416,7 +416,7 @@ try {
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 48,
+    horizonPlies: 32,
     maxCandidates: 4,
     maxCells: 4,
     maxTotalBranches: 16
