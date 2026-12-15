@@ -460,6 +460,13 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     error => error instanceof TypeError
       && error.message === 'unobserved private dimensions must retain unique allowlisted null/unknown source-contract rows',
     'caller-provided private-domain values must not be promoted through the feature projector');
+  const clonedInventoryBelief = structuredClone(belief);
+  assert.throws(() => projectOpponentRuntimeStateFeatures(clonedInventoryBelief),
+    error => error instanceof TypeError
+      && error.message === 'controlled actor skill inventory must retain exact source-issued R244 response binding',
+    'a copied observed-status inventory must not suppress the controlled actor private-inventory unknown');
+  assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory), true);
+  assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory.skills), true);
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
