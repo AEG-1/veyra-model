@@ -175,7 +175,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.27.0');
+  assert.equal(belief.provider.version, '1.28.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -315,7 +315,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -411,7 +411,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
 
   const privateDimensionRows = features.features.filter(row =>
@@ -955,7 +955,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   });
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const descriptorFeature = field => projected.features.find(row =>
     row.actorRef === 'ally:1' && row.field === 'actor_skill.0.descriptor.' + field);
   const rate = descriptorFeature('rate');
@@ -1099,7 +1099,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
@@ -1143,6 +1143,122 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   }
 }
 
+
+// Direct current-status observations are now available to every actor role as
+// typed diagnostic features. They retain exact source identity and knownness,
+// while remaining separate from event-derived lifecycle guesses and decisions.
+{
+  const source = payload();
+  Object.assign(source.teams.ally.players_by_num['1'], {
+    poisonTurns: 0, poisoned: false,
+    bleedStacks: 0, bleedTurns: 0,
+    reviveShieldAmount: 0, reviveShieldTurns: 0
+  });
+  source.teams.ally.players_by_num['2'] = {
+    key: 'ally-key-2',
+    user_id: 'private-teammate-account',
+    alive: true,
+    hp: 91,
+    hp_max: 100,
+    shield: 4,
+    tokens: 6,
+    tokens_max: 40,
+    role: 'Support',
+    advanced_class_name: 'Cleric',
+    advanced_resource: 17,
+    advanced_resource_max: 100,
+    advanced_resource_name: 'Grace',
+    effects: [],
+    poisonTurns: 2, poisoned: true,
+    bleedStacks: 1, bleedTurns: 3,
+    reviveShieldAmount: 12.5, reviveShieldTurns: 2
+  };
+  Object.assign(source.teams.enemy.players_by_num['1'], {
+    poisonTurns: 3, poisoned: true,
+    bleedStacks: 0, bleedTurns: 0,
+    reviveShieldAmount: 18, reviveShieldTurns: 1
+  });
+
+  const belief = makeBelief(source);
+  const projected = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(belief.provider.version, '1.28.0');
+  assert.equal(belief.decisionPointReady, false);
+  assert.equal(projected.decisionPointReady, false);
+  assert.equal(projected.wprReady, false);
+
+  const statusRows = projected.features.filter(row => row.field.startsWith('current_status.'));
+  assert.equal(statusRows.length, 4 * 6,
+    'controlled actor, teammate and both opponents each receive all six typed status fields');
+  const status = (actorRef, field) => statusRows.find(row =>
+    row.actorRef === actorRef && row.field === 'current_status.' + field);
+
+  const zeroTurns = status('ally:1', 'poisonTurns');
+  assert.equal(zeroTurns.value, 0);
+  assert.equal(zeroTurns.knownness, 'observed_numeric_zero');
+  assert.equal(zeroTurns.sourceFieldState, 'number_zero');
+  assert.equal(zeroTurns.evidenceClass, 'observed_context');
+  assert.equal(zeroTurns.sourcePath, 'teams.ally.players_by_num.1.poisonTurns');
+  assert.equal(zeroTurns.matchId, '7001');
+  assert.equal(zeroTurns.turnNo, 7);
+  assert.equal(zeroTurns.observedAtLogId, 5);
+  assert.equal(zeroTurns.temporalScope, 'current_same_response_roster');
+  assert.equal(zeroTurns.decisionEligible, false);
+
+  const falsePoison = status('ally:1', 'poisoned');
+  assert.equal(falsePoison.value, false);
+  assert.equal(falsePoison.knownness, 'observed_boolean_false');
+  assert.equal(falsePoison.sourceFieldState, 'boolean_false');
+
+  const teammateBleed = status('ally:2', 'bleedStacks');
+  assert.equal(teammateBleed.value, 1);
+  assert.equal(teammateBleed.knownness, 'observed_numeric_positive');
+  assert.equal(teammateBleed.sourcePath, 'teams.ally.players_by_num.2.bleedStacks');
+  assert.equal(teammateBleed.actorRole, 'teammate');
+
+  const enemyShield = status('enemy:1', 'reviveShieldAmount');
+  assert.equal(enemyShield.value, 18);
+  assert.equal(enemyShield.knownness, 'observed_numeric_positive');
+  assert.equal(enemyShield.sourcePath, 'teams.enemy.players_by_num.1.reviveShieldAmount');
+
+  const absent = status('enemy:2', 'poisonTurns');
+  assert.equal(absent.value, null);
+  assert.equal(absent.evidenceClass, 'unknown');
+  assert.notEqual(absent.knownness, 'observed_numeric_zero',
+    'an absent status counter must not collapse to a numeric zero');
+  assert.equal(absent.sourcePath, 'teams.enemy.players_by_num.2.poisonTurns');
+  assert.equal(absent.matchId, '7001');
+  assert.equal(absent.turnNo, 7);
+  assert.equal(absent.observedAtLogId, 5);
+  assert.equal(absent.decisionEligible, false);
+
+  const enemyOne = belief.opponents.find(actor => actor.ref === 'enemy:1');
+  const misboundStatusRows = enemyOne.statusObservations.map(row =>
+    row.field === 'poisonTurns'
+      ? { ...row, sourcePath: 'teams.ally.players_by_num.1.poisonTurns' }
+      : row);
+  const misboundBelief = {
+    ...belief,
+    opponents: belief.opponents.map(actor => actor.ref === 'enemy:1'
+      ? { ...actor, statusObservations: misboundStatusRows } : actor)
+  };
+  assert.throws(() => projectOpponentRuntimeStateFeatures(misboundBelief), TypeError,
+    'status feature projection must reject a cross-actor source path');
+
+  const incompleteBelief = {
+    ...belief,
+    opponents: belief.opponents.map(actor => actor.ref === 'enemy:1'
+      ? { ...actor, statusObservations: actor.statusObservations.slice(1) } : actor)
+  };
+  assert.throws(() => projectOpponentRuntimeStateFeatures(incompleteBelief), TypeError,
+    'status feature projection must reject a missing member rather than emitting partial state');
+
+  for (const secret of ['private-teammate-account', 'ally-key-2',
+    'private-enemy-account-1', 'enemy-key-1']) {
+    assert.equal(JSON.stringify(projected).includes(secret), false,
+      'current-status features must not expose private identifiers or raw roster keys');
+  }
+}
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
@@ -1512,7 +1628,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.27.0');
+  assert.equal(belief.provider.version, '1.28.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
