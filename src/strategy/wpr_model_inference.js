@@ -1523,10 +1523,8 @@ function isWprNonPublicFeatureField(field) {
 
 function isWprNonDecisionTemporalScope(scope) {
   return typeof scope === 'string' && (
-    scope === 'current_same_response_actor_inventory'
-    || scope === 'current_same_response_roster'
-    || scope === 'current_same_response_roster_display_only'
-    || scope === 'current_profile_unresolved'
+    scope.startsWith('current_same_response_')
+    || scope.startsWith('current_profile_')
     || scope.startsWith('conditional_')
     || scope.startsWith('event_transition_')
   );

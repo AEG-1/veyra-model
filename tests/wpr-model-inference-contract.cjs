@@ -442,8 +442,8 @@ let featureProviderInvocationCount = 0;
 function isNonPublicOrConditionalTestFeature(row) {
   return ['private.', 'private_', 'skill_inventory.', 'actor_skill.',
     'observed_combat_stat.', 'latent_profile.', 'current_status.'].some(prefix => row.field.startsWith(prefix))
-    || ['current_same_response_actor_inventory', 'current_same_response_roster',
-      'current_same_response_roster_display_only', 'current_profile_unresolved'].includes(row.temporalScope)
+    || row.temporalScope?.startsWith('current_same_response_') === true
+    || row.temporalScope?.startsWith('current_profile_') === true
     || row.temporalScope?.startsWith('conditional_') === true
     || row.temporalScope?.startsWith('event_transition_') === true;
 }
@@ -1433,6 +1433,20 @@ v110PrivateDimensionProjection.worldObservations[0].features.push(
     sourcePath: 'me.skills[0].rate',
     evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
     serverActionAcceptance: 'not_established_by_skill_descriptor'
+  },
+  {
+    field: 'unregistered_roster_extension.status',
+    value: 999,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_roster_extension'
+  },
+  {
+    field: 'unregistered_profile_extension.skill',
+    value: 999,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_profile_snapshot_extension'
   }
 );
 const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
@@ -1448,8 +1462,8 @@ const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity
 });
 assert.equal(v110ProjectedMatrix.worldPolicyGridComplete, true);
-assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 18,
-  'R558 must account for both private unknown and actor descriptor rows as excluded inputs');
+assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 20,
+  'R558 must account for private, actor-descriptor and future same-response/profile namespace rows as excluded inputs');
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v110IneligibleRowsBefore, 0,
   'v1.10 private unknown and actor descriptor rows must not reach the trained feature provider');
 assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v110NonPublicRowsBefore, 0,
