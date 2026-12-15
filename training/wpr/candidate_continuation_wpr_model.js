@@ -906,13 +906,433 @@ function fitCandidateContinuationWprModel({
   }));
 }
 
+
+const CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA =
+  'veyra.wpr.candidate_continuation_calibration.r419.v1';
+const CANDIDATE_CONTINUATION_CALIBRATION_METHOD =
+  'source_match_cluster_weighted_platt_v1';
+const MINIMUM_CALIBRATION_DECISIVE_ROWS = 20;
+const MINIMUM_CALIBRATION_MATCH_CLUSTERS = 5;
+const CALIBRATION_FIELDS = Object.freeze([
+  'schema', 'version', 'target', 'calibrationPartition', 'calibrationMethod', 'kind',
+  'modelSha256', 'populationContractSha256', 'basePopulationContractSha256',
+  'splitManifestSha256', 'trainingRowsSha256', 'modelSelectionRowsSha256',
+  'calibrationRowsSha256', 'calibrationRowCount', 'calibrationDecisiveRowCount',
+  'calibrationDrawExcludedRowCount', 'calibrationSourceMatchClusterIds',
+  'calibrationDecisiveSourceMatchClusterIds', 'calibrationSourceMatchIdentities',
+  'calibrationSourceMatchIdentitiesSha256', 'calibrationOutcomeCounts',
+  'policyIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
+  'simulatorIdentitySha256', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity',
+  'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames',
+  'modelFamily', 'featureTransform', 'selectedCandidateId',
+  'selectedCandidateSetSha256', 'calibrationWeighting', 'coefficients',
+  'fallbackReason', 'calibrationSha256'
+]);
+
+function probabilityLogit(probability) {
+  const clipped = Math.max(1e-6, Math.min(1 - 1e-6, probability));
+  return Math.log(clipped / (1 - clipped));
+}
+function calibrationPredictions(model, rows) {
+  return rows.filter(row => row.terminalOutcome !== 'draw').map(row => {
+    const features = row.features;
+    if (!isRecord(features)
+        || Object.keys(features).sort().join('|') !== model.featureNames.slice().sort().join('|')
+        || model.featureNames.some(name => !Number.isFinite(features[name]))) {
+      fail('calibration row feature vector differs from the exact selected R419 feature schema',
+        'WPR_CONTINUATION_CALIBRATION_FEATURE_SCHEMA_MISMATCH');
+    }
+    const vector = model.featureNames.map(name => features[name]);
+    const transformed = projectCandidateContinuationVector(vector, model.featureNames, model.featureTransform);
+    const logit = [1, ...transformed].reduce((sum, value, index) =>
+      sum + value * model.coefficients[index], 0);
+    const rawProbability = sigmoid(logit);
+    return {
+      rawProbability,
+      logit,
+      outcome: row.terminalOutcome,
+      sourceMatchClusterId: row.sourceMatchClusterId
+    };
+  });
+}
+
+/**
+ * Fit one deterministic Platt map on the declared, disjoint R419 calibration
+ * partition. Every source match has equal total weight; draws remain in the
+ * receipt digest/counts but do not enter the binary calibration objective.
+ */
+function fitSourceMatchWeightedPlatt(predictions) {
+  if (!Array.isArray(predictions) || !predictions.length) {
+    fail('candidate-continuation calibration predictions are required',
+      'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT');
+  }
+  const clusterCounts = new Map();
+  const outcomes = new Set();
+  for (let index = 0; index < predictions.length; index += 1) {
+    const row = predictions[index];
+    exactKeys(row, ['rawProbability', 'logit', 'outcome', 'sourceMatchClusterId'],
+      'calibrationPredictions[' + index + ']');
+    if (!Number.isFinite(row.rawProbability) || row.rawProbability < 0 || row.rawProbability > 1
+        || !Number.isFinite(row.logit)
+        || !['policy_side_win', 'opponent_side_win'].includes(row.outcome)
+        || typeof row.sourceMatchClusterId !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(row.sourceMatchClusterId)) {
+      fail('candidate-continuation calibration prediction is malformed',
+        'WPR_CONTINUATION_CALIBRATION_PREDICTION_INVALID');
+    }
+    outcomes.add(row.outcome);
+    clusterCounts.set(row.sourceMatchClusterId,
+      (clusterCounts.get(row.sourceMatchClusterId) || 0) + 1);
+  }
+  if (predictions.length < MINIMUM_CALIBRATION_DECISIVE_ROWS
+      || clusterCounts.size < MINIMUM_CALIBRATION_MATCH_CLUSTERS
+      || outcomes.size !== 2) {
+    fail('candidate-continuation calibration requires 20 decisive rows, five independent source matches and both outcomes',
+      'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT');
+  }
+  const clusterCount = clusterCounts.size;
+  let intercept = 0;
+  let slope = 1;
+  const regularization = 0.03;
+  for (let epoch = 0; epoch < 4000; epoch += 1) {
+    let interceptGradient = 0;
+    let slopeGradient = 0;
+    for (const row of predictions) {
+      const weight = 1 / (clusterCount * clusterCounts.get(row.sourceMatchClusterId));
+      const target = row.outcome === 'policy_side_win' ? 1 : 0;
+      const error = sigmoid(intercept + slope * row.logit) - target;
+      interceptGradient += weight * error;
+      slopeGradient += weight * error * row.logit;
+    }
+    slopeGradient += regularization * slope;
+    const nextIntercept = Math.max(-12, Math.min(12, intercept - 0.08 * interceptGradient));
+    const nextSlope = Math.max(-12, Math.min(12, slope - 0.08 * slopeGradient));
+    const change = Math.max(Math.abs(nextIntercept - intercept), Math.abs(nextSlope - slope));
+    intercept = nextIntercept;
+    slope = nextSlope;
+    if (change < 1e-9) break;
+  }
+  if (slope < 0) {
+    return Object.freeze({
+      kind: 'identity_fallback',
+      coefficients: null,
+      fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking',
+      clusterCount
+    });
+  }
+  return Object.freeze({
+    kind: 'cluster_weighted_platt',
+    coefficients: Object.freeze({ intercept, slope }),
+    fallbackReason: null,
+    clusterCount
+  });
+}
+
+function applyCandidateContinuationWprCalibration(rawProbability, calibration) {
+  if (typeof rawProbability !== 'number' || !Number.isFinite(rawProbability)
+      || rawProbability < 0 || rawProbability > 1) {
+    fail('raw candidate-continuation probability must be in [0,1]',
+      'WPR_CONTINUATION_CALIBRATION_PROBABILITY_INVALID');
+  }
+  if (calibration.kind === 'identity_fallback') return rawProbability;
+  if (calibration.kind !== 'cluster_weighted_platt'
+      || !isRecord(calibration.coefficients)
+      || !Number.isFinite(calibration.coefficients.intercept)
+      || !Number.isFinite(calibration.coefficients.slope)
+      || calibration.coefficients.slope < 0) {
+    fail('candidate-continuation calibration parameters are invalid',
+      'WPR_CONTINUATION_CALIBRATION_INVALID');
+  }
+  return sigmoid(calibration.coefficients.intercept * 1
+    + calibration.coefficients.slope * probabilityLogit(rawProbability));
+}
+
+function validateCandidateContinuationWprCalibration(calibration, model) {
+  exactKeys(calibration, CALIBRATION_FIELDS, 'candidateContinuationWprCalibration');
+  const validatedModel = validateCandidateContinuationWprModel(model);
+  if (calibration.schema !== CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA
+      || calibration.version !== 1
+      || calibration.target !== MODEL_TARGET
+      || calibration.calibrationPartition !== 'calibration'
+      || calibration.calibrationMethod !== CANDIDATE_CONTINUATION_CALIBRATION_METHOD
+      || calibration.modelSha256 !== validatedModel.modelSha256
+      || calibration.populationContractSha256 !== validatedModel.populationContractSha256
+      || calibration.basePopulationContractSha256 !== validatedModel.basePopulationContractSha256
+      || calibration.splitManifestSha256 !== validatedModel.splitManifestSha256
+      || calibration.trainingRowsSha256 !== validatedModel.trainingRowsSha256
+      || calibration.modelSelectionRowsSha256 !== validatedModel.modelSelection.rowsSha256
+      || calibration.calibrationRowCount !== calibration.calibrationDecisiveRowCount
+          + calibration.calibrationDrawExcludedRowCount
+      || !Number.isSafeInteger(calibration.calibrationRowCount) || calibration.calibrationRowCount < 1
+      || !Number.isSafeInteger(calibration.calibrationDecisiveRowCount)
+      || calibration.calibrationDecisiveRowCount < MINIMUM_CALIBRATION_DECISIVE_ROWS
+      || !Number.isSafeInteger(calibration.calibrationDrawExcludedRowCount)
+      || calibration.calibrationDrawExcludedRowCount < 0
+      || !Array.isArray(calibration.calibrationSourceMatchClusterIds)
+      || !sameArray(calibration.calibrationSourceMatchClusterIds,
+        validatedModel.splitManifest.calibrationClusters)
+      || calibration.calibrationSourceMatchClusterIds.length < MINIMUM_CALIBRATION_MATCH_CLUSTERS
+      || !Array.isArray(calibration.calibrationDecisiveSourceMatchClusterIds)
+      || calibration.calibrationDecisiveSourceMatchClusterIds.length < MINIMUM_CALIBRATION_MATCH_CLUSTERS
+      || calibration.calibrationDecisiveSourceMatchClusterIds.some(cluster =>
+        !calibration.calibrationSourceMatchClusterIds.includes(cluster))
+      || new Set(calibration.calibrationDecisiveSourceMatchClusterIds).size
+        !== calibration.calibrationDecisiveSourceMatchClusterIds.length
+      || !/^[a-f0-9]{64}$/i.test(calibration.calibrationRowsSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(calibration.calibrationSourceMatchIdentitiesSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(calibration.selectedCandidateSetSha256 || '')
+      || calibration.modelFamily !== validatedModel.modelFamily
+      || calibration.featureTransform !== validatedModel.featureTransform
+      || calibration.selectedCandidateId !== validatedModel.modelSelection.selectedCandidateId
+      || !sameIdentity(calibration.policyIdentity, validatedModel.policyIdentity)
+      || !sameIdentity(calibration.opponentPolicyIdentity, validatedModel.opponentPolicyIdentity)
+      || !EngineSimulatorIdentity.sameSimulatorIdentity(calibration.simulatorIdentity,
+        validatedModel.simulatorIdentity)
+      || calibration.simulatorIdentitySha256 !== validatedModel.simulatorIdentitySha256
+      || calibration.rolloutConfigurationSha256 !== validatedModel.rolloutConfigurationSha256
+      || !sameIdentity(calibration.utilityEvaluatorIdentity, validatedModel.utilityEvaluatorIdentity)
+      || sha(calibration.featureProviderIdentity) !== sha(validatedModel.featureProviderIdentity)
+      || calibration.featureProviderIdentitySha256 !== validatedModel.featureProviderIdentitySha256
+      || !sameArray(calibration.featureNames, validatedModel.featureNames)
+      || !isRecord(calibration.calibrationWeighting)
+      || !sameArray(Object.keys(calibration.calibrationWeighting).sort(),
+        ['method', 'sourceMatchClusterCount'])
+      || calibration.calibrationWeighting.method !== 'equal_total_weight_per_source_match_cluster'
+      || calibration.calibrationWeighting.sourceMatchClusterCount
+        !== calibration.calibrationDecisiveSourceMatchClusterIds.length) {
+    fail('candidate-continuation calibration is not bound to the exact R419 model, population, split, policy, simulator and feature lineage',
+      'WPR_CONTINUATION_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
+  exactKeys(calibration.calibrationOutcomeCounts, [
+    'totalRows', 'decisiveRows', 'drawRows', 'policySideWins', 'opponentSideWins'
+  ], 'calibrationOutcomeCounts');
+  const counts = calibration.calibrationOutcomeCounts;
+  if (counts.totalRows !== calibration.calibrationRowCount
+      || counts.decisiveRows !== calibration.calibrationDecisiveRowCount
+      || counts.drawRows !== calibration.calibrationDrawExcludedRowCount
+      || counts.decisiveRows !== counts.policySideWins + counts.opponentSideWins
+      || counts.policySideWins < 1 || counts.opponentSideWins < 1
+      || Object.values(counts).some(value => !Number.isSafeInteger(value) || value < 0)) {
+    fail('candidate-continuation calibration outcome denominators are inconsistent',
+      'WPR_CONTINUATION_CALIBRATION_OUTCOME_COUNTS_INVALID');
+  }
+  if (!Array.isArray(calibration.calibrationSourceMatchIdentities)
+      || calibration.calibrationSourceMatchIdentities.length === 0
+      || sha(calibration.calibrationSourceMatchIdentities)
+        !== calibration.calibrationSourceMatchIdentitiesSha256) {
+    fail('candidate-continuation calibration source-match identities are invalid',
+      'WPR_CONTINUATION_CALIBRATION_ROOTS_INVALID');
+  }
+  const seenMatches = new Set();
+  const seenClusters = new Set();
+  for (let index = 0; index < calibration.calibrationSourceMatchIdentities.length; index++) {
+    const row = calibration.calibrationSourceMatchIdentities[index];
+    exactKeys(row, ['sourceMatchIdSha256', 'sourceMatchClusterId'],
+      'calibrationSourceMatchIdentities[' + index + ']');
+    digest(row.sourceMatchIdSha256, 'calibrationSourceMatchIdentities.sourceMatchIdSha256');
+    digest(row.sourceMatchClusterId, 'calibrationSourceMatchIdentities.sourceMatchClusterId');
+    if (seenMatches.has(row.sourceMatchIdSha256)
+        || !calibration.calibrationSourceMatchClusterIds.includes(row.sourceMatchClusterId)) {
+      fail('candidate-continuation calibration reuses a match or escapes its calibration split',
+        'WPR_CONTINUATION_CALIBRATION_ROOTS_INVALID');
+    }
+    seenMatches.add(row.sourceMatchIdSha256);
+    seenClusters.add(row.sourceMatchClusterId);
+    if (index > 0 && calibration.calibrationSourceMatchIdentities[index - 1]
+        .sourceMatchIdSha256.localeCompare(row.sourceMatchIdSha256) >= 0) {
+      fail('candidate-continuation calibration source-match identities must be sorted and unique',
+        'WPR_CONTINUATION_CALIBRATION_ROOTS_INVALID');
+    }
+  }
+  if (calibration.calibrationSourceMatchClusterIds.some(cluster => !seenClusters.has(cluster))) {
+    fail('candidate-continuation calibration omitted a preregistered calibration source match',
+      'WPR_CONTINUATION_CALIBRATION_ROOTS_INVALID');
+  }
+  if (calibration.kind === 'cluster_weighted_platt') {
+    if (!isRecord(calibration.coefficients)
+        || !Number.isFinite(calibration.coefficients.intercept)
+        || !Number.isFinite(calibration.coefficients.slope)
+        || calibration.coefficients.slope < 0
+        || calibration.fallbackReason !== null) {
+      fail('candidate-continuation Platt coefficients are invalid',
+        'WPR_CONTINUATION_CALIBRATION_INVALID');
+    }
+  } else if (calibration.kind === 'identity_fallback') {
+    if (calibration.coefficients !== null
+        || calibration.fallbackReason !== 'negative_platt_slope_would_reverse_raw_model_ranking') {
+      fail('candidate-continuation identity fallback is invalid',
+        'WPR_CONTINUATION_CALIBRATION_INVALID');
+    }
+  } else {
+    fail('candidate-continuation calibration kind is unsupported',
+      'WPR_CONTINUATION_CALIBRATION_INVALID');
+  }
+  const { calibrationSha256, ...core } = calibration;
+  if (digest(calibrationSha256, 'calibrationSha256') !== sha(core)) {
+    fail('candidate-continuation calibration digest mismatch',
+      'WPR_CONTINUATION_CALIBRATION_DIGEST_MISMATCH');
+  }
+  return Object.freeze(calibration);
+}
+
+function fitCandidateContinuationWprCalibration({
+  model,
+  rows,
+  populationContract,
+  splitManifest
+} = {}) {
+  const validatedModel = validateCandidateContinuationWprModel(model);
+  const partition = R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract, splitManifest
+  });
+  if (!partition.trainingEligible
+      || partition.populationContractSha256 !== validatedModel.populationContractSha256
+      || partition.splitManifestSha256 !== validatedModel.splitManifestSha256
+      || sha(partition.splitManifest) !== sha(validatedModel.splitManifest)) {
+    fail('candidate-continuation calibration requires the exact eligible R419 v2 cohort and model split',
+      'WPR_CONTINUATION_CALIBRATION_SPLIT_MISMATCH');
+  }
+  const trainingRows = partition.splits.training.rows.slice()
+    .sort((left, right) => left.receiptSha256.localeCompare(right.receiptSha256));
+  if (sha(trainingRows) !== validatedModel.trainingRowsSha256
+      || trainingRows.length !== validatedModel.trainingRowCount
+      || !sameArray(partition.splits.training.sourceMatchClusterIds,
+        validatedModel.trainingSourceMatchClusterIds)) {
+    fail('candidate-continuation model training provenance differs from the authenticated R419 training rows',
+      'WPR_CONTINUATION_CALIBRATION_TRAINING_PROVENANCE_MISMATCH');
+  }
+  const calibrationRows = partition.splits.calibration.rows.slice()
+    .sort((left, right) => left.receiptSha256.localeCompare(right.receiptSha256));
+  if (calibrationRows.some(row => row.syntheticOnly !== false)) {
+    fail('synthetic continuation fixtures cannot enter the calibration partition',
+      'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+  }
+  const decisiveRows = calibrationRows.filter(row => row.terminalOutcome !== 'draw');
+  const decisiveClusters = [...new Set(decisiveRows.map(row => row.sourceMatchClusterId))].sort();
+  const outcomeCounts = {
+    totalRows: calibrationRows.length,
+    decisiveRows: decisiveRows.length,
+    drawRows: calibrationRows.length - decisiveRows.length,
+    policySideWins: decisiveRows.filter(row => row.terminalOutcome === 'policy_side_win').length,
+    opponentSideWins: decisiveRows.filter(row => row.terminalOutcome === 'opponent_side_win').length
+  };
+  if (decisiveRows.length < MINIMUM_CALIBRATION_DECISIVE_ROWS
+      || decisiveClusters.length < MINIMUM_CALIBRATION_MATCH_CLUSTERS
+      || outcomeCounts.policySideWins < 1 || outcomeCounts.opponentSideWins < 1) {
+    fail('R419 calibration partition lacks 20 decisive rows, five independent source matches or both outcome classes',
+      'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT');
+  }
+  const predictions = calibrationPredictions(validatedModel, decisiveRows);
+  const fitted = fitSourceMatchWeightedPlatt(predictions);
+  const sourceMatches = [...new Map(calibrationRows.map(row => [
+    row.sourceMatchIdSha256,
+    { sourceMatchIdSha256: row.sourceMatchIdSha256, sourceMatchClusterId: row.sourceMatchClusterId }
+  ]).entries()).values()].sort((a, b) =>
+    a.sourceMatchIdSha256.localeCompare(b.sourceMatchIdSha256));
+  const domain = R419.validateCandidateContinuationPopulationContract(populationContract);
+  const core = {
+    schema: CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA,
+    version: 1,
+    target: MODEL_TARGET,
+    calibrationPartition: 'calibration',
+    calibrationMethod: CANDIDATE_CONTINUATION_CALIBRATION_METHOD,
+    kind: fitted.kind,
+    modelSha256: validatedModel.modelSha256,
+    populationContractSha256: domain.sha256,
+    basePopulationContractSha256: domain.basePopulation.sha256,
+    splitManifestSha256: partition.splitManifestSha256,
+    trainingRowsSha256: validatedModel.trainingRowsSha256,
+    modelSelectionRowsSha256: validatedModel.modelSelection.rowsSha256,
+    calibrationRowsSha256: sha(calibrationRows),
+    calibrationRowCount: calibrationRows.length,
+    calibrationDecisiveRowCount: decisiveRows.length,
+    calibrationDrawExcludedRowCount: outcomeCounts.drawRows,
+    calibrationSourceMatchClusterIds: partition.splits.calibration.sourceMatchClusterIds.slice(),
+    calibrationDecisiveSourceMatchClusterIds: decisiveClusters,
+    calibrationSourceMatchIdentities: sourceMatches,
+    calibrationSourceMatchIdentitiesSha256: sha(sourceMatches),
+    calibrationOutcomeCounts: outcomeCounts,
+    policyIdentity: validatedModel.policyIdentity,
+    opponentPolicyIdentity: validatedModel.opponentPolicyIdentity,
+    simulatorIdentity: validatedModel.simulatorIdentity,
+    simulatorIdentitySha256: validatedModel.simulatorIdentitySha256,
+    rolloutConfigurationSha256: validatedModel.rolloutConfigurationSha256,
+    utilityEvaluatorIdentity: validatedModel.utilityEvaluatorIdentity,
+    featureProviderIdentity: validatedModel.featureProviderIdentity,
+    featureProviderIdentitySha256: validatedModel.featureProviderIdentitySha256,
+    featureNames: validatedModel.featureNames,
+    modelFamily: validatedModel.modelFamily,
+    featureTransform: validatedModel.featureTransform,
+    selectedCandidateId: validatedModel.modelSelection.selectedCandidateId,
+    selectedCandidateSetSha256: validatedModel.modelSelection.candidateSetSha256,
+    calibrationWeighting: {
+      method: 'equal_total_weight_per_source_match_cluster',
+      sourceMatchClusterCount: fitted.clusterCount
+    },
+    coefficients: fitted.coefficients,
+    fallbackReason: fitted.fallbackReason
+  };
+  return validateCandidateContinuationWprCalibration(deepFreeze({
+    ...core,
+    calibrationSha256: sha(core)
+  }), validatedModel);
+}
+
+function predictCandidateContinuationWpr({ model, calibration, features } = {}) {
+  const validatedModel = validateCandidateContinuationWprModel(model);
+  const validatedCalibration = validateCandidateContinuationWprCalibration(
+    calibration, validatedModel
+  );
+  if (!isRecord(features)
+      || Object.keys(features).sort().join('|') !== validatedModel.featureNames.slice().sort().join('|')
+      || validatedModel.featureNames.some(name => !Number.isFinite(features[name]))) {
+    fail('candidate-continuation inference features differ from the exact trained R419 schema',
+      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+  }
+  const vector = validatedModel.featureNames.map(name => features[name]);
+  const transformed = projectCandidateContinuationVector(
+    vector, validatedModel.featureNames, validatedModel.featureTransform
+  );
+  const logit = [1, ...transformed].reduce((sum, value, index) =>
+    sum + value * validatedModel.coefficients[index], 0);
+  const rawProbability = sigmoid(logit);
+  const probability = applyCandidateContinuationWprCalibration(rawProbability, validatedCalibration);
+  if (!Number.isFinite(probability) || probability < 0 || probability > 1) {
+    fail('calibrated candidate-continuation probability is outside [0,1]',
+      'WPR_CONTINUATION_CALIBRATION_OUTPUT_INVALID');
+  }
+  return Object.freeze({
+    schema: 'veyra.wpr.candidate_continuation_prediction.r419.v1',
+    target: MODEL_TARGET,
+    probability,
+    rawProbability,
+    calibrationKind: validatedCalibration.kind,
+    calibrationSha256: validatedCalibration.calibrationSha256,
+    modelSha256: validatedModel.modelSha256,
+    populationContractSha256: validatedModel.populationContractSha256,
+    policyIdentity: validatedModel.policyIdentity,
+    opponentPolicyIdentity: validatedModel.opponentPolicyIdentity,
+    simulatorIdentity: validatedModel.simulatorIdentity,
+    featureProviderIdentity: validatedModel.featureProviderIdentity,
+    featureProviderIdentitySha256: validatedModel.featureProviderIdentitySha256,
+    rolloutConfigurationSha256: validatedModel.rolloutConfigurationSha256
+  });
+}
+
 module.exports = Object.freeze({
   MODEL_SCHEMA,
   MODEL_TARGET,
+  CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA,
+  CANDIDATE_CONTINUATION_CALIBRATION_METHOD,
   fitWeightedBinaryLogistic,
   projectCandidateContinuationVector,
   selectCandidateContinuationTrainer,
   validateSelectedCandidateCoefficients,
   fitCandidateContinuationWprModel,
-  validateCandidateContinuationWprModel
+  validateCandidateContinuationWprModel,
+  fitSourceMatchWeightedPlatt,
+  applyCandidateContinuationWprCalibration,
+  fitCandidateContinuationWprCalibration,
+  validateCandidateContinuationWprCalibration,
+  predictCandidateContinuationWpr
 });
