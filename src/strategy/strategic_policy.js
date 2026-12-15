@@ -2453,6 +2453,15 @@ function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
   if (!Array.isArray(pages) || pages.length < 1 || pages.length > 1024) {
     throw new TypeError('R824 pages must contain from 1 through 1024 producer results');
   }
+  // R824 page assembly accepts the v3 producer contract only; every page must
+  // carry its separately versioned candidate-row/cell binding envelope.
+  if (!hasCandidateBindings) {
+    const error = new Error(
+      'R558 v3 page assembly requires one versioned R824 candidate-set binding envelope per producer page'
+    );
+    error.code = 'R824_CANDIDATE_SET_BINDING_REQUIRED';
+    throw error;
+  }
   const plannerPoint = decisionPointIdentity;
   strategicExactKeys(plannerPoint, [
     'schema', 'actorId', 'side', 'decisionCursor',
@@ -2878,6 +2887,13 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     'multiWorldEvaluation.decisionPoint');
   const point = evaluation.decisionPoint;
   const hasCandidateBindings = candidateSetBindingEnvelopes !== null;
+  if (isReceiptV3 && !hasCandidateBindings) {
+    const error = new Error(
+      'R558 v3 multi-world ranking requires the versioned R824 candidate-set binding envelope'
+    );
+    error.code = 'R824_CANDIDATE_SET_BINDING_REQUIRED';
+    throw error;
+  }
   let candidateSetBindingValidation = null;
   if (hasCandidateBindings) {
     candidateSetBindingValidation = validateStrategicMoveCandidateSetBindingEnvelopes({
