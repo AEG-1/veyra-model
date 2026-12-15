@@ -1447,7 +1447,7 @@ function createGameClientRuntimeSkillInventoryProvider({
         || !SourceResponseIdentity.isSameSourceResponseIdentity(payload, suppliedSourceResponseIdentity)
 ) {
       fail('GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
-        'the pre-callback R244 skill inventory capability is missing, mismatched or its source graph changed');
+        'the pre-callback R244 skill inventory capability is missing or mismatched');
     }
     const viewerBinding = issued.currentViewerBinding;
     if (!viewerBinding
@@ -1702,7 +1702,8 @@ function buildGameClientNativeEngineInput({
   const context = {
     ...(mode ? { mode } : {}),
     gameClientSourceResponseIdentity: sourceResponseIdentity,
-    gameClientSkillInventoryObservation: readNormalizedR244SkillInventoryObservation(normalized)
+    gameClientSkillInventoryObservation: readNormalizedR244SkillInventoryObservation(normalized),
+    gameClientNormalizedStateSnapshot: readNormalizedR244StateSnapshot(normalized)
   };
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
@@ -1722,7 +1723,5 @@ module.exports = {
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
   readNormalizedR244SourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity,
-  readIssuedNormalizedR244SkillInventoryCapability: SourceResponseIdentity.readNormalizedR244SkillInventoryCapability,
-  isNormalizedR244SkillInventoryObservationUnchanged: SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged
-};
+  readIssuedNormalizedR244SkillInventoryCapability: SourceResponseIdentity.readNormalizedR244SkillInventoryCapability};
 
