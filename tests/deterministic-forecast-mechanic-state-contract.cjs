@@ -1,0 +1,127 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
+const {
+  REQUIRED_MECHANIC_STATE_FIELDS,
+  resolveDeterministicAttackPreview
+} = require('../src/strategy/deterministic_forecast.js');
+
+function makeUnit(id, side) {
+  return effects.makeCombatant({
+    id, side, class: 'Warrior',
+    maxHP: 100, hp: 100, shield: 0,
+    resource: 0, resourceMax: 100, tokens: 0, tokensMax: 10,
+    attackCore: 100, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 100, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+}
+
+function preview(attacker, defender, combatants = [attacker, defender]) {
+  return resolveDeterministicAttackPreview({
+    attacker, defender, combatants,
+    skill: { name: 'Slash', kind: 'atk' },
+    turnBonus: 0,
+    procConfig: [],
+    eventKey: 'deterministic-mechanic-state-contract'
+  });
+}
+
+function setSourceStates(unit) {
+  unit.sourceFieldStates = Object.fromEntries(REQUIRED_MECHANIC_STATE_FIELDS.map(field => {
+    const value = unit[field];
+    return [field, typeof value === 'boolean'
+      ? value ? 'boolean_true' : 'boolean_false'
+      : value === 0 ? 'number_zero' : 'number_positive'];
+  }));
+}
+
+function assertMechanicError(fn, field, reason) {
+  assert.throws(fn, error => error
+    && ['STRATEGY_MECHANIC_STATE_INVALID', 'STRATEGY_CHAOS_MARK_STATE_INVALID'].includes(error.code)
+    && error.field === field
+    && error.reason === reason);
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('defender', 'enemy');
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
+}
+
+// Zero, false and Burn's terminal action latch are typed source state, not
+// absent-state defaults. Optional R244 tags must match exact value knownness.
+{
+  const attacker = makeUnit('attacker-final-burn', 'ally');
+  const defender = makeUnit('defender-final-burn', 'enemy');
+  Object.assign(attacker, {
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  setSourceStates(attacker);
+  setSourceStates(defender);
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
+}
+
+// Absent, inherited, accessor-backed, malformed and sidecar-mismatched fields
+// are rejected before the Engine preview can coerce or default them.
+{
+  for (const field of REQUIRED_MECHANIC_STATE_FIELDS) {
+    const attacker = makeUnit('attacker-absent-' + field, 'ally');
+    const defender = makeUnit('defender-absent-' + field, 'enemy');
+    delete attacker[field];
+    assertMechanicError(() => preview(attacker, defender), field, 'absent');
+  }
+
+  const attacker = makeUnit('attacker-inherited-stun', 'ally');
+  const defender = makeUnit('defender-inherited-stun', 'enemy');
+  delete attacker.stunTurns;
+  const prototype = Object.create(Object.getPrototypeOf(attacker));
+  Object.defineProperty(prototype, 'stunTurns', {
+    configurable: true, enumerable: true, value: 0
+  });
+  Object.setPrototypeOf(attacker, prototype);
+  assertMechanicError(() => preview(attacker, defender), 'stunTurns', 'inherited');
+
+  let getterCalls = 0;
+  const accessor = makeUnit('attacker-accessor-burn', 'ally');
+  const accessorTarget = makeUnit('defender-accessor-burn', 'enemy');
+  Object.defineProperty(accessor, 'burnActionPending', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  assertMechanicError(() => preview(accessor, accessorTarget), 'burnActionPending', 'accessor');
+  assert.equal(getterCalls, 0);
+
+  const malformed = makeUnit('attacker-malformed-burn', 'ally');
+  const malformedTarget = makeUnit('defender-malformed-burn', 'enemy');
+  malformed.burnTurns = '2';
+  assertMechanicError(() => preview(malformed, malformedTarget),
+    'burnTurns', 'invalid_nonnegative_safe_integer');
+
+  const mismatched = makeUnit('attacker-source-mismatch', 'ally');
+  const mismatchTarget = makeUnit('defender-source-mismatch', 'enemy');
+  setSourceStates(mismatched);
+  setSourceStates(mismatchTarget);
+  mismatched.burnActionPending = true;
+  assertMechanicError(() => preview(mismatched, mismatchTarget),
+    'burnActionPending', 'source_state_value_mismatch');
+}
+
+{
+  const attacker = makeUnit('attacker-bad-roster', 'ally');
+  const defender = makeUnit('defender-bad-roster', 'enemy');
+  const other = makeUnit('other-bad-roster', 'ally');
+  other.stunTurns = 0.5;
+  const before = structuredClone([attacker, defender, other]);
+  assertMechanicError(() => preview(attacker, defender, [attacker, defender, other]),
+    'stunTurns', 'invalid_nonnegative_safe_integer');
+  assert.deepEqual([attacker, defender, other], before,
+    'an invalid roster member must reject before deterministic preview mutates it');
+}
+
+console.log('Deterministic forecast mechanic-state contract passed: five own typed values required, source tags validated, no default/coercion.');
