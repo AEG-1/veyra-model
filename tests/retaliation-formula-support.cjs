@@ -299,3 +299,43 @@ assert.deepEqual(effectBatch.effectObservations[0].formula, historicalFormula);
 assert.deepEqual(effectPayload, effectBefore, 'effect extraction must not mutate the input');
 
 console.log('Last Dawn retaliation formula support passed: standalone helper arithmetic/defaults/fail-closed inputs and raw-only R246 path preservation; no historical binding or Engine activation claim');
+
+// Palladion's deterministic amount helper is separately testable from its
+// trigger. The Engine no-sampling contract remains authoritative while trigger
+// eligibility is unknown; this fixture does not activate or sample a proc.
+{
+  const attacker = target('synthetic-palladion-attacker');
+  const beforeHp = attacker.hp;
+  const reflected = api.effects.palladionReflect(200, attacker);
+  assert.equal(reflected.source, 'Palladion');
+  assert.equal(reflected.tag, 'shield_reflect');
+  assert.equal(reflected.input, 100,
+    'Palladion helper amount must be exactly half of the supplied absorbed amount');
+  assert.equal(reflected.dealt, 100);
+  assert.equal(reflected.hpBefore, beforeHp);
+  assert.equal(reflected.hpAfter, beforeHp - 100);
+  assert.equal(attacker.hp, beforeHp - 100);
+}
+
+{
+  const attacker = target('synthetic-palladion-zero-absorbed');
+  const before = structuredClone(attacker);
+  const reflected = api.effects.palladionReflect(0, attacker);
+  assert.equal(reflected.input, 0);
+  assert.equal(reflected.dealt, 0);
+  assert.deepEqual(attacker, before,
+    'zero absorbed shield damage must not mutate the reflection recipient');
+}
+
+for (const absorbed of [-1, NaN, Infinity, -Infinity, '200', null, undefined, true]) {
+  const attacker = target('synthetic-palladion-invalid-' + String(absorbed));
+  const before = structuredClone(attacker);
+  assert.throws(
+    () => api.effects.palladionReflect(absorbed, attacker),
+    error => error instanceof TypeError
+      && error.code === 'STRATEGY_PALLADION_REFLECT_INPUT_INVALID',
+    'invalid absorbed amount must fail closed: ' + String(absorbed)
+  );
+  assert.deepEqual(attacker, before,
+    'invalid absorbed amount must not mutate the reflection recipient: ' + String(absorbed));
+}
