@@ -179,12 +179,14 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
     return {
       worldId: requiredText(cell.worldId, 'evaluation.worldCells[' + cellIndex + '].worldId'),
       opponentPolicyIdentity: clone(cell.opponentPolicyIdentity),
+      cellSha256: R173.hashJson(cell),
       candidateSetBindingSha256: candidateSetBinding.bindingSha256,
       candidateRows: cell.candidateOutcomes.map((row, index) => ({
         candidateIndex: index,
         candidateHandle: row.candidateHandle,
         candidateExecutionIdentitySha256:
-          candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index]
+          candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index],
+        candidateOutcomeSha256: R173.hashJson(row)
       }))
     };
   });
@@ -302,13 +304,15 @@ function validateCandidateSetBindingEnvelope(envelope, {
           'evaluation.worldCells[' + cellIndex + '].candidateOutcomes[' + rowIndex + ']');
       }
       exactKeys(cellBinding, [
-        'worldId', 'opponentPolicyIdentity', 'candidateSetBindingSha256', 'candidateRows'
+        'worldId', 'opponentPolicyIdentity', 'cellSha256',
+        'candidateSetBindingSha256', 'candidateRows'
       ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex + ']');
       const cellKey = JSON.stringify([cell.worldId, cell.opponentPolicyIdentity]);
       if (seenCells.has(cellKey)
           || cellBinding.worldId !== cell.worldId
           || R173.hashJson(cellBinding.opponentPolicyIdentity)
             !== R173.hashJson(cell.opponentPolicyIdentity)
+          || cellBinding.cellSha256 !== R173.hashJson(cell)
           || cellBinding.candidateSetBindingSha256 !== expectedBinding.bindingSha256
           || !Array.isArray(cellBinding.candidateRows)
           || cellBinding.candidateRows.length !== decisionPoint.candidateCount) {
@@ -319,14 +323,16 @@ function validateCandidateSetBindingEnvelope(envelope, {
         const rowBinding = cellBinding.candidateRows[rowIndex];
         const outputRow = cell.candidateOutcomes[rowIndex];
         exactKeys(rowBinding, [
-          'candidateIndex', 'candidateHandle', 'candidateExecutionIdentitySha256'
+          'candidateIndex', 'candidateHandle', 'candidateExecutionIdentitySha256',
+          'candidateOutcomeSha256'
         ], 'candidateSetBindingEnvelope.receipt.cells[' + cellIndex
           + '].candidateRows[' + rowIndex + ']');
         if (rowBinding.candidateIndex !== rowIndex
             || rowBinding.candidateHandle !== 'candidate:' + String(rowIndex)
             || rowBinding.candidateHandle !== outputRow.candidateHandle
             || rowBinding.candidateExecutionIdentitySha256
-              !== expectedBinding.orderedCandidateExecutionIdentitySha256s[rowIndex]) {
+              !== expectedBinding.orderedCandidateExecutionIdentitySha256s[rowIndex]
+            || rowBinding.candidateOutcomeSha256 !== R173.hashJson(outputRow)) {
           throw candidateSetBindingError(
             'candidate-binding receipt row identity does not match the exact ordered v3 outcome at index '
               + String(rowIndex)
