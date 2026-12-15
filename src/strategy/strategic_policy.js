@@ -5,7 +5,7 @@
 // It ranks caller-certified legal actions using the combat kernel for attacks
 // and explicit injected resolvers for non-attack action kinds.
 
-const { resolveAttack } = __require("src/core/engine.js");
+const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/engine.js");
 const { resolveDeterministicAttackPreview } = __require("src/strategy/deterministic_forecast.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
@@ -525,7 +525,8 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     });
     const afterState = preview.afterState.combatants;
     const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
-    return { action, preview, afterState, kind: 'attack', tokenTransition };
+    const procResolutionUncertainty = collectProcResolutionUncertainty(preview.result?.procs);
+    return { action, preview, afterState, kind: 'attack', tokenTransition, procResolutionUncertainty };
   }
 
   const resolver = actionResolvers[action.skill.name] || actionResolvers[action.skill.kind];
@@ -558,7 +559,8 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     afterState,
     kind: action.skill.kind,
     resolverOutput,
-    tokenTransition
+    tokenTransition,
+    procResolutionUncertainty: []
   };
 }
 
@@ -618,6 +620,7 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     });
     settleDeterministicTokenTransition(scenario, tokenContext?.ledger);
     for (const label of result.uncertainty || []) unknown.add(label);
+    for (const label of collectProcResolutionUncertainty(result.procs)) unknown.add(label);
     const branchHistoryState = advanceBranchPublicHistoryState(createBranchPublicHistoryState(rootValueContext),
       publicHistoryBranchProjector, branchHistoryTransition({
         stage: 'sampled_action_outcome', beforeState: roster, afterState: scenario,
@@ -792,9 +795,10 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
       expiredSourceEffects: result.expiredSourceEffects,
       unitDeltas
     };
+    const procResolutionUncertainty = collectProcResolutionUncertainty(result.procs);
     const ignoredFutureMechanics = [];
     if ((result.riderEvents || []).length) ignoredFutureMechanics.push('Some rider effects may require future scheduler turns to realize their full value.');
-    if ((result.procs || []).some(proc => proc.applied && proc.applied.status === 'unknown_frostfire_rate_or_amount')) ignoredFutureMechanics.push('Frostfire amount is unresolved for this action.');
+    ignoredFutureMechanics.push(...procResolutionUncertainty);
     return {
       action: { actionId: action.actionId ?? action.id ?? null, actorId: action.actorId, targetId: action.targetId,
         skill: action.skill.name, kind: action.skill.kind, turnBonus: action.turnBonus,
@@ -810,6 +814,8 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
         statMatchup,
         stateDelta,
         tokenTransition: resolved.tokenTransition ?? null,
+        rankingEligible: procResolutionUncertainty.length === 0,
+        procResolutionUncertainty,
         unpricedFutureEffects: ignoredFutureMechanics
       },
       luck: {
@@ -862,6 +868,16 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
     },
     _afterState: resolved.afterState
   };
+}
+
+function assertDeterministicProcOutcomesResolved(resolved, label) {
+  const uncertainty = Array.isArray(resolved?.procResolutionUncertainty)
+    ? resolved.procResolutionUncertainty : [];
+  if (!uncertainty.length) return;
+  const error = new Error(label + ' contains unresolved proc outcomes: ' + uncertainty.join(', '));
+  error.code = 'STRATEGY_UNRESOLVED_MECHANICS';
+  error.uncertainty = uncertainty.slice();
+  throw error;
 }
 
 function hasTerminalSideOutcome(roster) {
@@ -1714,6 +1730,7 @@ function searchScheduledContinuation({
         throw error;
       }
       const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply);
+      assertDeterministicProcOutcomesResolved(resolved, 'scheduled search action ' + action.skill.name);
       const advanced = advance(resolved.afterState, action, resolved, ply, workingSchedulerState);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
@@ -1797,6 +1814,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
         throw error;
       }
       const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply);
+      assertDeterministicProcOutcomesResolved(resolved, 'reply search action ' + reply.skill.name);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
           stage: 'reply_branch_transition', beforeState: currentRoster,
@@ -1884,20 +1902,24 @@ function chooseStrategicMove({
   const perspectiveSide = String(actor.side);
   const unresolvedOutcomeActions = normalizedActions
     .filter(action => action.outcomeStatus === 'unresolved');
-  const hasScoreableActions = unresolvedOutcomeActions.length < normalizedActions.length;
-  // When every verified legal candidate has an unresolved outcome, abstain
-  // without invoking any state/value evaluator. In particular, an unknown
-  // Heal multiplier must not trigger a baseline HP evaluation that itself
-  // assumes complete combat-stat inputs. Mixed sets still score only their
-  // resolved siblings for diagnostics, then withhold selection globally.
+  const scoreableCandidateIndices = [];
+  const scoreableActions = normalizedActions.filter((action, index) => {
+    if (action.outcomeStatus === 'unresolved') return false;
+    scoreableCandidateIndices.push(index);
+    return true;
+  });
+  const scoreableIndexByCandidateIndex = new Map(
+    scoreableCandidateIndices.map((candidateIndex, scoreIndex) => [candidateIndex, scoreIndex])
+  );
+  const hasScoreableActions = scoreableActions.length > 0;
   const actorObservableInput = actionValueModel && hasScoreableActions
     ? buildActorObservableSelectorInput({
-      roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
+      roster, actorId, legalActions: scoreableActions, perspectiveSide, ply: 0
     }) : null;
   const rootValueContext = hasScoreableActions
     ? resolvePublicValueContext(valueContextProvider, roster, {
       stage: 'root_before_action', ply: 0, activeActorId: actorId,
-      legalActionCount: normalizedActions.length, legalActions: normalizedActions, perspectiveSide
+      legalActionCount: scoreableActions.length, legalActions: scoreableActions, perspectiveSide
     }) : null;
   const initial = hasScoreableActions
     ? scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext)
@@ -1910,6 +1932,7 @@ function chooseStrategicMove({
       action: actionLineItem(action),
       deterministic: {
         status: 'outcome_unresolved',
+        rankingEligible: false,
         utilityBefore: initial ? initial.score : null,
         utilityAfter: null,
         utilityDelta: null,
@@ -1929,67 +1952,109 @@ function chooseStrategicMove({
       outcomeEvidence: action.outcomeEvidence,
       _afterState: undefined
     } : buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
-      valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
+      valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector);
     let search = null;
-    let decisionScore = unresolvedOutcome ? null : report.deterministic.utilityAfter;
-    let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome' : 'deterministic_state_utility';
+    let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
+    let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
+      ? report.deterministic.procResolutionUncertainty.slice() : [];
+    let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
+    let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
+      : (rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention');
     let learnedActionValue = null;
-    if (actionValueModel && !unresolvedOutcome) {
+
+    if (rankingEligible && actionValueModel) {
       // A learned live policy receives only the allow-listed actor view and a
       // structural candidate handle; raw roster, actor stats, native IDs and
       // opponent-private fields are never passed to the feature callback.
       const features = actionFeatureProvider({
         observation: actorObservableInput.observation,
-        candidate: actorObservableInput.candidates[candidateIndex]
+        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex.get(candidateIndex)]
       });
       learnedActionValue = predictActionValue(actionValueModel, features);
       decisionScore = learnedActionValue;
       decisionBasis = 'engine_self_play_action_value_model';
     }
-    if (!unresolvedOutcome && scheduledSearchRequested) {
-      search = searchScheduledContinuation({
-        rootRoster: roster,
-        rootAction: action,
-        rootResolved: resolved,
-        perspectiveSide,
-        actionResolvers,
-        weights,
-        stateEvaluator,
-        outcomeEvaluator,
-        valueContextProvider,
-        rootValueContext,
-        publicHistoryBranchProjector,
-        turnProvider,
-        advanceState,
-        maxPlies,
-        budget: scheduledBudget
-      });
-      decisionScore = search.score;
-      decisionBasis = 'minimax_with_explicit_turn_and_transition_providers';
-    } else if (!unresolvedOutcome && replyActorIds.length) {
-      search = searchReplies({
-        rootRoster: roster,
-        rootAction: action,
-        rootResolved: resolved,
-        perspectiveSide,
-        replyActorIds,
-        legalActionsProvider,
-        actionResolvers,
-        weights,
-        stateEvaluator,
-        outcomeEvaluator,
-        valueContextProvider,
-        rootValueContext,
-        publicHistoryBranchProjector,
-        nodeBudget
-      });
-      decisionScore = search.score;
-      decisionBasis = 'minimax_after_explicit_reply_sequence';
-    } else if (!unresolvedOutcome && !actionValueModel && report.luck.sampling.rankingEligible) {
+    if (rankingEligible && scheduledSearchRequested) {
+      try {
+        search = searchScheduledContinuation({
+          rootRoster: roster,
+          rootAction: action,
+          rootResolved: resolved,
+          perspectiveSide,
+          actionResolvers,
+          weights,
+          stateEvaluator,
+          outcomeEvaluator,
+          valueContextProvider,
+          rootValueContext,
+          publicHistoryBranchProjector,
+          turnProvider,
+          advanceState,
+          maxPlies,
+          budget: scheduledBudget
+        });
+        decisionScore = search.score;
+        decisionBasis = 'minimax_with_explicit_turn_and_transition_providers';
+      } catch (error) {
+        if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
+        rankingEligible = false;
+        procResolutionUncertainty = Array.isArray(error.uncertainty)
+          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+      }
+    } else if (rankingEligible && replyActorIds.length) {
+      try {
+        search = searchReplies({
+          rootRoster: roster,
+          rootAction: action,
+          rootResolved: resolved,
+          perspectiveSide,
+          replyActorIds,
+          legalActionsProvider,
+          actionResolvers,
+          weights,
+          stateEvaluator,
+          outcomeEvaluator,
+          valueContextProvider,
+          rootValueContext,
+          publicHistoryBranchProjector,
+          nodeBudget
+        });
+        decisionScore = search.score;
+        decisionBasis = 'minimax_after_explicit_reply_sequence';
+      } catch (error) {
+        if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
+        rankingEligible = false;
+        procResolutionUncertainty = Array.isArray(error.uncertainty)
+          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+      }
+    } else if (rankingEligible && !actionValueModel && report.luck.sampling.rankingEligible) {
       decisionScore = report.luck.sampling.expectedUtility;
       decisionBasis = 'sampled_expected_utility_complete_declared_luck';
     }
-    const ranked = { ...report, search, learnedActionValue, decisionScore, decisionBasis, _afterState: undefined };
+
+    if (!rankingEligible) {
+      decisionScore = null;
+      decisionBasis = unresolvedOutcome
+        ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention';
+      report.deterministic.rankingEligible = false;
+      if (!unresolvedOutcome) {
+        report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
+        report.deterministic.unpricedFutureEffects = [
+          ...(report.deterministic.unpricedFutureEffects || []),
+          ...procResolutionUncertainty
+        ];
+      }
+    }
+    const ranked = {
+      ...report,
+      search,
+      learnedActionValue,
+      rankingEligible,
+      procResolutionUncertainty,
+      decisionScore,
+      decisionBasis,
+      _afterState: undefined
+    };
     // Keep an internal route back to the exact caller-supplied candidate.
     // The normalized action adds Engine defaults and is not itself a legal
     // current-viewer candidate; hypothesis scoring must return the original
@@ -2003,13 +2068,13 @@ function chooseStrategicMove({
     return ranked;
   });
   reports.sort((a, b) => {
-    const aScored = Number.isFinite(a.decisionScore);
-    const bScored = Number.isFinite(b.decisionScore);
-    if (aScored !== bScored) return aScored ? -1 : 1;
-    if (!aScored && !bScored) return 0;
+    if (a.rankingEligible !== b.rankingEligible) return a.rankingEligible ? -1 : 1;
+    if (!a.rankingEligible) return a._sourceCandidateIndex - b._sourceCandidateIndex;
     return b.decisionScore - a.decisionScore;
   });
-  const selectionWithheld = unresolvedOutcomeActions.length > 0;
+  const hasExcluded = reports.some(report => !report.rankingEligible);
+  const hasUnresolvedActionOutcomes = unresolvedOutcomeActions.length > 0;
+  const chosen = hasExcluded ? null : (reports.find(report => report.rankingEligible) || null);
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
@@ -2048,15 +2113,17 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
-    selectionStatus: selectionWithheld ? 'abstain_unresolved_action_outcomes' : 'ranked',
-    selectionBlockers: selectionWithheld ? unresolvedOutcomeActions.map(action => ({
+    selectionStatus: hasUnresolvedActionOutcomes ? 'abstain_unresolved_action_outcomes'
+      : (hasExcluded || !chosen ? 'abstained_unresolved_proc_outcomes' : 'ranked'),
+    selectionBlockers: hasUnresolvedActionOutcomes ? unresolvedOutcomeActions.map(action => ({
       skillName: action.skill.name,
       reasonCode: action.outcomeReasonCode,
       unresolvedInputs: action.outcomeUnresolvedInputs.slice()
     })) : [],
-    chosenAction: selectionWithheld ? null : reports[0].action,
-    chosenScore: selectionWithheld ? null : reports[0].decisionScore,
-    chosenDecisionBasis: selectionWithheld ? 'withheld_unresolved_action_outcome' : reports[0].decisionBasis
+    chosenAction: chosen?.action ?? null,
+    chosenScore: chosen?.decisionScore ?? null,
+    chosenDecisionBasis: chosen?.decisionBasis ?? (hasUnresolvedActionOutcomes
+      ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention')
   };
 }
 

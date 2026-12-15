@@ -173,7 +173,6 @@ assert.equal(first.sourceReadinessMatrix.completeDomainCount, 0);
 assert.equal(first.sourceReadinessMatrix.qualificationEligible, false);
 assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false,
   'response-bound target semantics do not authenticate embedded class-kit inventory membership');
-assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false);
 assert.equal(first.sourceReadinessMatrix.classResourceMappingComplete, false);
 
 for (const cell of first.cells) {
