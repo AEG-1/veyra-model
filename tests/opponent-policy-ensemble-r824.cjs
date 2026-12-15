@@ -165,6 +165,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   const r380EngineSkillRules = global.__require('src/core/skill_rules.js');
   const R380_ENGINE_EVIDENCE =
     'TEST-ONLY synthetic R380 Engine response fixture; not source legality or R509 evidence';
+  const r380EngineDigest = value => String(value).repeat(64);
   const R380_ENGINE_ROOT_ID = 'r380-engine-root-paladin';
   const R380_ENGINE_HEALER_ID = 'r380-engine-enemy-cleric';
 
@@ -437,8 +438,8 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   const r380EngineBeliefProviderIdentity = {
     id: 'r824-r380-engine-synthetic-worlds',
     version: 'v1',
-    configSha256: DIGEST('r'),
-    sourceSha256: DIGEST('s')
+    configSha256: r380EngineDigest('r'),
+    sourceSha256: r380EngineDigest('s')
   };
   const r380EnginePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
     id: 'r824-r380-engine-lowest-health-support',
