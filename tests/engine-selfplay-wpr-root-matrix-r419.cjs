@@ -1415,6 +1415,16 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.equal(Object.hasOwn(partition.splits, 'finalTest'), false);
   assert.equal(partition.finalTestRowsAvailable, false);
   assert.deepEqual(partition.finalTestClusterIds, splitManifest.finalTestClusters);
+  for (const forbiddenField of [
+    'finalTestRows', 'finalTestRowCount', 'finalTestOutcomeCounts',
+    'finalTestRootDecisionPointCount', 'finalTestCompleteWorldPolicyCellCount',
+    'finalTestFeatureNames', 'finalTestFeatures'
+  ]) {
+    assert.equal(Object.hasOwn(partition, forbiddenField), false,
+      'development partition must not expose held-out final-test field ' + forbiddenField);
+  }
+  assert.equal(Object.hasOwn(partition.splitManifest, 'finalTestRows'), false);
+  assert.equal(Object.hasOwn(partition.splitManifest, 'finalTestOutcomeCounts'), false);
   assert.equal(partition.cohortTrainingEligible, false,
     'synthetic source-match clusters never qualify a production training cohort');
   assert.equal(partition.trainingEligible, false,
