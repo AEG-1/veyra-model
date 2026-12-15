@@ -960,51 +960,58 @@ const engineActorRefs = [];
 const gameManagedActorRefs = [];
 const engineComponentSelections = [];
 const gameManagedComponentSelections = [];
-let nextEngineComponentInstanceId = 0;
-function engineActorPolicyFactory() {
-  let selections = 0;
-  let decisionsSinceRestore = 0;
-  const policyInstanceId = 'r824-engine-controlled-actor-selector:instance:'
-    + String(++nextEngineComponentInstanceId);
-  const initialDelegateStateSha256 = runner.hashJson({ selections });
-  return {
-    id: 'r824-engine-controlled-actor-selector',
-    version: 'synthetic-engine-policy-v1',
-    configSha256: DIGEST('e'),
-    selectAction(input) {
-      const branchDecisionOrdinal = decisionsSinceRestore;
-      const stateBeforeSha256 = runner.hashJson({ selections });
-      const actorRef = input?.observation?.perspective?.actorRef;
-      engineActorRefs.push(actorRef);
-      if (actorRef !== 'self:1') {
-        throw new Error('R377 Engine component received a non-designated teammate actor');
+const engineLastActorRefs = [];
+const gameManagedLastActorRefs = [];
+const engineLastComponentSelections = [];
+const gameManagedLastComponentSelections = [];
+
+function makeTrackedEngineActorPolicyFactory({ engineActorRef, policyId, actorRefs, observations }) {
+  let nextPolicyInstanceId = 0;
+  return () => {
+    let selections = 0;
+    let decisionsSinceRestore = 0;
+    const policyInstanceId = policyId + ':instance:' + String(++nextPolicyInstanceId);
+    const initialDelegateStateSha256 = runner.hashJson({ selections });
+    return {
+      id: policyId,
+      version: 'synthetic-engine-policy-v1',
+      configSha256: DIGEST('e'),
+      selectAction(input) {
+        const branchDecisionOrdinal = decisionsSinceRestore;
+        const stateBeforeSha256 = runner.hashJson({ selections });
+        const actorRef = input?.observation?.perspective?.actorRef;
+        actorRefs.push(actorRef);
+        if (actorRef !== engineActorRef) {
+          throw new Error('R377 Engine component received a non-designated actor; expected ' + engineActorRef);
+        }
+        if (!Array.isArray(input.candidates) || input.candidates.length === 0) {
+          throw new Error('R377 Engine component requires the current nonempty candidate set');
+        }
+        selections += 1;
+        observations.push({
+          policyInstanceId,
+          branchDecisionOrdinal,
+          stateBeforeSha256,
+          initialDelegateStateSha256,
+          actorRef
+        });
+        decisionsSinceRestore += 1;
+        return input.candidates[input.candidates.length - 1].handle;
+      },
+      snapshotState() {
+        return { selections, decisionsSinceRestore };
+      },
+      restoreState(snapshot) {
+        assert.ok(Number.isSafeInteger(snapshot.selections));
+        assert.ok(Number.isSafeInteger(snapshot.decisionsSinceRestore));
+        selections = snapshot.selections;
+        decisionsSinceRestore = snapshot.decisionsSinceRestore;
       }
-      if (!Array.isArray(input.candidates) || input.candidates.length === 0) {
-        throw new Error('R377 Engine component requires the current nonempty candidate set');
-      }
-      selections += 1;
-      engineComponentSelections.push({
-        policyInstanceId,
-        branchDecisionOrdinal,
-        stateBeforeSha256,
-        initialDelegateStateSha256,
-        actorRef
-      });
-      decisionsSinceRestore += 1;
-      return input.candidates[input.candidates.length - 1].handle;
-    },
-    snapshotState() {
-      return { selections, decisionsSinceRestore };
-    },
-    restoreState(snapshot) {
-      assert.ok(Number.isSafeInteger(snapshot.selections));
-      assert.ok(Number.isSafeInteger(snapshot.decisionsSinceRestore));
-      selections = snapshot.selections;
-      decisionsSinceRestore = snapshot.decisionsSinceRestore;
-    }
+    };
   };
 }
-function trackedGameManagedPolicyFactory(descriptor) {
+
+function trackedGameManagedPolicyFactory(descriptor, engineActorRef, actorRefs, observations) {
   let nextPolicyInstanceId = 0;
   return () => {
     const delegate = descriptor.createPolicy();
@@ -1022,12 +1029,12 @@ function trackedGameManagedPolicyFactory(descriptor) {
         const branchDecisionOrdinal = decisionsSinceRestore;
         const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
         const actorRef = input?.observation?.perspective?.actorRef;
-        gameManagedActorRefs.push(actorRef);
-        if (!actorRef || actorRef === 'self:1') {
-          throw new Error('R377 game-managed component received the Engine-designated actor');
+        actorRefs.push(actorRef);
+        if (!actorRef || actorRef === engineActorRef) {
+          throw new Error('R377 game-managed component received the Engine-designated actor ' + engineActorRef);
         }
         const selectedHandle = delegate.selectAction(input);
-        gameManagedComponentSelections.push({
+        observations.push({
           policyInstanceId,
           branchDecisionOrdinal,
           stateBeforeSha256,
@@ -1051,6 +1058,19 @@ function trackedGameManagedPolicyFactory(descriptor) {
     };
   };
 }
+
+const engineActorPolicyFactory = makeTrackedEngineActorPolicyFactory({
+  engineActorRef: 'self:1',
+  policyId: 'r824-engine-controlled-actor-selector',
+  actorRefs: engineActorRefs,
+  observations: engineComponentSelections
+});
+const engineLastActorPolicyFactory = makeTrackedEngineActorPolicyFactory({
+  engineActorRef: 'self:5',
+  policyId: 'r824-engine-last-actor-selector',
+  actorRefs: engineLastActorRefs,
+  observations: engineLastComponentSelections
+});
 const r377LowGameManaged = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r377-game-managed-low-health',
   version: 'r376-synthetic-game-managed-v1',
@@ -1070,7 +1090,7 @@ const hybridPolicies = [
     engineActorRef: 'self:1',
     rosterSize: 5,
     enginePolicyFactory: engineActorPolicyFactory,
-    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377LowGameManaged)
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377LowGameManaged, 'self:1', gameManagedActorRefs, gameManagedComponentSelections)
   }),
   Ensemble.createR377OpponentPolicyDescriptor({
     id: 'r824-r377-engine-plus-high-health-teammates',
@@ -1078,7 +1098,7 @@ const hybridPolicies = [
     engineActorRef: 'self:1',
     rosterSize: 5,
     enginePolicyFactory: engineActorPolicyFactory,
-    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377HighGameManaged)
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377HighGameManaged, 'self:1', gameManagedActorRefs, gameManagedComponentSelections)
   })
 ];
 const hybridResult = Ensemble.runOpponentPolicyEnsemble({
