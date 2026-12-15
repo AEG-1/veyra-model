@@ -23,6 +23,12 @@ assert.equal(bundle.identity.version, '6.0.0');
 assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.version, '6.0.0',
   'training and browser runtime pin the same v6 feature provider contract');
 assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
+assert.match(Features.FEATURE_CONFIG.normalizations.publicEffects,
+  /conditional on nonempty projections.*lower bound/,
+  'sparse effect-count features must disclose conditional/lower-bound semantics');
+assert.match(Features.FEATURE_CONFIG.normalizations.frostfire,
+  /positive-unit and ratio-observed fractions are lower bounds/,
+  'sparse Frostfire prevalence/coverage must disclose lower-bound semantics');
 assert.equal(bundle.identity.sourceSha256, sourceSha256);
 assert.equal(bundle.identitySha256, Learning.digest(bundle.identity));
 assert.equal(bundle.identity.id, 'veyra-candidate-continuation-public-sequence-features');
