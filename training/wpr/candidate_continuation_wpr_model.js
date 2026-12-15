@@ -370,8 +370,12 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
       if (leftIndex === undefined || rightIndex === undefined) continue;
       interactions.push(vector[leftIndex] * vector[rightIndex]);
     }
-    if (interactions.length === 0 || interactions.some(value => !Number.isFinite(value))) {
-      fail('domain interaction projection is empty or overflowed',
+    if (interactions.length === 0) {
+      fail('domain interaction projection has no complete state/sequence pair in the supplied feature schema',
+        'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+    }
+    if (interactions.some(value => !Number.isFinite(value))) {
+      fail('domain interaction projection overflowed',
         'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
     }
     return vector.concat(interactions);
