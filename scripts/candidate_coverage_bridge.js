@@ -331,7 +331,7 @@ function buildR550NativeTargetCoverage({ skillName, skillActions, disposition, a
   const coverage = {
     evaluatedUnitIds: rosterIds.slice(),
     eligibleUnitIds,
-    excludedUnits: roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+    excludedUnits: roster.filter(unit => !eligibleSet.has(unit.id)).map(unit => ({
       unitId: unit.id,
       reason: excludedReason(unit),
       evidence
