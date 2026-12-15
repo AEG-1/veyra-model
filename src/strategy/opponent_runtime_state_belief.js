@@ -2585,6 +2585,10 @@ function buildActorRuntimeState({
     identity, matchId, observationBatch, batchCursor, rosterByKey
   });
   const effectEventEvidenceRevision = sha256(effectEventObservations);
+  const supportEventObservations = normalizeActorSupportEventObservations({
+    identity, matchId, observationBatch, batchCursor, rosterByKey
+  });
+  const supportEventEvidenceRevision = sha256(supportEventObservations);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -2638,6 +2642,7 @@ function buildActorRuntimeState({
   const evidenceRefs = observations.map(row => row.evidenceRef);
   evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...effectEventObservations.map(row => row.evidenceRef));
+  evidenceRefs.push(...supportEventObservations.map(row => row.evidenceRef));
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
@@ -2705,6 +2710,8 @@ function buildActorRuntimeState({
     resourceTransitionEvidenceRevision,
     effectEventObservations,
     effectEventEvidenceRevision,
+    supportEventObservations,
+    supportEventEvidenceRevision,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
@@ -2806,8 +2813,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         (actor.resourceTransitionObservations || []).map(row => row.evidenceRef));
       const effectEventEvidenceRefs = actorStates.flatMap(actor =>
         (actor.effectEventObservations || []).map(row => row.evidenceRef));
+      const supportEventEvidenceRefs = actorStates.flatMap(actor =>
+        (actor.supportEventObservations || []).map(row => row.evidenceRef));
       const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
-        ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs];
+        ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs, ...supportEventEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -2843,6 +2852,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         effectEvents: effectEventKnownnessForDigest(teammate.effectEventObservations),
+        supportEvents: supportEventKnownnessForDigest(teammate.supportEventObservations),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
           missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
@@ -2870,6 +2880,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         controlledActorEffectEvents: effectEventKnownnessForDigest(
           worldContext.controlledActorRuntimeState.effectEventObservations),
+        controlledActorSupportEvents: supportEventKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.supportEventObservations),
         controlledActorEngineRoster: {
           readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
           missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
@@ -2933,6 +2945,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
             effectEvents: effectEventKnownnessForDigest(opponent.effectEventObservations),
+            supportEvents: supportEventKnownnessForDigest(opponent.supportEventObservations),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
               missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
@@ -2970,6 +2983,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         effectEventObservations: stableValue(
           worldContext.controlledActorRuntimeState.effectEventObservations),
         effectEventEvidenceRevision: worldContext.controlledActorRuntimeState.effectEventEvidenceRevision,
+        supportEventObservations: stableValue(
+          worldContext.controlledActorRuntimeState.supportEventObservations),
+        supportEventEvidenceRevision: worldContext.controlledActorRuntimeState.supportEventEvidenceRevision,
         exchangeStatBreakdownObservations: stableValue(
           worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
         effectMemberObservations: stableValue(
@@ -2991,6 +3007,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
         effectEventObservations: stableValue(teammate.effectEventObservations),
         effectEventEvidenceRevision: teammate.effectEventEvidenceRevision,
+        supportEventObservations: stableValue(teammate.supportEventObservations),
+        supportEventEvidenceRevision: teammate.supportEventEvidenceRevision,
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
         unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
@@ -3011,6 +3029,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
           effectEventObservations: stableValue(opponent.effectEventObservations),
           effectEventEvidenceRevision: opponent.effectEventEvidenceRevision,
+          supportEventObservations: stableValue(opponent.supportEventObservations),
+          supportEventEvidenceRevision: opponent.supportEventEvidenceRevision,
           effectMemberObservations: stableValue(opponent.effectMemberObservations),
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
@@ -3385,6 +3405,8 @@ function buildOpponentRuntimeStateBelief({
       resourceTransitionObservations: controlledActor.resourceTransitionObservations,
       effectEventEvidenceRevision: controlledActor.effectEventEvidenceRevision,
       effectEventObservations: controlledActor.effectEventObservations,
+      supportEventEvidenceRevision: controlledActor.supportEventEvidenceRevision,
+      supportEventObservations: controlledActor.supportEventObservations,
       engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
@@ -3424,7 +3446,9 @@ function buildOpponentRuntimeStateBelief({
         resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
         resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || [],
         effectEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.effectEventEvidenceRevision || null,
-        effectEventObservations: runtimeStateByRef.get(identity.ref)?.effectEventObservations || []
+        effectEventObservations: runtimeStateByRef.get(identity.ref)?.effectEventObservations || [],
+        supportEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.supportEventEvidenceRevision || null,
+        supportEventObservations: runtimeStateByRef.get(identity.ref)?.supportEventObservations || []
       };
     }),
     teammates: currentViewerBindingVerified ? teammates.map(unit => ({
@@ -3436,6 +3460,8 @@ function buildOpponentRuntimeStateBelief({
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
       effectEventObservations: unit.effectEventObservations,
+      supportEventEvidenceRevision: unit.supportEventEvidenceRevision,
+      supportEventObservations: unit.supportEventObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3454,6 +3480,8 @@ function buildOpponentRuntimeStateBelief({
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
       effectEventObservations: unit.effectEventObservations,
+      supportEventEvidenceRevision: unit.supportEventEvidenceRevision,
+      supportEventObservations: unit.supportEventObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3608,6 +3636,8 @@ function buildOpponentRuntimeStateBelief({
         .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
       observedEffectEventParticipantCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.effectEventObservations.length, 0),
+      observedSupportEventParticipantCount: [controlledActor, ...teammates, ...opponents]
+        .reduce((sum, unit) => sum + unit.supportEventObservations.length, 0),
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
