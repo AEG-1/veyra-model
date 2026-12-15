@@ -1316,7 +1316,9 @@ function predictCandidateContinuationWpr({ model, calibration, features } = {}) 
     simulatorIdentity: validatedModel.simulatorIdentity,
     featureProviderIdentity: validatedModel.featureProviderIdentity,
     featureProviderIdentitySha256: validatedModel.featureProviderIdentitySha256,
-    rolloutConfigurationSha256: validatedModel.rolloutConfigurationSha256
+    rolloutConfigurationSha256: validatedModel.rolloutConfigurationSha256,
+    decisionInfluenceAuthorized: false,
+    qualification: 'development_calibration_only_not_qualified'
   });
 }
 
@@ -1441,7 +1443,9 @@ function createCandidateContinuationWprEvaluator({
       continuationCursor: validated.continuationCursor,
       continuationObservationSha256: validated.continuationObservationSha256,
       syntheticOnly: false,
-      liveSubmissionAuthorized: false
+      liveSubmissionAuthorized: false,
+      decisionInfluenceAuthorized: false,
+      qualification: 'development_calibration_only_not_qualified'
     });
     ModelInference.brandValidatedCandidateContinuationForecast(forecast);
     return forecast;
