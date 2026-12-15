@@ -8003,6 +8003,196 @@ async function main() {
   }
 
 
+  // Native Poison/Bleed/Revive source values must reconcile against the
+  // exact normalizer-issued R244 status snapshot captured before the page
+  // callback. A callback that mutates raw payload and then asks the ordinary
+  // builder to normalize it again cannot replace the status knownness/value
+  // that the transport already bound to this decision root.
+  {
+    const fields = [
+      ['poisonTurns', 2],
+      ['poisoned', true],
+      ['bleedStacks', 2],
+      ['bleedTurns', 8],
+      ['reviveShieldAmount', 12],
+      ['reviveShieldTurns', 3]
+    ];
+    for (const [field, replacement] of fields) {
+      const payload = structuredClone(currentGetRevive.payload);
+      const enemyRow = payload.teams.enemy.players_by_num['1'];
+      assert.equal(Object.hasOwn(enemyRow, field), false,
+        'the fixture starts with an absent Native status field: ' + field);
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+          counters.engineInputProvider += 1;
+          enemyRow[field] = replacement;
+          return gameClientState.buildGameClientNativeEngineInput({
+            payload: state, pageUserId, myBattleSide
+          });
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          return currentGetRevive.legalActions;
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] ?? null };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the release lock must prevent submission');
+          }
+        }
+      }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH',
+      'a callback cannot replace the pre-callback status knownness for ' + field);
+      assert.equal(enemyRow[field], replacement,
+        'the callback did mutate the raw response for ' + field);
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      }, 'Native status reconciliation abstains before providers/selection/submission for ' + field);
+    }
+  }
+
+  // Knownness and value are checked independently. A same-knownness numeric
+  // refresh must still be rejected when a callback changes its value.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    enemyRow.poisonTurns = 2;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.poisonTurns = 3;
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_VALUE_MISMATCH');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'same-knownness value mutation must abstain before submit');
+  }
+
+  // Accessor/malformed replacements are knownness changes too. R244 inspects
+  // descriptors without invoking the accessor; transport rejects the changed
+  // source-state before it reaches a Native status consumer.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    let getterCalls = 0;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        Object.defineProperty(enemyRow, 'reviveShieldAmount', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            return 12;
+          }
+        });
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH');
+    assert.equal(getterCalls, 0, 'the accessor replacement must not execute');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'changed accessor knownness must abstain before submit');
+  }
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.bleedStacks = { malformed: true };
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'malformed-object knownness must abstain before submit');
+  }
+
   // R244 captures a detached immutable inventory and normalized roster
   // before the page-owned callback. Later mutation of the raw response graph
   // must not be reflected by Native/R420/R385/R423; the decision uses the
