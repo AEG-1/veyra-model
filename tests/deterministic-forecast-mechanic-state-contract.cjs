@@ -109,7 +109,8 @@ function assertMechanicError(fn, field, reason) {
     kind: 'heal',
     outcomeStatus: 'unresolved',
     outcomeReasonCode: 'heal_multiplier_incomplete',
-    outcomeUnresolvedInputs: ['heal_multiplier_evidence']
+    outcomeUnresolvedInputs: ['heal_multiplier_evidence'],
+    outcomeEvidence: 'fixture: source-backed Heal multiplier evidence is absent'
   };
   const slash = {
     actionId: 'slash-sibling',

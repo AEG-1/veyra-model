@@ -1023,11 +1023,17 @@ async function runScenario({
       'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   }
   if (expectedStatus === 'missing_profile') {
-    assert.equal(observedStatus.lastResult, null,
-      'profileless state does not produce a shadow decision');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(observedStatus.lastError?.code),
-      'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+    assert.equal(observedStatus.lastError, null,
+      'profileless state is represented as a structured input-incomplete abstention');
+    assert.equal(observedStatus.lastResult?.status, 'shadow_only',
+      'profileless state remains observation-only after the structured abstention');
+    assert.equal(observedStatus.lastResult?.selectedAction?.status, 'withheld_incomplete_engine_state',
+      'missing profile inputs cannot produce an action recommendation');
+    assert.equal(observedStatus.lastResult?.selectedAction?.candidateHandle, null);
+    assert.deepEqual({ ...observedStatus.lastResult?.requestOutcome },
+      { status: 'disabled', requestSent: false });
+    assert.equal(observedStatus.requestSent, false,
+      'profileless state never reaches the action request path');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
