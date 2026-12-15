@@ -704,6 +704,156 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   assert.equal(getterCalls, 0, 'target array accessors must not execute');
 }
 
+// The detached result snapshot has finite scalar budgets as well as
+// graph-depth, node and array-count limits. Exercise the failure paths before
+// target validation, so a provider cannot make one large string or a wide set
+// of small strings bypass the structural budget.
+{
+  const fixture = baseRoster();
+  const oversized = {
+    complete: true,
+    evidence: 'x'.repeat(8193),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: oversized
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'an individually oversized result string must fail the scalar snapshot budget');
+}
+{
+  const fixture = baseRoster();
+  const oversized = {
+    complete: true,
+    evidence: 'aggregate string budget fixture',
+    extension: Array.from({ length: 129 }, () => 'x'.repeat(8192)),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: oversized
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'many individually bounded strings must still respect the aggregate string budget');
+}
+
+// Cycle, depth and node-count limits are applied to the detached graph before
+// any target mapping or action-envelope callback can consume a partial result.
+{
+  const fixture = baseRoster();
+  const cyclic = {
+    complete: true,
+    evidence: 'cyclic graph fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  cyclic.extension = { parent: cyclic };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: cyclic
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'cyclic target-provider result graphs must fail before candidate enumeration');
+}
+{
+  const fixture = baseRoster();
+  let nested = {};
+  for (let index = 0; index < 34; index += 1) nested = { next: nested };
+  const tooDeep = {
+    complete: true,
+    evidence: 'deep graph fixture',
+    extension: nested,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: tooDeep
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target-provider result graphs beyond the depth limit must fail closed');
+}
+{
+  const fixture = baseRoster();
+  const tooManyNodes = {
+    complete: true,
+    evidence: 'node budget fixture',
+    extension: Array.from({ length: 4096 }, () => ({})),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: tooManyNodes
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target-provider result graphs beyond the node limit must fail closed');
+}
+
+// Inherited fields and reflection failures are rejected without using ordinary
+// property reads. The same fixed transport error is returned for a descriptor
+// Proxy that throws; no target or action callback is reached.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'complete', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return true;
+    }
+  });
+  const inherited = Object.assign(Object.create(prototype), {
+    evidence: 'inherited field fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: inherited
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'custom-prototype target-provider records must be rejected');
+  assert.equal(getterCalls, 0, 'inherited complete accessors must not execute');
+}
+{
+  const fixture = baseRoster();
+  let getCalls = 0;
+  const backing = {
+    complete: true,
+    evidence: 'reflection failure fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  const uninspectable = new Proxy(backing, {
+    getOwnPropertyDescriptor() {
+      throw new Error('untrusted reflection failure');
+    },
+    get() {
+      getCalls += 1;
+      throw new Error('ordinary reads must not be attempted');
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: uninspectable
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'descriptor reflection failures must be normalized to the target-provider error contract');
+  assert.equal(getCalls, 0, 'reflection failure must not fall back to ordinary property reads');
+}
+
 // A Proxy may return a valid complete descriptor and mutate another backing
 // field before Object.getOwnPropertyDescriptors asks for it. The result graph
 // must still be rejected rather than mixing a pre-mutation completeness flag
