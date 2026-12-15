@@ -2081,7 +2081,7 @@ function failStrategicR824Schedule(message) {
  * the final Strategic Move planner call.
  */
 function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
-  if (!isRecord(input) || Object.hasOwn(input, 'receiptIssuer')) {
+  if ((!input || typeof input !== 'object' || Array.isArray(input)) || Object.hasOwn(input, 'receiptIssuer')) {
     const error = new TypeError('Strategic Move page assembly does not accept caller-supplied receipt validators');
     error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED';
     throw error;
@@ -2454,7 +2454,7 @@ function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
 }
 
 function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
-  if (!isRecord(input) || Object.hasOwn(input, 'receiptIssuer')) {
+  if ((!input || typeof input !== 'object' || Array.isArray(input)) || Object.hasOwn(input, 'receiptIssuer')) {
     const error = new TypeError('Strategic Move evaluation does not accept caller-supplied receipt validators');
     error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED';
     throw error;
