@@ -3457,6 +3457,12 @@ function runeboundSlashShieldAmount(targetDamageDealt) {
 }
 
 function assertRuneboundSlashGrantReady(owner) {
+  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+    const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
+    error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED';
+    error.unitId = owner?.id;
+    throw error;
+  }
   const shieldLedger = validateCompleteShieldLedgerState(owner);
   if (!Object.prototype.hasOwnProperty.call(owner, 'shield') || shieldLedger.aggregate !== 0) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
