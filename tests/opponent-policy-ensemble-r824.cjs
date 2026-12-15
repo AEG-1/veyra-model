@@ -156,6 +156,7 @@ const rootActions = [{
     after: { tokens: 2 }
   },
 }];
+decisionPointIdentity.candidateSetSha256 = runner.hashJson(rootActions);
 const continuationActions = rootActions.map(action => {
   const projected = structuredClone(action);
   delete projected.tokenTransitionEvidence;
