@@ -436,8 +436,8 @@ function createSeatSwapRun(perspectiveSide) {
     policyChoices.push({
       ply: input.ply,
       actorRef: input.observation.perspective.actorRef,
-      candidateTargets: input.candidates.map(candidate => String(candidate.target)).sort(),
-      selectedTarget: String(selectedCandidate.target)
+      candidateTargets: actions.map(action => String(action.targetId)).sort(),
+      selectedTarget: String(selectedAction.targetId)
     });
     return selectedAction;
   };
@@ -483,18 +483,23 @@ assert.deepEqual(
   'the same seeded R376 actor/ply/target decision keys must reuse the same target draws after the seat swap'
 );
 function comparableSeatSwapOutcome(result, perspectiveSide) {
-  return result.decisions[0].rankedActions.map(row => ({
-    actionKey: row.actionKey,
-    terminalUtility: row.terminalUtility,
-    perspectiveWinner: row.winnerSide === 'draw'
-      ? 'draw'
-      : row.winnerSide === perspectiveSide ? 'self' : 'opponent',
-    draw: row.draw,
-    outcomeKnown: row.outcomeKnown,
-    terminalReason: row.terminalReason,
-    actionCount: row.actionCount,
-    branchTraceComplete: row.branchTraceComplete
-  }));
+  const branchRows = new Map(result.rows.map(row => [row.actionKey, row]));
+  return result.decisions[0].rankedActions.map(row => {
+    const branch = branchRows.get(row.actionKey);
+    assert.ok(branch, 'each ranked root action must have one matching terminal branch row');
+    return {
+      actionKey: row.actionKey,
+      terminalUtility: row.terminalUtility,
+      perspectiveWinner: branch.draw === true
+        ? 'draw'
+        : branch.winnerSide === perspectiveSide ? 'self' : 'opponent',
+      draw: branch.draw,
+      outcomeKnown: branch.outcomeKnown,
+      terminalReason: branch.terminalReason,
+      actionCount: row.actionCount,
+      branchTraceComplete: row.branchTraceComplete
+    };
+  });
 }
 assert.deepEqual(
   comparableSeatSwapOutcome(allyPerspectiveSeatSwap.result, 'ally'),
