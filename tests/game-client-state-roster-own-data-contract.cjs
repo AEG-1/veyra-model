@@ -248,6 +248,7 @@ function coercionSentinel(counter, label) {
     'disabling optional private skill projection preserves the independent exact viewer-turn capability');
 }
 
+
 // R245 must use the same descriptor/value observation made by R244. A
 // mutable Proxy descriptor cannot change a source field's knownness between
 // normalization and Native projection, and the Native bridge must not invoke
