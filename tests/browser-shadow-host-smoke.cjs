@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const { URL, URLSearchParams } = require('node:url');
 global.__require = id => require('../' + id);
-const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
+const { createSameOriginStateFetch, createVeyraBrowserShadowHost: createVeyraBrowserShadowHostImpl } =
   require('../ui/src/browser-shadow-host.mjs');
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 
@@ -49,6 +49,16 @@ class TestAbortController {
   abort(reason) {
     this.signal.dispatchAbort(reason);
   }
+}
+
+// The Node 22 workflow does not guarantee a browser AbortController global.
+// Supply a deterministic test default for direct host calls; individual cases
+// can override it to assert the exact constructor delivered by the userscript.
+function createVeyraBrowserShadowHost(options = {}) {
+  return createVeyraBrowserShadowHostImpl({
+    AbortControllerImpl: TestAbortController,
+    ...options
+  });
 }
 
 function deferred() {
