@@ -411,16 +411,16 @@ function ownHealInput(source, field) {
 
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, context = {} } = args;
-  const inputs = exactActorLedger(actor, context);
-  if (skill.kind !== 'heal' || canonical.kind !== 'heal') inputs.push('canonicalHealKind');
-  if (!actor || !classesForSkill('Heal').includes(actor.class)) inputs.push('canonicalHealClassMembership');
-  if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) inputs.push('canonicalHealTokenCost');
+  const legalityInputs = exactActorLedger(actor, context);
+  if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
+  if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
+  if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
 
-  // The event-time multiplier is a caller-supplied source contract, not a
-  // value synthesized by the current-client adapter. Require own data fields
-  // and read each exactly once so prototype/accessor values cannot masquerade
-  // as complete source evidence. This descriptor check does not authorize or
-  // infer a multiplier; absent R244 inputs remain unresolved.
+  // Heal target legality, canonical token cost, and action cadence do not
+  // depend on the amount healed. Keep those independently validated inputs
+  // separate from the event-time multiplier used only by the outcome model.
+  // The multiplier remains source-bound: this provider never invents 1.0 or
+  // substitutes post-Poison observations for the required pre-Poison value.
   const multiplierField = ownHealInput(actor, 'healMultiplier');
   const completeField = ownHealInput(actor, 'healMultiplierComplete');
   const stageField = ownHealInput(actor, 'healMultiplierStage');
@@ -430,34 +430,52 @@ function buildHealEnvelope(args, binding, canonical) {
   const healMultiplierStage = stageField.value;
   const healMultiplierEvidence = evidenceField.value;
 
+  const outcomeInputs = [];
   if (!multiplierField.present || typeof healMultiplier !== 'number'
       || !Number.isFinite(healMultiplier) || healMultiplier <= 0) {
-    inputs.push('eventTimeHealMultiplier');
+    outcomeInputs.push('eventTimeHealMultiplier');
   }
   if (!completeField.present || healMultiplierComplete !== true) {
-    inputs.push('healMultiplierCompleteness');
+    outcomeInputs.push('healMultiplierCompleteness');
   }
   if (!stageField.present || healMultiplierStage !== 'pre_poison') {
-    inputs.push('healMultiplierStagePrePoison');
+    outcomeInputs.push('healMultiplierStagePrePoison');
   }
   if (!evidenceField.present || typeof healMultiplierEvidence !== 'string'
       || !healMultiplierEvidence.trim()) {
-    inputs.push('healMultiplierSourceEvidence');
+    outcomeInputs.push('healMultiplierSourceEvidence');
   }
-  if (inputs.length) return Shared.unresolved(binding, inputs,
-    `${SCHEMA}: Heal is emitted only when the native actor already contains a complete, source-backed event-time pre_poison multiplier; no neutral fallback is used`);
-  return {
+
+  if (legalityInputs.length) return Shared.unresolved(binding, legalityInputs,
+    `${SCHEMA}: Heal candidate legality requires the exact actor ledger, canonical skill/class and token cost; no eligibility defaults are used`);
+
+  const baseEnvelope = {
     decisionBinding: structuredClone(binding),
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, canonical.cost),
+    evidence: {
+      turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
+      resourceTransition: 'R189 Heal rule: no advanced-resource transition',
+      tokenTransition: 'canonical skill_book.json: Heal costs 5 tokens; capture cost rows are diagnostics only'
+    }
+  };
+  if (outcomeInputs.length) {
+    return {
+      ...baseEnvelope,
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: [...new Set(outcomeInputs)].sort(),
+      outcomeEvidence: 'Heal target, availability and cost are independently validated; the event-time state-derived pre_poison multiplier required to simulate the HP outcome is unavailable. No multiplier is inferred or substituted.'
+    };
+  }
+  return {
+    ...baseEnvelope,
     healMultiplier,
     healMultiplierComplete: true,
     healMultiplierStage: 'pre_poison',
     evidence: {
-      turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
-      resourceTransition: 'R189 Heal rule: no advanced-resource transition',
-      tokenTransition: 'canonical skill_book.json: Heal costs 5 tokens; capture cost rows are diagnostics only',
+      ...baseEnvelope.evidence,
       healMultiplier: healMultiplierEvidence.trim()
     }
   };

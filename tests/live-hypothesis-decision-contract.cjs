@@ -1,7 +1,16 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const repositoryRoot = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(repositoryRoot, id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 
 const baselineState = [
   { id: 'actor', side: 'ally', position: 1, hp: 100, alive: true },
@@ -106,6 +115,102 @@ assert.equal(ranking.recommendation.candidateHandle, 'candidate:1',
   'the live robust recommendation may change when the mechanic clock hypothesis changes');
 assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
 assert.equal(ranking.liveSubmissionAuthorized, false);
+
+// Direct-consumer boundary: unresolved legal candidates remain in the
+// published identity set, but never cross the policy scorer callback.
+{
+  const healAction = {
+    actionId: 'heal-unknown-outcome',
+    actorId: 'actor',
+    skill: { name: 'Heal' },
+    kind: 'heal',
+    targetId: 'recipient',
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'heal_multiplier_incomplete',
+    outcomeUnresolvedInputs: ['eventTimeHealMultiplier']
+  };
+  const mixedActions = [...legalActions, healAction];
+  let mixedWorldCalls = 0;
+  const mixedRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: mixedActions,
+    scoreScenario({ legalActions: candidates }) {
+      mixedWorldCalls += 1;
+      assert.deepEqual(candidates, legalActions,
+        'the direct scorer receives only outcome-resolvable actions, excluding Heal');
+      assert.equal(candidates.some(action => action.kind === 'heal'), false);
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: index === 0 ? 0.6 : 0.3
+        }))
+      };
+    }
+  });
+  assert.equal(mixedWorldCalls, set.scenarios.length);
+  assert.equal(mixedRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(mixedRanking.rankedCandidates.length, mixedActions.length,
+    'the result retains every original candidate identity despite scoreable filtering');
+  assert.deepEqual(
+    mixedRanking.rankedCandidates.map(row => row.candidateHandle).sort(),
+    ['candidate:0', 'candidate:1', 'candidate:2'],
+    'the direct consumer keeps a stable opaque handle for every original legal candidate');
+  const unresolvedHeal = mixedRanking.rankedCandidates.find(row => row.status === 'outcome_unresolved');
+  assert.equal(unresolvedHeal.candidateHandle, 'candidate:2');
+  assert.equal(unresolvedHeal.scoreRange, null);
+  assert.equal(unresolvedHeal.rankRange, null);
+  assert.equal(unresolvedHeal.worldCount, 0);
+  assert.equal(mixedRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(mixedRanking.recommendation.candidateHandle, null);
+  assert.equal(mixedRanking.recommendation.liveSubmissionAuthorized, false);
+}
+
+{
+  const allUnresolvedActions = legalActions.map((action, index) => ({
+    ...action,
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'fixture_outcome_unresolved',
+    outcomeUnresolvedInputs: ['fixtureUnknownInput' + String(index)]
+  }));
+  let allUnresolvedScorerCalls = 0;
+  const allUnresolvedRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: allUnresolvedActions,
+    scoreScenario() {
+      allUnresolvedScorerCalls += 1;
+      throw new Error('the scorer must not run for an all-unresolved legal set');
+    }
+  });
+  assert.equal(allUnresolvedScorerCalls, 0,
+    'all-unresolved actions do not cross the generic score/simulation boundary');
+  assert.equal(allUnresolvedRanking.rankedCandidates.length, allUnresolvedActions.length);
+  assert.ok(allUnresolvedRanking.rankedCandidates.every(row =>
+    row.status === 'outcome_unresolved' && row.scoreRange === null
+      && row.rankRange === null && row.worldCount === 0));
+  assert.equal(allUnresolvedRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(allUnresolvedRanking.recommendation.candidateHandle, null);
+  assert.equal(allUnresolvedRanking.liveSubmissionAuthorized, false);
+}
+
+{
+  let unsupportedStatusScorerCalls = 0;
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: [
+      { ...legalActions[0], outcomeStatus: 'partially_resolved' },
+      legalActions[1]
+    ],
+    scoreScenario() {
+      unsupportedStatusScorerCalls += 1;
+      throw new Error('unsupported outcome status must fail before scoring');
+    }
+  }), /legal action has an unsupported outcome status/);
+  assert.equal(unsupportedStatusScorerCalls, 0,
+    'unsupported non-null outcome states fail closed before entering the scorer');
+}
 
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
@@ -275,7 +380,7 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     return { rankedActions: candidates.slice(0, scenario.hypothesisTrace[0].optionId === 'inactive' ? 2 : 1)
       .map((action, index) => ({ action, decisionScore: 1 - index })) };
   }
-}), /complete current candidate set/);
+}), /complete outcome-resolvable candidate set/);
 
 assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: {
@@ -587,4 +692,60 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
-console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
+// The stochastic mechanics entry point must reject unresolved legal outcomes
+// before invoking value-context, action-transition, or cooperative-yield code.
+async function verifyStochasticUnresolvedOutcomeBoundary() {
+  const stochasticState = {
+    combatants: [
+      { id: 'actor', side: 'ally', position: 1, hp: 100, maxHP: 100, alive: true },
+      { id: 'recipient', side: 'ally', position: 2, hp: 70, maxHP: 100, alive: true },
+      { id: 'enemy', side: 'enemy', position: 1, hp: 80, maxHP: 100, alive: true }
+    ]
+  };
+  let valueContextCalls = 0;
+  let transitionCalls = 0;
+  let yieldCalls = 0;
+  await assert.rejects(StrategicPolicy.chooseStrategicMoveStochastic({
+    state: stochasticState,
+    actorId: 'actor',
+    legalActions: [{
+      actorId: 'actor',
+      skill: { name: 'Heal' },
+      kind: 'heal',
+      targetId: 'recipient',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+      outcomeEvidence: 'event_time_heal_multiplier_unavailable'
+    }],
+    transitionAction() {
+      transitionCalls += 1;
+      throw new Error('unresolved Heal must never reach stochastic transition');
+    },
+    valueContextProvider() {
+      valueContextCalls += 1;
+      throw new Error('unresolved Heal must be rejected before value-context evaluation');
+    },
+    informationMode: 'full_information',
+    maxPlies: 1,
+    maxScenarios: 2,
+    minimumInfoSetScenarios: 2,
+    nodeBudget: 100,
+    yieldControl() {
+      yieldCalls += 1;
+    }
+  }), error => error && error.code === 'STRATEGY_ACTION_OUTCOME_UNRESOLVED');
+  assert.equal(valueContextCalls, 0,
+    'stochastic unresolved-outcome rejection precedes root value evaluation');
+  assert.equal(transitionCalls, 0,
+    'unresolved Heal never enters a stochastic action-transition callback');
+  assert.equal(yieldCalls, 0,
+    'unresolved Heal is rejected before stochastic scenario execution yields');
+}
+
+verifyStochasticUnresolvedOutcomeBoundary().then(() => {
+  console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
