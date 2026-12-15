@@ -12,6 +12,7 @@
  */
 
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
 const currentViewerSkillDescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook, riderBook } = __require('src/core/skill_rules.js');
 
@@ -178,8 +179,10 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   const side = context.gameClientBattleSide;
   const payload = context.gameClientState;
-  if (!['ally', 'enemy'].includes(side) || !isRecord(payload)) {
-    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING', 'current-viewer state payload and explicit ally/enemy side are required');
+  const hasBoundDescriptor = currentViewerSkillDescriptor != null;
+  if (!['ally', 'enemy'].includes(side) || (!hasBoundDescriptor && !isRecord(payload))) {
+    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
+      'current-viewer state capability and explicit ally/enemy side are required');
   }
   const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
   if (String(context.gameClientActorId ?? '') !== actorId
@@ -192,18 +195,41 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
       mappedBattleKey: mappedActorBattleKey || null
     });
   }
-  const hasBoundDescriptor = currentViewerSkillDescriptor != null;
   // When R420 has supplied the detached descriptor, validate actor/turn state
   // without re-reading me.skills. Its raw page rows may be Proxies whose own
   // descriptors change after R420 captured the authoritative snapshot.
-  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
-    myBattleSide: side,
-    pageUserId: context.gameClientPageUserId,
-    allyLayout: context.gameClientAllyLayout,
-    enemyLayout: context.gameClientEnemyLayout,
-    isSoloBattle: context.gameClientIsSoloBattle,
-    includeSkillInventory: !hasBoundDescriptor
-  });
+  let normalized;
+  if (hasBoundDescriptor) {
+    // The native catalog supplies the same R244 immutable state and skill
+    // inventory capabilities captured before the page-owned Engine callback.
+    // Do not re-normalize the mutable raw response here: nested me.skills,
+    // roster or profile values may have been replaced by Proxies since R244.
+    normalized = context.gameClientNormalizedStateSnapshot;
+    const stateCapability = gameClientState.readIssuedNormalizedR244StateSnapshotCapability(normalized);
+    const inventoryObservation = context.gameClientSkillInventoryObservation;
+    const inventoryCapability = SourceResponseIdentity.readNormalizedR244SkillInventoryCapability(
+      inventoryObservation);
+    if (!normalized || !stateCapability || !inventoryCapability
+        || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || stateCapability.currentViewerBinding !== inventoryCapability.currentViewerBinding
+) {
+      fail('R385_AVAILABILITY_SOURCE_SNAPSHOT_INVALID',
+        'R385 requires the unchanged pre-callback R244 normalized-state and skill-inventory capabilities');
+    }
+  } else {
+    // Direct/diagnostic consumers without an R420 decision binding retain the
+    // existing current-viewer adapter path. This path does not participate in
+    // the strict Native catalog callback composition.
+    normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      myBattleSide: side,
+      pageUserId: context.gameClientPageUserId,
+      allyLayout: context.gameClientAllyLayout,
+      enemyLayout: context.gameClientEnemyLayout,
+      isSoloBattle: context.gameClientIsSoloBattle,
+      includeSkillInventory: true
+    });
+  }
   if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
       || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
       || String(normalized.me.userId) !== String(context.gameClientActorUserId)
@@ -228,32 +254,61 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
     const bound = resolveBoundCurrentViewerDescriptor(
       currentViewerSkillDescriptor, String(skill.name), normalized, context
     );
-    return { actorId, normalized, descriptor: bound.descriptor, descriptorId: bound.descriptorId };
+    return {
+      actorId,
+      normalized,
+      descriptor: bound.descriptor,
+      descriptorId: bound.descriptorId,
+      descriptorSourceFieldsPresent: bound.descriptorSourceFieldsPresent
+    };
   }
-  // Compatibility path for direct R385 consumers that do not run through the
-  // native catalog/R420 callback. It remains limited to same-response own data.
-  if (!Array.isArray(payload.me?.skills)) {
-    fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'same-response me.skills must be an explicit array');
+  // Direct R385 callers without the native catalog/R420 callback still use
+  // the same-response descriptor, but only from the R244/R422 normalized
+  // own-data snapshot. Never reopen payload.me.skills or run Array methods on
+  // page-owned rows here: those objects may be Proxies/accessors.
+  const skillRows = normalized.me?.skills;
+  if (!Array.isArray(skillRows)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'normalized same-response me.skills inventory must be an explicit array');
   }
-  const rawRows = payload.me.skills;
-  const matching = rawRows.filter(row => isRecord(row) && String(row.name ?? '') === String(skill.name));
+  const matching = skillRows.filter(row => isRecord(row) && row.name === String(skill.name));
   if (matching.length !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_NOT_UNIQUE', `expected exactly one same-response skill descriptor for ${skill.name}`, {
       skillName: skill.name, matchingDescriptors: matching.length
     });
   }
-  const descriptor = matching[0];
-  if (descriptor.id == null || String(descriptor.id).trim() === '') {
-    fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING', `same-response descriptor for ${skill.name} requires its exact client skill ID`);
+  const normalizedSkill = matching[0];
+  const descriptorMetadata = isRecord(normalizedSkill.descriptorMetadata)
+    ? normalizedSkill.descriptorMetadata : null;
+  const descriptor = descriptorMetadata?.rawDescriptor;
+  if (!isRecord(descriptor)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_SNAPSHOT_MISSING',
+      `normalized same-response descriptor snapshot for ${skill.name} is unavailable`);
   }
-  const descriptorId = String(descriptor.id);
-  const sameIdCount = rawRows.filter(row => isRecord(row) && String(row.id ?? '') === descriptorId).length;
+  const descriptorSourceFieldsPresent = descriptorMetadata?.sourceFieldsPresent;
+  if (!Array.isArray(descriptorSourceFieldsPresent)
+      || descriptorSourceFieldsPresent.some(field => typeof field !== 'string')
+      || new Set(descriptorSourceFieldsPresent).size !== descriptorSourceFieldsPresent.length) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_SNAPSHOT_INVALID',
+      `same-response descriptor source-field presence for ${skill.name} is unavailable or malformed`);
+  }
+  const descriptorId = typeof normalizedSkill.id === 'string' ? normalizedSkill.id : '';
+  if (!descriptorId.trim()) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING',
+      `same-response descriptor for ${skill.name} requires its exact client skill ID`);
+  }
+  const rawId = Object.getOwnPropertyDescriptor(descriptor, 'id');
+  if (!rawId || !Object.prototype.hasOwnProperty.call(rawId, 'value')
+      || rawId.value !== descriptorId) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_SNAPSHOT_MISMATCH',
+      `normalized descriptor ID for ${skill.name} does not match its captured raw descriptor`);
+  }
+  const sameIdCount = skillRows.filter(row => isRecord(row) && row.id === descriptorId).length;
   if (sameIdCount !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_ID_AMBIGUOUS', `same-response descriptor ID ${descriptorId} is not unique`, {
       skillName: skill.name, descriptorId, sameIdCount
     });
   }
-  return { actorId, normalized, descriptor, descriptorId };
+  return { actorId, normalized, descriptor, descriptorId, descriptorSourceFieldsPresent };
 }
 
 // Validate and consume the immutable R420 row passed through the native catalog
@@ -273,7 +328,10 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
       || row.name !== skillName
       || !isRecord(metadata)
       || metadata.schema !== currentViewerSkillDescriptorMetadata.METADATA_SCHEMA
-      || !isRecord(metadata.rawDescriptor)) {
+      || !isRecord(metadata.rawDescriptor)
+      || !Array.isArray(metadata.sourceFieldsPresent)
+      || metadata.sourceFieldsPresent.some(field => typeof field !== 'string')
+      || new Set(metadata.sourceFieldsPresent).size !== metadata.sourceFieldsPresent.length) {
     invalid('descriptorMetadata');
   }
   const identity = binding.identity;
@@ -300,12 +358,38 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     const expected = field === 'id' ? row.id : row.name;
     if (descriptor.value !== expected) invalid('rawDescriptor.' + field);
   }
-  return { descriptor: snapshot, descriptorId: row.id };
+  return {
+    descriptor: snapshot,
+    descriptorId: row.id,
+    descriptorSourceFieldsPresent: metadata.sourceFieldsPresent
+  };
 }
 
-function resolveResourceReadiness(descriptor, actor, skill) {
+function resolveResourceReadiness(descriptor, actor, skill, descriptorSourceFieldsPresent = []) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
+  }
+  // R420's JSON-safe rawDescriptor deliberately omits JavaScript undefined
+  // values, while its sourceFieldsPresent ledger retains their original own
+  // field presence. Do not let an explicitly present-but-undefined cost become
+  // indistinguishable from an absent field after snapshot serialization.
+  if (!Array.isArray(descriptorSourceFieldsPresent)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_SNAPSHOT_INVALID',
+      `same-response descriptor source-field presence for ${skill.name} is invalid`);
+  }
+  for (const field of RESOURCE_COST_FIELDS) {
+    if (descriptorSourceFieldsPresent.includes(field) && !own(descriptor, field)) {
+      fail('R385_AVAILABILITY_NUMERIC_FIELD_INVALID',
+        `me.skills resource cost.${field} was explicitly present but has no JSON-number data value`,
+        { field, valueType: 'undefined' });
+    }
+  }
+  for (const field of REQUIRE_FULL_FIELDS) {
+    if (descriptorSourceFieldsPresent.includes(field) && !own(descriptor, field)) {
+      fail('R385_AVAILABILITY_BOOLEAN_FIELD_INVALID',
+        `me.skills full-resource requirement.${field} was explicitly present but has no boolean/0/1 data value`,
+        { field, valueType: 'undefined' });
+    }
   }
   // Capture both descriptor alias groups once. The R420 catalog path performs
   // its own full descriptor binding first, but this exported provider must also
@@ -442,7 +526,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, curre
   const skillName = String(skill?.name ?? '');
   if (!actorId || !skillName) fail('R385_AVAILABILITY_REQUEST_INVALID', 'availability request requires actor.id and skill.name');
   const decisionBinding = validateCallbackBinding(context, actorId, skillName);
-  const { descriptor, descriptorId, normalized } = resolveCurrentViewerDescriptor({
+  const { descriptor, descriptorId, normalized, descriptorSourceFieldsPresent } = resolveCurrentViewerDescriptor({
     roster, actor, skill, context, currentViewerSkillDescriptor
   });
   assertCanonicalSkillActivationGateInventory(skillName);
@@ -457,7 +541,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, curre
     cooldown: gate('not_applicable', 'R441 canonical skill/rider rules: no active-skill cooldown predicate; passive Oathshield cooldown is modeled as an effect clock'),
     charges: gate('not_applicable', 'R441 canonical skill/rider rules: no per-skill charge system'),
     ultimateReadiness: gate('not_applicable', 'native catalog owns the captured 100/100 ultimate readiness preflight'),
-    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill),
+    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill, descriptorSourceFieldsPresent),
     statusRestrictions: stunIsValid
       ? (actor.stunTurns === 0
         ? gate('satisfied', 'R63/R117 native owner-start Stun boundary; zero Stun charges before legal-action generation')

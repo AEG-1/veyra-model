@@ -165,27 +165,54 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
-// Direct exported R385 callers without a catalog-supplied R420 snapshot keep
-// the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
-// value already returned by getOwnPropertyDescriptor on that direct call.
+// Direct exported R385 callers without a catalog-supplied R420 snapshot
+// must reuse the detached R244/R422 normalized skill snapshot. No raw me,
+// me.skills array or skill-row property read may escape into page Proxies.
 {
-  let aliasGetCalls = 0;
+  const rawGetCalls = {
+    meSkills: 0, arrayLength: 0, arrayIndex: 0, arrayFilter: 0,
+    skillName: 0, skillId: 0, resourceCost: 0, fullResource: 0
+  };
   const result = assess('Slash', 0, {
     useBoundDescriptorSnapshot: false,
     configureAfterBridge(descriptor, payload) {
-      payload.me.skills[0] = new Proxy(descriptor, {
+      const skillRow = new Proxy(descriptor, {
         get(target, key, receiver) {
-          if (key === 'resource_cost' || key === 'requires_full_resource') {
-            aliasGetCalls += 1;
-            return key === 'resource_cost' ? 25 : true;
-          }
+          if (key === 'name') rawGetCalls.skillName += 1;
+          if (key === 'id') rawGetCalls.skillId += 1;
+          if (key === 'resource_cost' || key === 'resCost') rawGetCalls.resourceCost += 1;
+          if (key === 'requires_full_resource' || key === 'full') rawGetCalls.fullResource += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      const skillsArray = new Proxy([skillRow], {
+        get(target, key, receiver) {
+          if (key === 'length') rawGetCalls.arrayLength += 1;
+          if (key === '0') rawGetCalls.arrayIndex += 1;
+          if (key === 'filter') rawGetCalls.arrayFilter += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      const me = payload.me;
+      Object.defineProperty(me, 'skills', {
+        value: skillsArray, enumerable: true, configurable: true, writable: true
+      });
+      payload.me = new Proxy(me, {
+        get(target, key, receiver) {
+          if (key === 'skills') rawGetCalls.meSkills += 1;
           return Reflect.get(target, key, receiver);
         }
       });
     }
   });
-  assert.equal(result.gates.resourceReadiness.status, 'not_applicable');
-  assert.equal(aliasGetCalls, 0, 'direct R385 own-data fallback must never invoke resource alias [[Get]] traps');
+  assert.equal(result.gates.resourceReadiness.status, 'not_applicable',
+    'direct R385 compatibility must preserve the normalized same-response resource facts');
+  assert.equal(result.gates.skillSpecificRestrictions.status, 'satisfied');
+  assert.equal(result.status, 'available');
+  assert.deepEqual(rawGetCalls, {
+    meSkills: 0, arrayLength: 0, arrayIndex: 0, arrayFilter: 0,
+    skillName: 0, skillId: 0, resourceCost: 0, fullResource: 0
+  }, 'R385 compatibility must consume normalized R244/R422 data without raw page-object [[Get]] traps');
 }
 
 // R244 consumes the page row through own descriptors, and the native catalog
@@ -733,46 +760,126 @@ for (const field of ['lastLogId', 'turnNo']) {
   assert.equal(codeGetterCalls, 0);
 }
 
-// resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
-// reader when it revalidates the exact same-response current-viewer skills.
+// R420 must refuse a same-text account identity when the underlying R244
+// raw own-data viewer binding cannot be issued for mixed JavaScript types.
+for (const fixture of [
+  { label: 'string me.user_id vs numeric page ID', meUserId: '4401', pageUserId: 4401 },
+  { label: 'numeric me.user_id vs string page ID', meUserId: 4401, pageUserId: '4401' }
+]) {
+  const r244MixedIdentityState = battlePayload('Slash', 5);
+  r244MixedIdentityState.me.user_id = fixture.meUserId;
+  r244MixedIdentityState.turn.user_id = fixture.pageUserId;
+  r244MixedIdentityState.teams.ally.players_by_num['1'].user_id = fixture.pageUserId;
+  const r244MixedIdentityNormalized = gameClientState.normalizeGameClientBattleState(
+    r244MixedIdentityState,
+    { pageUserId: fixture.pageUserId, myBattleSide: 'ally' }
+  );
+  assert.equal(r244MixedIdentityNormalized.decision.isViewerTurn, false, fixture.label);
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(r244MixedIdentityNormalized), null,
+    fixture.label + ': R244 must not issue the private current-viewer identity capability');
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(r244MixedIdentityNormalized), null,
+    fixture.label + ': R244 must not issue the private skill-inventory capability');
+  const r420MixedIdentityContext = {
+    currentViewerSkillDescriptorBinding: descriptorBinding({
+      viewerUserId: String(fixture.meUserId),
+      pageUserId: String(fixture.pageUserId),
+      pageUserIdType: typeof fixture.pageUserId
+    }),
+    rootConstruction: {
+      matchId: 7001, lastLogId: 12, turnNo: 4,
+      actorBattleKey: 'ally:1', viewerUserId: String(fixture.meUserId), viewerSide: 'ally'
+    },
+    gameClientState: r244MixedIdentityState,
+    gameClientActorId: 'game-client:ally:1',
+    gameClientActorBattleKey: 'ally:1',
+    gameClientActorUserId: String(fixture.meUserId),
+    gameClientBattleSide: 'ally',
+    gameClientPageUserId: fixture.pageUserId
+  };
+  assert.throws(
+    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+      r420MixedIdentityContext, 'game-client:ally:1', 'Slash'
+    ),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
+    fixture.label + ': R420 must require the normalizer-issued strict viewer capability'
+  );
+}
+
+// resolveCurrentViewerSkillDescriptorBinding() consumes the non-mintable
+// normalizer-issued R244 inventory capability. Replacing a raw descriptor
+// after normalization must not make R420 reflect over the callback-owned graph.
 {
-  const binding = descriptorBinding();
-  const stateSkill = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+  const payload = battlePayload('Slash', 5);
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const rawDescriptor = payload.me.skills[0];
+  const binding = R420DescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: [{
+      id: rawDescriptor.id,
+      name: rawDescriptor.name,
+      targetType: rawDescriptor.target || 'enemy',
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420DescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0)
+    }]
+  });
+  const traps = { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 };
+  let stateSkill;
+  stateSkill = new Proxy({ ...rawDescriptor }, {
+    get() {
+      traps.get += 1;
+      throw new Error('post-callback descriptor get trap must not run');
+    },
     getOwnPropertyDescriptor(target, key) {
+      traps.getOwnPropertyDescriptor += 1;
       if (key === 'name') return undefined;
       return Reflect.getOwnPropertyDescriptor(target, key);
     },
-    getPrototypeOf() { return stateSkill; }
+    getPrototypeOf() {
+      traps.getPrototypeOf += 1;
+      return stateSkill;
+    }
   });
-  const state = {
-    ok: true,
-    last_log_id: 12,
-    match: { match_id: 7001, turn_no: 4, ended: false },
-    me: { user_id: 'u-1', in_match: true, alive: true, skills: [stateSkill] },
-    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' }
-  };
-  const actorId = 'game-client:ally:1';
+  payload.me.skills[0] = stateSkill;
+  const actorId = bridge.actorId;
   const context = {
+    ...bridge.context,
     currentViewerSkillDescriptorBinding: binding,
     rootConstruction: {
-      matchId: 7001, lastLogId: 12, turnNo: 4,
-      actorBattleKey: 'ally:1', viewerUserId: 'u-1', viewerSide: 'ally'
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
     },
-    gameClientState: state,
+    gameClientState: payload,
     gameClientActorId: actorId,
-    gameClientActorBattleKey: 'ally:1',
+    gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorUserId: 'u-1',
     gameClientBattleSide: 'ally',
     gameClientPageUserId: 'u-1'
   };
-  assert.throws(
-    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
-      context, actorId, 'Slash'
-    ),
-    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
-      && error.field === 'me.skills[0].name'
-      && error.valueType === 'prototype_cycle'
+  const resolved = R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+    context, actorId, 'Slash'
   );
+  assert.equal(resolved.descriptor.id, rawDescriptor.id);
+  assert.equal(resolved.descriptor.name, 'Slash');
+  assert.deepEqual(traps, { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 },
+    'R420 uses the detached pre-callback descriptor and never reflects over the replacement Proxy');
 }
 
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
