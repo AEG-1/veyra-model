@@ -1,159 +1,424 @@
 'use strict';
-const assert=require('node:assert/strict');
-const api=require('../dist/veyra-headless-runtime-r508.cjs');
-const R182=require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
-const book=require('../data/skill_book.json');
-const riders=require('../data/skill_riders.json');
-const SKILL='Spellbreaker Cut';
-const provider=api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
-const manifestFactory=provider.actorLoadoutManifestFactory;
-const clusterFactory=provider.rootClusterReceiptFactory;
-assert.equal(typeof clusterFactory,'function');
-assert.equal(book.skills[SKILL].kind,'atk');
-assert.equal(book.skills[SKILL].cost,8);
-assert.ok(book.kits['Magic Knight'].includes(SKILL));
-assert.deepEqual(R182.skills[SKILL].resourceNames,['Runic Energy']);
-assert.equal(R182.skills[SKILL].fiveV5ActionPairs,10);
-assert.equal(R182.skills[SKILL].uniqueMatches,10);
-assert.deepEqual(R182.scope.pairRequirements,{before:0,consumedBeforeGain:0,after:25,max:100,actionKind:'attack'});
-assert.equal(riders.skills[SKILL].bonusWhenBuffRemoved,0.5);
-assert.equal(riders.skills[SKILL].triggerStatus,'unknown_trigger_eligibility');
 
-const identity={scenarioId:'r531-spellbreaker-cut-r182-outcome-boundary',initialStateCluster:'r531-explicit-event-time-spellbreaker-bonus'};
-const rosterIds=[...Array.from({length:5},(_,i)=>'ally-'+(i+1)),...Array.from({length:5},(_,i)=>'enemy-'+(i+1))];
-const configs=[
- {actorId:'ally-1',resourceName:'Runic Energy',resource:0,exactPair:true},
- {actorId:'enemy-2',resourceName:'Runic Energy',resource:0,exactPair:true},
- {actorId:'ally-3',resourceName:'Focus',resource:0,exactPair:false}
-];
-function makeRoster(c,v){return rosterIds.map((id,i)=>{
- const side=id.startsWith('ally-')?'ally':'enemy',actor=id===c.actorId;
- return {id,side,class:actor?'Magic Knight':'Paladin',position:Number(id.slice(-1))+(v%2),
-  alive:true,hp:100-v*2-(side==='enemy'?i%5:0),maxHP:100,shield:v+i%3,
-  tokens:100,tokensMax:100,advancedResourceName:actor?c.resourceName:'Oath',
-  resource:actor?c.resource:25,resourceMax:100,stunTurns:0};
-});}
-function manifests(roster,c,seed){return roster.map(u=>manifestFactory({
- actorId:u.id,className:u.class,side:u.side,mode:'5v5',...identity,seed,
- skillNames:u.id===c.actorId?[SKILL]:['Judgment Bash'],
- assumption:'Tier 1 synthetic R531 actor-bound inventory; no authenticated loadout or trigger inference'
-}));}
-const specs=configs.map((c,i)=>{const seed=53101+i,roster=makeRoster(c,i);return {
- seed,actorId:c.actorId,phase:'action_decision',roster,
- sideOrder:i%2===0?['ally','enemy']:['enemy','ally'],
- initialCycleEligibleActorIds:roster.map(u=>u.id),
- offlineActorLoadoutManifests:manifests(roster,c,seed)
-};});
-const cluster=clusterFactory({scenarioId:identity.scenarioId,initialStateCluster:identity.initialStateCluster,mode:'5v5',rootSpecs:specs});
-assert.equal(cluster.schema,'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
-assert.equal(cluster.summary.rootCount,3);
-assert.equal(cluster.summary.distinctSeedCount,3);
-assert.equal(cluster.summary.distinctDecisionStateCount,3);
-assert.equal(cluster.evidenceTier,'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-assert.equal(cluster.qualificationEligible,false);
-assert.equal(cluster.rootAdmissionEnabled,false);
-assert.equal(cluster.tier0Eligible,false);
-assert.equal(cluster.summary.allLegalSiblingsProven,false);
-assert.equal(cluster.variationReport.actorIds.varied,true);
-assert.equal(cluster.variationReport.actorSides.varied,true);
-assert.equal(cluster.variationReport.advancedResources.varied,true);
+require('../scripts/test-support/register-source-loader.cjs');
 
-for(let i=0;i<cluster.roots.length;i++){
- const c=configs[i],spec=specs[i],receipt=cluster.roots[i].receipt;
- const actions=receipt.legalActions.filter(a=>a.skill.name===SKILL);
- const disposition=receipt.skillDispositionReport.find(d=>d.skillName===SKILL);
- assert.ok(disposition);
- if(c.exactPair){
-  // An unknown buff-removal bonus is an outcome gap, not a target-legality
-  // gap. Keep every independently legal opposing target, but do not invent
-  // the bonus outcome or qualify this synthetic root as a live candidate set.
-  const actor=spec.roster.find(unit=>String(unit.id)===String(c.actorId));
-  const expectedTargetIds=spec.roster.filter(unit=>String(unit.side)!==String(actor.side)
-    && unit.slotVacant!==true && unit.alive===true && Number(unit.hp)>0)
-    .map(unit=>String(unit.id)).sort();
-  assert.equal(actions.length,5);
-  assert.deepEqual(actions.map(action=>String(action.targetId)).sort(),expectedTargetIds);
-  assert.equal(disposition.status,'legal_candidates_outcome_unresolved');
-  assert.equal(disposition.reasonCode,'spellbreaker_cut_outcome_unresolved');
-  assert.equal(disposition.legalActionCount,5);
-  assert.equal(disposition.targetCandidateCount,5);
-  assert.equal(disposition.outcomeStatus,'unresolved');
-  assert.deepEqual(disposition.outcomeUnresolvedInputs,['eventTimeSpellbreakerCutBonusAppliedOutcome']);
-  assert.equal(typeof disposition.outcomeEvidence,'string');
-  assert.ok(disposition.outcomeEvidence.length>0);
-  assert.equal(disposition.outcomeHypotheses.schema,'veyra.r445.conditional_attack_outcome_hypotheses.v1');
-  assert.equal(disposition.outcomeHypotheses.hypothesisId,'spellbreaker_cut_buff_removal');
-  assert.equal(disposition.outcomeHypotheses.probabilitiesAssigned,false);
-  assert.equal(disposition.outcomeHypotheses.status,'bounded_symbolic_not_scored');
-  assert.equal(disposition.outcomeHypotheses.options.length,2);
-  assert.equal(disposition.outcomeHypotheses.options.some(option=>
-    Object.prototype.hasOwnProperty.call(option,'probability')),false);
-  assert.equal(actions.every(action=>action.outcomeStatus==='unresolved'
-    && action.outcomeReasonCode==='spellbreaker_cut_outcome_unresolved'
-    && action.riderOutcomes?.spellbreakerCut==null),true);
- }else{
-  // The wrong resource pair remains excluded; outcome uncertainty never
-  // bypasses canonical class/resource readiness.
-  assert.equal(actions.length,0);
-  assert.equal(disposition.status,'unresolved');
-  assert.ok(['action_envelope_input_unknown','unknown_availability_gate'].includes(disposition.reasonCode));
- }
+const assert = require('node:assert/strict');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const CurrentViewerActionProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const AvailabilityR385 = require('../src/actions/native_availability_evidence_adapter.js');
+const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
+const ActionTransport = require('../runtime/adapters/game_client_action_transport.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+const TargetProviderR423 = require('../src/actions/current_viewer_target_provider.js');
+
+function currentViewerFixture({
+  skillName, className, role, resourceName, resource, resourceCost = 0, requiresFullResource = 0,
+  skillCost, outcomeTargetMetadata = null, mutatePayload = null
+}) {
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1', in_match: true, alive: true, tokens: 40,
+      advanced_resource: resource, advanced_resource_max: 100,
+      skills: [{
+        id: 'live-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        name: skillName,
+        type: 'atk',
+        target: 'enemy',
+        cost: skillCost,
+        resource_cost: resourceCost,
+        requires_full_resource: requiresFullResource
+      }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: { ally: { players_by_num: {} }, enemy: { players_by_num: {} } },
+    last_log_id: 12,
+    new_logs: []
+  };
+  for (let slot = 1; slot <= 5; slot += 1) {
+    payload.teams.ally.players_by_num[String(slot)] = {
+      key: 'ally:' + slot,
+      ...(slot === 1 ? { user_id: 'u-1' } : {}),
+      alive: true,
+      hp: 100,
+      hp_max: 100,
+      shield: 0,
+      role: slot === 1 ? role : 'Warrior',
+      advanced_class_name: slot === 1 ? className : 'Warrior',
+      ...(slot === 1 ? {
+        tokens: 40, tokens_max: 40,
+        advanced_resource: resource, advanced_resource_max: 100,
+        advanced_resource_name: resourceName
+      } : {})
+    };
+    payload.teams.enemy.players_by_num[String(slot)] = {
+      key: 'enemy:' + slot,
+      alive: true,
+      hp: 100,
+      hp_max: 100,
+      shield: 0,
+      role: 'Warrior',
+      advanced_class_name: 'Warrior'
+    };
+  }
+
+  if (typeof mutatePayload === 'function') mutatePayload(payload);
+
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const root = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    ...root,
+    pageUserId: 'u-1',
+    pageUserIdType: state.decision.pageUserIdType,
+    skills: state.me.skills
+  });
+  const baseTargetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetProvider = args => {
+    const result = baseTargetProvider(args);
+    if (outcomeTargetMetadata == null) return result;
+    return {
+      ...result,
+      targets: result.targets.map(spec => ({
+        ...spec,
+        metadata: structuredClone(outcomeTargetMetadata)
+      }))
+    };
+  };
+  // The browser-facing factory deliberately owns its source-bound target
+  // provider and rejects caller replacement. This contract injects synthetic
+  // event-time rider metadata only to exercise the outcome boundary, so it
+  // uses the lower-level Native catalog seam while retaining the exact
+  // current-viewer availability, R423 target, R447 envelope, R244 inventory
+  // identity, strict decision echo and unresolved-availability policy.
+  const legalProvider = NativeActionCatalog.createNativeLegalActionProvider({
+    availabilityProvider: AvailabilityR385.createCurrentViewerAvailabilityEvidenceProviderR385(),
+    targetProvider,
+    actionEnvelopeProvider: ActionEnvelope.createCurrentViewerActionEnvelopeProvider(),
+    runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
+    runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
+    runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
+    requireRuntimeSkillInventory: true,
+    requireDecisionBindingEcho: true,
+    unresolvedAvailabilityPolicy: 'exclude_skill'
+  });
+  const providerContext = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: false,
+    rootConstruction: root,
+    currentViewerSkillDescriptorBinding: descriptorBinding
+  };
+  return { payload, state, bridge, legalProvider, providerContext };
 }
-// The exact R182 pair is 5v5-only; solo mode remains unresolved/quarantined.
-const soloRoster=[
- {id:'solo-mk',side:'ally',class:'Magic Knight',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Runic Energy',resource:0,resourceMax:100,stunTurns:0},
- {id:'solo-paladin',side:'enemy',class:'Paladin',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
-];
-const soloManifests=soloRoster.map(u=>manifestFactory({actorId:u.id,className:u.class,side:u.side,mode:'1v1',...identity,seed:53109,
- skillNames:u.id==='solo-mk'?[SKILL]:['Judgment Bash'],assumption:'Tier 1 synthetic wrong-mode R531 canary'}));
-const solo=provider.decisionRootReceiptFactory({roster:soloRoster,mode:'1v1',sideOrder:['ally','enemy'],actorId:'solo-mk',
- phase:'action_decision',...identity,seed:53109,offlineActorLoadoutManifests:soloManifests,
- initialCycleEligibleActorIds:soloRoster.map(u=>u.id)});
-assert.equal(solo.legalActions.filter(a=>a.skill.name===SKILL).length,0);
-assert.notEqual(solo.skillDispositionReport.find(d=>d.skillName===SKILL).status,'legal_candidates');
 
-function fighter({id,side,className='Magic Knight',resource=0,hasBuff=false}){
- return api.effects.makeCombatant({id,side,maxHP:100000,hp:100000,shield:0,resource,resourceMax:100,
-  advancedResourceName:'Runic Energy',class:className,hasBuff,
-  attackCore:1400,attackEquipment:280,defenseCore:500,defenseEquipment:100,
-  critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,
-  evadeChance:0,tokens:100,tokensMax:100,chaosMarks:0});
-}
-const commonTransition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
-function execute({seed,bonusApplied,targetHasBuff,evidence='event-time combat log observation'}){
- const attacker=fighter({id:'magic-knight',side:'ally'});
- const defender=fighter({id:'defender',side:'enemy',className:'Paladin',hasBuff:targetHasBuff});
- const result=api.engine.resolveAttack({attacker,defender,skill:{name:SKILL},eventKey:'r531-'+seed,
-  rng:new api.triggers.RandomStream(seed),resourceTransition:commonTransition,
-  riderOutcomes:{spellbreakerCut:{bonusApplied,evidence}},procConfig:[],combatants:[attacker,defender]});
- return {attacker,defender,result};
-}
-// The explicit observation, not the target's current buff state, owns the bonus.
-const explicitTrue=execute({seed:53120,bonusApplied:true,targetHasBuff:false});
-assert.equal(explicitTrue.result.damage.evasion.triggered,false);
-assert.ok(explicitTrue.result.damage.target.dealt>0);
-assert.equal(explicitTrue.attacker.resource,25);
-assert.equal(explicitTrue.result.skillRiders.skillRiderMultiplier,1.5);
-assert.equal(explicitTrue.result.skillRiders.spellbreakerCutBonusApplied,true);
-const explicitFalse=execute({seed:53120,bonusApplied:false,targetHasBuff:true});
-assert.equal(explicitFalse.result.damage.evasion.triggered,false);
-assert.equal(explicitFalse.result.skillRiders.skillRiderMultiplier,1);
-assert.equal(explicitFalse.result.skillRiders.spellbreakerCutBonusApplied,false);
-assert.equal(explicitFalse.attacker.resource,25);
+async function main() {
+  const cases = [
+    {
+      skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',
+      resourceName: 'Runic Energy', resource: 0, skillCost: 8,
+      reasonCode: 'spellbreaker_cut_outcome_unresolved',
+      unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome']
+    },
+    {
+      skillName: 'Blessed Recovery', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 0, skillCost: 8,
+      reasonCode: 'blessed_recovery_outcome_unresolved',
+      unresolvedInputs: ['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome']
+    },
+    {
+      skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
+      reasonCode: 'heaven_mercy_outcome_unresolved',
+      unresolvedInputs: ['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming']
+    }
+  ];
 
-function invalidOutcome({className='Magic Knight',outcome={},skillName=SKILL}={}){
- const attacker=fighter({id:'invalid-mk',side:'ally',className});
- const defender=fighter({id:'invalid-target',side:'enemy',className:'Paladin'});
- return ()=>api.engine.resolveAttack({attacker,defender,skill:{name:skillName},
-  eventKey:'r531-invalid',rng:new api.triggers.RandomStream(53130),
-  resourceTransition:commonTransition,riderOutcomes:outcome,procConfig:[],combatants:[attacker,defender]});
-}
-assert.throws(invalidOutcome({outcome:{}}),{code:'STRATEGY_SPELLBREAKER_CUT_OUTCOME_INVALID'});
-assert.throws(invalidOutcome({outcome:{spellbreakerCut:{bonusApplied:true,evidence:'  '}}}),
- {code:'STRATEGY_SPELLBREAKER_CUT_OUTCOME_INVALID'});
-assert.throws(invalidOutcome({className:'Paladin',outcome:{spellbreakerCut:{bonusApplied:true,evidence:'observed'}}}),
- {code:'STRATEGY_SPELLBREAKER_CUT_OUTCOME_INVALID'});
-assert.throws(invalidOutcome({skillName:'Slash',outcome:{spellbreakerCut:{bonusApplied:true,evidence:'observed'}}}),
- {code:'STRATEGY_SPELLBREAKER_CUT_OUTCOME_INVALID'});
+  for (const row of cases) {
+    const fixture = currentViewerFixture(row);
+    const legalActions = fixture.legalProvider(
+      fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
+    );
+    assert.equal(legalActions.length, 5,
+      row.skillName + ': all five source-typed, same-side enemy targets remain legal candidates');
+    assert.equal(legalActions.every(action => action.skill.name === row.skillName), true);
+    assert.equal(legalActions.every(action => action.outcomeStatus === 'unresolved'), true,
+      row.skillName + ': missing conditional-rider outcome is kept distinct from action legality');
+    assert.equal(legalActions.every(action => action.outcomeReasonCode === row.reasonCode), true);
+    assert.equal(legalActions.every(action => JSON.stringify(action.outcomeUnresolvedInputs)
+      === JSON.stringify(row.unresolvedInputs)), true);
+    assert.equal(legalActions.every(action => action.riderOutcomes == null), true,
+      row.skillName + ': no missing rider result or heal amount is synthesized');
 
-console.log('R531 Spellbreaker Cut R182 audit passed: exact Magic Knight/Runic Energy 5v5 pair remains quarantined absent explicit event-time evidence; 1v1 and wrong resource do not emit candidates; Engine accepts caller-supplied boolean/evidence, applies only the explicit +50% multiplier and rejects missing/malformed/wrong-class/wrong-skill outcomes; trigger eligibility remains unknown; Tier 1 only');
+    const disposition = legalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === row.skillName);
+    assert.equal(disposition.status, 'legal_candidates_outcome_unresolved');
+    assert.equal(disposition.reasonCode, row.reasonCode);
+    assert.equal(disposition.legalActionCount, 5);
+    assert.equal(disposition.outcomeStatus, 'unresolved');
+    const hypotheses = disposition.outcomeHypotheses;
+    assert.equal(hypotheses.schema, 'veyra.r445.conditional_attack_outcome_hypotheses.v1');
+    assert.equal(hypotheses.probabilitiesAssigned, false);
+    assert.equal(hypotheses.options.length, 2);
+    assert.deepEqual(hypotheses.unresolvedInputs, row.unresolvedInputs);
+    assert.equal(hypotheses.options.some(option => Object.prototype.hasOwnProperty.call(option, 'probability')), false);
+    if (row.skillName === 'Spellbreaker Cut') {
+      assert.equal(hypotheses.status, 'bounded_symbolic_not_scored');
+      assert.equal(hypotheses.options.find(option => option.id === 'bonus_applied')?.bonusWhenBuffRemoved, 0.5);
+    } else if (row.skillName === 'Blessed Recovery') {
+      assert.equal(hypotheses.status, 'symbolic_numeric_outcome_unbounded');
+      assert.equal(hypotheses.options.every(option => typeof option.recipientHealAmounts === 'string'
+        || option.recipientHealAmounts === undefined), true);
+    } else {
+      assert.equal(hypotheses.status, 'numeric_outcome_unbounded');
+      assert.equal(hypotheses.options.find(option => option.id === 'heal_application_unbounded')
+        ?.casterHealApplied, 'unknown_positive_amount');
+    }
+    assert.deepEqual(disposition.outcomeUnresolvedInputs, row.unresolvedInputs);
+    assert.deepEqual(disposition.envelopeRejections, [],
+      row.skillName + ': outcome uncertainty is not mislabeled as target/availability rejection');
+
+    const decision = PolicyRuntime.chooseMechanicsMove({
+      state: { combatants: fixture.bridge.roster },
+      actorId: fixture.bridge.actorId,
+      legalActions,
+      luckSamples: 0
+    });
+    assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(decision.chosenAction, null);
+    assert.equal(decision.chosenScore, null);
+    assert.equal(decision.rankedActions.length, 5);
+    assert.equal(decision.rankedActions.every(action => action.decisionScore === null), true);
+    assert.equal(decision.selectionBlockers.length, 5);
+    assert.equal(decision.selectionBlockers.every(item => item.reasonCode === row.reasonCode), true);
+
+    let submitCalls = 0;
+    const transportResult = await ActionTransport.runGameClientEngineTurn({
+      payload: fixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
+      legalActionsProvider: (roster, actorId, context) =>
+        fixture.legalProvider(roster, actorId, context),
+      chooseMove: input => PolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('unresolved conditional rider outcomes must be withheld before submission');
+        }
+      }
+    });
+    assert.equal(transportResult.status, 'shadow_only');
+    assert.equal(transportResult.legalActionCount, 5);
+    assert.equal(transportResult.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(transportResult.chosenAction, null);
+    assert.equal(transportResult.submission.requestSent, false);
+    assert.equal(submitCalls, 0);
+  }
+
+  // Positive-shaped event payloads must still satisfy the exact Engine
+  // recipient contract before the Native envelope may call them complete.
+  // Malformed rows stay outcome-unresolved while all five legal target
+  // candidates remain visible; they never reach policy ranking or transport.
+  const assertOutcomeRemainsUnresolved = ({ skillName, outcomeTargetMetadata, mutatePayload, reasonCode }) => {
+    const row = skillName === 'Blessed Recovery'
+      ? { skillName, className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 0, skillCost: 8 }
+      : { skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 100,
+          resourceCost: 0, requiresFullResource: 1, skillCost: 15 };
+    const fixture = currentViewerFixture({ ...row, outcomeTargetMetadata, mutatePayload });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5, skillName + ': invalid event-time heal recipients must not erase legal target candidates');
+    assert.equal(actions.every(action => action.outcomeStatus === 'unresolved'), true,
+      skillName + ': invalid event-time recipient rows remain outcome-unresolved');
+    assert.equal(actions.every(action => action.outcomeReasonCode === reasonCode), true);
+    assert.equal(actions.every(action => action.riderOutcomes == null), true,
+      skillName + ': malformed recipient information must not reach the Engine as a resolved rider outcome');
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === skillName);
+    assert.equal(disposition.status, 'legal_candidates_outcome_unresolved');
+    assert.equal(disposition.legalActionCount, 5);
+    assert.equal(disposition.outcomeStatus, 'unresolved');
+  };
+
+  const blessedEvidence = 'synthetic test evidence: recipient row is intentionally invalid';
+  const blessedBase = { cleanse: null, evidence: blessedEvidence };
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [
+        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
+      ]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase,
+      cleanse: { effectName: 'Poison', recipientId: 'game-client:enemy:1' },
+      recipientHeals: []
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      cleanse: { effectName: 'Frostfire', recipientId: 'game-client:ally:1' },
+      evidence: blessedEvidence,
+      recipientHeals: []
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    mutatePayload(payload) {
+      payload.teams.ally.players_by_num['2'].alive = false;
+      payload.teams.ally.players_by_num['2'].hp = 0;
+    },
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
+    } }
+  });
+
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [
+        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
+      ]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    mutatePayload(payload) {
+      payload.teams.ally.players_by_num['2'].alive = false;
+      payload.teams.ally.players_by_num['2'].hp = 0;
+    },
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
+    } }
+  });
+
+  // A fully well-formed team record remains accepted; the new validation
+  // narrows malformed outcome handling rather than disabling conditional rows.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Blessed Recovery', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 0, skillCost: 8,
+      outcomeTargetMetadata: { blessedRecovery: {
+        cleanse: null,
+        evidence: 'synthetic positive control: fully typed same-side recipient',
+        recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
+      } }
+    });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5);
+    assert.equal(actions.every(action => action.outcomeStatus == null), true);
+    const expectedOutcome = {
+      cleanse: null,
+      evidence: 'synthetic positive control: fully typed same-side recipient',
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
+    };
+    assert.deepEqual(actions.map(action => action.riderOutcomes?.blessedRecovery),
+      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
+      'the complete event-time Blessed Recovery outcome must be preserved for every legal target');
+  }
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
+      outcomeTargetMetadata: { heavenMercy: {
+        casterHealApplied: 10,
+        recipientHeals: [{ recipientId: 'game-client:ally:1', appliedAmount: 10 }, { recipientId: 'game-client:ally:2', appliedAmount: 8 }]
+      } }
+    });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5);
+    assert.equal(actions.every(action => action.outcomeStatus == null), true);
+    const expectedOutcome = {
+      casterHealApplied: 10,
+      recipientHeals: [
+        { recipientId: 'game-client:ally:1', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 8 }
+      ]
+    };
+    assert.deepEqual(actions.map(action => action.riderOutcomes?.heavenMercy),
+      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
+      'the complete event-time Heaven Mercy outcome must be preserved for every legal target');
+  }
+
+  console.log('R445 conditional rider outcome contract passed: Spellbreaker Cut, Blessed Recovery and Heaven Mercy retain all independently legal targets but never rank or submit with missing event-time outcome evidence.');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

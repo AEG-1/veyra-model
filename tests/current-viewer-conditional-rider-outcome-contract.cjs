@@ -1,424 +1,2960 @@
+
 'use strict';
 
-require('../scripts/test-support/register-source-loader.cjs');
+const { sha256Hex } = __require("src/core/sha256.js");
 
-const assert = require('node:assert/strict');
-const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
-const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
-const CurrentViewerActionProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
-const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
-const AvailabilityR385 = require('../src/actions/native_availability_evidence_adapter.js');
-const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
-const ActionTransport = require('../runtime/adapters/game_client_action_transport.js');
-const PolicyRuntime = require('../src/strategy/policy_runtime.js');
-const TargetProviderR423 = require('../src/actions/current_viewer_target_provider.js');
+// Catalog-driven V4 legal-action assembly. Ultimate full-meter readiness and
+// the evidenced non-ultimate zero-meter exceptions are derived natively. Other
+// cooldown/charge/status/mode/target gates remain explicit provider responsibilities.
 
-function currentViewerFixture({
-  skillName, className, role, resourceName, resource, resourceCost = 0, requiresFullResource = 0,
-  skillCost, outcomeTargetMetadata = null, mutatePayload = null
-}) {
-  const payload = {
-    ok: true,
-    season_match: { id: 7001 },
-    match_id: 7001,
-    match: { match_id: 7001, turn_no: 4, ended: false },
-    me: {
-      user_id: 'u-1', in_match: true, alive: true, tokens: 40,
-      advanced_resource: resource, advanced_resource_max: 100,
-      skills: [{
-        id: 'live-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        name: skillName,
-        type: 'atk',
-        target: 'enemy',
-        cost: skillCost,
-        resource_cost: resourceCost,
-        requires_full_resource: requiresFullResource
-      }]
-    },
-    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
-    teams: { ally: { players_by_num: {} }, enemy: { players_by_num: {} } },
-    last_log_id: 12,
-    new_logs: []
-  };
-  for (let slot = 1; slot <= 5; slot += 1) {
-    payload.teams.ally.players_by_num[String(slot)] = {
-      key: 'ally:' + slot,
-      ...(slot === 1 ? { user_id: 'u-1' } : {}),
-      alive: true,
-      hp: 100,
-      hp_max: 100,
-      shield: 0,
-      role: slot === 1 ? role : 'Warrior',
-      advanced_class_name: slot === 1 ? className : 'Warrior',
-      ...(slot === 1 ? {
-        tokens: 40, tokens_max: 40,
-        advanced_resource: resource, advanced_resource_max: 100,
-        advanced_resource_name: resourceName
-      } : {})
-    };
-    payload.teams.enemy.players_by_num[String(slot)] = {
-      key: 'enemy:' + slot,
-      alive: true,
-      hp: 100,
-      hp_max: 100,
-      shield: 0,
-      role: 'Warrior',
-      advanced_class_name: 'Warrior'
-    };
+const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
+const { readAdvancedResource } = __require("src/core/advanced_resource.js");
+const { validateAegisProtectionState } = __require("src/core/effects.js");
+const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
+const { composeCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
+const NON_ULTIMATE_RESOURCE_RULE_SETS = Object.freeze([
+  __require("data/nonultimate_advanced_resource_readiness_rules_research182.json"),
+  __require("data/nonultimate_advanced_resource_readiness_rules_research187.json"),
+  __require("data/nonultimate_advanced_resource_readiness_rules_research188.json"),
+  __require("data/nonultimate_advanced_resource_readiness_rules_research190.json")
+]);
+const NO_ADVANCED_RESOURCE_READINESS_RULES = __require("data/nonultimate_no_advanced_resource_readiness_rules_research189.json");
+const NO_ADVANCED_RESOURCE_READINESS_SKILLS = NO_ADVANCED_RESOURCE_READINESS_RULES.skills || {};
+
+const NON_ULTIMATE_RESOURCE_SKILLS = new Map();
+// R182 and R187 are five-versus-five-only evidence sets. Their normalized
+// skill rows list exact resource names but omit a per-skill mode field; do not
+// widen those observed pairs into solo 1v1 readiness waivers. R188/R190 carry
+// their own explicit, distinct solo/team scopes and are not changed here.
+const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = new Set([
+  'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
+  'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
+]);
+for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
+  const defaultFiveVFiveScope = FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE.has(ruleSet.researchId);
+  for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+    const current = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName) || { scopesByResource: new Map() };
+    for (const resourceName of rule.resourceNames || []) {
+      const scopes = current.scopesByResource.get(resourceName) || [];
+      scopes.push({
+        evidence: ruleSet.evidence,
+        modes: Array.isArray(rule.modes) ? rule.modes.slice()
+          : (rule.mode ? [rule.mode] : (defaultFiveVFiveScope ? ['team', '5v5'] : null)),
+        rosterCombatantsPerSide: rule.rosterCombatantsPerSide
+          || (defaultFiveVFiveScope ? 5 : null),
+        supportedCurrentResourceValues: Array.isArray(rule.supportedCurrentResourceValues)
+          ? rule.supportedCurrentResourceValues.slice() : null,
+        explicitCurrentResourceRequired: rule.explicitCurrentResourceRequired === true,
+        explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
+        resourceMax: rule.resourceMax == null ? null : rule.resourceMax
+      });
+      current.scopesByResource.set(resourceName, scopes);
+    }
+    NON_ULTIMATE_RESOURCE_SKILLS.set(skillName, current);
   }
-
-  if (typeof mutatePayload === 'function') mutatePayload(payload);
-
-  const state = gameClientState.normalizeGameClientBattleState(payload, {
-    pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const root = {
-    matchId: state.match.matchId,
-    lastLogId: state.stream.lastLogId,
-    turnNo: state.match.turnNo,
-    actorBattleKey: state.turn.key,
-    viewerUserId: state.me.userId,
-    viewerSide: state.turn.side
-  };
-  const bridge = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
-    ...root,
-    pageUserId: 'u-1',
-    pageUserIdType: state.decision.pageUserIdType,
-    skills: state.me.skills
-  });
-  const baseTargetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
-    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
-    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
-    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
-  });
-  const targetProvider = args => {
-    const result = baseTargetProvider(args);
-    if (outcomeTargetMetadata == null) return result;
-    return {
-      ...result,
-      targets: result.targets.map(spec => ({
-        ...spec,
-        metadata: structuredClone(outcomeTargetMetadata)
-      }))
-    };
-  };
-  // The browser-facing factory deliberately owns its source-bound target
-  // provider and rejects caller replacement. This contract injects synthetic
-  // event-time rider metadata only to exercise the outcome boundary, so it
-  // uses the lower-level Native catalog seam while retaining the exact
-  // current-viewer availability, R423 target, R447 envelope, R244 inventory
-  // identity, strict decision echo and unresolved-availability policy.
-  const legalProvider = NativeActionCatalog.createNativeLegalActionProvider({
-    availabilityProvider: AvailabilityR385.createCurrentViewerAvailabilityEvidenceProviderR385(),
-    targetProvider,
-    actionEnvelopeProvider: ActionEnvelope.createCurrentViewerActionEnvelopeProvider(),
-    runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
-    runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
-    runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
-    requireRuntimeSkillInventory: true,
-    requireDecisionBindingEcho: true,
-    unresolvedAvailabilityPolicy: 'exclude_skill'
-  });
-  const providerContext = {
-    ...bridge.context,
-    gameClientState: payload,
-    gameClientBattleSide: 'ally',
-    gameClientActorBattleKey: bridge.actorBattleKey,
-    gameClientActorId: bridge.actorId,
-    gameClientActorUserId: 'u-1',
-    gameClientPageUserId: 'u-1',
-    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
-    gameClientIsSoloBattle: false,
-    rootConstruction: root,
-    currentViewerSkillDescriptorBinding: descriptorBinding
-  };
-  return { payload, state, bridge, legalProvider, providerContext };
 }
 
-async function main() {
-  const cases = [
-    {
-      skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',
-      resourceName: 'Runic Energy', resource: 0, skillCost: 8,
-      reasonCode: 'spellbreaker_cut_outcome_unresolved',
-      unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome']
-    },
-    {
-      skillName: 'Blessed Recovery', className: 'Saint', role: 'Cleric',
-      resourceName: 'Grace', resource: 0, skillCost: 8,
-      reasonCode: 'blessed_recovery_outcome_unresolved',
-      unresolvedInputs: ['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome']
-    },
-    {
-      skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric',
-      resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
-      reasonCode: 'heaven_mercy_outcome_unresolved',
-      unresolvedInputs: ['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming']
-    }
-  ];
+const ADVANCED_RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_resource_name']);
 
-  for (const row of cases) {
-    const fixture = currentViewerFixture(row);
-    const legalActions = fixture.legalProvider(
-      fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
+const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = Object.freeze({
+  'Spellbreaker Cut': Object.freeze({
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    reasonCode: 'spellbreaker_cut_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+  }),
+  'Blessed Recovery': Object.freeze({
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+  }),
+  'Heaven Mercy': Object.freeze({
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    inputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+  })
+});
+
+
+function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
+  const rule = NO_ADVANCED_RESOURCE_READINESS_SKILLS[skillName];
+  if (!rule || !skill || skill.ultimate !== false
+      || skill.kind !== rule.kind || skill.cost !== rule.tokenCost) return null;
+  return NO_ADVANCED_RESOURCE_READINESS_RULES.evidence;
+}
+
+function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context = {}, roster = []) {
+  const rule = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName);
+  if (!rule) return null;
+  const declaredNames = ADVANCED_RESOURCE_NAME_KEYS
+    .filter(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null)
+    .map(key => actor[key]);
+  if (!declaredNames.length || declaredNames.some(name => typeof name !== 'string' || !name.trim())) return null;
+  if (declaredNames.some(name => name !== declaredNames[0])) return null;
+  const resourceName = declaredNames[0];
+  const scopes = rule.scopesByResource.get(resourceName) || [];
+  for (const scope of scopes) {
+    if (scope.modes && !scope.modes.includes(context.mode)) continue;
+    if (scope.rosterCombatantsPerSide != null) {
+      if (!Array.isArray(roster) || roster.length !== scope.rosterCombatantsPerSide * 2) continue;
+      const sideCounts = new Map();
+      for (const unit of roster) {
+        if (!unit || unit.side == null) { sideCounts.clear(); break; }
+        const side = String(unit.side);
+        sideCounts.set(side, (sideCounts.get(side) || 0) + 1);
+      }
+      if (sideCounts.size !== 2 || [...sideCounts.values()].some(count => count !== scope.rosterCombatantsPerSide)) continue;
+    }
+    if (scope.explicitCurrentResourceRequired || scope.explicitResourceMaxRequired
+        || scope.supportedCurrentResourceValues) {
+      const hasCurrent = ['resource', 'advancedResource', 'advanced_resource']
+        .some(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null);
+      const hasMax = ['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']
+        .some(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null);
+      if ((scope.explicitCurrentResourceRequired && !hasCurrent)
+          || (scope.explicitResourceMaxRequired && !hasMax)) continue;
+      let state;
+      try { state = readAdvancedResource(actor); } catch (_) { continue; }
+      if (scope.resourceMax != null && state.max !== scope.resourceMax) continue;
+      if (scope.supportedCurrentResourceValues
+          && !scope.supportedCurrentResourceValues.includes(state.value)) continue;
+    }
+    return scope.evidence;
+  }
+  return null;
+}
+
+const REQUIRED_TOKEN_FIELDS = Object.freeze([
+  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
+const AVAILABILITY_GATES = Object.freeze([
+  'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+  'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+]);
+const AVAILABILITY_GATE_STATUSES = new Set(['satisfied', 'blocked', 'not_applicable', 'unknown']);
+const RESERVED_ENVELOPE_FIELDS = new Set([
+  'actorId', 'targetId', 'targetIds', 'targetCount', 'skill', 'legalityEvidence', 'catalogSource'
+]);
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function sourceNumericStateAllows(unit, field, allowedStates) {
+  // R244 includes an HP source state for every roster row (including an
+  // explicit "absent" state). Other callers may carry a partial
+  // sourceFieldStates object for a different contract, such as offline token
+  // provenance; do not mistake that for browser wire-type evidence.
+  const states = unit?.sourceFieldStates;
+  if (!states || typeof states !== 'object' || Array.isArray(states)
+      || !Object.prototype.hasOwnProperty.call(states, 'hp')) return true;
+  return Object.prototype.hasOwnProperty.call(states, field)
+    && allowedStates.includes(states[field]);
+}
+
+function inspectInheritedDataDescriptor(value, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch (_reflectionError) {
+    return { status: 'invalid', reason: 'reflection_failure' };
+  }
+  const seen = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32 || seen.has(prototype)) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    seen.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    if (descriptor) return { status: 'present' };
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+  }
+  return { status: 'absent' };
+}
+
+/**
+ * Snapshot action-envelope evidence without evaluating accessor-backed fields.
+ * Evidence is descriptive metadata, not permission to execute caller getters.
+ * Heal's source-evidence marker must be an own, nonempty string before its
+ * effect outcome can be treated as complete.
+ */
+function snapshotActionEnvelopeEvidence(envelope) {
+  const empty = status => ({
+    value: {},
+    healMultiplierStatus: status,
+    healMultiplier: null
+  });
+  let evidenceDescriptor;
+  try {
+    evidenceDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  if (!evidenceDescriptor) return empty('missing');
+  if (!Object.prototype.hasOwnProperty.call(evidenceDescriptor, 'value')) {
+    return empty('non_data');
+  }
+  const source = evidenceDescriptor.value;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return empty('malformed');
+
+  const value = {};
+  let keys;
+  try {
+    keys = Reflect.ownKeys(source);
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  for (const key of keys) {
+    if (typeof key !== 'string') continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, key);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    const fieldValue = descriptor.value;
+    if (fieldValue === null || ['string', 'number', 'boolean'].includes(typeof fieldValue)) {
+      value[key] = fieldValue;
+    }
+  }
+
+  let healDescriptor;
+  try {
+    healDescriptor = Object.getOwnPropertyDescriptor(source, 'healMultiplier');
+  } catch (_reflectionError) {
+    return { value, healMultiplierStatus: 'reflection_failure', healMultiplier: null };
+  }
+  if (!healDescriptor) return { value, healMultiplierStatus: 'missing', healMultiplier: null };
+  if (!Object.prototype.hasOwnProperty.call(healDescriptor, 'value')) {
+    return { value, healMultiplierStatus: 'non_data', healMultiplier: null };
+  }
+  if (typeof healDescriptor.value !== 'string' || !healDescriptor.value.trim()) {
+    return { value, healMultiplierStatus: 'blank_or_malformed', healMultiplier: null };
+  }
+  value.healMultiplier = healDescriptor.value;
+  return { value, healMultiplierStatus: 'valid', healMultiplier: healDescriptor.value };
+}
+
+// A prior Revive shield clock is an optional native-state observation. Read
+// only own/inherited descriptors: never invoke a getter or Proxy has trap.
+// Missing remains unobserved and is not synthesized as zero.
+function inspectOptionalReviveShieldTurns(unit) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, 'reviveShieldTurns');
+  } catch (_reflectionError) {
+    return { status: 'invalid', reason: 'reflection_failure' };
+  }
+  if (!descriptor) {
+    const inherited = inspectInheritedDataDescriptor(unit, 'reviveShieldTurns');
+    if (inherited.status === 'invalid') return inherited;
+    return inherited.status === 'present'
+      ? { status: 'invalid', reason: 'inherited_property' }
+      : { status: 'absent' };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { status: 'invalid', reason: 'own_accessor' };
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isFinite(value)
+      || !Number.isSafeInteger(value) || value < 0) {
+    return { status: 'invalid', reason: 'malformed_value' };
+  }
+  return { status: 'valid', value };
+}
+
+/**
+ * Preserve an invalid optional clock observation across the roster clone.
+ *
+ * structuredClone reads enumerable own accessors and drops non-enumerable and
+ * inherited properties. Inspect the clock before cloning; replace only an
+ * invalid clock descriptor with an inert own-data sentinel on a shallow
+ * enumerable-property snapshot. This keeps the later catalog preflight
+ * skill-local without executing the source getter or mistaking omission for
+ * zero. Other roster fields retain their existing clone semantics.
+ */
+function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
+  return rosterInput.map((unit, unitIndex) => {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
+    const clock = inspectOptionalReviveShieldTurns(unit);
+    if (clock.status !== 'invalid') return unit;
+
+    const failSnapshot = () => fail(
+      'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+      'Revive shield clock state could not be safely inspected before native roster cloning',
+      { unitIndex }
     );
-    assert.equal(legalActions.length, 5,
-      row.skillName + ': all five source-typed, same-side enemy targets remain legal candidates');
-    assert.equal(legalActions.every(action => action.skill.name === row.skillName), true);
-    assert.equal(legalActions.every(action => action.outcomeStatus === 'unresolved'), true,
-      row.skillName + ': missing conditional-rider outcome is kept distinct from action legality');
-    assert.equal(legalActions.every(action => action.outcomeReasonCode === row.reasonCode), true);
-    assert.equal(legalActions.every(action => JSON.stringify(action.outcomeUnresolvedInputs)
-      === JSON.stringify(row.unresolvedInputs)), true);
-    assert.equal(legalActions.every(action => action.riderOutcomes == null), true,
-      row.skillName + ': no missing rider result or heal amount is synthesized');
-
-    const disposition = legalActions._nativeDecisionMetadata.skillDispositionReport
-      .find(item => item.skillName === row.skillName);
-    assert.equal(disposition.status, 'legal_candidates_outcome_unresolved');
-    assert.equal(disposition.reasonCode, row.reasonCode);
-    assert.equal(disposition.legalActionCount, 5);
-    assert.equal(disposition.outcomeStatus, 'unresolved');
-    const hypotheses = disposition.outcomeHypotheses;
-    assert.equal(hypotheses.schema, 'veyra.r445.conditional_attack_outcome_hypotheses.v1');
-    assert.equal(hypotheses.probabilitiesAssigned, false);
-    assert.equal(hypotheses.options.length, 2);
-    assert.deepEqual(hypotheses.unresolvedInputs, row.unresolvedInputs);
-    assert.equal(hypotheses.options.some(option => Object.prototype.hasOwnProperty.call(option, 'probability')), false);
-    if (row.skillName === 'Spellbreaker Cut') {
-      assert.equal(hypotheses.status, 'bounded_symbolic_not_scored');
-      assert.equal(hypotheses.options.find(option => option.id === 'bonus_applied')?.bonusWhenBuffRemoved, 0.5);
-    } else if (row.skillName === 'Blessed Recovery') {
-      assert.equal(hypotheses.status, 'symbolic_numeric_outcome_unbounded');
-      assert.equal(hypotheses.options.every(option => typeof option.recipientHealAmounts === 'string'
-        || option.recipientHealAmounts === undefined), true);
-    } else {
-      assert.equal(hypotheses.status, 'numeric_outcome_unbounded');
-      assert.equal(hypotheses.options.find(option => option.id === 'heal_application_unbounded')
-        ?.casterHealApplied, 'unknown_positive_amount');
+    // Enumerate keys without asking the Proxy for property descriptors.
+    // The optional clock descriptor was already inspected and may have failed;
+    // exclude that key before any later descriptor lookup so the failure is
+    // quarantined to Revive rather than retried by Object.keys().
+    let ownKeys;
+    try {
+      ownKeys = Reflect.ownKeys(unit);
+    } catch (_reflectionError) {
+      failSnapshot();
     }
-    assert.deepEqual(disposition.outcomeUnresolvedInputs, row.unresolvedInputs);
-    assert.deepEqual(disposition.envelopeRejections, [],
-      row.skillName + ': outcome uncertainty is not mislabeled as target/availability rejection');
-
-    const decision = PolicyRuntime.chooseMechanicsMove({
-      state: { combatants: fixture.bridge.roster },
-      actorId: fixture.bridge.actorId,
-      legalActions,
-      luckSamples: 0
+    const safeUnit = {};
+    for (const key of ownKeys) {
+      if (key === 'reviveShieldTurns' || typeof key !== 'string') continue;
+      let propertyDescriptor;
+      try {
+        propertyDescriptor = Object.getOwnPropertyDescriptor(unit, key);
+      } catch (_reflectionError) {
+        failSnapshot();
+      }
+      if (!propertyDescriptor || propertyDescriptor.enumerable !== true) continue;
+      try {
+        Object.defineProperty(safeUnit, key, propertyDescriptor);
+      } catch (_reflectionError) {
+        failSnapshot();
+      }
+    }
+    Object.defineProperty(safeUnit, 'reviveShieldTurns', {
+      value: null,
+      enumerable: true,
+      configurable: true,
+      writable: true
     });
-    assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
-    assert.equal(decision.chosenAction, null);
-    assert.equal(decision.chosenScore, null);
-    assert.equal(decision.rankedActions.length, 5);
-    assert.equal(decision.rankedActions.every(action => action.decisionScore === null), true);
-    assert.equal(decision.selectionBlockers.length, 5);
-    assert.equal(decision.selectionBlockers.every(item => item.reasonCode === row.reasonCode), true);
+    return safeUnit;
+  });
+}
 
-    let submitCalls = 0;
-    const transportResult = await ActionTransport.runGameClientEngineTurn({
-      payload: fixture.payload,
-      pageUserId: 'u-1',
-      myBattleSide: 'ally',
-      matchId: 7001,
-      lastLogId: 12,
-      sinceLogId: 12,
-      expectedTurnNo: 4,
-      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
-        gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
-      legalActionsProvider: (roster, actorId, context) =>
-        fixture.legalProvider(roster, actorId, context),
-      chooseMove: input => PolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
-      transport: {
-        async submit() {
-          submitCalls += 1;
-          throw new Error('unresolved conditional rider outcomes must be withheld before submission');
+function unitMap(roster) {
+  const map = new Map();
+  for (const [index, unit] of roster.entries()) {
+    if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
+      throw new TypeError(`roster unit ${index} requires id and side`);
+    }
+    const id = normalizeNativeTargetIdentity(
+      unit.id, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
+    if (map.has(id)) throw new TypeError(`duplicate combatant id ${id}`);
+    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+      fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `roster unit ${id} slotVacant must be boolean when supplied`, { unitId: id });
+    }
+    if (unit.slotVacant === true && (unit.alive !== false || unit.hp !== 0)) {
+      fail('STRATEGY_ROSTER_VACANCY_STATE_INVALID',
+        `vacant roster unit ${id} must remain explicitly defeated with hp=0`, { unitId: id, alive: unit.alive, hp: unit.hp });
+    }
+    map.set(id, unit);
+  }
+  return map;
+}
+
+const ULTIMATE_RESOURCE_KEYS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
+const ULTIMATE_RESOURCE_MAX_KEYS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
+const ULTIMATE_READINESS_EVIDENCE = 'research/ultimate_resource_readiness_research169_parts18-20.json';
+const TOKEN_AFFORDABILITY_EVIDENCE = Object.freeze([
+  'data/skill_cost_reference_2026-11-06.json',
+  'research/token_proc_semantics_research171_parts18-20.json'
+]);
+
+const STUN_OWNER_START_EVIDENCE = Object.freeze([
+  'research/owner_start_dot_stun_cohort_research63.json',
+  'research/revive_stun_skip_research117.json'
+]);
+
+function validateActorStunActionBoundary(actor, actorId) {
+  // A present value remains authoritative and must be well-formed. An absent
+  // spectator field is not a game state: defer it to the required native
+  // availability status gate, which uses same-response current-account turn
+  // ownership and living actor state; observer can_act is not action authority.
+  if (!Object.prototype.hasOwnProperty.call(actor, 'stunTurns') || actor.stunTurns == null) {
+    return { status: 'deferred_to_native_status_gate', evidence: STUN_OWNER_START_EVIDENCE.slice() };
+  }
+  if (typeof actor.stunTurns !== 'number' || !Number.isFinite(actor.stunTurns)
+      || !Number.isInteger(actor.stunTurns) || actor.stunTurns < 0) {
+    fail('STRATEGY_STUN_STATE_INVALID',
+      `actor ${actorId} has a malformed supplied stunTurns value`,
+      { actorId: String(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice() });
+  }
+  if (actor.stunTurns > 0) {
+    fail('STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+      `actor ${actorId} still has ${actor.stunTurns} Stun charge(s); native owner-start preparation must process DOTs and consume/skip Stun before legal actions`,
+      { actorId: String(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice(), preparation: 'src/core/native_turn_preparation.js' });
+  }
+  return { status: 'satisfied', evidence: STUN_OWNER_START_EVIDENCE.slice() };
+}
+
+function validateCanonicalSkillTokenCost(skill) {
+  const canonicalCost = skillBook().skills?.[skill.name]?.cost;
+  if (!Number.isSafeInteger(canonicalCost) || canonicalCost < 0) {
+    fail('STRATEGY_SKILL_COST_RULE_MISSING', `${skill.name} has no fixed token cost in the canonical skill book`);
+  }
+  if (skill.cost !== canonicalCost) {
+    fail('STRATEGY_SKILL_COST_RULE_MISMATCH', `${skill.name} catalog cost conflicts with data/skill_book.json`, {
+      canonicalCost, suppliedCost: skill.cost
+    });
+  }
+  return Object.freeze({ source: 'data/skill_book.json', baseCost: canonicalCost,
+    effectiveCost: canonicalCost, costMultiplier: 1, scaledCost: canonicalCost });
+}
+
+function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
+  const costRef = validateCanonicalSkillTokenCost(skill);
+  if (!Object.prototype.hasOwnProperty.call(actor, 'tokens')
+      || typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actorId} requires an explicit finite nonnegative token balance before legal-action generation`,
+      { actorId: String(actorId), tokens: actor.tokens, evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice() });
+  }
+  const requiredTokens = costRef.effectiveCost;
+  const affordable = actor.tokens >= requiredTokens;
+  return {
+    status: affordable ? 'satisfied' : 'blocked',
+    currentTokens: actor.tokens,
+    requiredTokens,
+    remainingAfterCost: affordable ? actor.tokens - requiredTokens : null,
+    evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice()
+  };
+}
+
+function deriveUltimateReadinessGate(actor, skill, actorId) {
+  const currentFields = ULTIMATE_RESOURCE_KEYS.filter(key => Object.prototype.hasOwnProperty.call(actor, key)
+    && actor[key] != null);
+  const maxFields = ULTIMATE_RESOURCE_MAX_KEYS.filter(key => Object.prototype.hasOwnProperty.call(actor, key)
+    && actor[key] != null);
+  if (!currentFields.length || !maxFields.length) {
+    fail('STRATEGY_ULTIMATE_RESOURCE_STATE_MISSING',
+      `${skill.name} requires explicit current and maximum advanced-resource fields for ${actorId}`,
+      { actorId: String(actorId), currentFields, maxFields, requiredCurrentFields: ULTIMATE_RESOURCE_KEYS, requiredMaxFields: ULTIMATE_RESOURCE_MAX_KEYS });
+  }
+  const declaredMaxima = maxFields.map(key => actor[key]);
+  if (declaredMaxima.some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+      || declaredMaxima.some(value => value !== declaredMaxima[0])) {
+    fail('STRATEGY_ULTIMATE_RESOURCE_STATE_INVALID',
+      `advanced-resource maximum aliases for ${actorId}:${skill.name} are invalid or disagree`,
+      { actorId: String(actorId), maxFields: Object.fromEntries(maxFields.map(key => [key, actor[key]])) });
+  }
+  let state;
+  try {
+    state = readAdvancedResource(actor);
+  } catch (cause) {
+    fail('STRATEGY_ULTIMATE_RESOURCE_STATE_INVALID',
+      `advanced-resource state for ${actorId}:${skill.name} is invalid or inconsistent`,
+      { actorId: String(actorId), causeCode: cause.code || null, cause: cause.message });
+  }
+  if (state.max !== 100) {
+    fail('STRATEGY_ULTIMATE_RESOURCE_MAX_UNSUPPORTED',
+      `${skill.name} full-meter readiness is only capture-certified on a 100-point advanced-resource scale`,
+      { actorId: String(actorId), resource: state.value, max: state.max, supportedMax: 100 });
+  }
+  const ready = state.value === 100;
+  return {
+    status: ready ? 'satisfied' : 'blocked',
+    evidence: ULTIMATE_READINESS_EVIDENCE,
+    ...(ready ? {} : { reason: `advanced resource is ${state.value}/100; ultimate requires 100/100` })
+  };
+}
+
+function validateStatus(result, skill, actorId, actor, context = {}, roster = [], unresolvedAvailabilityPolicy = 'error') {
+  if (!['error', 'exclude_skill'].includes(unresolvedAvailabilityPolicy)) {
+    throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
+  }
+  const skillName = skill.name;
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    fail('STRATEGY_SKILL_AVAILABILITY_UNDECLARED', `availability provider must return a status for ${actorId}:${skillName}`);
+  }
+  const allowedTopLevel = new Set(['status', 'evidence', 'gates']);
+  const unknownTopLevel = Object.keys(result).filter(key => !allowedTopLevel.has(key));
+  if (unknownTopLevel.length) {
+    fail('STRATEGY_SKILL_AVAILABILITY_FIELDS_INVALID',
+      `availability for ${actorId}:${skillName} contains unsupported fields: ${unknownTopLevel.sort().join(', ')}`,
+      { fields: unknownTopLevel.sort() });
+  }
+  if (!['available', 'unavailable', 'unknown'].includes(result.status)) {
+    fail('STRATEGY_SKILL_AVAILABILITY_INVALID', `availability for ${actorId}:${skillName} must be available, unavailable, or unknown`);
+  }
+  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
+    fail('STRATEGY_SKILL_AVAILABILITY_EVIDENCE_MISSING', `availability for ${actorId}:${skillName} requires top-level evidence`);
+  }
+  if (!result.gates || typeof result.gates !== 'object' || Array.isArray(result.gates)) {
+    fail('STRATEGY_SKILL_AVAILABILITY_GATES_MISSING',
+      `availability for ${actorId}:${skillName} requires explicit assessments for all eligibility gates`,
+      { requiredGates: AVAILABILITY_GATES.slice() });
+  }
+  const missingGates = AVAILABILITY_GATES.filter(key => !Object.prototype.hasOwnProperty.call(result.gates, key));
+  const unknownGates = Object.keys(result.gates).filter(key => !AVAILABILITY_GATES.includes(key));
+  if (missingGates.length || unknownGates.length) {
+    fail('STRATEGY_SKILL_AVAILABILITY_GATES_INVALID',
+      `availability gates for ${actorId}:${skillName} must contain the exact required gate set`,
+      { missingGates, unknownGates: unknownGates.sort() });
+  }
+
+  const gates = {};
+  for (const gateName of AVAILABILITY_GATES) {
+    const gate = result.gates[gateName];
+    if (!gate || typeof gate !== 'object' || Array.isArray(gate)) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_INVALID',
+        `availability gate ${gateName} for ${actorId}:${skillName} must be an object`, { gate: gateName });
+    }
+    const allowedGateFields = new Set(['status', 'evidence', 'reason']);
+    const extraGateFields = Object.keys(gate).filter(key => !allowedGateFields.has(key));
+    if (extraGateFields.length) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_FIELDS_INVALID',
+        `availability gate ${gateName} for ${actorId}:${skillName} contains unsupported fields`,
+        { gate: gateName, fields: extraGateFields.sort() });
+    }
+    if (!AVAILABILITY_GATE_STATUSES.has(gate.status)) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_STATUS_INVALID',
+        `availability gate ${gateName} for ${actorId}:${skillName} has an invalid status`,
+        { gate: gateName, status: gate.status });
+    }
+    if (typeof gate.evidence !== 'string' || !gate.evidence.trim()) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_EVIDENCE_MISSING',
+        `availability gate ${gateName} for ${actorId}:${skillName} requires evidence`, { gate: gateName });
+    }
+    if (gate.reason != null && (typeof gate.reason !== 'string' || !gate.reason.trim())) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_REASON_INVALID',
+        `availability gate ${gateName} for ${actorId}:${skillName} reason must be a nonempty string when supplied`,
+        { gate: gateName });
+    }
+    if (['blocked', 'unknown'].includes(gate.status) && !gate.reason) {
+      fail('STRATEGY_SKILL_AVAILABILITY_GATE_REASON_MISSING',
+        `availability gate ${gateName} for ${actorId}:${skillName} requires a reason when blocked or unknown`,
+        { gate: gateName, status: gate.status });
+    }
+    gates[gateName] = { status: gate.status, evidence: gate.evidence, ...(gate.reason ? { reason: gate.reason } : {}) };
+  }
+
+  if (!skill.ultimate && gates.ultimateReadiness.status !== 'not_applicable') {
+    fail('STRATEGY_SKILL_ULTIMATE_GATE_UNEXPECTED',
+      `${skillName} is not marked ultimate but its ultimateReadiness gate must be not_applicable`,
+      { status: gates.ultimateReadiness.status });
+  }
+
+  // The native catalog owns the observed full-meter precondition for
+  // ultimates. R182/R187 non-ultimate exceptions are scoped to exact
+  // (skill, advanced-resource name) pairs observed at zero before consumption
+  // or with an immediately preceding support action before the grant row. R188's
+  // Judgment Bash/Oath exception is additionally restricted to explicit solo
+  // context and an exact 1v1 roster. The actor must explicitly identify its
+  // resource; absent, conflicting, or unobserved names remain provider-owned.
+  // This never waives cooldown, charges, status, mode, target, or skill-specific
+  // restrictions. R189 separately marks Heal/Revive advanced-resource readiness
+  // not applicable because the action rows themselves carry only fixed token
+  // costs and no advanced-resource fields; this does not infer their other gates.
+  const declaredResourceReadiness = gates.resourceReadiness.status;
+  const nonUltimateResourceEvidence = !skill.ultimate
+    ? hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context, roster) : null;
+  const noAdvancedResourceEvidence = !skill.ultimate
+    ? hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) : null;
+  const nativeNonUltimateResourceRule = Boolean(nonUltimateResourceEvidence || noAdvancedResourceEvidence);
+  if (nativeNonUltimateResourceRule) {
+    const evidence = noAdvancedResourceEvidence || nonUltimateResourceEvidence;
+    gates.resourceReadiness = {
+      status: 'not_applicable',
+      evidence: `${evidence}#skills/${skillName}`
+    };
+  }
+  if (skill.ultimate) {
+    try {
+      gates.ultimateReadiness = deriveUltimateReadinessGate(actor, skill, actorId);
+    } catch (cause) {
+      // Missing advanced-resource identity/state, or a non-100 maximum, makes
+      // this ultimate's readiness unobservable. In the opt-in partial mode we
+      // quarantine this skill only; malformed/conflicting numeric state still
+      // remains a hard error.
+      if (unresolvedAvailabilityPolicy === 'exclude_skill'
+          && ['STRATEGY_ULTIMATE_RESOURCE_STATE_MISSING', 'STRATEGY_ULTIMATE_RESOURCE_MAX_UNSUPPORTED'].includes(cause?.code)) {
+        gates.ultimateReadiness = {
+          status: 'unknown', evidence: ULTIMATE_READINESS_EVIDENCE,
+          reason: `native ultimate readiness cannot be derived: ${cause.message}`
+        };
+      } else {
+        throw cause;
+      }
+    }
+  }
+
+  const providerOwnedGates = AVAILABILITY_GATES.filter(name => name !== 'ultimateReadiness');
+  const providerBlocked = providerOwnedGates.filter(name => gates[name].status === 'blocked');
+  const providerUnresolved = providerOwnedGates.filter(name => gates[name].status === 'unknown');
+  const statusWasBasedOnlyOnNativeResourceGate = nativeNonUltimateResourceRule
+    && ['blocked', 'unknown'].includes(declaredResourceReadiness)
+    && providerBlocked.length === 0 && providerUnresolved.length === 0
+    && ['unknown', 'unavailable'].includes(result.status);
+
+  // The callback owns six gates. Ultimate readiness is derived from the
+  // Engine's exact current/max resource state and is intentionally excluded
+  // from callback aggregate-status parity. A proven block on either source
+  // dominates uncertainty; otherwise any unresolved gate quarantines only
+  // this skill in opt-in mode.
+  const expectedProviderStatus = providerBlocked.length ? 'unavailable'
+    : providerUnresolved.length ? 'unknown' : 'available';
+  if (result.status !== expectedProviderStatus && !statusWasBasedOnlyOnNativeResourceGate) {
+    fail('STRATEGY_SKILL_AVAILABILITY_STATUS_MISMATCH',
+      `availability status for ${actorId}:${skillName} must be ${expectedProviderStatus} based on provider-owned gates`,
+      { declaredStatus: result.status, derivedStatus: expectedProviderStatus, blockedGates: providerBlocked, unresolvedGates: providerUnresolved });
+  }
+  if (providerUnresolved.length && unresolvedAvailabilityPolicy !== 'exclude_skill' && providerBlocked.length === 0) {
+    fail('STRATEGY_SKILL_AVAILABILITY_UNRESOLVED',
+      `availability for ${actorId}:${skillName} has unresolved eligibility gates: ${providerUnresolved.join(', ')}`,
+      { unresolvedGates: providerUnresolved, reasons: Object.fromEntries(providerUnresolved.map(name => [name, gates[name].reason])) });
+  }
+  const nativeUltimateBlocked = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'blocked');
+  const nativeUltimateUnknown = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'unknown');
+  const allBlocked = providerBlocked.length > 0 || nativeUltimateBlocked;
+  const unresolvedGates = [
+    ...providerUnresolved,
+    ...(nativeUltimateUnknown ? ['ultimateReadiness'] : [])
+  ];
+  if (nativeUltimateUnknown && unresolvedAvailabilityPolicy !== 'exclude_skill' && !allBlocked) {
+    fail('STRATEGY_SKILL_AVAILABILITY_UNRESOLVED',
+      `native ultimate readiness for ${actorId}:${skillName} is unresolved`,
+      { unresolvedGates, reason: gates.ultimateReadiness.reason });
+  }
+  return {
+    status: allBlocked ? 'unavailable' : unresolvedGates.length ? 'unknown' : 'available',
+    evidence: result.evidence, gates, unresolvedGates
+  };
+}
+
+const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
+
+function normalizeNativeTargetIdentity(value, label, code = 'STRATEGY_TARGET_SPEC_ID_INVALID') {
+  if (typeof value === 'string') {
+    if (value.trim()) return value;
+  } else if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    // Preserve legacy primitive numeric IDs used by offline Native callers.
+    // Objects/boxed primitives are never coerced: String(value) could execute
+    // caller-controlled Symbol.toPrimitive/valueOf/toString code.
+    return String(value);
+  }
+  fail(code, label + ' must be a nonempty primitive string or safe-integer numeric identity');
+}
+
+function validateNativeRosterIdentitiesBeforeClone(roster) {
+  for (const [index, unit] of roster.entries()) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true || descriptor.value == null) {
+      fail('STRATEGY_ROSTER_ID_INVALID',
+        `roster unit ${index} requires an own enumerable data ID before cloning`);
+    }
+    normalizeNativeTargetIdentity(descriptor.value, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
+  }
+}
+
+function readOwnDataTargetRecord(value, label, code) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail(code, label + ' must be a plain own-data record');
+  }
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail(code, label + ' descriptors could not be inspected');
+  }
+  const result = Object.create(null);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key !== 'string') fail(code, label + ' may not contain symbol-keyed fields');
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+      fail(code, label + '.' + key + ' must be an own enumerable data property');
+    }
+    Object.defineProperty(result, key, {
+      value: descriptor.value, enumerable: true, writable: false, configurable: false
+    });
+  }
+  return result;
+}
+
+function readOwnDataTargetArray(value, label, code) {
+  if (!Array.isArray(value)) fail(code, label + ' must be an array');
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail(code, label + ' array descriptors could not be inspected');
+  }
+  const lengthDescriptor = descriptors.length;
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail(code, label + ' must have an own safe-integer length');
+  }
+  const length = lengthDescriptor.value;
+  const keys = Reflect.ownKeys(descriptors);
+  // Reject sparse/oversized arrays from their descriptor count before building
+  // any length-sized helper structures. Array length is caller-controlled.
+  if (!Number.isSafeInteger(length) || keys.length !== length + 1) {
+    fail(code, label + ' must be a dense array without extra properties');
+  }
+  for (const key of keys) {
+    if (key === 'length') continue;
+    if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)) {
+      fail(code, label + ' must not contain non-index array properties');
+    }
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index >= length) {
+      fail(code, label + ' must contain only in-range array indexes');
+    }
+  }
+  const rows = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail(code, label + '[' + index + '] must be an own enumerable data element');
+    }
+    rows.push(descriptor.value);
+  }
+  return rows;
+}
+
+function validateTargetSpec(spec, skill, actor, byId, evidence) {
+  const targetSpec = readOwnDataTargetRecord(
+    spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
+  const allowedFields = new Set(['targetId', 'targetIds', 'targetCount', 'metadata']);
+  const unknownFields = Object.keys(targetSpec).filter(key => !allowedFields.has(key));
+  if (unknownFields.length) {
+    fail('STRATEGY_TARGET_SPEC_FIELDS_INVALID',
+      `${skill.name} target spec contains unsupported fields: ${unknownFields.sort().join(', ')}`,
+      { fields: unknownFields.sort() });
+  }
+
+  const hasTargetId = Object.prototype.hasOwnProperty.call(targetSpec, 'targetId') && targetSpec.targetId != null;
+  const hasTargetIds = Object.prototype.hasOwnProperty.call(targetSpec, 'targetIds') && targetSpec.targetIds != null;
+  if (hasTargetId && hasTargetIds) {
+    fail('STRATEGY_TARGET_SPEC_AMBIGUOUS', `${skill.name} target spec cannot declare both targetId and targetIds`);
+  }
+  const targetId = hasTargetId
+    ? normalizeNativeTargetIdentity(targetSpec.targetId, skill.name + ' targetId') : null;
+  const rawTargetIds = hasTargetIds
+    ? readOwnDataTargetArray(targetSpec.targetIds, skill.name + ' targetIds', 'STRATEGY_TARGET_SPEC_ID_INVALID')
+    : [];
+  const targetIds = rawTargetIds.map((id, index) =>
+    normalizeNativeTargetIdentity(id, skill.name + ' targetIds[' + index + ']'));
+  if (hasTargetIds && targetIds.length === 0) {
+    fail('STRATEGY_TARGET_SPEC_IDS_EMPTY', `${skill.name} targetIds must not be empty; omit it for an untargeted candidate`);
+  }
+  if (targetIds.some(id => !id.trim())) {
+    fail('STRATEGY_TARGET_SPEC_ID_INVALID', `${skill.name} targetIds must contain only nonempty identifiers`);
+  }
+  if (new Set(targetIds).size !== targetIds.length) {
+    fail('STRATEGY_TARGET_SPEC_DUPLICATE_IDS', `${skill.name} targetIds contains duplicates`);
+  }
+
+  const hasTargetCount = Object.prototype.hasOwnProperty.call(targetSpec, 'targetCount') && targetSpec.targetCount != null;
+  const targetCount = hasTargetCount ? targetSpec.targetCount : undefined;
+  if (hasTargetCount && (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > byId.size)) {
+    fail('STRATEGY_TARGET_COUNT_INVALID',
+      `${skill.name} targetCount must be an integer from 1 through roster size (${byId.size})`,
+      { targetCount, rosterSize: byId.size });
+  }
+  if (targetId != null && hasTargetCount && targetCount !== 1) {
+    fail('STRATEGY_TARGET_COUNT_MISMATCH', `${skill.name} single-target candidate must declare targetCount 1 when count is supplied`);
+  }
+  if (targetIds.length && hasTargetCount && targetCount !== targetIds.length) {
+    fail('STRATEGY_TARGET_COUNT_MISMATCH',
+      `${skill.name} targetCount ${targetCount} does not match ${targetIds.length} explicit targetIds`,
+      { targetCount, explicitTargetCount: targetIds.length });
+  }
+  if (hasTargetCount && targetId == null && targetIds.length === 0 && skill.kind !== 'support') {
+    fail('STRATEGY_TARGET_COUNT_UNBOUND', `${skill.name} may declare targetCount without explicit IDs only for a support candidate`);
+  }
+
+  const metadata = targetSpec.metadata;
+  if (metadata != null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
+    fail('STRATEGY_TARGET_METADATA_INVALID', `${skill.name} target metadata must be an object when supplied`);
+  }
+  let normalizedAegisRecipients = null;
+  if (skill.name === 'Aegis Intervention') {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
+        'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
+    }
+    const metadataData = readOwnDataTargetRecord(
+      metadata, 'Aegis Intervention target metadata', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID');
+    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
+        || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
+        'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
+    }
+    const supplied = readOwnDataTargetArray(
+      metadataData.aegisRecipientIds, 'Aegis Intervention metadata.aegisRecipientIds',
+      'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'
+    ).map((id, index) => normalizeNativeTargetIdentity(
+      id, 'Aegis Intervention metadata.aegisRecipientIds[' + index + ']',
+      'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'));
+    const expected = listAegisRecipientSets([...byId.values()], actor);
+    const expectedKeys = new Set(expected.map(aegisRecipientSetKey));
+    if (supplied.length < 1 || supplied.length > 2
+        || supplied.some(id => id === normalizeNativeTargetIdentity(
+          actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'))
+        || new Set(supplied).size !== supplied.length
+        || !expectedKeys.has(aegisRecipientSetKey(supplied))) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID',
+        'Aegis Intervention recipient metadata must name one or two currently shield-resolvable living allies', {
+          actorId: String(actor.id), suppliedRecipientIds: supplied, expectedRecipientSets: expected
+        });
+    }
+    normalizedAegisRecipients = supplied.slice().sort();
+  }
+  if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} target ${targetId} is not in roster`);
+  for (const id of targetIds) if (!byId.has(id)) throw new RangeError(`${skill.name} target ${id} is not in roster`);
+
+  // Research.167 vacancies are inactive initiative positions, not defeated
+  // characters. Reject them before kind-specific life/side checks so Revive
+  // cannot mistake a vacant slot for an actual dead ally.
+  const declaredTargetIds = [...(targetId == null ? [] : [targetId]), ...targetIds];
+  const vacantTargetIds = declaredTargetIds.filter(id => byId.get(id)?.slotVacant === true);
+  if (vacantTargetIds.length) {
+    fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
+      `${skill.name} cannot target vacant initiative slot(s): ${vacantTargetIds.join(', ')}`,
+      { skillName: skill.name, vacantTargetIds });
+  }
+
+  if (skill.kind === 'atk') {
+    if (targetId == null || targetIds.length) throw new TypeError(`${skill.name} attack candidates require one targetId and no targetIds`);
+    const target = byId.get(targetId);
+    if (target.alive !== true || !(Number(target.hp) > 0)) throw new RangeError(`${skill.name} attack target ${targetId} is not alive`);
+    if (String(target.side) === String(actor.side)) throw new TypeError(`${skill.name} attack target ${targetId} is not an opponent`);
+  } else if (skill.kind === 'heal') {
+    if (targetId == null || targetIds.length) throw new TypeError(`${skill.name} heal candidates require one targetId and no targetIds`);
+    const target = byId.get(targetId);
+    if (target.alive !== true || !(Number(target.hp) > 0)) throw new RangeError(`${skill.name} heal target ${targetId} is not alive`);
+    if (String(target.side) !== String(actor.side)) throw new TypeError(`${skill.name} heal target ${targetId} is not an ally`);
+  } else if (skill.kind === 'revive') {
+    if (targetId == null || targetIds.length) throw new TypeError(`${skill.name} revive candidates require one targetId and no targetIds`);
+    const target = byId.get(targetId);
+    if (target.alive !== false || typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp !== 0) {
+      throw new RangeError(`${skill.name} revive target ${targetId} must have explicit defeated state (alive=false, hp=0)`);
+    }
+    if (String(target.side) !== String(actor.side)) throw new TypeError(`${skill.name} revive target ${targetId} is not an ally`);
+  } else if (skill.kind === 'support') {
+    if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} support target is not in roster`);
+  } else {
+    throw new TypeError(`${skill.name} has unsupported action kind ${skill.kind}`);
+  }
+
+  const targetMetadata = metadata == null ? undefined : structuredClone(metadata);
+  if (skill.name === 'Aegis Intervention' && targetMetadata) {
+    targetMetadata.aegisRecipientIds = normalizedAegisRecipients;
+  }
+  return {
+    targetId,
+    targetIds,
+    targetCount,
+    targetEvidence: evidence,
+    targetMetadata
+  };
+}
+
+/**
+ * Validate an exhaustive roster partition supplied with each target set. This
+ * does not decide which units are legal targets; it makes the provider account
+ * for every roster member and ensures its candidate list agrees with its own
+ * eligible-unit declaration. Per-skill/mode eligibility still needs evidence.
+ */
+function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor) {
+  if (!Array.isArray(roster)) throw new TypeError(`${skill.name} target coverage requires a roster array`);
+  for (const unit of roster) {
+    if (!unit || typeof unit !== 'object') throw new TypeError(`${skill.name} target coverage roster entries must be objects`);
+    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+      fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `${skill.name} roster unit ${unit.id} slotVacant must be boolean when supplied`, { unitId: String(unit.id) });
+    }
+    if (unit.slotVacant === true && (unit.alive !== false || unit.hp !== 0)) {
+      fail('STRATEGY_ROSTER_VACANCY_STATE_INVALID', `${skill.name} vacant roster unit ${unit.id} must remain explicitly defeated with hp=0`, { unitId: String(unit.id) });
+    }
+  }
+  const coverage = targetSet && targetSet.coverage;
+  if (!coverage || typeof coverage !== 'object' || Array.isArray(coverage)) {
+    fail('STRATEGY_TARGET_COVERAGE_MISSING',
+      `${skill.name} targetProvider requires coverage for every roster member`);
+  }
+  const coverageData = readOwnDataTargetRecord(
+    coverage, skill.name + ' target coverage', 'STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID');
+  const allowedFields = ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits'];
+  const unknownFields = Object.keys(coverageData).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverageData, key));
+  if (unknownFields.length || missingFields.length) {
+    fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
+      `${skill.name} target coverage must contain exactly evaluatedUnitIds, eligibleUnitIds and excludedUnits`,
+      { missingFields, unknownFields: unknownFields.sort() });
+  }
+  const evaluatedRaw = readOwnDataTargetArray(
+    coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const eligibleRaw = readOwnDataTargetArray(
+    coverageData.eligibleUnitIds, skill.name + ' eligibleUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const excludedRaw = readOwnDataTargetArray(
+    coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
+
+  const rosterIds = roster.map((unit, index) => normalizeNativeTargetIdentity(
+    unit.id, skill.name + ' roster[' + index + '].id', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
+  const rosterSet = new Set(rosterIds);
+  const evaluated = evaluatedRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
+  if (evaluated.some(id => !id.trim()) || new Set(evaluated).size !== evaluated.length
+      || evaluated.length !== rosterIds.length || evaluated.some(id => !rosterSet.has(id))
+      || rosterIds.some(id => !evaluated.includes(id))) {
+    fail('STRATEGY_TARGET_COVERAGE_ROSTER_INCOMPLETE',
+      `${skill.name} target coverage must evaluate every roster ID exactly once`,
+      { rosterIds, evaluatedUnitIds: evaluated });
+  }
+
+  const eligible = eligibleRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
+  if (eligible.some(id => !id.trim()) || new Set(eligible).size !== eligible.length
+      || eligible.some(id => !rosterSet.has(id))) {
+    fail('STRATEGY_TARGET_COVERAGE_ELIGIBLE_INVALID',
+      `${skill.name} eligibleUnitIds must contain unique IDs from the evaluated roster`,
+      { eligibleUnitIds: eligible });
+  }
+  const eligibleSet = new Set(eligible);
+  const vacantIds = roster.filter(unit => unit.slotVacant === true)
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' vacant roster ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
+  const wronglyEligibleVacancies = vacantIds.filter(id => eligibleSet.has(id));
+  if (wronglyEligibleVacancies.length) {
+    fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
+      `${skill.name} target coverage cannot classify vacant initiative slots as eligible`,
+      { skillName: skill.name, vacantTargetIds: wronglyEligibleVacancies });
+  }
+
+  const excluded = new Map();
+  for (const [index, rawRow] of excludedRaw.entries()) {
+    const row = readOwnDataTargetRecord(
+      rawRow, skill.name + ' excludedUnits[' + index + ']',
+      'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
+    const keys = Object.keys(row).sort();
+    if (keys.length !== 3 || keys[0] !== 'evidence' || keys[1] !== 'reason' || keys[2] !== 'unitId') {
+      fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
+        `${skill.name} exclusions must contain exactly unitId, reason and evidence`, { fields: keys });
+    }
+    const id = normalizeNativeTargetIdentity(
+      row.unitId, skill.name + ' excludedUnits[' + index + '].unitId',
+      'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+    if (!id.trim() || !rosterSet.has(id) || eligibleSet.has(id) || excluded.has(id)) {
+      fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
+        `${skill.name} exclusion ${id || '(blank)'} is unknown, duplicated or also eligible`, { unitId: id });
+    }
+    if (typeof row.reason !== 'string' || !row.reason.trim()
+        || typeof row.evidence !== 'string' || !row.evidence.trim()) {
+      fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_EVIDENCE_MISSING',
+        `${skill.name} excluded unit ${id} requires a reason and evidence`, { unitId: id });
+    }
+    excluded.set(id, { reason: row.reason, evidence: row.evidence });
+  }
+
+  const incorrectlyClassifiedVacancies = vacantIds.filter(id => excluded.get(id)?.reason !== 'vacant_slot');
+  const realCombatantsMarkedVacant = roster.filter(unit => unit.slotVacant !== true)
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' roster unit ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'))
+    .filter(id => excluded.get(id)?.reason === 'vacant_slot');
+  if (incorrectlyClassifiedVacancies.length || realCombatantsMarkedVacant.length) {
+    fail('STRATEGY_TARGET_VACANCY_EXCLUSION_INVALID',
+      `${skill.name} target coverage must exclude every vacancy as vacant_slot and must not label a real combatant vacant`,
+      { incorrectlyClassifiedVacancies, realCombatantsMarkedVacant });
+  }
+
+  const uncovered = rosterIds.filter(id => !eligibleSet.has(id) && !excluded.has(id));
+  const overclassified = [...excluded.keys()].filter(id => !rosterSet.has(id));
+  if (uncovered.length || overclassified.length || eligible.length + excluded.size !== rosterIds.length) {
+    fail('STRATEGY_TARGET_COVERAGE_PARTITION_INCOMPLETE',
+      `${skill.name} coverage must classify each roster member as eligible or explicitly excluded`,
+      { uncovered, overclassified, rosterCount: rosterIds.length, eligibleCount: eligible.length, excludedCount: excluded.size });
+  }
+
+  const candidateIds = validatedSpecs.flatMap(spec => [
+    ...(spec.targetId == null ? [] : [spec.targetId]),
+    ...spec.targetIds
+  ]);
+  if (skill.kind === 'support') {
+    if (candidateIds.some(id => !eligibleSet.has(id))) {
+      fail('STRATEGY_TARGET_COVERAGE_CANDIDATE_NOT_ELIGIBLE',
+        `${skill.name} target candidates include a unit not declared eligible`,
+        { candidateIds, eligibleUnitIds: eligible });
+    }
+    const countOnly = validatedSpecs.filter(spec => spec.targetId == null && spec.targetIds.length === 0
+      && spec.targetCount != null);
+    if (countOnly.length) {
+      if (validatedSpecs.length !== 1 || countOnly.length !== 1 || countOnly[0].targetCount !== eligible.length) {
+        fail('STRATEGY_TARGET_COVERAGE_CANDIDATES_MISMATCH',
+          `${skill.name} count-only support candidate must represent the complete declared eligible set`,
+          { targetCount: countOnly[0]?.targetCount, eligibleCount: eligible.length });
+      }
+    } else if (candidateIds.length && (candidateIds.length !== eligibleSet.size
+        || new Set(candidateIds).size !== candidateIds.length
+        || candidateIds.some(id => !eligibleSet.has(id))
+        || eligible.some(id => !candidateIds.includes(id)))) {
+      // Compare the ordered candidate multiset, not only its distinct values.
+      // A duplicate recipient used to pass when the Set size happened to equal
+      // the eligible-set size (for example [A, B, B] against {A, B}).
+      fail('STRATEGY_TARGET_COVERAGE_CANDIDATES_MISMATCH',
+        `${skill.name} explicit support candidate IDs must cover each declared eligible unit exactly once`,
+        { candidateIds, eligibleUnitIds: eligible });
+    } else if (!candidateIds.length && eligible.length) {
+      fail('STRATEGY_TARGET_COVERAGE_CANDIDATES_MISMATCH',
+        `${skill.name} has eligible support recipients but no candidate representation`,
+        { eligibleUnitIds: eligible });
+    }
+  } else if (skill.name === 'Aegis Intervention') {
+    const expectedRecipientSets = listAegisRecipientSets(roster, actor);
+    const expectedSetKeys = expectedRecipientSets.map(aegisRecipientSetKey);
+    const expectedPairs = new Set();
+    for (const targetId of eligible) for (const recipientKey of expectedSetKeys) {
+      expectedPairs.add(`${targetId}\u0000${recipientKey}`);
+    }
+    const seenPairs = new Set();
+    for (const spec of validatedSpecs) {
+      if (spec.targetId == null || spec.targetIds.length) {
+        fail('STRATEGY_AEGIS_TARGET_SPEC_UNSUPPORTED',
+          'Aegis Intervention requires an enemy targetId plus recipient-set metadata');
+      }
+      const recipientKey = aegisRecipientSetKey(spec.targetMetadata?.aegisRecipientIds);
+      const key = `${String(spec.targetId)}\u0000${recipientKey}`;
+      if (!expectedPairs.has(key) || seenPairs.has(key)) {
+        fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INVALID',
+          'Aegis target provider supplied an unknown or duplicate enemy/recipient-set combination', {
+            targetId: spec.targetId, recipientIds: spec.targetMetadata?.aegisRecipientIds || []
+          });
+      }
+      seenPairs.add(key);
+    }
+    if (seenPairs.size !== expectedPairs.size) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INCOMPLETE',
+        'Aegis target provider must enumerate every legal one- or two-recipient combination for every eligible enemy', {
+          expectedCount: expectedPairs.size, actualCount: seenPairs.size,
+          missing: [...expectedPairs].filter(key => !seenPairs.has(key)).slice(0, 50)
+        });
+    }
+  } else {
+    if (candidateIds.length !== eligible.length || new Set(candidateIds).size !== candidateIds.length
+        || candidateIds.some(id => !eligibleSet.has(id)) || eligible.some(id => !candidateIds.includes(id))) {
+      fail('STRATEGY_TARGET_COVERAGE_CANDIDATES_MISMATCH',
+        `${skill.name} target candidates must enumerate every eligible unit exactly once`,
+        { candidateIds, eligibleUnitIds: eligible });
+    }
+  }
+
+  return {
+    evaluatedUnitIds: evaluated,
+    eligibleUnitIds: eligible,
+    excludedUnits: rosterIds.filter(id => excluded.has(id)).map(unitId => ({ unitId, ...excluded.get(unitId) }))
+  };
+}
+
+function createTargetCoverage(roster, eligibleUnitIds, evidence, reason = 'not eligible under supplied target rule') {
+  const eligible = new Set(eligibleUnitIds.map(String));
+  return {
+    evaluatedUnitIds: roster.map(unit => String(unit.id)),
+    eligibleUnitIds: [...eligible],
+    excludedUnits: roster.filter(unit => !eligible.has(String(unit.id))).map(unit => ({
+      unitId: String(unit.id),
+      // Vacancy identity is structural and takes precedence over a generic
+      // target-exclusion reason supplied by the built-in catalog path.
+      reason: unit.slotVacant === true ? 'vacant_slot' : reason,
+      evidence: unit.slotVacant === true
+        ? `${evidence}; fixed five-slot vacancy is structurally non-targetable`
+        : evidence
+    }))
+  };
+}
+
+function validateResourceTransition(transition, skillName) {
+  if (transition == null) return;
+  const invalid = (message, details = {}) => fail(
+    'STRATEGY_RESOURCE_TRANSITION_INVALID', `${skillName} resourceTransition ${message}`, details
+  );
+  if (typeof transition !== 'object' || Array.isArray(transition)) {
+    invalid('must be null or an object');
+  }
+
+  const keys = Object.keys(transition).sort();
+  if (Object.prototype.hasOwnProperty.call(transition, 'formula')) {
+    if (keys.length !== 1 || keys[0] !== 'formula') {
+      invalid('cannot mix a captured formula with action-gain fields or unknown fields', { fields: keys });
+    }
+    const formula = transition.formula;
+    if (!formula || typeof formula !== 'object' || Array.isArray(formula)) {
+      invalid('formula must be an object');
+    }
+    const required = ['after', 'before', 'consumed_before_gain', 'max'];
+    const formulaKeys = Object.keys(formula).sort();
+    const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(formula, key));
+    const unknown = formulaKeys.filter(key => !required.includes(key));
+    if (missing.length || unknown.length) {
+      invalid('formula must contain exactly before, after, max and consumed_before_gain', { missing, unknown });
+    }
+    for (const key of ['before', 'after', 'max']) {
+      if (typeof formula[key] !== 'number' || !Number.isFinite(formula[key]) || formula[key] < 0) {
+        invalid(`formula.${key} must be finite and nonnegative`, { field: key, value: formula[key] });
+      }
+    }
+    if (formula.max <= 0 || formula.before > formula.max || formula.after > formula.max || formula.after < formula.before) {
+      invalid('formula balances must satisfy 0 <= before <= after <= max and max > 0', {
+        before: formula.before, after: formula.after, max: formula.max
+      });
+    }
+    const consumed = formula.consumed_before_gain;
+    if (![false, true, 0, 1].includes(consumed)) {
+      invalid('formula.consumed_before_gain must be boolean or 0/1', { value: consumed });
+    }
+    const consumedBeforeGain = consumed === true || consumed === 1;
+    if (consumedBeforeGain && formula.before !== 0) {
+      invalid('formula.before must be zero after a full-meter pre-action consumption', { before: formula.before });
+    }
+    const expectedAfter = Math.min(formula.max, formula.before + 25);
+    if (formula.after !== expectedAfter) {
+      invalid('formula.after must reconcile to the captured +25 gain and cap', {
+        expectedAfter, actualAfter: formula.after, requestedGain: 25
+      });
+    }
+    return;
+  }
+
+  const required = ['consumeAtMax', 'gain', 'gainOnlyIfAlive', 'max'];
+  const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
+  const unknown = keys.filter(key => !required.includes(key));
+  if (missing.length || unknown.length) {
+    invalid('action-gain form must contain exactly gain, max, consumeAtMax and gainOnlyIfAlive', { missing, unknown });
+  }
+  if (typeof transition.gain !== 'number' || !Number.isFinite(transition.gain) || transition.gain < 0) {
+    invalid('gain must be finite and nonnegative', { gain: transition.gain });
+  }
+  if (transition.max !== null && (typeof transition.max !== 'number' || !Number.isFinite(transition.max) || transition.max <= 0)) {
+    invalid('max must be null (use explicit actor state) or a finite positive number', { max: transition.max });
+  }
+  if (typeof transition.consumeAtMax !== 'boolean' || typeof transition.gainOnlyIfAlive !== 'boolean') {
+    invalid('consumeAtMax and gainOnlyIfAlive must be explicit booleans', {
+      consumeAtMax: transition.consumeAtMax, gainOnlyIfAlive: transition.gainOnlyIfAlive
+    });
+  }
+}
+
+function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
+  }
+  for (const field of RESERVED_ENVELOPE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(envelope, field)) {
+      throw new TypeError(`action envelope may not override reserved field ${field}`);
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(envelope, 'turnBonus')
+      || typeof envelope.turnBonus !== 'number' || !Number.isFinite(envelope.turnBonus) || envelope.turnBonus < 0) {
+    fail('STRATEGY_TURN_BONUS_UNDECLARED', `${skill.name} requires an explicit nonnegative turnBonus`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(envelope, 'resourceTransition')) {
+    fail('STRATEGY_RESOURCE_TRANSITION_UNDECLARED', `${skill.name} requires an explicit resourceTransition object or null`);
+  }
+  validateResourceTransition(envelope.resourceTransition, skill.name);
+  const ledger = envelope.tokenTransition;
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    fail('STRATEGY_TOKEN_TRANSITION_MISSING', `${skill.name} requires an explicit tokenTransition`);
+  }
+  const missing = REQUIRED_TOKEN_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(ledger, key));
+  if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
+  for (const key of ['cost', 'gain', 'max']) {
+    if (typeof ledger[key] !== 'number' || !Number.isFinite(ledger[key]) || ledger[key] < 0) {
+      throw new TypeError(`${skill.name} tokenTransition.${key} must be finite and nonnegative`);
+    }
+  }
+  if (ledger.max <= 0 || !['before_action', 'after_action'].includes(ledger.costPhase)
+      || ledger.gainPhase !== 'after_action' || typeof ledger.gainOnlyIfActorAlive !== 'boolean') {
+    throw new TypeError(`${skill.name} tokenTransition phases/cap/survival policy are invalid`);
+  }
+  // Captured reference-cost invariant. Parts 18-20 show one stable base/effective
+  // cost for every skill in the shipped catalog. This is not a dynamic discount
+  // model: a changed effective cost must be separately capture-audited first.
+  const costRef = validateCanonicalSkillTokenCost(skill);
+  if (ledger.cost !== costRef.effectiveCost) {
+    fail('STRATEGY_SKILL_COST_MISMATCH', `${skill.name} action token cost ${ledger.cost} does not match captured effective cost ${costRef.effectiveCost}`, {
+      expectedCost: costRef.effectiveCost, actualCost: ledger.cost, observations: costRef.observations
+    });
+  }
+  if (typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
+    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a token balance compatible with ${skill.name}`);
+  }
+  if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
+    fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
+  }
+  if (ledger.cost > actor.tokens) return { affordable: false };
+
+  const evidence = envelope.evidence;
+  if (!evidence || typeof evidence !== 'object'
+      || !['turnBonus', 'resourceTransition', 'tokenTransition'].every(key => typeof evidence[key] === 'string' && evidence[key].trim())) {
+    fail('STRATEGY_ACTION_LEDGER_EVIDENCE_MISSING', `${skill.name} requires evidence for turnBonus, resourceTransition and tokenTransition`);
+  }
+
+  if (skill.name === 'Aegis Intervention') {
+    const outcomesRaw = envelope.riderOutcomes;
+    if (!outcomesRaw || typeof outcomesRaw !== 'object' || Array.isArray(outcomesRaw)) {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
+    }
+    const outcomes = readOwnDataTargetRecord(
+      outcomesRaw, 'Aegis Intervention riderOutcomes', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const aegisRaw = outcomes.aegisProtection;
+    if (!aegisRaw || typeof aegisRaw !== 'object' || Array.isArray(aegisRaw)) {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
+    }
+    const aegis = readOwnDataTargetRecord(
+      aegisRaw, 'Aegis Intervention aegisProtection', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const keys = Object.keys(aegis).sort();
+    if (keys.length !== 1 || keys[0] !== 'recipientIds') {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires only an explicit recipientIds outcome');
+    }
+    const ids = readOwnDataTargetArray(
+      aegis.recipientIds, 'Aegis Intervention envelope recipientIds',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'
+    ).map((id, index) => normalizeNativeTargetIdentity(
+      id, 'Aegis Intervention envelope recipientIds[' + index + ']',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'));
+    const actorIdentity = normalizeNativeTargetIdentity(
+      actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    if (ids.length < 1 || ids.length > 2
+        || ids.some(id => id === actorIdentity) || new Set(ids).size !== ids.length) {
+      fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis recipient IDs must be unique allies other than the Paladin');
+    }
+    const rosterById = new Map((roster || []).map(unit => [
+      normalizeNativeTargetIdentity(unit.id, 'Aegis roster unit ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'),
+      unit
+    ]));
+    const recipients = ids.map(id => rosterById.get(id));
+    if (recipients.some(unit => !unit || String(unit.side) !== String(actor.side)
+        || unit.alive !== true || !(Number(unit.hp) > 0))) {
+      fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis candidate recipients must be living same-team combatants in the current roster');
+    }
+    if (outcomes.sacredOathShield != null) {
+      const oath = readOwnDataTargetRecord(
+        outcomes.sacredOathShield, 'Aegis Sacred Oath co-grant outcome',
+        'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED');
+      const oathRecipient = Object.prototype.hasOwnProperty.call(oath, 'recipientId')
+        ? normalizeNativeTargetIdentity(
+          oath.recipientId, 'Aegis Sacred Oath recipientId',
+          'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED')
+        : null;
+      if (Object.keys(oath).length !== 1 || oathRecipient !== actorIdentity) {
+        fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED', 'Aegis co-grant must explicitly identify the Paladin as the Sacred Oath shield recipient');
+      }
+    }
+  }
+  if (skill.kind === 'atk') {
+    if (envelope.procCatalogComplete !== true || !Array.isArray(envelope.procConfig)) {
+      fail('STRATEGY_PROC_CATALOG_INCOMPLETE', `${skill.name} attack must declare a complete proc catalog and procConfig array`);
+    }
+  } else {
+    const resolvers = actionResolvers;
+    if (typeof resolvers[skill.name] !== 'function' && typeof resolvers[skill.kind] !== 'function') {
+      fail('STRATEGY_ACTION_RESOLVER_MISSING', `${skill.name} (${skill.kind}) has no registered native resolver`);
+    }
+    if (skill.name === 'Revive') {
+      if (envelope.expiryClock !== 'recipient_owner_turn') {
+        fail('STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED', 'Revive requires recipient_owner_turn shield expiry');
+      }
+      if (typeof evidence.expiryClock !== 'string' || !evidence.expiryClock.trim()) {
+        fail('STRATEGY_REVIVE_EXPIRY_EVIDENCE_MISSING', 'Revive requires evidence for its recipient owner-turn shield expiry');
+      }
+    }
+  }
+  return { affordable: true };
+}
+
+
+function stableDecisionValue(value, active = new WeakSet()) {
+  if (value === undefined) return { $veyraType: 'undefined' };
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+        'runtime roster and decision context cannot contain non-finite numbers');
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+      `runtime roster and decision context contain unsupported ${typeof value} value`);
+  }
+  if (active.has(value)) {
+    fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+      'runtime roster and decision context cannot contain circular references');
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+    fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+      'runtime roster and decision context must use plain objects and arrays');
+  }
+  active.add(value);
+  let normalized;
+  if (Array.isArray(value)) {
+    normalized = value.map(item => stableDecisionValue(item, active));
+  } else {
+    normalized = Object.fromEntries(Object.keys(value).sort().map(key => [key, stableDecisionValue(value[key], active)]));
+  }
+  active.delete(value);
+  return normalized;
+}
+
+function hashRuntimeDecisionState(roster, actorId, context) {
+  // Bind every enumerable scheduler/runtime field, not a hand-maintained allowlist.
+  // This catches new branch, queue, initiative or turn-position fields without
+  // silently leaving them outside the decision fingerprint.
+  const payload = stableDecisionValue({ actorId: String(actorId), roster, context: context ?? {} });
+  let serialized;
+  try {
+    serialized = JSON.stringify(payload);
+  } catch (cause) {
+    fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+      'runtime roster and decision context must be JSON-serializable for decision binding',
+      { cause: cause && cause.message ? cause.message : String(cause) });
+  }
+  if (typeof serialized !== 'string') {
+    fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+      'runtime roster and decision context did not produce a JSON decision binding');
+  }
+  return sha256Hex(serialized);
+}
+
+const DECISION_BINDING_FIELDS = Object.freeze([
+  'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256',
+  'callbackKind', 'callbackInvocation', 'requestSha256'
+]);
+
+function buildProviderCallbackBinding(decisionBinding, callbackKind, request, callbackInvocation) {
+  const canonicalRequest = stableDecisionValue({ callbackKind, request });
+  const serialized = JSON.stringify(canonicalRequest);
+  return {
+    ...structuredClone(decisionBinding),
+    callbackKind,
+    callbackInvocation,
+    requestSha256: sha256Hex(serialized)
+  };
+}
+
+function providerCallbackContext(decisionContext, callbackBinding) {
+  return {
+    ...structuredClone(decisionContext),
+    runtimeProviderCallbackBinding: structuredClone(callbackBinding)
+  };
+}
+
+function assertDecisionBindingEcho(result, expected, providerName, actorId, skillName) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    fail('STRATEGY_PROVIDER_DECISION_BINDING_RESULT_INVALID',
+      `${providerName} must return an object carrying the current decision binding`,
+      { providerName, actorId: String(actorId), skillName: skillName || null });
+  }
+  const supplied = result.decisionBinding;
+  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied)) {
+    fail('STRATEGY_PROVIDER_DECISION_BINDING_MISSING',
+      `${providerName} must echo context.runtimeDecisionBinding when strict decision binding is enabled`,
+      { providerName, actorId: String(actorId), skillName: skillName || null });
+  }
+  const keys = Object.keys(supplied);
+  const missing = DECISION_BINDING_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(supplied, key));
+  const unknown = keys.filter(key => !DECISION_BINDING_FIELDS.includes(key));
+  const mismatched = DECISION_BINDING_FIELDS.filter(key => Object.prototype.hasOwnProperty.call(supplied, key)
+    && supplied[key] !== expected[key]);
+  if (missing.length || unknown.length || mismatched.length) {
+    fail('STRATEGY_PROVIDER_DECISION_BINDING_MISMATCH',
+      `${providerName} returned a stale or malformed decision binding for ${actorId}:${skillName || '(decision)'}`,
+      {
+        providerName, actorId: String(actorId), skillName: skillName || null,
+        missingFields: missing, unknownFields: unknown.sort(), mismatchedFields: mismatched,
+        expected: structuredClone(expected), supplied: structuredClone(supplied)
+      });
+  }
+  return true;
+}
+
+function withoutDecisionBinding(result) {
+  const { decisionBinding, ...payload } = result;
+  return payload;
+}
+
+function validateRuntimeSkillInventoryReaderResult(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous object');
+  }
+  const expected = ['complete', 'evidence', 'skillNames'];
+  const keys = Object.keys(result);
+  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(result, key));
+  const unknown = keys.filter(key => !expected.includes(key));
+  if (missing.length || unknown.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames',
+      { missingFields: missing, unknownFields: unknown.sort() });
+  }
+  if (result.complete !== true) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
+      'runtimeSkillInventoryProvider must explicitly return complete:true');
+  }
+  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a nonempty source evidence reference');
+  }
+  if (!Array.isArray(result.skillNames)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an array');
+  }
+  return {
+    complete: true,
+    evidence: result.evidence.trim(),
+    skillNames: result.skillNames.slice()
+  };
+}
+
+function actorKnownSkillNames(skills) {
+  if (!Array.isArray(skills)) throw new TypeError('actorKnownSkills must be an array');
+  return skills.map((skill, index) => {
+    if (typeof skill === 'string') return skill.trim();
+    if (!skill || typeof skill !== 'object' || Array.isArray(skill)) {
+      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+    }
+    const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+    }
+    return name.trim();
+  });
+}
+
+function assertActorKnownSkillsMatchInventory(actorKnownSkills, inventory, actorId) {
+  const projectedNames = actorKnownSkillNames(actorKnownSkills);
+  if (new Set(projectedNames).size !== projectedNames.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OBSERVATION_DUPLICATE',
+      `actorKnownSkills contains duplicate names for actor ${actorId}`);
+  }
+  const expected = inventory.skillNames.slice().sort();
+  const actual = projectedNames.slice().sort();
+  if (expected.length !== actual.length || expected.some((name, index) => name !== actual[index])) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OBSERVATION_MISMATCH',
+      `actorKnownSkills must exactly match the decision-bound runtime skill inventory for actor ${actorId}`,
+      { actorId: String(actorId), inventorySkillNames: expected, observationSkillNames: actual });
+  }
+  return true;
+}
+
+function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillNames, required, inventoryOverride = null) {
+  const inventory = inventoryOverride ?? (context && typeof context === 'object' && !Array.isArray(context)
+    ? context.actorSkillInventory : null);
+  if (inventory == null) {
+    if (required) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_REQUIRED',
+        `actor ${actorId} requires a complete decision-bound runtime skill inventory`,
+        { actorId: String(actorId), decisionKey: context && context.decisionKey != null ? String(context.decisionKey) : null });
+    }
+    return {
+      skillNames: classKitSkillNames.slice(),
+      evidence: null,
+      mode: 'legacy_class_kit_fallback'
+    };
+  }
+  if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INVALID', 'actorSkillInventory must be an object');
+  }
+  const allowedFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
+  const unknownFields = Object.keys(inventory).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(inventory, key));
+  if (unknownFields.length || missingFields.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SCHEMA_INVALID',
+      'actorSkillInventory must contain exactly complete, evidence, actorId, decisionKey and skillNames',
+      { missingFields, unknownFields: unknownFields.sort() });
+  }
+  if (inventory.complete !== true) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INCOMPLETE', 'actorSkillInventory must explicitly declare complete:true');
+  }
+  if (typeof inventory.evidence !== 'string' || !inventory.evidence.trim()) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_EVIDENCE_MISSING', 'actorSkillInventory requires nonempty source evidence');
+  }
+  if (String(inventory.actorId) !== String(actorId) || actor == null || String(actor.id) !== String(actorId)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_ACTOR_MISMATCH',
+      'actorSkillInventory actorId must match the current decision actor',
+      { expectedActorId: String(actorId), suppliedActorId: inventory.actorId == null ? null : String(inventory.actorId) });
+  }
+  if (typeof context?.decisionKey !== 'string' || !context.decisionKey.trim()
+      || typeof inventory.decisionKey !== 'string' || !inventory.decisionKey.trim()
+      || inventory.decisionKey !== context.decisionKey) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DECISION_MISMATCH',
+      'actorSkillInventory decisionKey must exactly match the current provider decisionKey',
+      { contextDecisionKey: context?.decisionKey ?? null, inventoryDecisionKey: inventory.decisionKey ?? null });
+  }
+  if (!Array.isArray(inventory.skillNames)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SKILLS_INVALID', 'actorSkillInventory.skillNames must be an array');
+  }
+  const skillNames = inventory.skillNames.map((name, index) => {
+    if (typeof name !== 'string' || !name.trim()) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SKILL_NAME_INVALID',
+        `actorSkillInventory.skillNames[${index}] must be a nonempty string`, { index });
+    }
+    return name.trim();
+  });
+  if (new Set(skillNames).size !== skillNames.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
+  }
+  const classKit = new Set(classKitSkillNames);
+  const unknownSkills = skillNames.filter(name => !classKit.has(name));
+  if (unknownSkills.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
+      `runtime skill inventory contains skills outside ${actor.class}'s canonical class kit: ${unknownSkills.join(', ')}`,
+      { actorClass: actor.class, unknownSkills });
+  }
+  return {
+    skillNames,
+    evidence: {
+      complete: true,
+      source: inventory.evidence,
+      actorId: String(actorId),
+      decisionKey: inventory.decisionKey,
+      skillNames: skillNames.slice()
+    },
+    mode: 'decision_bound_runtime_inventory'
+  };
+}
+
+/**
+ * Build a legal-action provider from the V4 skill catalog plus explicit rule providers.
+ *
+ * availabilityProvider({roster, actor, skill, context}) ->
+ *   { status: 'available'|'unavailable', evidence, gates: { cooldown, charges, ultimateReadiness, resourceReadiness, statusRestrictions, modeRestrictions, skillSpecificRestrictions } }
+ *
+ * Native evidence overrides resourceReadiness only for R169 full-meter
+ * ultimates, R182/R187-listed (skill, explicit advancedResourceName) pairs,
+ * the R188 Judgment Bash/Oath pair in explicit solo 1v1 context, and the R190
+ * Judgment Bash/Oath pair only at captured resource values in an exact 5v5 roster, and
+ * the R189 canonical Heal/Revive actions whose complete captured action rows
+ * use fixed token costs and contain no advanced-resource transition.
+ * Each gate is { status: 'satisfied'|'blocked'|'not_applicable'|'unknown', evidence, reason? }.
+ * Unknown provider-owned gates fail closed. The ultimateReadiness slot is replaced by a
+ * native 100/100 derivation for catalogued ultimates; providers should mark it not_applicable.
+ * An 'available' aggregate is valid only when every gate is satisfied or explicitly not_applicable;
+ * an 'unavailable' aggregate must agree with at least one blocked gate.
+ *
+ * targetProvider({roster, actor, skill, context}) ->
+ *   { complete: true, evidence, targets: [{targetId?, targetIds?, targetCount?, metadata?}],
+ *     coverage: { evaluatedUnitIds, eligibleUnitIds, excludedUnits: [{unitId, reason, evidence}] } }
+ * Coverage must partition the complete roster; attack/heal/revive candidates must equal
+ * the eligible IDs exactly. This audits provider completeness, not the underlying game rule.
+ *
+ * actionEnvelopeProvider({roster, actor, skill, target, targetSpec, context}) ->
+ *   { turnBonus, resourceTransition, tokenTransition, evidence, ...native-action fields }
+ *
+ * The generator derives only the observed 100/100 ultimate precondition; it does not infer cooldowns, target restrictions,
+ * Heal thresholds, dynamic cost modifications or proc opportunities. Captured Revive is
+ * a repeatable Cleric-line action, but readiness/cooldown remains a provider responsibility.
+ */
+function validateReviveRecipientStateProjection(projection, skill) {
+  const invalid = () => fail(
+    'STRATEGY_REVIVE_RECIPIENT_PROJECTION_INVALID',
+    'R423 Revive recipient projection must retain the exact same-response typed same-side roster without raw identifiers'
+  );
+  const projectionFields = [
+    'schema', 'completeness', 'descriptorBindingSha256', 'responseIdentitySha256',
+    'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
+    'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
+  ].sort();
+  const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!projection || typeof projection !== 'object' || Array.isArray(projection)
+      || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
+      || !['complete', 'incomplete'].includes(projection.completeness)
+      || typeof projection.evidence !== 'string' || !projection.evidence.trim()
+      || !isDigest(projection.descriptorBindingSha256)
+      || projection.descriptorBindingSha256 !== sha256Hex(skillBook().skills[skill.name])
+      || !isDigest(projection.responseIdentitySha256)
+      || !isDigest(projection.turnIdentitySha256)
+      || !isDigest(projection.actorIdentitySha256)
+      || !['ally', 'enemy'].includes(projection.actorSide)
+      || projection.actorSideSourcePath !== 'turn.side'
+      || projection.targetSide !== projection.actorSide
+      || projection.targetSideSourcePath !== 'teams.' + projection.targetSide + '.players_by_num'
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || projection.targetCount !== projection.recipients.length
+      || !Array.isArray(projection.unresolvedFields)) {
+    invalid();
+  }
+  const recipientFields = [
+    'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
+    'shieldSourceState', 'reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState',
+    'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+  ].sort();
+  const keys = new Set();
+  const unresolved = [];
+  const allowedStates = {
+    hpSourceState: new Set(['number_zero', 'number_positive']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
+    maxHpSourceState: new Set(['number_positive']),
+    shieldSourceState: new Set(['number_zero', 'number_positive'])
+  };
+  for (const row of projection.recipients) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== recipientFields.join('|')
+        || !isDigest(row.targetKey) || keys.has(row.targetKey)
+        || row.targetSide !== projection.actorSide
+        || row.targetSideSourcePath !== projection.targetSideSourcePath
+        || row.sameSideAsActor !== true) {
+      invalid();
+    }
+    keys.add(row.targetKey);
+    for (const [field, allowed] of Object.entries(allowedStates)) {
+      if (typeof row[field] !== 'string' || !row[field]) invalid();
+      if (!allowed.has(row[field])) unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+    }
+    if (typeof row.reviveShieldAmountSourceState !== 'string'
+        || !row.reviveShieldAmountSourceState
+        || typeof row.reviveShieldTurnsSourceState !== 'string'
+        || !row.reviveShieldTurnsSourceState) invalid();
+    const defeated = ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
+      && row.hpSourceState === 'number_zero';
+    if (defeated) {
+      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+        if (!['number_zero', 'number_positive'].includes(row[field])) {
+          unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
         }
       }
-    });
-    assert.equal(transportResult.status, 'shadow_only');
-    assert.equal(transportResult.legalActionCount, 5);
-    assert.equal(transportResult.selectionStatus, 'abstain_unresolved_action_outcomes');
-    assert.equal(transportResult.chosenAction, null);
-    assert.equal(transportResult.submission.requestSent, false);
-    assert.equal(submitCalls, 0);
+    }
   }
-
-  // Positive-shaped event payloads must still satisfy the exact Engine
-  // recipient contract before the Native envelope may call them complete.
-  // Malformed rows stay outcome-unresolved while all five legal target
-  // candidates remain visible; they never reach policy ranking or transport.
-  const assertOutcomeRemainsUnresolved = ({ skillName, outcomeTargetMetadata, mutatePayload, reasonCode }) => {
-    const row = skillName === 'Blessed Recovery'
-      ? { skillName, className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 0, skillCost: 8 }
-      : { skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 100,
-          resourceCost: 0, requiresFullResource: 1, skillCost: 15 };
-    const fixture = currentViewerFixture({ ...row, outcomeTargetMetadata, mutatePayload });
-    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
-    assert.equal(actions.length, 5, skillName + ': invalid event-time heal recipients must not erase legal target candidates');
-    assert.equal(actions.every(action => action.outcomeStatus === 'unresolved'), true,
-      skillName + ': invalid event-time recipient rows remain outcome-unresolved');
-    assert.equal(actions.every(action => action.outcomeReasonCode === reasonCode), true);
-    assert.equal(actions.every(action => action.riderOutcomes == null), true,
-      skillName + ': malformed recipient information must not reach the Engine as a resolved rider outcome');
-    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
-      .find(item => item.skillName === skillName);
-    assert.equal(disposition.status, 'legal_candidates_outcome_unresolved');
-    assert.equal(disposition.legalActionCount, 5);
-    assert.equal(disposition.outcomeStatus, 'unresolved');
-  };
-
-  const blessedEvidence = 'synthetic test evidence: recipient row is intentionally invalid';
-  const blessedBase = { cleanse: null, evidence: blessedEvidence };
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [
-        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
-        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
-      ]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase,
-      cleanse: { effectName: 'Poison', recipientId: 'game-client:enemy:1' },
-      recipientHeals: []
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    outcomeTargetMetadata: { blessedRecovery: {
-      cleanse: { effectName: 'Frostfire', recipientId: 'game-client:ally:1' },
-      evidence: blessedEvidence,
-      recipientHeals: []
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Blessed Recovery',
-    reasonCode: 'blessed_recovery_outcome_unresolved',
-    mutatePayload(payload) {
-      payload.teams.ally.players_by_num['2'].alive = false;
-      payload.teams.ally.players_by_num['2'].hp = 0;
-    },
-    outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
-    } }
-  });
-
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Heaven Mercy',
-    reasonCode: 'heaven_mercy_outcome_unresolved',
-    outcomeTargetMetadata: { heavenMercy: {
-      casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Heaven Mercy',
-    reasonCode: 'heaven_mercy_outcome_unresolved',
-    outcomeTargetMetadata: { heavenMercy: {
-      casterHealApplied: 10,
-      recipientHeals: [
-        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
-        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
-      ]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Heaven Mercy',
-    reasonCode: 'heaven_mercy_outcome_unresolved',
-    outcomeTargetMetadata: { heavenMercy: {
-      casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
-    } }
-  });
-  assertOutcomeRemainsUnresolved({
-    skillName: 'Heaven Mercy',
-    reasonCode: 'heaven_mercy_outcome_unresolved',
-    mutatePayload(payload) {
-      payload.teams.ally.players_by_num['2'].alive = false;
-      payload.teams.ally.players_by_num['2'].hp = 0;
-    },
-    outcomeTargetMetadata: { heavenMercy: {
-      casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
-    } }
-  });
-
-  // A fully well-formed team record remains accepted; the new validation
-  // narrows malformed outcome handling rather than disabling conditional rows.
-  {
-    const fixture = currentViewerFixture({
-      skillName: 'Blessed Recovery', className: 'Saint', role: 'Cleric',
-      resourceName: 'Grace', resource: 0, skillCost: 8,
-      outcomeTargetMetadata: { blessedRecovery: {
-        cleanse: null,
-        evidence: 'synthetic positive control: fully typed same-side recipient',
-        recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
-      } }
-    });
-    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
-    assert.equal(actions.length, 5);
-    assert.equal(actions.every(action => action.outcomeStatus == null), true);
-    const expectedOutcome = {
-      cleanse: null,
-      evidence: 'synthetic positive control: fully typed same-side recipient',
-      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
-    };
-    assert.deepEqual(actions.map(action => action.riderOutcomes?.blessedRecovery),
-      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
-      'the complete event-time Blessed Recovery outcome must be preserved for every legal target');
+  if (projection.unresolvedFields.includes('currentViewerIdentity:unresolved')) {
+    unresolved.push('currentViewerIdentity:unresolved');
   }
-  {
-    const fixture = currentViewerFixture({
-      skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric',
-      resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
-      outcomeTargetMetadata: { heavenMercy: {
-        casterHealApplied: 10,
-        recipientHeals: [{ recipientId: 'game-client:ally:1', appliedAmount: 10 }, { recipientId: 'game-client:ally:2', appliedAmount: 8 }]
-      } }
-    });
-    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
-    assert.equal(actions.length, 5);
-    assert.equal(actions.every(action => action.outcomeStatus == null), true);
-    const expectedOutcome = {
-      casterHealApplied: 10,
-      recipientHeals: [
-        { recipientId: 'game-client:ally:1', appliedAmount: 10 },
-        { recipientId: 'game-client:ally:2', appliedAmount: 8 }
-      ]
-    };
-    assert.deepEqual(actions.map(action => action.riderOutcomes?.heavenMercy),
-      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
-      'the complete event-time Heaven Mercy outcome must be preserved for every legal target');
+  unresolved.sort();
+  if (projection.unresolvedFields.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(projection.unresolvedFields).size !== projection.unresolvedFields.length
+      || projection.unresolvedFields.slice().sort().join('|') !== unresolved.join('|')
+      || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
+    invalid();
   }
-
-  console.log('R445 conditional rider outcome contract passed: Spellbreaker Cut, Blessed Recovery and Heaven Mercy retain all independently legal targets but never rank or submit with missing event-time outcome evidence.');
+  return structuredClone(projection);
 }
 
-main().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+function createReviveRecipientStateCoverageR489(projection) {
+  if (!projection || projection.completeness !== 'complete'
+      || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || !projection.recipients.some(row => row && row.sameSideAsActor === true
+        && ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
+        && row.hpSourceState === 'number_zero')) return null;
+  const rows = projection.recipients.map(recipient => ({
+    targetKey: recipient.targetKey,
+    hpSourceState: recipient.hpSourceState,
+    aliveSourceState: recipient.aliveSourceState,
+    maxHpSourceState: recipient.maxHpSourceState,
+    shieldSourceState: recipient.shieldSourceState,
+    reviveShieldAmountSourceState: recipient.reviveShieldAmountSourceState,
+    reviveShieldTurnsSourceState: recipient.reviveShieldTurnsSourceState,
+    descriptorBindingSha256: projection.descriptorBindingSha256,
+    responseIdentitySha256: projection.responseIdentitySha256,
+    turnIdentitySha256: projection.turnIdentitySha256,
+    actorIdentitySha256: projection.actorIdentitySha256,
+    actorSide: projection.actorSide,
+    actorSideSourcePath: 'turn.side',
+    targetSide: recipient.targetSide,
+    targetSideSourcePath: recipient.targetSideSourcePath,
+    sameSideAsActor: true
+  }));
+  rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
+  const recipientSetSha256 = sha256Hex(rows);
+  return {
+    schema: 'veyra.r489.revive_recipient_state_coverage.v3',
+    completeness: 'complete',
+    descriptorBindingSha256: projection.descriptorBindingSha256,
+    responseIdentitySha256: projection.responseIdentitySha256,
+    turnIdentitySha256: projection.turnIdentitySha256,
+    actorIdentitySha256: projection.actorIdentitySha256,
+    actorSide: projection.actorSide,
+    actorSideSourcePath: 'turn.side',
+    targetCount: rows.length,
+    recipientSetSha256,
+    targets: rows.map(row => ({ ...row, recipientBindingSha256: recipientSetSha256 }))
+  };
+}
+
+function reviveRecipientStateDiagnosticFields(projection) {
+  if (!projection) return {};
+  const coverage = createReviveRecipientStateCoverageR489(projection);
+  return {
+    reviveRecipientStateProjection: structuredClone(projection),
+    ...(coverage ? { reviveRecipientStateCoverage: coverage } : {})
+  };
+}
+
+function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
+  if (!targetSet || typeof targetSet !== 'object' || Array.isArray(targetSet)
+      || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
+  const expected = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
+  const hasReviveProjection = skillName === 'Revive'
+    && Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection');
+  const fields = Object.keys(targetSet).sort();
+  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(targetSet, key));
+  const unknown = fields.filter(key => !expected.includes(key)
+    && !(hasReviveProjection && key === 'reviveRecipientStateProjection'));
+  if (missing.length || unknown.length || targetSet.status !== 'unresolved'
+      || targetSet.reasonCode !== 'target_set_input_unknown'
+      || !Array.isArray(targetSet.unresolvedInputs) || targetSet.unresolvedInputs.length === 0
+      || targetSet.unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(targetSet.unresolvedInputs).size !== targetSet.unresolvedInputs.length
+      || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()) {
+    fail('STRATEGY_TARGET_SET_UNRESOLVED_SCHEMA_INVALID',
+      `${skillName} unresolved target set must contain exactly status, reasonCode, unresolvedInputs and evidence (plus an optional Revive diagnostic projection)`,
+      { missingFields: missing, unknownFields: unknown, status: targetSet.status, reasonCode: targetSet.reasonCode });
+  }
+  return {
+    reasonCode: targetSet.reasonCode,
+    unresolvedInputs: targetSet.unresolvedInputs.slice().sort(),
+    evidence: targetSet.evidence,
+    ...(hasReviveProjection
+      ? { reviveRecipientStateProjection: validateReviveRecipientStateProjection(
+        targetSet.reviveRecipientStateProjection, skill
+      ) } : {})
+  };
+}
+
+function createNativeLegalActionProvider({
+  availabilityProvider,
+  targetProvider,
+  actionEnvelopeProvider,
+  actionResolvers = {},
+  catalog = skillBook(),
+  rulesetId = 'v4-explicit-rule-providers',
+  maxActions = 256,
+  requireRuntimeSkillInventory = false,
+  runtimeSkillInventoryProvider = null,
+  runtimeSkillInventoryProviderId = null,
+  runtimeSkillInventoryProviderConfigHash = null,
+  requireDecisionBindingEcho = false,
+  unresolvedAvailabilityPolicy = 'exclude_skill'
+} = {}) {
+  if (typeof availabilityProvider !== 'function') throw new TypeError('availabilityProvider is required and must return explicit evidence-bearing assessments for all seven eligibility gates');
+  if (typeof actionEnvelopeProvider !== 'function') throw new TypeError('actionEnvelopeProvider is required');
+  const configuredActionResolvers = composeCaptureBackedActionResolvers(actionResolvers);
+  const resolvedActionResolverTables = new WeakSet();
+  const resolveActionResolvers = overrides => {
+    const resolved = composeCaptureBackedActionResolvers(configuredActionResolvers, overrides);
+    resolvedActionResolverTables.add(resolved);
+    return resolved;
+  };
+  if (!catalog || !catalog.kits || !catalog.skills) throw new TypeError('catalog must contain skills and kits');
+  // The legal-action catalog is part of the deterministic ruleset. Snapshot it
+  // at provider construction so caller mutation cannot change actions halfway
+  // through a search/replay.
+  const catalogSnapshot = structuredClone(catalog);
+  if (typeof rulesetId !== 'string' || !rulesetId.trim()) throw new TypeError('rulesetId must be a nonempty string');
+  if (!Number.isInteger(maxActions) || maxActions < 1 || maxActions > 10000) throw new RangeError('maxActions must be in [1,10000]');
+  if (typeof requireRuntimeSkillInventory !== 'boolean') throw new TypeError('requireRuntimeSkillInventory must be boolean');
+  if (typeof requireDecisionBindingEcho !== 'boolean') throw new TypeError('requireDecisionBindingEcho must be boolean');
+  if (!['error', 'exclude_skill'].includes(unresolvedAvailabilityPolicy)) {
+    throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
+  }
+  if (requireDecisionBindingEcho && (!requireRuntimeSkillInventory || typeof runtimeSkillInventoryProvider !== 'function')) {
+    throw new TypeError('requireDecisionBindingEcho=true requires a decision-bound runtimeSkillInventoryProvider');
+  }
+  if (runtimeSkillInventoryProvider != null && typeof runtimeSkillInventoryProvider !== 'function') {
+    throw new TypeError('runtimeSkillInventoryProvider must be a synchronous function');
+  }
+  if (runtimeSkillInventoryProvider != null && !requireRuntimeSkillInventory) {
+    throw new TypeError('runtimeSkillInventoryProvider requires requireRuntimeSkillInventory=true');
+  }
+  if (runtimeSkillInventoryProvider != null) {
+    if (typeof runtimeSkillInventoryProviderId !== 'string' || !runtimeSkillInventoryProviderId.trim()) {
+      throw new TypeError('runtimeSkillInventoryProviderId is required when runtimeSkillInventoryProvider is configured');
+    }
+    if (typeof runtimeSkillInventoryProviderConfigHash !== 'string'
+        || !/^[0-9a-f]{64}$/i.test(runtimeSkillInventoryProviderConfigHash)) {
+      throw new TypeError('runtimeSkillInventoryProviderConfigHash must be a 64-character SHA-256 digest');
+    }
+  } else if (runtimeSkillInventoryProviderId != null || runtimeSkillInventoryProviderConfigHash != null) {
+    throw new TypeError('runtime skill inventory provider identity/hash cannot be supplied without the provider');
+  }
+
+  let runtimeInventoryInvocation = 0;
+  let runtimeProviderCallbackInvocation = 0;
+
+  const legalActionsProvider = function legalActionsProvider(rosterInput, actorId, context = {}, actionResolversOverride = null) {
+    actorId = normalizeNativeTargetIdentity(actorId, 'native action actorId', 'STRATEGY_ACTOR_ID_INVALID');
+    const decisionActionResolvers = actionResolversOverride == null
+      ? configuredActionResolvers
+      : (resolvedActionResolverTables.has(actionResolversOverride)
+        ? actionResolversOverride
+        : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
+    if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+    // Reject accessor/object IDs before structuredClone. Cloning an object with
+    // user-defined coercion methods can throw DataCloneError before the catalog
+    // gets a chance to return its typed identity-boundary failure.
+    validateNativeRosterIdentitiesBeforeClone(rosterInput);
+    const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
+    const roster = structuredClone(safeRosterInput);
+    const byId = unitMap(roster);
+    const actor = byId.get(String(actorId));
+    if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
+    if (actor.slotVacant === true) {
+      fail('STRATEGY_ACTOR_VACANT_SLOT_INVALID', `vacant initiative slot ${actorId} cannot act`, { actorId: String(actorId) });
+    }
+    if (actor.alive !== true || !(Number(actor.hp) > 0)) throw new RangeError(`actor ${actorId} is not alive`);
+    // Research.63/117 establish that Stun is consumed during owner-start after
+    // target-owned DOT processing. The catalog must never create actions while
+    // that scheduled skip is still pending; it does not consume Stun itself.
+    validateActorStunActionBoundary(actor, actorId);
+    if (typeof actor.class !== 'string' || !Array.isArray(catalogSnapshot.kits[actor.class])) {
+      fail('STRATEGY_CLASS_KIT_MISSING', `no skill kit exists for actor class ${actor.class || '(missing)'}`);
+    }
+
+    const classKitSkillNames = catalogSnapshot.kits[actor.class];
+    let decisionContext = context;
+    let inventoryOverride = null;
+    let decisionBinding = null;
+    if (runtimeSkillInventoryProvider) {
+      if (Object.prototype.hasOwnProperty.call(context, 'runtimeDecisionBinding')) {
+        fail('STRATEGY_RUNTIME_DECISION_BINDING_CONTEXT_CONFLICT',
+          'runtimeDecisionBinding is engine-owned and must not be supplied by caller context');
+      }
+      if (Object.prototype.hasOwnProperty.call(context, 'actorSkillInventory')) {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_CONTEXT_CONFLICT',
+          'do not combine runtimeSkillInventoryProvider with caller-supplied context.actorSkillInventory');
+      }
+      runtimeInventoryInvocation += 1;
+      const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
+      const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
+      const readerResult = runtimeSkillInventoryProvider({
+        roster: structuredClone(roster),
+        actor: structuredClone(actor),
+        actorId: String(actorId),
+        context: structuredClone(context),
+        decisionKey,
+        decisionStateSha256
+      });
+      if (readerResult && typeof readerResult.then === 'function') {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+          'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
+      }
+      const normalizedReaderResult = validateRuntimeSkillInventoryReaderResult(readerResult);
+      inventoryOverride = {
+        ...normalizedReaderResult,
+        actorId: String(actorId),
+        decisionKey
+      };
+      decisionBinding = {
+        decisionKey,
+        decisionStateSha256,
+        invocation: runtimeInventoryInvocation,
+        providerId: runtimeSkillInventoryProviderId,
+        providerConfigSha256: runtimeSkillInventoryProviderConfigHash.toLowerCase()
+      };
+      // Every action-source callback receives the same engine-created binding.
+      // In strict mode it must echo that binding in its result, preventing a
+      // stale cached response from silently crossing decision/branch boundaries.
+      decisionContext = {
+        ...structuredClone(context),
+        decisionKey,
+        runtimeDecisionBinding: structuredClone(decisionBinding)
+      };
+    }
+    const runtimeInventory = resolveRuntimeSkillInventory(
+      actor, actorId, decisionContext, classKitSkillNames, requireRuntimeSkillInventory, inventoryOverride
+    );
+    if (decisionBinding) runtimeInventory.sourceBinding = structuredClone(decisionBinding);
+    const legal = [];
+    const skillNames = runtimeInventory.skillNames;
+    // Preserve why every class-kit skill entered or did not enter the native
+    // legal set. The paired counterfactual adapter consumes this report; it
+    // must never infer an exclusion from a missing action alone.
+    const skillDispositionByName = new Map();
+    for (const skillName of classKitSkillNames) {
+      if (!skillNames.includes(skillName)) {
+        const row = catalogSnapshot.skills[skillName];
+        skillDispositionByName.set(skillName, {
+          skillName,
+          kind: row?.kind || 'unknown',
+          status: 'excluded',
+          reasonCode: 'not_in_runtime_skill_inventory',
+          reason: 'skill is absent from the complete decision-bound runtime inventory',
+          evidence: {
+            source: 'runtime_skill_inventory',
+            inventoryMode: runtimeInventory.mode,
+            inventoryEvidence: runtimeInventory.evidence ? structuredClone(runtimeInventory.evidence) : null,
+            decisionBinding: decisionBinding ? structuredClone(decisionBinding) : null
+          }
+        });
+      }
+    }
+    if (new Set(skillNames).size !== skillNames.length) {
+      fail('STRATEGY_SKILL_CATALOG_DUPLICATE_KIT_ENTRY', `class kit ${actor.class} contains duplicate skill entries`);
+    }
+    for (const skillName of skillNames) {
+      const row = catalogSnapshot.skills[skillName];
+      if (!row || !['atk', 'heal', 'revive', 'support'].includes(row.kind)) {
+        fail('STRATEGY_SKILL_CATALOG_INVALID', `class kit references unknown/unsupported skill ${skillName}`);
+      }
+      let skill;
+      try {
+        skill = getSkill(skillName);
+      } catch (cause) {
+        fail('STRATEGY_SKILL_CATALOG_CANONICAL_SKILL_MISSING', `catalog skill ${skillName} has no canonical skill definition`, {
+          cause: cause && cause.message ? cause.message : String(cause)
+        });
+      }
+      if (row.kind !== skill.kind || row.cost !== skill.cost || row.ult !== skill.ultimate) {
+        fail('STRATEGY_SKILL_CATALOG_ROW_MISMATCH',
+          `catalog row for ${skillName} conflicts with canonical kind/cost/ultimate definition`, {
+            catalog: { kind: row.kind, cost: row.cost, ultimate: row.ult },
+            canonical: { kind: skill.kind, cost: skill.cost, ultimate: skill.ultimate }
+          });
+      }
+      // Settle canonical fixed-token affordability before any caller provider
+      // or target enumeration. The later envelope ledger remains independent.
+      const tokenReadiness = deriveTokenAffordabilityPreflight(actor, skill, actorId);
+      if (tokenReadiness.status === 'blocked') {
+        skillDispositionByName.set(skillName, {
+          skillName, kind: skill.kind, status: 'excluded',
+          reasonCode: 'token_affordability_blocked',
+          reason: `actor has ${tokenReadiness.currentTokens} tokens; ${skillName} requires ${tokenReadiness.requiredTokens}`,
+          evidence: { tokenReadiness: structuredClone(tokenReadiness) },
+          ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+            availability: null, target: null, actionEnvelopes: []
+          } } : {})
+        });
+        continue;
+      }
+
+      const currentViewerSkillDescriptor = currentViewerSkillDescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding(
+        decisionContext, actorId, skillName
+      );
+      const availabilityRequest = {
+        roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill),
+        currentViewerSkillDescriptor: currentViewerSkillDescriptor ? structuredClone(currentViewerSkillDescriptor) : null
+      };
+      const availabilityCallbackBinding = requireDecisionBindingEcho
+        ? buildProviderCallbackBinding(decisionBinding, 'availabilityProvider', availabilityRequest,
+          ++runtimeProviderCallbackInvocation)
+        : null;
+      const availabilityResult = availabilityProvider({
+        ...availabilityRequest,
+        context: availabilityCallbackBinding
+          ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
+          : structuredClone(decisionContext)
+      });
+      if (requireDecisionBindingEcho) {
+        assertDecisionBindingEcho(availabilityResult, availabilityCallbackBinding, 'availabilityProvider', actorId, skillName);
+      }
+      const availability = validateStatus(
+        requireDecisionBindingEcho ? withoutDecisionBinding(availabilityResult) : availabilityResult,
+        skill, actorId, actor, decisionContext, roster, unresolvedAvailabilityPolicy
+      );
+      if (availability.status === 'unknown') {
+        const unresolvedGates = availability.unresolvedGates.slice();
+        skillDispositionByName.set(skillName, {
+          skillName, kind: skill.kind, status: 'unresolved',
+          reasonCode: 'unknown_availability_gate',
+          reason: `one or more eligibility gates for ${skillName} cannot be established from this decision state`,
+          unresolvedGates,
+          evidence: {
+            availabilityEvidence: availability.evidence,
+            gates: structuredClone(availability.gates),
+            unresolvedGateDetails: unresolvedGates.map(gateName => ({
+              gateName, reason: availability.gates[gateName].reason, evidence: availability.gates[gateName].evidence
+            })),
+            policy: 'exclude_this_skill_keep_other_independently_validated_actions'
+          },
+          ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+            availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+          } } : {})
+        });
+        continue;
+      }
+      if (availability.status === 'unavailable') {
+        const blockedGates = Object.entries(availability.gates)
+          .filter(([, gate]) => gate.status === 'blocked')
+          .map(([gateName, gate]) => ({ gateName, reason: gate.reason, evidence: gate.evidence }));
+        skillDispositionByName.set(skillName, {
+          skillName, kind: skill.kind, status: 'excluded',
+          reasonCode: 'availability_gate_blocked',
+          reason: `one or more explicit availability gates block ${skillName}`,
+          evidence: {
+            availabilityEvidence: availability.evidence,
+            gates: structuredClone(availability.gates),
+            blockedGates
+          },
+          ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+            availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+          } } : {})
+        });
+        continue;
+      }
+
+      let targetSet;
+      let targetCallbackBinding = null;
+      let reviveRecipientStateProjection = null;
+      // Shared with the post-enumeration shield-rejection check below.
+      let reviveShieldClockStates = new Map();
+      let reviveTargetSetUnresolved = null;
+      let reviveTargetProviderInvoked = false;
+      const invokeReviveTargetProvider = () => {
+        if (reviveTargetProviderInvoked) return;
+        if (typeof targetProvider !== 'function') {
+          fail('STRATEGY_TARGET_PROVIDER_MISSING', 'Revive requires an evidence-bearing exhaustive targetProvider');
+        }
+        const targetRequest = {
+          roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
+        };
+        targetCallbackBinding = requireDecisionBindingEcho
+          ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
+            ++runtimeProviderCallbackInvocation)
+          : null;
+        targetSet = targetProvider({
+          ...targetRequest,
+          context: targetCallbackBinding
+            ? providerCallbackContext(decisionContext, targetCallbackBinding)
+            : structuredClone(decisionContext)
+        });
+        if (requireDecisionBindingEcho) {
+          assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
+          targetSet = withoutDecisionBinding(targetSet);
+        }
+        reviveTargetProviderInvoked = true;
+        reviveTargetSetUnresolved = validateUnresolvedTargetSet(targetSet, skillName, skill);
+        if (reviveTargetSetUnresolved) {
+          reviveRecipientStateProjection = reviveTargetSetUnresolved.reviveRecipientStateProjection || null;
+          return;
+        }
+        if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || !Array.isArray(targetSet.targets)) {
+          fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
+        }
+        const unknownTargetSetFields = Object.keys(targetSet)
+          .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
+        if (unknownTargetSetFields.length) {
+          fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
+            { fields: unknownTargetSetFields.sort() });
+        }
+        reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
+          ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
+          : null;
+      };
+      if (skillName === 'Sanctified Breach') {
+        const hasCurrentViewerR244Binding = Boolean(decisionContext
+          && decisionContext.gameClientState
+          && decisionContext.gameClientNativeIdToBattleKey
+          && decisionContext.currentViewerSkillDescriptorBinding);
+        if (hasCurrentViewerR244Binding) {
+          // The offline R187 support recipient rule is not a live target
+          // contract. Current-viewer Support must pass through the same
+          // same-response R423 target provider as other skill families; until
+          // that provider establishes the runtime target mapping, do not
+          // synthesize a complete party recipient set from Engine-side
+          // alive/HP projections alone.
+          if (typeof targetProvider !== 'function') {
+            fail('STRATEGY_TARGET_PROVIDER_MISSING',
+              'current-viewer Sanctified Breach requires an evidence-bearing R423 targetProvider');
+          }
+          const targetRequest = {
+            roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
+          };
+          targetCallbackBinding = requireDecisionBindingEcho
+            ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
+              ++runtimeProviderCallbackInvocation)
+            : null;
+          targetSet = targetProvider({
+            ...targetRequest,
+            context: targetCallbackBinding
+              ? providerCallbackContext(decisionContext, targetCallbackBinding)
+              : structuredClone(decisionContext)
+          });
+          if (requireDecisionBindingEcho) {
+            assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
+            targetSet = withoutDecisionBinding(targetSet);
+          }
+          const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
+          if (unresolvedTargetSet) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'unresolved',
+              reasonCode: unresolvedTargetSet.reasonCode,
+              reason: 'current-viewer Sanctified Breach target semantics are not established by the same-response skill descriptor',
+              unresolvedInputs: unresolvedTargetSet.unresolvedInputs,
+              legalActionCount: 0,
+              targetCandidateCount: 0,
+              targetCandidateCountKnown: false,
+              targetSetProbe: true,
+              evidence: {
+                targetSetEvidence: unresolvedTargetSet.evidence,
+                policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+                backendLegalityAuthenticated: false
+              },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding),
+                target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+                actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+              || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+              || !Array.isArray(targetSet.targets)) {
+            fail('STRATEGY_TARGET_SET_INCOMPLETE',
+              'current-viewer Sanctified Breach targetProvider must return { complete:true, evidence, targets:[], coverage }');
+          }
+          const unknownTargetSetFields = Object.keys(targetSet)
+            .filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+          if (unknownTargetSetFields.length) {
+            fail('STRATEGY_TARGET_SET_FIELDS_INVALID',
+              'current-viewer Sanctified Breach targetProvider returned unsupported target-set fields',
+              { fields: unknownTargetSetFields.sort() });
+          }
+        } else {
+          // This local recipient set is retained for the offline/simulator
+          // contract only. It must not stand in for live R244 target evidence.
+          const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
+            && unit.alive === true && Number(unit.hp) > 0);
+          if (!recipients.length || recipients.length > 5) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'excluded',
+              reasonCode: 'support_recipient_count_out_of_scope',
+              reason: 'Sanctified Breach requires one to five living same-side recipients',
+              evidence: { recipientIds: recipients.map(unit => String(unit.id)), count: recipients.length },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          if (recipients.some(unit => Number(unit.partyArmorPenTurns) > 0)) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'excluded',
+              reasonCode: 'support_recipient_refresh_unresolved',
+              reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
+              evidence: { recipientIds: recipients.filter(unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          const targetEvidence = 'captured party support action: targets living same-side recipients; native resolver enforces this recipient set';
+          const eligibleUnitIds = recipients.map(unit => String(unit.id));
+          targetSet = {
+            complete: true,
+            evidence: targetEvidence,
+            targets: [{ targetCount: recipients.length }],
+            coverage: createTargetCoverage(roster, eligibleUnitIds, targetEvidence, 'not a living same-side party recipient')
+          };
+        }
+      } else if (skill.kind === 'revive') {
+        // Captured Revive actions target defeated same-side roster members.
+        // Availability (including any current cooldown/charge gate) remains
+        // supplied independently; repeated casts in one match are observed.
+        // A dead target retaining shield state is not silently declared legal:
+        // the capture payload does not establish how Revive stacks/replaces it.
+        const sameSideRoster = roster.filter(unit => String(unit.side) === String(actor.side)
+          && unit.slotVacant !== true);
+        // The R244 current-viewer path is invoked before local Revive preflight
+        // so a malformed recipient still yields a source-only incomplete
+        // diagnostic. Its candidate set is never used on either early return.
+        const hasCurrentViewerR244Binding = decisionContext
+          && decisionContext.gameClientState
+          && decisionContext.gameClientNativeIdToBattleKey
+          && decisionContext.currentViewerSkillDescriptorBinding;
+        if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
+        const invalidLifeState = sameSideRoster.filter(unit => typeof unit.alive !== 'boolean'
+          || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+          || unit.alive !== (unit.hp > 0));
+        if (invalidLifeState.length) {
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'revive_target_life_state_unknown',
+            reason: 'Revive candidate completeness cannot be established because one or more same-side combatants have absent, null, or inconsistent life/HP state; independently validated sibling actions remain available',
+            unresolvedInputs: ['sameSideRoster.alive', 'sameSideRoster.hp'],
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            evidence: {
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              requiredState: 'every non-vacant same-side combatant must have explicit boolean alive and finite nonnegative numeric hp with alive === (hp > 0)'
+            },
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
+            } } : {})
+          });
+          continue;
+        }
+        const deadAllies = sameSideRoster.filter(unit => unit.alive === false && unit.hp === 0);
+        const validReviveMaxHpWireType = unit => sourceNumericStateAllows(
+          unit, 'hp_max', ['number_positive']);
+        const validReviveShieldWireType = unit => sourceNumericStateAllows(
+          unit, 'shield', ['number_zero', 'number_positive']);
+        reviveShieldClockStates = new Map(deadAllies.map(unit => [
+          unit, inspectOptionalReviveShieldTurns(unit)
+        ]));
+        const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
+          || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+          || !validReviveMaxHpWireType(unit)
+          || typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+          || !validReviveShieldWireType(unit)
+          || (unit.reviveShieldAmount != null && (typeof unit.reviveShieldAmount !== 'number'
+            || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
+          || reviveShieldClockStates.get(unit).status === 'invalid');
+        if (invalidDeadTargetState.length) {
+          const unresolvedInputs = [
+            ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+              || !validReviveMaxHpWireType(unit))
+              ? ['sameSideRoster.maxHP'] : []),
+            ...(deadAllies.some(unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+              || !validReviveShieldWireType(unit))
+              ? ['sameSideRoster.shield'] : []),
+            ...(deadAllies.some(unit => unit.reviveShieldAmount != null
+              && (typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
+              ? ['sameSideRoster.reviveShieldAmount'] : []),
+            ...(deadAllies.some(unit => reviveShieldClockStates.get(unit).status === 'invalid')
+              ? ['sameSideRoster.reviveShieldTurns'] : [])
+          ];
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'revive_target_state_unknown',
+            reason: 'Revive recipients are identifiable, but defeated-target HP-maximum/shield values or a supplied prior Revive shield clock lack complete valid state; independently validated sibling actions remain available',
+            unresolvedInputs,
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            evidence: {
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; supplied reviveShieldAmount must be finite and nonnegative; any supplied reviveShieldTurns must be an own finite nonnegative safe integer data property; inherited/accessor/malformed values are invalid and omission remains unobserved rather than zero'
+            },
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
+            } } : {})
+          });
+          continue;
+        }
+        // Existing shield state is evaluated against the provider's exhaustive
+        // Revive candidates below. An unresolved shield on one Revive target
+        // must quarantine Revive, not abort unrelated native/attack siblings.
+        // Capture rows prove that selected targets are defeated same-side
+        // allies, but do not encode the complete candidate set or mode-specific
+        // target restrictions. Keep enumeration with an explicit provider.
+        invokeReviveTargetProvider();
+        const unresolvedTargetSet = reviveTargetSetUnresolved;
+        if (unresolvedTargetSet) {
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: unresolvedTargetSet.reasonCode,
+            reason: `target candidate enumeration for ${skillName} contains inputs that are not established by the current response`,
+            unresolvedInputs: unresolvedTargetSet.unresolvedInputs,
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            targetSetProbe: true,
+            evidence: {
+              targetSetEvidence: unresolvedTargetSet.evidence,
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              backendLegalityAuthenticated: false
+            },
+            ...reviveRecipientStateDiagnosticFields(unresolvedTargetSet.reviveRecipientStateProjection),
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
+            } } : {})
+          });
+          continue;
+        }
+        if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || !Array.isArray(targetSet.targets)) {
+          fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
+        }
+        const unknownTargetSetFields = Object.keys(targetSet)
+          .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
+        if (unknownTargetSetFields.length) {
+          fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
+            { fields: unknownTargetSetFields.sort() });
+        }
+      } else {
+        if (typeof targetProvider !== 'function') {
+          fail('STRATEGY_TARGET_PROVIDER_MISSING', `targetProvider is required for ${skillName}`);
+        }
+        const targetRequest = {
+          roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
+        };
+        targetCallbackBinding = requireDecisionBindingEcho
+          ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
+            ++runtimeProviderCallbackInvocation)
+          : null;
+        targetSet = targetProvider({
+          ...targetRequest,
+          context: targetCallbackBinding
+            ? providerCallbackContext(decisionContext, targetCallbackBinding)
+            : structuredClone(decisionContext)
+        });
+        if (requireDecisionBindingEcho) {
+          assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
+          targetSet = withoutDecisionBinding(targetSet);
+        }
+        const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
+        if (unresolvedTargetSet) {
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: unresolvedTargetSet.reasonCode,
+            reason: `target candidate enumeration for ${skillName} contains inputs that are not established by the current response`,
+            unresolvedInputs: unresolvedTargetSet.unresolvedInputs,
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            targetSetProbe: true,
+            evidence: {
+              targetSetEvidence: unresolvedTargetSet.evidence,
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              backendLegalityAuthenticated: false
+            },
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
+            } } : {})
+          });
+          continue;
+        }
+        if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || !Array.isArray(targetSet.targets)) {
+          fail('STRATEGY_TARGET_SET_INCOMPLETE', `${skillName} targetProvider must return { complete:true, evidence, targets:[], coverage }`);
+        }
+        const unknownTargetSetFields = Object.keys(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+        if (unknownTargetSetFields.length) {
+          fail('STRATEGY_TARGET_SET_FIELDS_INVALID', `${skillName} targetProvider returned unsupported target-set fields`,
+            { fields: unknownTargetSetFields.sort() });
+        }
+      }
+
+      const validatedSpecs = targetSet.targets.map(rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
+      const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
+      if (skill.kind === 'revive') {
+        const shieldRejections = validatedSpecs.map(spec => byId.get(spec.targetId))
+          .filter(target => {
+            const clock = reviveShieldClockStates.get(target);
+            return Number(target.shield) > 0
+              || Number(target.reviveShieldAmount) > 0
+              || (clock?.status === 'valid' && clock.value > 0);
+          })
+          .map(target => {
+            const clock = reviveShieldClockStates.get(target);
+            return {
+              targetId: String(target.id),
+              shield: Number(target.shield),
+              reviveShieldAmount: Number(target.reviveShieldAmount || 0),
+              reviveShieldClockState: clock?.status === 'valid'
+                ? (clock.value > 0 ? 'active' : 'zero')
+                : 'unobserved',
+              reasonCode: 'revive_target_existing_shield_unresolved',
+              evidence: 'target is an exhaustively enumerated defeated same-side Revive candidate, but existing aggregate/Revive shield state or an active prior recipient-owner-turn Revive clock prevents proving a safe regrant'
+            };
+          });
+        if (shieldRejections.length) {
+          const unresolvedTargetIds = shieldRejections.map(row => row.targetId).sort();
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'revive_target_shield_state_unknown',
+            reason: 'Revive candidate enumeration is complete, but one or more eligible defeated recipients retain shield state or an active prior Revive clock whose regrant behavior is unresolved; quarantine this native action while preserving independent sibling actions',
+            legalActionCount: 0,
+            targetCandidateCount: validatedSpecs.length,
+            unresolvedTargetIds,
+            shieldRejections,
+            targetCoverage: structuredClone(targetCoverage),
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+            evidence: {
+              targetSetEvidence: targetSet.evidence,
+              policy: 'quarantine_revive_action_only_keep_other_independently_validated_actions',
+              unresolvedRule: 'existing aggregate shield, positive Revive shield amount, or active recipient-owner-turn Revive clock is present on an enumerated defeated same-side target; no layer or clock is cleared or refreshed here'
+            },
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
+            } } : {})
+          });
+          continue;
+        }
+      }
+      const targetSignatures = new Set();
+      const actionStartIndex = legal.length;
+      const envelopeRejections = [];
+      const envelopeCallbackBindings = [];
+      let unresolvedActionEnvelope = false;
+      let actionOutcomeState = null;
+      for (const spec of validatedSpecs) {
+        const targetSignature = JSON.stringify([spec.targetId, spec.targetIds, spec.targetCount ?? null,
+          skillName === 'Aegis Intervention' ? spec.targetMetadata?.aegisRecipientIds || null : null]);
+        if (targetSignatures.has(targetSignature)) {
+          fail('STRATEGY_TARGET_SET_DUPLICATE', `${skillName} target provider returned a duplicate target candidate`);
+        }
+        targetSignatures.add(targetSignature);
+        const target = spec.targetId == null ? null : byId.get(spec.targetId);
+        const envelopeRequest = {
+          roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill),
+          target: target ? structuredClone(target) : null,
+          targetSpec: structuredClone(spec),
+          currentViewerSkillDescriptor: currentViewerSkillDescriptor ? structuredClone(currentViewerSkillDescriptor) : null
+        };
+        const envelopeCallbackBinding = requireDecisionBindingEcho
+          ? buildProviderCallbackBinding(decisionBinding, 'actionEnvelopeProvider', envelopeRequest,
+            ++runtimeProviderCallbackInvocation)
+          : null;
+        const envelopeResult = actionEnvelopeProvider({
+          ...envelopeRequest,
+          context: envelopeCallbackBinding
+            ? providerCallbackContext(decisionContext, envelopeCallbackBinding)
+            : structuredClone(decisionContext)
+        });
+        if (requireDecisionBindingEcho) {
+          assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);
+          envelopeCallbackBindings.push({
+            targetId: spec.targetId == null ? null : String(spec.targetId),
+            targetIds: spec.targetIds.map(String),
+            targetCount: spec.targetCount ?? null,
+            binding: structuredClone(envelopeCallbackBinding)
+          });
+        }
+        const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
+        if (envelope && typeof envelope === 'object' && !Array.isArray(envelope)
+            && Object.prototype.hasOwnProperty.call(envelope, 'status')) {
+          const expectedFields = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
+          const fields = Object.keys(envelope).sort();
+          const missing = expectedFields.filter(key => !Object.prototype.hasOwnProperty.call(envelope, key));
+          const unknown = fields.filter(key => !expectedFields.includes(key));
+          if (missing.length || unknown.length || envelope.status !== 'unresolved'
+              || envelope.reasonCode !== 'action_envelope_input_unknown'
+              || !Array.isArray(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
+              || envelope.unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
+              || new Set(envelope.unresolvedInputs).size !== envelope.unresolvedInputs.length
+              || typeof envelope.evidence !== 'string' || !envelope.evidence.trim()) {
+            fail('STRATEGY_ACTION_ENVELOPE_UNRESOLVED_SCHEMA_INVALID',
+              `${skillName} unresolved action envelope must contain exactly status, reasonCode, unresolvedInputs and evidence`,
+              { missingFields: missing, unknownFields: unknown, status: envelope.status, reasonCode: envelope.reasonCode });
+          }
+          envelopeRejections.push({
+            targetId: spec.targetId == null ? null : String(spec.targetId),
+            targetIds: spec.targetIds.map(String),
+            targetCount: spec.targetCount ?? null,
+            reasonCode: 'action_envelope_input_unknown',
+            unresolvedInputs: envelope.unresolvedInputs.slice().sort(),
+            evidence: envelope.evidence,
+            ...(requireDecisionBindingEcho ? { providerCallbackBinding: structuredClone(envelopeCallbackBinding) } : {})
+          });
+          unresolvedActionEnvelope = true;
+          break;
+        }
+        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster);
+        if (skillName === 'Aegis Intervention') {
+          const specRecipients = (spec.targetMetadata?.aegisRecipientIds || []).map(String).sort();
+          const envelopeRecipients = envelope.riderOutcomes?.aegisProtection?.recipientIds;
+          if (!Array.isArray(envelopeRecipients)
+              || envelopeRecipients.map(String).sort().join('|') !== specRecipients.join('|')) {
+            fail('STRATEGY_AEGIS_ENVELOPE_RECIPIENT_MISMATCH',
+              'Aegis action envelope recipients must exactly match the enumerated target-spec recipient alternative', {
+                targetId: spec.targetId, specRecipients,
+                envelopeRecipients: Array.isArray(envelopeRecipients) ? envelopeRecipients.map(String).sort() : null
+              });
+          }
+        }
+        if (!envelopeCheck.affordable) {
+          envelopeRejections.push({
+            targetId: spec.targetId == null ? null : String(spec.targetId),
+            targetIds: spec.targetIds.map(String),
+            targetCount: spec.targetCount ?? null,
+            reasonCode: 'action_envelope_unaffordable',
+            tokenCost: envelope.tokenTransition?.cost ?? null,
+            actorTokens: actor.tokens,
+            evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
+            ...(requireDecisionBindingEcho ? { providerCallbackBinding: structuredClone(envelopeCallbackBinding) } : {})
+          });
+          continue;
+        }
+
+        const envelopeEvidenceSnapshot = snapshotActionEnvelopeEvidence(envelope);
+        if (skillName === 'Heal') {
+          const unresolvedInputs = [];
+          if (!(typeof envelope.healMultiplier === 'number' && Number.isFinite(envelope.healMultiplier)
+              && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
+          if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
+          if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
+          if (envelopeEvidenceSnapshot.healMultiplierStatus !== 'valid') {
+            unresolvedInputs.push('healMultiplierSourceEvidence');
+          }
+
+          if (envelope.outcomeStatus === 'unresolved') {
+            const outcomeInputs = envelope.outcomeUnresolvedInputs;
+            const allowedOutcomeInputs = new Set([
+              'eventTimeHealMultiplier',
+              'healMultiplierCompleteness',
+              'healMultiplierSourceEvidence',
+              'healMultiplierStagePrePoison'
+            ]);
+            if (envelope.outcomeReasonCode !== 'heal_multiplier_incomplete'
+                || !Array.isArray(outcomeInputs) || outcomeInputs.length === 0
+                || outcomeInputs.some(value => typeof value !== 'string' || !allowedOutcomeInputs.has(value))
+                || new Set(outcomeInputs).size !== outcomeInputs.length
+                || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
+                || unresolvedInputs.length === 0) {
+              fail('STRATEGY_HEAL_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+                'Heal outcome-unresolved metadata must identify the exact missing pre-Poison multiplier inputs');
+            }
+            const normalizedInputs = outcomeInputs.slice().sort();
+            const outcomeRecord = {
+              status: 'unresolved',
+              reasonCode: 'heal_multiplier_incomplete',
+              unresolvedInputs: normalizedInputs,
+              evidence: envelope.outcomeEvidence
+            };
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            actionOutcomeState = outcomeRecord;
+          } else {
+            if (envelope.outcomeStatus != null || envelope.outcomeReasonCode != null
+                || envelope.outcomeUnresolvedInputs != null || envelope.outcomeEvidence != null) {
+              fail('STRATEGY_HEAL_OUTCOME_STATUS_INVALID',
+                'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
+            }
+            const completeOutcomeState = { status: 'complete' };
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            actionOutcomeState = completeOutcomeState;
+            if (unresolvedInputs.length) {
+              const rejection = {
+                targetId: spec.targetId == null ? null : String(spec.targetId),
+                targetIds: spec.targetIds.map(String),
+                targetCount: spec.targetCount ?? null,
+                reasonCode: 'heal_multiplier_incomplete',
+                unresolvedInputs,
+                evidence: envelopeEvidenceSnapshot.healMultiplierStatus === 'valid'
+                  ? envelopeEvidenceSnapshot.healMultiplier
+                  : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
+              };
+              envelopeRejections.push(rejection);
+              unresolvedActionEnvelope = true;
+              // Legacy/custom envelope providers that do not separate outcome
+              // and legality retain the former fail-closed behavior.
+              break;
+            }
+          }
+        }
+
+        const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence']
+          .some(field => Object.prototype.hasOwnProperty.call(envelope, field));
+        if (skillName !== 'Heal' && hasOutcomeMetadata) {
+          const contract = CONDITIONAL_ATTACK_OUTCOME_CONTRACTS[skillName];
+          const unresolvedInputs = envelope.outcomeUnresolvedInputs;
+          if (!contract || envelope.outcomeStatus !== 'unresolved'
+              || envelope.outcomeReasonCode !== contract.reasonCode
+              || !Array.isArray(unresolvedInputs)
+              || unresolvedInputs.length !== contract.inputs.length
+              || contract.inputs.some(value => !unresolvedInputs.includes(value))
+              || unresolvedInputs.some(value => !contract.inputs.includes(value))
+              || new Set(unresolvedInputs).size !== unresolvedInputs.length
+              || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
+            fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+              skillName + ' conditional rider outcome must match its exact unresolved-input contract');
+          }
+          const hypotheses = envelope.outcomeHypotheses;
+          if (!hypotheses || hypotheses.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
+              || hypotheses.hypothesisId !== contract.hypothesisId
+              || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
+                .includes(hypotheses.status)
+              || hypotheses.probabilitiesAssigned !== false
+              || !Array.isArray(hypotheses.options) || hypotheses.options.length !== 2
+              || hypotheses.options.some(option => !option || typeof option.id !== 'string' || !option.id.trim()
+                || Object.prototype.hasOwnProperty.call(option, 'probability'))
+              || !Array.isArray(hypotheses.unresolvedInputs)
+              || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
+                !== JSON.stringify(contract.inputs.slice().sort())) {
+            fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
+              skillName + ' requires two explicit, probability-free outcome alternatives bound to its missing inputs');
+          }
+          const outcomeRecord = {
+            status: 'unresolved',
+            reasonCode: contract.reasonCode,
+            unresolvedInputs: unresolvedInputs.slice().sort(),
+            evidence: envelope.outcomeEvidence,
+            hypotheses: structuredClone(hypotheses)
+          };
+          if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
+            fail('STRATEGY_ACTION_OUTCOME_SCOPE_INCONSISTENT',
+              'every target in one ' + skillName + ' action set must carry the same outcome-completeness state');
+          }
+          actionOutcomeState = outcomeRecord;
+        }
+
+        if (skillName === 'Sanctified Breach') {
+          if (envelope.expiryClock !== 'recipient_owner_turn') {
+            fail('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED', 'Sanctified Breach requires recipient_owner_turn expiryClock');
+          }
+          if (envelope.tokenTransition.cost !== 3) {
+            fail('STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH', 'Sanctified Breach requires captured token cost 3');
+          }
+        }
+
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses']);
+        const extra = {};
+        for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
+        extra.evidence = envelopeEvidenceSnapshot.value;
+        const action = {
+          ...extra,
+          actorId: actor.id,
+          targetId: spec.targetId,
+          targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
+          targetCount: spec.targetCount,
+          skill,
+          ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: structuredClone(currentViewerSkillDescriptor) } : {}),
+          turnBonus: envelope.turnBonus,
+          resourceTransition: structuredClone(envelope.resourceTransition),
+          tokenTransition: structuredClone(envelope.tokenTransition),
+          procConfig: structuredClone(envelope.procConfig || []),
+          ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
+          legalityEvidence: {
+            rulesetId,
+            availability: availability.evidence,
+            availabilityGates: structuredClone(availability.gates),
+            targets: spec.targetEvidence,
+            targetCoverage: structuredClone(targetCoverage),
+            turnBonus: envelopeEvidenceSnapshot.value.turnBonus,
+            resourceTransition: envelopeEvidenceSnapshot.value.resourceTransition,
+            tokenTransition: envelopeEvidenceSnapshot.value.tokenTransition,
+            catalogSkill: 'data/skill_book.json',
+            ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: {
+              source: currentViewerSkillDescriptor.source, identity: structuredClone(currentViewerSkillDescriptor.identity),
+              descriptorSchema: currentViewerSkillDescriptor.descriptor.descriptorMetadata.descriptorSchema,
+              sourceFieldsPresent: currentViewerSkillDescriptor.descriptor.descriptorMetadata.sourceFieldsPresent
+            } } : {}),
+            tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
+              historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
+              readiness: structuredClone(tokenReadiness) },
+            ...(actionOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(actionOutcomeState) } : {}),
+            ...(runtimeInventory.evidence ? { runtimeSkillInventory: structuredClone(runtimeInventory.evidence) } : {}),
+            ...(runtimeInventory.sourceBinding ? {
+              runtimeSkillInventoryDecisionBinding: structuredClone(runtimeInventory.sourceBinding)
+            } : {}),
+            ...(decisionBinding ? {
+              runtimeDecisionBinding: structuredClone(decisionBinding),
+              providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding),
+                target: structuredClone(targetCallbackBinding),
+                actionEnvelope: structuredClone(envelopeCallbackBinding)
+              } } : {})
+            } : {})
+          }
+        };
+        if (legal.length >= maxActions) fail('STRATEGY_LEGAL_ACTION_LIMIT', `legal action count exceeds configured limit ${maxActions}`);
+        legal.push(action);
+      }
+      if (unresolvedActionEnvelope) {
+        // A previously emitted candidate may have had a complete envelope, but an
+        // explicit unresolved legality envelope invalidates that skill's complete
+        // candidate set. Remove only this skill's candidates; independently
+        // validated sibling actions remain intact.
+        legal.splice(actionStartIndex);
+        const unresolvedInputs = [...new Set(envelopeRejections
+          .filter(row => ['heal_multiplier_incomplete', 'action_envelope_input_unknown'].includes(row.reasonCode))
+          .flatMap(row => row.unresolvedInputs || []))].sort();
+        skillDispositionByName.set(skillName, {
+          skillName, kind: skill.kind, status: 'unresolved',
+          reasonCode: 'action_envelope_input_unknown',
+          reason: `the exhaustive ${skillName} candidate set was quarantined because at least one action envelope contains explicitly unresolved event-time inputs`,
+          unresolvedInputs,
+          evidence: {
+            targetSetEvidence: targetSet.evidence,
+            policy: 'exclude_this_native_action_keep_independently_validated_sibling_actions',
+            actionEnvelopeProtocol: 'an explicit unresolved envelope suppresses every candidate for this skill; it does not supply defaults or authorize partial target sets',
+            ...(skillName === 'Heal' ? { healFormula: 'base 5% target max HP; state-derived multiplier precedes Poison and Miracle Thread reductions; no neutral fallback' } : {})
+          },
+          legalActionCount: 0,
+          targetCandidateCount: validatedSpecs.length,
+          targetSetEvidence: targetSet.evidence,
+          targetCoverage: structuredClone(targetCoverage),
+          ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+          envelopeRejections,
+          ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+            availability: structuredClone(availabilityCallbackBinding),
+            target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+            actionEnvelopes: structuredClone(envelopeCallbackBindings)
+          } } : {})
+        });
+        continue;
+      }
+      const generatedCount = legal.length - actionStartIndex;
+      const unresolvedOutcome = actionOutcomeState?.status === 'unresolved'
+        ? actionOutcomeState : null;
+      if (unresolvedOutcome && generatedCount !== validatedSpecs.length) {
+        fail('STRATEGY_ACTION_OUTCOME_CANDIDATE_SET_PARTIAL',
+          'an outcome-unresolved action set must retain every independently validated eligible target');
+      }
+      const outcomeUnresolved = unresolvedOutcome !== null;
+      const disposition = {
+        skillName, kind: skill.kind,
+        status: outcomeUnresolved && generatedCount === validatedSpecs.length ? 'legal_candidates_outcome_unresolved'
+          : generatedCount === 0 ? 'excluded'
+            : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
+        reasonCode: outcomeUnresolved ? unresolvedOutcome.reasonCode
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
+            : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
+        reason: outcomeUnresolved
+          ? 'every declared target has an independently validated legal ' + skillName + ' candidate; a conditional outcome remains unresolved'
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
+            : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
+              : 'only a strict subset of declared target candidates produced native legal actions',
+        legalActionCount: generatedCount,
+        targetCandidateCount: validatedSpecs.length,
+        ...(outcomeUnresolved ? {
+          outcomeStatus: 'unresolved',
+          outcomeReasonCode: unresolvedOutcome.reasonCode,
+          outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
+          outcomeEvidence: unresolvedOutcome.evidence,
+          outcomeHypotheses: structuredClone(unresolvedOutcome.hypotheses),
+          evidence: {
+            targetSetEvidence: targetSet.evidence,
+            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_conditional_rider_evidence_is_source_backed'
+          }
+        } : {}),
+        targetSetEvidence: targetSet.evidence,
+        targetCoverage: structuredClone(targetCoverage),
+        ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+        envelopeRejections,
+        ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+          availability: structuredClone(availabilityCallbackBinding),
+          target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+          actionEnvelopes: structuredClone(envelopeCallbackBindings)
+        } } : {})
+      };
+      skillDispositionByName.set(skillName, disposition);
+    }
+    Object.defineProperty(legal, '_nativeDecisionMetadata', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: Object.freeze({
+        actorId: String(actorId),
+        decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
+        decisionBinding: decisionBinding ? Object.freeze(structuredClone(decisionBinding)) : null,
+        providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
+        runtimeInventory: Object.freeze({
+          skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
+          evidence: runtimeInventory.evidence ? Object.freeze(structuredClone(runtimeInventory.evidence)) : null,
+          mode: runtimeInventory.mode
+        }),
+        skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
+          const entry = skillDispositionByName.get(skillName);
+          if (!entry) {
+            return Object.freeze({
+              skillName,
+              kind: catalogSnapshot.skills[skillName]?.kind || 'unknown',
+              status: 'unresolved',
+              reasonCode: 'native_disposition_missing',
+              reason: 'native provider did not record a disposition for this class-kit skill',
+              evidence: null
+            });
+          }
+          return Object.freeze(structuredClone(entry));
+        }))
+      })
+    });
+    return legal;
+  };
+
+  // Bridge a native candidate set into the public value-observation contract.
+  // The legacy class-kit fallback is useful for diagnostics and compatibility,
+  // but it is not proof of the actor's decision-time known/equipped skill set.
+  // Such a set must never be projected as a complete strategic decision.
+  // Even a decision-bound inventory remains integration-supplied and unauthenticated;
+  // this bridge certifies binding/schema, not server truth or callback correctness.
+  Object.defineProperty(legalActionsProvider, 'forValueObservation', {
+    enumerable: false,
+    configurable: false,
+    writable: false,
+    value(rosterInput, actorId, perspectiveSide, context = {}, actorKnownSkills = []) {
+      if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+      if (perspectiveSide == null || String(perspectiveSide).trim() === '') {
+        throw new TypeError('perspectiveSide is required for a public value observation');
+      }
+      if (!Array.isArray(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
+      const actor = rosterInput.find(unit => unit && String(unit.id) === String(actorId));
+      if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
+      if (String(actor.side) !== String(perspectiveSide)) {
+        const error = new RangeError('only the perspective-side actor legal set can be projected');
+        error.code = 'STRATEGY_PRIVATE_OPPONENT_ACTION_CONTEXT';
+        throw error;
+      }
+      const generated = legalActionsProvider(rosterInput, actorId, context);
+      const decisionMetadata = generated._nativeDecisionMetadata || null;
+      const decisionSkillInventory = decisionMetadata
+        ? {
+          skillNames: decisionMetadata.runtimeInventory.skillNames.slice(),
+          evidence: decisionMetadata.runtimeInventory.evidence ? structuredClone(decisionMetadata.runtimeInventory.evidence) : null,
+          mode: decisionMetadata.runtimeInventory.mode
+        }
+        : resolveRuntimeSkillInventory(actor, actorId, context, catalogSnapshot.kits[actor.class], requireRuntimeSkillInventory);
+      const inventoryDecisionBound = decisionSkillInventory.mode === 'decision_bound_runtime_inventory';
+      const unresolvedActionDispositions = (decisionMetadata?.skillDispositionReport || [])
+        .filter(row => ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status));
+      const completeActionSet = inventoryDecisionBound && unresolvedActionDispositions.length === 0;
+      if (requireRuntimeSkillInventory) {
+        assertActorKnownSkillsMatchInventory(actorKnownSkills, decisionSkillInventory, actorId);
+      }
+      if (generated.length > 256) {
+        throw new RangeError('native legal action set exceeds the public value observation limit of 256');
+      }
+      const legalActions = generated.map(action => {
+        const skill = action.skill || {};
+        const coverageEligible = action.legalityEvidence?.targetCoverage?.eligibleUnitIds;
+        // Team support actions such as Sanctified Breach carry a declared
+        // recipient count but intentionally no single targetId. Their already
+        // validated exhaustive eligible set is the appropriate public target
+        // set. Single-target candidates always retain their explicit targetId.
+        const targetIds = Array.isArray(action.targetIds) && action.targetIds.length
+          ? action.targetIds.map(String)
+          : (action.targetId == null && Number(action.targetCount) > 1 && Array.isArray(coverageEligible)
+              ? coverageEligible.map(String) : undefined);
+        const projected = {
+          actorId: String(action.actorId),
+          skill: String(skill.name || ''),
+          kind: String(skill.kind || 'other'),
+          targetCount: action.targetCount,
+          cost: Number.isFinite(skill.cost) ? skill.cost : undefined,
+          tokenCost: Number.isFinite(action.tokenTransition?.cost) ? action.tokenTransition.cost : undefined,
+          ...(action.targetId != null ? { targetId: String(action.targetId) } : {}),
+          ...(targetIds ? { targetIds } : {}),
+          ...(typeof action.mode === 'string' ? { mode: action.mode } : {}),
+          ...(typeof action.variant === 'string' ? { variant: action.variant } : {}),
+          ...(action.outcomeStatus === 'unresolved' ? {
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
+            outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+              ? action.outcomeUnresolvedInputs.slice() : []
+          } : {})
+        };
+        if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
+        return projected;
+      });
+      const evidence = Object.freeze({
+        kind: 'native_legal_action_provider',
+        rulesetId,
+        actorClass: String(actor.class),
+        enumeratedCatalogSkillNames: Object.freeze(catalogSnapshot.kits[actor.class].slice()),
+        enumeratedDecisionSkillNames: Object.freeze(decisionSkillInventory.skillNames.slice()),
+        runtimeSkillInventoryMode: decisionSkillInventory.mode,
+        runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? Object.freeze(structuredClone(decisionSkillInventory.evidence)) : null,
+        ...(decisionMetadata?.decisionBinding ? {
+          runtimeSkillInventoryDecisionBinding: Object.freeze(structuredClone(decisionMetadata.decisionBinding)),
+          runtimeDecisionBinding: Object.freeze(structuredClone(decisionMetadata.decisionBinding)),
+          providerCallbackBindingEchoRequired: decisionMetadata.providerCallbackBindingEchoRequired === true
+        } : {}),
+        ...(decisionMetadata?.skillDispositionReport ? {
+          // Preserve rejected/excluded skill candidates alongside legal actions.
+          // This is necessary for accepted/rejected parity audits: a validated
+          // callback echo must remain traceable even when it produced no action.
+          skillDispositionReport: Object.freeze(structuredClone(decisionMetadata.skillDispositionReport))
+        } : {}),
+        // Complete is deliberately false when the provider substituted the
+        // canonical class kit for a missing decision-time inventory. That list
+        // is not an observed actor loadout and may omit or invent alternatives.
+        completeActionSet,
+        actionSetCompleteness: completeActionSet ? 'complete'
+          : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
+            : 'decision_time_skill_inventory_unbound',
+        unresolvedActionDispositions: Object.freeze(unresolvedActionDispositions.map(row => ({
+          skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
+          reason: row.reason || null,
+          ...(Array.isArray(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
+          ...(Array.isArray(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
+          ...(Number.isSafeInteger(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
+        }))),
+        catalogEnumerationComplete: true,
+        skillInventoryBinding: inventoryDecisionBound ? 'decision_bound' : 'class_kit_fallback',
+        sourceAuthentication: 'integration_unverified',
+        gateContract: 'seven explicit availability gates plus native token-affordability preflight',
+        targetContract: 'each generated candidate passed exhaustive evidence-bearing target coverage validation',
+        actionCount: legalActions.length
+      });
+      return Object.freeze({
+        actorId: String(actorId),
+        complete: completeActionSet,
+        evidence,
+        legalActions: Object.freeze(legalActions),
+        actorKnownSkills: structuredClone(actorKnownSkills)
+      });
+    }
+  });
+  Object.defineProperty(legalActionsProvider, 'resolveActionResolvers', {
+    value: resolveActionResolvers, enumerable: false, configurable: false, writable: false
+  });
+  return legalActionsProvider;
+}
+
+function createNativeCatalogStochasticSearchRuntime({
+  availabilityProvider,
+  targetProvider,
+  actionEnvelopeProvider,
+  actionResolvers = {},
+  catalog = skillBook(),
+  rulesetId = 'v4-explicit-rule-providers',
+  maxActions = 256,
+  // Strategic search must not silently substitute the canonical class kit
+  // for the actor's decision-time skill inventory. Callers may explicitly opt
+  // out for legacy diagnostics, but the default runtime is fail-closed.
+  requireRuntimeSkillInventory = true,
+  runtimeSkillInventoryProvider = null,
+  runtimeSkillInventoryProviderId = null,
+  runtimeSkillInventoryProviderConfigHash = null,
+  requireDecisionBindingEcho = false,
+  unresolvedAvailabilityPolicy = 'exclude_skill',
+  ...runtimeOptions
+} = {}) {
+  const legalActionsProvider = createNativeLegalActionProvider({
+    availabilityProvider, targetProvider, actionEnvelopeProvider,
+    actionResolvers, catalog, rulesetId, maxActions, requireRuntimeSkillInventory,
+    runtimeSkillInventoryProvider, runtimeSkillInventoryProviderId, runtimeSkillInventoryProviderConfigHash,
+    requireDecisionBindingEcho, unresolvedAvailabilityPolicy
+  });
+  const effectiveActionResolvers = legalActionsProvider.resolveActionResolvers();
+  return createNativeStochasticSearchRuntime({
+    ...runtimeOptions,
+    legalActionsProvider,
+    actionResolvers: effectiveActionResolvers
+  });
+}
+
+module.exports = {
+  createNativeLegalActionProvider,
+  createNativeCatalogStochasticSearchRuntime,
+  // Export the pure schema validator so its support-target multiset contract
+  // can be regression-tested independently of currently catalogued skills.
+  validateNativeTargetCoverage: validateTargetCoverage
+};
+
