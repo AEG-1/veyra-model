@@ -67,8 +67,14 @@ function manifestLoadoutEvidence(member, manifest) {
   const observerSide = ['ally', 'enemy'].includes(context.mySide) ? context.mySide : null;
   const observerKey = typeof context.myKey === 'string' && context.myKey.trim()
     ? context.myKey : null;
-  const observerPerspectiveStatus = context.perspectiveStatus === 'manifest_observer_mapping_present'
-    ? 'manifest_observer_mapping_present' : 'manifest_observer_mapping_unresolved';
+  const allowedPerspectiveStatuses = new Set([
+    'manifest_observer_mapping_present',
+    'manifest_observer_mapping_incomplete',
+    'manifest_observer_mapping_invalid',
+    'manifest_observer_mapping_unresolved'
+  ]);
+  const observerPerspectiveStatus = allowedPerspectiveStatuses.has(context.perspectiveStatus)
+    ? context.perspectiveStatus : 'manifest_observer_mapping_unresolved';
   const observerKeySide = observerKey ? observerKey.split(':')[0] : null;
   const observerSideKeyCoherence = observerSide && observerKey
     ? observerKeySide === observerSide
