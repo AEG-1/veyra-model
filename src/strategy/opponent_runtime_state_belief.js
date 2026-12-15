@@ -3075,7 +3075,6 @@ function buildOpponentRuntimeStateBelief({
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       }))
-    })),
     })) : [],
     opponents: currentViewerBindingVerified ? opponents.map(unit => ({
       ref: unit.ref,
@@ -3092,7 +3091,6 @@ function buildOpponentRuntimeStateBelief({
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       }))
-    })),
     })) : [],
     decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
