@@ -1381,6 +1381,18 @@ function createNativeTurnLifecycle({
         || sacredOath?.remaining > 0
         || (divineBarrier?.remaining > 0 && divineBarrier.recipientOwnerTurnsRemaining <= 1)
     );
+    const activeExpiries = Boolean(
+      aggregateShieldWillChange || divineBarrier?.remaining > 0
+    );
+    if (!activeExpiries) {
+      const shieldAfter = Number(actor.shield) || 0;
+      return {
+        radiantGuardExpiry: { expired: false, shieldRemoved: 0, shieldAfter },
+        supportBundleExpiry: { expired: false, shieldRemoved: 0, shieldAfter },
+        sacredOathExpiry: { expired: false, shieldRemoved: 0, shieldAfter },
+        divineBarrierExpiry: { expired: false, shieldRemoved: 0, shieldAfter }
+      };
+    }
     const rootSpecs = [
       { field: 'id', required: true },
       { field: 'maxHP', required: true },
