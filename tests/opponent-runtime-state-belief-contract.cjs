@@ -966,4 +966,126 @@ function makeBelief(source, options = {}) {
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
 
+{
+  const source = payload({ skillInventory: [] });
+  source.new_logs.push({
+    id: 6,
+    datetime: 'synthetic-clock-not-used',
+    content: 'private display string must not enter actor event evidence',
+    details: {
+      kind: 'status',
+      actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-enemy-name' },
+      target: { key: 'ally-key-1', side: 'ally', name: 'private-ally-name' },
+      skill: { name: 'Synthetic Hex' },
+      formula: { effect: 'Burn', duration_full_turns: 2 }
+    }
+  });
+  source.new_logs.push({
+    id: 7,
+    datetime: 'synthetic-clock-not-used',
+    content: 'another private display string',
+    details: {
+      kind: 'passive',
+      actor: { key: 'enemy-key-2', side: 'enemy', name: 'private-enemy-name' },
+      target: { key: 'enemy-key-1', side: 'enemy', name: 'private-enemy-name' },
+      formula: {
+        effect: 'Ward',
+        curse: 'Marked',
+        duration_full_turns: 3,
+        duration_turns: 4
+      }
+    }
+  });
+  source.new_logs.push({
+    id: 8,
+    datetime: 'synthetic-clock-not-used',
+    content: 'malformed duration sample',
+    details: {
+      kind: 'status',
+      actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-enemy-name' },
+      target: { key: 'enemy-key-2', side: 'enemy', name: 'private-enemy-name' },
+      formula: { effect: 'Poison', duration_full_turns: '3' }
+    }
+  });
+  source.last_log_id = 8;
+
+  const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
+  const belief = makeBelief(source, { includeSkillInventory: false });
+  const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
+  const ally = belief.controlledActor;
+  assert.ok(enemyOne && enemyTwo && ally);
+
+  assert.equal(belief.coverage.observedEffectEventParticipantCount, 6);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:6'));
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:7'));
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:8'));
+  assert.notEqual(belief.sourceEvidence.sha256, baseline.sourceEvidence.sha256,
+    'actor-bound event rows must participate in the exact source-evidence digest');
+  assert.match(enemyOne.effectEventEvidenceRevision, /^[0-9a-f]{64}$/);
+
+  const enemyOneByLog = new Map(enemyOne.effectEventObservations.map(row => [row.logId, row]));
+  const enemyTwoByLog = new Map(enemyTwo.effectEventObservations.map(row => [row.logId, row]));
+  const allyLogSix = ally.effectEventObservations.find(row => row.logId === 6);
+  const validStatus = enemyOneByLog.get(6);
+  const ambiguousPassive = enemyOneByLog.get(7);
+  const malformedDuration = enemyOneByLog.get(8);
+
+  assert.ok(validStatus && ambiguousPassive && malformedDuration);
+  assert.equal(validStatus.participantRole, 'actor');
+  assert.equal(validStatus.actorRef, 'enemy:1');
+  assert.equal(validStatus.counterpartRef, 'ally:1');
+  assert.equal(validStatus.kind, 'status');
+  assert.equal(validStatus.effect.value, 'Burn');
+  assert.equal(validStatus.effect.knownness, 'observed_nonempty_string');
+  assert.equal(validStatus.effect.sourceField, 'effect');
+  assert.equal(validStatus.durationFullTurns.value, 2);
+  assert.equal(validStatus.durationFullTurns.knownness, 'observed_numeric_positive');
+  assert.equal(validStatus.temporalScope,
+    'event_application_or_refresh_requires_lifecycle_reducer');
+  assert.equal(validStatus.ordering, 'response_log_id_order_not_authenticated_action_order');
+  assert.equal(validStatus.effectOwnershipKnownness,
+    'log_actor_and_target_roles_do_not_identify_effect_applier_or_recipient');
+  assert.equal(validStatus.decisionEligible, false);
+  assert.equal(validStatus.decisionEligibilityReason,
+    'source_authenticated_per_event_cursor_producer_unavailable');
+  assert.equal(validStatus.currentStatePromotion, 'forbidden_without_effect_lifecycle_reducer');
+
+  assert.ok(allyLogSix);
+  assert.equal(allyLogSix.participantRole, 'target');
+  assert.equal(allyLogSix.actorRef, 'ally:1');
+  assert.equal(allyLogSix.counterpartRef, 'enemy:1');
+  assert.equal(enemyTwoByLog.get(7).participantRole, 'actor');
+  assert.equal(ambiguousPassive.participantRole, 'target');
+  assert.equal(ambiguousPassive.counterpartRef, 'enemy:2');
+  assert.equal(ambiguousPassive.effect.value, null);
+  assert.equal(ambiguousPassive.effect.knownness, 'ambiguous_multiple_source_fields');
+  assert.equal(ambiguousPassive.effect.sourceField, null);
+  assert.equal(ambiguousPassive.durationFullTurns.value, null);
+  assert.equal(ambiguousPassive.durationFullTurns.knownness, 'ambiguous_multiple_source_fields');
+  assert.equal(malformedDuration.effect.value, 'Poison');
+  assert.equal(malformedDuration.durationFullTurns.value, null);
+  assert.equal(malformedDuration.durationFullTurns.knownness, 'malformed_numeric_type');
+
+  // Event rows are historical evidence only: they cannot mutate the current
+  // roster effects/status projection or become decision-time exchange inputs.
+  assert.deepEqual(enemyOne.publicState.effects.value, []);
+  assert.equal(enemyOne.publicState.effects.temporalScope, 'current_same_response_roster');
+  assert.equal(enemyOne.decisionTimeExchangeObservations.length, 0);
+  assert.ok(enemyOne.effectEventObservations.every(row =>
+    row.decisionEligible === false
+      && row.currentStatePromotion === 'forbidden_without_effect_lifecycle_reducer'));
+  assert.ok(!JSON.stringify(enemyOne.effectEventObservations).includes('private-enemy-name'));
+  assert.ok(!JSON.stringify(enemyOne.effectEventObservations).includes('private-enemy-account'));
+  assert.ok(!JSON.stringify(enemyOne.effectEventObservations).includes('private display'));
+
+  const worldOpponent = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldOpponent.effectEventObservations, enemyOne.effectEventObservations);
+  assert.ok(belief.worlds[0].worldStateSha256 !== baseline.worlds[0].worldStateSha256,
+    'historical actor event evidence must be bound by the world-state hash');
+  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
+    .effectEvents.length > 0);
+}
+
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
