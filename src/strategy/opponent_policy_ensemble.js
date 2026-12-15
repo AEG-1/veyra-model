@@ -463,6 +463,88 @@ function createR376OpponentPolicyDescriptor(options = {
   });
 }
 
+const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1';
+const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
+
+function normalizeR380SupportProfile(profile, label) {
+  if (!isRecord(profile)) {
+    throw new TypeError(label + ' must be an actor behavior profile');
+  }
+  const normalized = clone(profile);
+  if (normalized.supportTargetRule != null
+      && normalized.supportTargetRule !== R380_SUPPORT_TRIAGE_RULE) {
+    const error = new TypeError(label + '.supportTargetRule is fixed by the R380 support-triage policy');
+    error.code = 'R380_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+  // Bind the opt-in rule into the underlying R376 configuration digest as
+  // well as the outer R380 versioned policy identity.
+  normalized.supportTargetRule = R380_SUPPORT_TRIAGE_RULE;
+  return normalized;
+}
+
+function createR380SupportTriagePolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R380 descriptor options must be an object');
+  const id = requiredText(options.id, 'R380 descriptor id');
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {};
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R380 profiles, defaultProfile and configuration must be objects');
+  }
+  const normalizedProfiles = {};
+  for (const [actorRef, profile] of Object.entries(profiles)) {
+    normalizedProfiles[actorRef] = normalizeR380SupportProfile(
+      profile, 'profiles.' + actorRef);
+  }
+  const frozenOptions = {
+    id,
+    version: R380_SUPPORT_TRIAGE_POLICY_VERSION,
+    seed: options.seed ?? 38001,
+    profiles: normalizedProfiles,
+    defaultProfile: normalizeR380SupportProfile(defaultProfile, 'defaultProfile'),
+    configuration: clone(configuration)
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        const beforeSelection = base.snapshotState();
+        try {
+          // R380 selection is implemented in the maintained R376 profile path;
+          // this descriptor adds the immutable policy identity only.
+          return base.selectAction(input);
+        } catch (error) {
+          // Preserve actor rotation and target history on any rejected decision.
+          base.restoreState(beforeSelection);
+          throw error;
+        }
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r380_public_health_support_triage',
+        supportTargetRule: R380_SUPPORT_TRIAGE_RULE,
+        targetInformation: 'same_side_actor_observable_hp_and_max_hp',
+        tieBreak: 'lowest_structural_slot_then_candidate_index',
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
 const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
@@ -2718,6 +2800,7 @@ module.exports = Object.freeze({
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   createR376OpponentPolicyDescriptor,
+  createR380SupportTriagePolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
