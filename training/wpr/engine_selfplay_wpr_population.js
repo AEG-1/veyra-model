@@ -2261,6 +2261,16 @@
         }
         const sourceWorld = entry.expectedBindings?.sourceWorldIdentity;
         const materialization = sourceWorld?.scenarioMaterializationIdentity;
+        const syntheticFixtureWorld = isRecord(sourceWorld)
+          && sourceWorld.evidenceClass === 'simulator_assumption'
+          && sourceWorld.knownnessSha256 === null
+          && typeof sourceWorld.evidenceRef === 'string'
+          && sourceWorld.evidenceRef.startsWith('fixture://')
+          && materialization === null;
+        if (syntheticFixtureWorld) {
+          fail(label + ' is a synthetic fixture world and cannot enter R419 development receipt intake',
+            'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+        }
         if (!isRecord(materialization) || typeof materialization.matchId !== 'string'
             || !materialization.matchId.trim()) {
           fail(label + ' requires the source-match materialization identity before row creation',
