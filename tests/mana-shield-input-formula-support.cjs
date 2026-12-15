@@ -332,9 +332,9 @@ for (const [coreAttackUsed, rate, flatBonus] of [
 }
 
 
-// The Native transition must retain each unresolved Mana Shield disposition
-// as decision uncertainty. These are not harmless "no shield applied" outcomes:
-// an unknown trigger amount, source overlap or lower refresh can change rankings.
+// Native must preserve the profile-required Mana Shield trigger uncertainty.
+ // The Engine cannot activate this proc from a caller chance; the amount/lifecycle
+ // helpers below remain independently testable without claiming a live trigger.
 function nativeManaShieldFighter(id, side, shield = 0) {
   const unit = api.effects.makeCombatant({
     id, side, class: 'Warrior', maxHP: 100000, hp: 100000, shield,
@@ -483,10 +483,9 @@ for (const row of nativeManaShieldCases) {
     'unresolved Mana Shield residual expiry must reject before any owner-turn field mutates');
 }
 
-// The real Strategic Move consumer must abstain before ranking a legal action
-// whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
-// each disposition, not only a missing core input: amount, source overlap and
-// lower-regrant alternatives all affect the candidate's simulated continuation.
+// The real Strategic Move consumers must abstain before ranking a legal action
+// with a profile-required, non-sampled Mana Shield trigger. Exercise the same
+// boundary for incomplete amount payloads and pre-existing shield ledgers.
 (async () => {
   const policy = global.__require('src/strategy/strategic_policy.js');
   for (const row of nativeManaShieldRuns) {
@@ -556,7 +555,7 @@ for (const row of nativeManaShieldCases) {
     assert.equal(decision.rankedActions[1].decisionScore, null);
   }
 
-  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native and deterministic unresolved dispositions, sibling preservation, and Strategic Move abstention');
+  console.log('Mana Shield input support passed: standalone amount/lifecycle validation, raw R246 preservation, profile-required Engine no-sampling, Native projection, Strategic Move abstention and sibling preservation');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
