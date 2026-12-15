@@ -1,0 +1,44 @@
+name: Mirror Aegis exact-tree provenance export
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provenance-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Refresh source manifests from exact PR tree
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/refresh-source-manifests.js
+      - name: Refresh deterministic build outputs
+        run: npm run build:refresh
+      - name: Verify generated source and build outputs
+        run: npm run build:verify
+      - name: Upload the four tracked provenance outputs only
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirror-aegis-exact-tree-provenance-${{ github.sha }}
+          path: |
+            SHA256SUMS_SOURCE.txt
+            build/module-registry.json
+            build/SHA256SUMS_DIST.txt
+            work/CURRENT_ENGINE.json
+          if-no-files-found: error
+          retention-days: 7
