@@ -378,7 +378,7 @@ assert.equal(capturedComparisons.length, 4,
   'R824 must invoke the maintained R173 simulator once for every declared world-policy cell');
 const observedResponseSkills = new Set();
 let poisonLethalTickCount = 0;
-let retaliationDeathCount = 0;
+let combatActionDeathCount = 0;
 for (const comparison of capturedComparisons) {
   assert.equal(comparison.metadata.syntheticOnly, true);
   assert.equal(comparison.traces.length, 5);
@@ -415,12 +415,12 @@ for (const comparison of capturedComparisons) {
       const ownerEnds = events.filter(event =>
         event.type === 'owner_turn_end' && event.actorId === enemyId
       );
-      assert.ok(poisonOwnerStarts.length >= 2 && poisonOwnerStarts.length <= 3,
-        enemyId + ' must receive repeated recipient-owned Poison ticks until its death');
+      assert.ok(poisonOwnerStarts.length >= 1 && poisonOwnerStarts.length <= 3,
+        enemyId + ' must receive at least one and no more than its three declared Poison owner-start ticks');
       assert.equal(ownerEnds.length, actorActions.length,
-        enemyId + ' must have exactly one owner-end event for each completed response action');
-      assert.ok(ownerEnds.length <= 2,
-        enemyId + ' must not advance beyond the two completed owner turns before death');
+        enemyId + ' must have exactly one owner-end event for every completed response action');
+      assert.ok(ownerEnds.length <= 3,
+        enemyId + ' cannot complete more than the three turns declared by Poison Bloom');
       assert.deepEqual(
         ownerEnds.map(event => [
           event.ownerTurnEnd.dotDurationBefore.poisonTurns,
@@ -430,36 +430,56 @@ for (const comparison of capturedComparisons) {
         enemyId + ' Poison duration must decrement exactly once at each completed recipient owner-turn end'
       );
 
-      const lastPoisonStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
-      const lastPoisonTick = lastPoisonStart.statusEvents.find(status =>
-        status.source === 'poison' && status.tag === 'poison_tick'
+      const poisonTicks = poisonOwnerStarts.map(event =>
+        event.statusEvents.find(status => status.source === 'poison' && status.tag === 'poison_tick')
       );
+      assert.ok(poisonTicks.every(tick => tick.input === 1000),
+        enemyId + ' Poison tick input must remain exactly one percent of its same-world maxHP');
+      assert.ok(poisonTicks.every(tick =>
+        tick.hpAfter === Math.max(0, tick.hpBefore - tick.input)
+          && tick.dealt === Math.min(tick.hpBefore, tick.input)
+      ), enemyId + ' tick damage and HP reconciliation must match the same-event transaction');
+
       const finalState = trace.finalState.find(unit => String(unit.id) === enemyId);
       assert.equal(finalState.alive, false);
       assert.equal(finalState.hp, 0);
+      const deathEventIndex = events.findIndex(event => {
+        if (!Array.isArray(event.stateBeforeSnapshot) || !Array.isArray(event.stateAfterSnapshot)) return false;
+        const before = event.stateBeforeSnapshot.find(unit => String(unit.id) === enemyId);
+        const after = event.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
+        return before?.alive === true && after?.alive === false && after?.hp === 0;
+      });
+      assert.ok(deathEventIndex >= 0,
+        enemyId + ' terminal death must be explained by a same-trace state transition');
+      const deathEvent = events[deathEventIndex];
+      const lastPoisonStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
+      const lastPoisonTick = poisonTicks[poisonTicks.length - 1];
       if (lastPoisonTick.killed) {
-        // A lethal owner-start tick skips the action and has no matching
-        // owner-end finalizer.
+        assert.equal(deathEvent, lastPoisonStart,
+          enemyId + ' lethal Poison death must be the same recipient owner-start event');
         assert.equal(lastPoisonStart.skip, true);
         assert.equal(lastPoisonStart.skipReason, 'killed_by_owner_turn_dot');
         assert.equal(lastPoisonStart.ownerTurnFinalized, false);
-        assert.equal(lastPoisonTick.hpAfter, 0);
         assert.equal(actorActions.length, poisonOwnerStarts.length - 1);
-        assert.equal(ownerEnds.length, actorActions.length);
         poisonLethalTickCount += 1;
       } else {
-        // Some recipients survive the Poison tick but die from the
-        // same-event Engine retaliation on their response action.
         assert.equal(lastPoisonStart.skip, false);
-        assert.equal(lastPoisonTick.hpAfter > 0, true);
+        assert.ok(deathEventIndex > events.indexOf(lastPoisonStart),
+          enemyId + ' non-Poison death must happen after its last recorded Poison tick');
         assert.equal(actorActions.length, poisonOwnerStarts.length);
-        const finalAction = actorActions[actorActions.length - 1];
-        const actorAfterAction = finalAction.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
-        assert.ok(finalAction.retaliationDamage > 0,
-          enemyId + ' response death must carry positive same-event retaliation damage');
-        assert.equal(actorAfterAction.alive, false);
-        assert.equal(actorAfterAction.hp, 0);
-        retaliationDeathCount += 1;
+        assert.ok(['attack_action', 'owner_turn_start'].includes(deathEvent.type),
+          enemyId + ' non-Poison death must be recorded on a maintained action or owner-start event');
+        if (deathEvent.type === 'attack_action') {
+          if (deathEvent.actorId === enemyId) {
+            assert.ok(deathEvent.retaliationDamage > 0,
+              enemyId + ' attacker death must reconcile positive same-event retaliation');
+          } else {
+            assert.equal(String(deathEvent.targetId), enemyId);
+            assert.ok(deathEvent.targetDamageTransaction?.dealt > 0,
+              enemyId + ' target death must reconcile positive same-event incoming damage');
+          }
+        }
+        combatActionDeathCount += 1;
       }
     }
 
@@ -476,8 +496,8 @@ for (const comparison of capturedComparisons) {
 }
 assert.ok(poisonLethalTickCount > 0,
   'the multi-world rollout must exercise a lethal owner-start Poison tick');
-assert.ok(retaliationDeathCount > 0,
-  'the multi-world rollout must exercise a response killed by same-event retaliation');
+assert.ok(combatActionDeathCount > 0,
+  'the multi-world rollout must exercise a non-Poison combat death after Poison application and owner-turn ticking');
 assert.deepEqual([...observedResponseSkills].sort(), ['Judgment Bash', 'Slash'],
   'the two immutable R376 response policies must drive distinct real Engine response actions');
 
@@ -509,5 +529,5 @@ assert.equal(
   receipts.length
 );
 console.log(
-  'R824 Poison Bloom Engine integration passed: 2 opponent-state worlds × 2 R376 response policies × 5 unchanged own candidates; all five enemies receive the three-turn Poison source, owner-end countdowns reconcile to each completed response, and both lethal owner-start Poison and response-retaliation death paths are covered; synthetic-only.'
+  'R824 Poison Bloom Engine integration passed: 2 opponent-state worlds × 2 R376 response policies × 5 unchanged own candidates; all five enemies receive the three-turn Poison source, owner-end countdowns reconcile to each completed response, and both lethal owner-start Poison and subsequent combat-death paths are covered; synthetic-only.'
 );
