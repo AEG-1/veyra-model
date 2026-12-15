@@ -2113,7 +2113,7 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
-    selectionStatus: hasUnresolvedActionOutcomes ? 'abstained_unresolved_action_outcomes'
+    selectionStatus: hasUnresolvedActionOutcomes ? 'abstain_unresolved_action_outcomes'
       : (hasExcluded || !chosen ? 'abstained_unresolved_proc_outcomes' : 'ranked'),
     selectionBlockers: hasUnresolvedActionOutcomes ? unresolvedOutcomeActions.map(action => ({
       skillName: action.skill.name,
