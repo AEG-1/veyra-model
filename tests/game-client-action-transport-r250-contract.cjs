@@ -8011,7 +8011,7 @@ async function main() {
     const payload = structuredClone(currentGetRevive.payload);
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8051,11 +8051,12 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }));
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+    'the captured Revive inventory remains unresolved because prior recipient shield state is unknown');
     assert.equal(descriptor.name, 'Slash', 'the fixture proves the raw callback mutation occurred');
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
-    }, 'the immutable inventory still drives evaluation without authorizing submission');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'the immutable inventory is passed to Native, but unknown target evidence blocks scoring and submission');
   }
 
   {
