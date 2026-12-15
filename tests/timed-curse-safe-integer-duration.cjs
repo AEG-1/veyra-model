@@ -230,6 +230,65 @@ for (const method of ['critical', 'varkhoryn']) {
   assert.equal(target.effects.length, method === 'critical' ? 2 : 1);
 }
 
+// Prototype inspection failures are typed rejections before any recipient
+// change. Both a Proxy options getPrototypeOf trap and a Proxy prototype's
+// getOwnPropertyDescriptor trap must be caught without consulting [[Has]].
+{
+  let prototypeTrapCalls = 0;
+  const options = new Proxy({
+    chancePenalty: 0.3,
+    damagePenalty: 0.6,
+    turns: 2
+  }, {
+    getPrototypeOf() {
+      prototypeTrapCalls += 1;
+      throw new Error('prototype inspection unavailable');
+    }
+  });
+  const target = fighter('critical-curse-prototype-trap', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyCritCurse(target, options), TypeError);
+  assert.equal(prototypeTrapCalls, 1);
+  assert.deepEqual(target, before);
+}
+{
+  let descriptorTrapCalls = 0;
+  const hostilePrototype = new Proxy({}, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'source') {
+        descriptorTrapCalls += 1;
+        throw new Error('prototype descriptor inspection unavailable');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const options = Object.assign(Object.create(hostilePrototype), {
+    curse: 'attack_down',
+    turns: 2
+  });
+  const target = fighter('varkhoryn-prototype-descriptor-trap', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyVarkhorynCurse(target, options), TypeError);
+  assert.equal(descriptorTrapCalls, 1);
+  assert.deepEqual(target, before);
+}
+
+// A well-formed but unrecognized outcome remains an explicit unresolved string
+// disposition rather than being coerced, sampled or applied.
+{
+  const target = fighter('varkhoryn-unknown-string-outcome', 'enemy');
+  const before = structuredClone(target);
+  assert.deepEqual(api.effects.applyVarkhorynCurse(target, {
+    curse: 'unobserved_named_outcome',
+    turns: 1
+  }), {
+    applied: false,
+    status: 'unknown_curse_outcome',
+    curse: 'unobserved_named_outcome'
+  });
+  assert.deepEqual(target, before);
+}
+
 // The direct helpers must not let malformed source labels or non-string
 // Varkhoryn outcome values escape into timed rows or unresolved diagnostics.
 for (const source of [{ label: 'caller-object' }, Symbol('source'), 42]) {
