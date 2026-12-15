@@ -64,7 +64,26 @@ function collectBuildIdentities(repositoryRoot, buildTargets) {
 function refreshedManifestText(repositoryRoot, identities) {
   const manifestPath = path.join(repositoryRoot, 'work/CURRENT_ENGINE.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const outputs = manifest?.engine?.outputs;
+  const engine = manifest?.engine;
+  if (!engine || typeof engine !== 'object' || Array.isArray(engine)) {
+    throw new Error('work/CURRENT_ENGINE.json must contain engine metadata');
+  }
+  if (typeof engine.moduleRegistry !== 'string' || !engine.moduleRegistry.trim()) {
+    throw new Error('work/CURRENT_ENGINE.json must name engine.moduleRegistry');
+  }
+  const registryPath = path.resolve(repositoryRoot, engine.moduleRegistry);
+  const repositoryPath = path.resolve(repositoryRoot);
+  if (!registryPath.startsWith(`${repositoryPath}${path.sep}`)) {
+    throw new Error('CURRENT_ENGINE module registry must remain inside the repository');
+  }
+  const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  if (!registry || typeof registry !== 'object' || Array.isArray(registry)
+      || !Array.isArray(registry.modules)) {
+    throw new Error('CURRENT_ENGINE module registry must contain a modules array');
+  }
+  engine.registeredModules = registry.modules.length;
+
+  const outputs = engine.outputs;
   if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) {
     throw new Error('work/CURRENT_ENGINE.json must contain engine.outputs');
   }

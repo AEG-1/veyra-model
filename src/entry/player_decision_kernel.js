@@ -11,6 +11,7 @@ const gameClientState = __require('runtime/adapters/game_client_state_adapter.js
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
 const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesis_provider.js');
 const liveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
+const wprModelInference = __require('src/strategy/wpr_model_inference.js');
 const buildLiveMechanicsHypothesisSet = options => liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   ...options,
   decisionModule: liveHypothesisDecision
@@ -46,6 +47,7 @@ module.exports = Object.freeze({
     model: policyRuntime.model, modelInfo }),
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
+  wprModelInference,
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
   createGameClientObservationTransportResearch249: gameClientObservationTransport.createGameClientObservationTransportResearch249,
   buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,

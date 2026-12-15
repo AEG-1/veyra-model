@@ -205,12 +205,15 @@ function buildLiveHypothesisSet({
         || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
         || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
         || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
-        || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
+        || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
+        || (item.sourceActorId != null
+          && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
       throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
     }
     return {
       mechanic: item.mechanic,
       recipientId: item.recipientId,
+      ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
       disposition: item.disposition,
       rationale: item.rationale,
       eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),

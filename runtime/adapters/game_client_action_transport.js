@@ -1846,15 +1846,15 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  if (decision.chosenAction == null) {
-    if (decision.selectionStatus !== 'abstain_unresolved_action_outcomes'
-        || !Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
+  if (decision.selectionStatus === 'abstain_unresolved_action_outcomes') {
+    if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
+        || decision.selectionBlockers.length === 0) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
-        'a null strategic choice is only valid for an explicit unresolved-outcome abstention');
+        'a Heal outcome abstention requires a null choice and explicit unresolved action blockers');
     }
-    // Candidate legality is complete, but at least one outcome could change
-    // the ranking. Preserve the full candidate receipt and abstain before any
-    // chosen-action fingerprint or submission path is considered.
+    // The current-viewer candidate set is complete, but the effect outcome is
+    // not. Preserve that receipt and return before hypothesis analysis,
+    // fingerprinting or any transport submission path.
     return {
       status: 'shadow_only',
       matchId: matchIdentity.matchIdString,
@@ -1876,7 +1876,10 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  const explicitDecisionAbstention = decision.chosenAction == null
+    && decision.selectionStatus === 'abstained_unresolved_proc_outcomes';
+  let chosen = explicitDecisionAbstention
+    ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
@@ -1908,10 +1911,34 @@ async function runGameClientEngineTurn({
         logRows: observed.logRows.map(row => ({
           logId: row.logId, kind: row.kind, hasDetails: row.hasDetails, hasFormula: row.hasFormula
         })),
+        // R246 attack participants are named `unitKey`, unlike the
+        // status/resource projections. Map only those exact keys here; using
+        // the generic `.key` projection would silently erase identity.
         attackObservations: observed.attackObservations.map(row => ({
-          ...actorTarget(row),
-          formulaFieldsPresent: Object.keys(row.rawFormula || {}).sort(),
-          temporalScope: row.temporalScope
+          source: row.source === 'pvp_battle_state.php' ? row.source : null,
+          matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
+          observationKind: row.observationKind === 'attack_exchange_formula_snapshot'
+            ? row.observationKind : null,
+          actor: row.actor ? {
+            key: typeof row.actor.unitKey === 'string' ? row.actor.unitKey : null,
+            side: row.actor.side === 'ally' || row.actor.side === 'enemy' ? row.actor.side : null
+          } : null,
+          target: row.target ? {
+            key: typeof row.target.unitKey === 'string' ? row.target.unitKey : null,
+            side: row.target.side === 'ally' || row.target.side === 'enemy' ? row.target.side : null
+          } : null,
+          skill: row.skill ? {
+            name: typeof row.skill.name === 'string' ? row.skill.name : null
+          } : null,
+          logId: Number.isSafeInteger(row.logId) ? row.logId : null,
+          formulaFieldsPresent: Array.isArray(row.formulaFieldsPresent)
+            ? row.formulaFieldsPresent.filter(value => typeof value === 'string').slice(0, 128).sort()
+            : Object.keys(row.rawFormula || {}).sort(),
+          durationFullTurns: Number.isSafeInteger(row.durationFullTurns)
+            ? row.durationFullTurns : null,
+          durationFullTurnsSource: projectSourceFieldSummary(
+            row.durationFullTurnsSource, DURATION_SOURCE_FIELD_NAMES),
+          temporalScope: row.temporalScope === 'this_exchange_only' ? row.temporalScope : null
         })),
         effectObservations: observed.effectObservations.map(row => ({
           ...actorTarget(row, { includeSkill: false }),
@@ -1921,7 +1948,7 @@ async function runGameClientEngineTurn({
           source: row.source === 'pvp_battle_state.php' ? row.source : null,
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
-          effect: ['Poison', 'Bleed', 'Burn'].includes(row.effect) ? row.effect : null,
+          effect: ['Poison', 'Bleed', 'Burn', 'Judgment Seal'].includes(row.effect) ? row.effect : null,
           temporalScope: row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
             ? row.temporalScope : null,
           effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),
@@ -2038,6 +2065,33 @@ async function runGameClientEngineTurn({
       if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
+  }
+  if (chosen == null) {
+    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
+        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
+          && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
+      fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
+        'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
+    }
+    return {
+      status: 'decision_abstained',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      chosenAction: null,
+      submission: {
+        status: 'not_attempted',
+        code: decision.selectionStatus === 'abstain_unresolved_action_outcomes'
+          ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED' : 'STRATEGY_UNRESOLVED_MECHANICS',
+        requestSent: false
+      },
+      decision
+    };
   }
   const fingerprint = actionFingerprint(chosen);
   const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
@@ -2249,7 +2303,8 @@ function createGameClientAutoPlayer({
           || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
           || result.status === 'reconciliation_blocked' || result.status === 'already_pending'
-          || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only') {
+          || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only'
+          || result.status === 'decision_abstained') {
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
         // The cursor policy above preserves the original request cursor for
