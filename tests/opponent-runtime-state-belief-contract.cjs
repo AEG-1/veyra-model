@@ -438,7 +438,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const serialized = JSON.stringify(belief);
   for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
     'controlled-user', 'private-actor-name', 'private-target-name',
-    'enemy-key-1', 'enemy-key-2', 'rawFormula']) {
+    'ally-key-1', 'enemy-key-1', 'enemy-key-2', 'rawFormula']) {
     assert.equal(serialized.includes(secret), false, 'private IDs, names and raw formula must not escape: ' + secret);
   }
   assert.deepEqual(source, before, 'belief projection must not mutate the response');
