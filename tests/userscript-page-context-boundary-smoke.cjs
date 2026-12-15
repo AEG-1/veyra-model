@@ -518,7 +518,6 @@ function exerciseAbortControllerAccessorRejectedAtBootstrap() {
   assert.equal(fetchCalls, 0, 'an accessor-backed AbortController cannot start a state GET');
   assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
-  assert.equal(fetchCalls, 0, 'a missing AbortController cannot start a state GET');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.equal(installed.getStatus().bootstrapErrorCode,
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
@@ -551,6 +550,7 @@ function exerciseMissingAbortControllerRejectedAtBootstrap() {
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
+  assert.equal(fetchCalls, 0, 'a missing AbortController cannot start a state GET');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.equal(installed.getStatus().bootstrapErrorCode,
     'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
