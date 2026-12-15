@@ -15,6 +15,11 @@ const { sha256Hex } = __require("src/core/sha256.js");
 const SIDES = new Set(['ally', 'enemy']);
 const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
+const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
+  'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+  'advanced_resource', 'advanced_resource_max',
+  'advanced_resource_name', 'advanced_class_name', 'role'
+]);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
@@ -847,10 +852,12 @@ function normalizeClientUnitMap(rawMap, side) {
     // role is only the fallback class label. Do not inspect its descriptor
     // when a nonblank advanced_class_name already supplies the consumed class.
     let role = null;
-    if (advancedClassName === null || advancedClassName.trim() === '') {
-      const roleField = readOwnClientStateField(raw, 'role', rowPath + '.role');
-      role = roleField.present
-        ? clientStateText(roleField.value, rowPath + '.role') : null;
+    let roleSourceField = { present: false, value: undefined };
+    const roleConsumed = advancedClassName === null || advancedClassName.trim() === '';
+    if (roleConsumed) {
+      roleSourceField = readOwnClientStateField(raw, 'role', rowPath + '.role');
+      role = roleSourceField.present
+        ? clientStateText(roleSourceField.value, rowPath + '.role') : null;
     }
     const keyPath = rowPath + '.key';
     const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
@@ -895,11 +902,23 @@ function normalizeClientUnitMap(rawMap, side) {
     // Preserve source-member types in a private sidecar keyed only by this
     // exact normalizer-created response row. A proxy/adapter cannot synthesize
     // a plausible source map on its separate Engine roster.
+    // Preserve one descriptor-derived source snapshot for every field later
+    // projected into the Native Engine roster. The snapshot values and their
+    // knownness are captured together here; downstream consumers must not
+    // re-read the caller-owned response row after R244 normalization.
+    const nativeSourceValues = Object.assign(Object.create(null), source);
+    if (roleSourceField.present) {
+      Object.defineProperty(nativeSourceValues, 'role', {
+        value: roleSourceField.value, enumerable: true, writable: true, configurable: true
+      });
+    }
     const sourceFieldStates = Object.create(null);
-    sourceFieldStates.hp = classifySourceFieldState(source, 'hp');
+    for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
+      sourceFieldStates[field] = field === 'role' && !roleConsumed
+        ? 'not_consumed'
+        : classifySourceFieldState(nativeSourceValues, field);
+    }
     sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
-    sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
-    sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
     sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
     sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
     Object.freeze(sourceFieldStates);
@@ -1597,14 +1616,16 @@ function buildGameClientNativeEngineInput({
           && String(unit.advancedClassName).trim() !== ''
         ? observedFields.filter(([rawField]) => rawField !== 'role')
         : observedFields;
-      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => [
-        rawField,
-        ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
-          ? classifySourceFieldState(rawRow, rawField)
-          : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
-            : rawRow[rawField] === undefined ? 'undefined'
-              : rawRow[rawField] === null ? 'null' : 'present'
-      ]));
+      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
+        const state = readNormalizedR244SourceFieldState(unit, rawField);
+        if (state === 'uninspectable' || state === 'not_consumed') {
+          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
+            'native source field has no matching R244 descriptor snapshot', {
+              field: rawField, slot, side
+            });
+        }
+        return [rawField, state];
+      }));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
