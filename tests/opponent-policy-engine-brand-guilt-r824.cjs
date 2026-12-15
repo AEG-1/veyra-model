@@ -72,7 +72,9 @@ const initialState = [
     side: 'enemy',
     className: 'Paladin',
     position: 1,
-    hp: 4000,
+    // Brand of Guilt is defensive-family and only applies the mark; the
+    // same Inquisitor's 12x Power Slash then ends this synthetic branch.
+    hp: 1000,
     attackCore: 1,
     defenseCore: 1000
   })
