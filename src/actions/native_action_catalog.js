@@ -1623,36 +1623,153 @@ function withoutDecisionBinding(result) {
   return payload;
 }
 
-function validateRuntimeSkillInventoryReaderResult(result) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
-      'runtimeSkillInventoryProvider must return a synchronous object');
+const MAX_RUNTIME_SKILL_INVENTORY_SKILLS = 1024;
+const MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH = 256;
+const MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH = 4096;
+
+// Callback output is part of the decision-time inventory trust boundary. Take
+// one bounded descriptor snapshot and use only detached primitives afterwards;
+// Object.keys, direct property reads and Array#slice would execute caller
+// accessors on this callback result.
+function snapshotRuntimeSkillInventoryNames(value) {
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an inspectable ordinary array');
   }
-  const expected = ['complete', 'evidence', 'skillNames'];
-  const keys = Object.keys(result);
-  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(result, key));
-  const unknown = keys.filter(key => !expected.includes(key));
-  if (missing.length || unknown.length) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
-      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames',
-      { missingFields: missing, unknownFields: unknown.sort() });
-  }
-  if (result.complete !== true) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
-      'runtimeSkillInventoryProvider must explicitly return complete:true');
-  }
-  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
-      'runtimeSkillInventoryProvider requires a nonempty source evidence reference');
-  }
-  if (!Array.isArray(result.skillNames)) {
+  if (!isArray) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an array');
   }
+
+  let prototype;
+  let keys;
+  let lengthDescriptor;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames descriptors must be inspectable');
+  }
+  if (prototype !== Array.prototype || !lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > MAX_RUNTIME_SKILL_INVENTORY_SKILLS
+      || lengthDescriptor.enumerable !== false) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be a bounded ordinary dense array');
+  }
+
+  const length = lengthDescriptor.value;
+  const expectedKeys = new Set(['length']);
+  for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
+  const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
+  const missingIndexes = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!keys.includes(String(index))) missingIndexes.push(index);
+  }
+  if (unknownKeys.length || missingIndexes.length || keys.length !== length + 1) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must contain only dense indexed elements',
+      { missingIndexes, unknownFields: unknownKeys.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const names = [];
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames element descriptors must be inspectable',
+        { index });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true
+        || typeof descriptor.value !== 'string'
+        || !descriptor.value.trim()
+        || descriptor.value.trim().length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
+        { index });
+    }
+    names.push(descriptor.value.trim());
+  }
+  return names;
+}
+
+function validateRuntimeSkillInventoryReaderResult(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous own-data record');
+  }
+
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(result);
+    if (prototype === Promise.prototype) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+        'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
+    }
+    keys = Reflect.ownKeys(result);
+  } catch (error) {
+    if (error && error.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED') throw error;
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider result descriptors must be inspectable');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return an ordinary or null-prototype record');
+  }
+
+  const expected = ['complete', 'evidence', 'skillNames'];
+  const missing = expected.filter(key => !keys.includes(key));
+  const unknown = keys.filter(key => typeof key !== 'string' || !expected.includes(key));
+  if (missing.length || unknown.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames as own-data fields',
+      { missingFields: missing, unknownFields: unknown.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const values = Object.create(null);
+  for (const field of expected) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(result, field);
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+        'runtimeSkillInventoryProvider field descriptors must be inspectable',
+        { field });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+        'runtimeSkillInventoryProvider fields must be enumerable own data properties',
+        { field });
+    }
+    values[field] = descriptor.value;
+  }
+
+  if (values.complete !== true) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
+      'runtimeSkillInventoryProvider must explicitly return complete:true');
+  }
+  if (typeof values.evidence !== 'string' || !values.evidence.trim()
+      || values.evidence.trim().length > MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
+  }
+
   return {
     complete: true,
-    evidence: result.evidence.trim(),
-    skillNames: result.skillNames.slice()
+    evidence: values.evidence.trim(),
+    skillNames: snapshotRuntimeSkillInventoryNames(values.skillNames)
   };
 }
 
@@ -2076,10 +2193,6 @@ function createNativeLegalActionProvider({
         decisionKey,
         decisionStateSha256
       });
-      if (readerResult && typeof readerResult.then === 'function') {
-        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
-          'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
-      }
       const normalizedReaderResult = validateRuntimeSkillInventoryReaderResult(readerResult);
       inventoryOverride = {
         ...normalizedReaderResult,
