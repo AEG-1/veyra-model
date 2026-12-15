@@ -201,9 +201,33 @@ assert.equal(sameResponseBuilderCalls, 0,
     { name: 'same actor and recipient', mutate: row => { row.target.key = 'ally:1'; } },
     { name: 'invalid actor side', mutate: row => { row.actor.side = 'neutral'; } },
     { name: 'invalid target side', mutate: row => { row.target.side = 'neutral'; } },
+    { name: 'missing actor side', mutate: row => { delete row.actor.side; } },
+    { name: 'missing target side', mutate: row => { delete row.target.side; } },
+    {
+      name: 'inherited actor side',
+      mutate: row => {
+        delete row.actor.side;
+        Object.setPrototypeOf(row.actor, { side: 'ally' });
+      }
+    },
     { name: 'opposite-side target label', mutate: row => { row.target.side = 'enemy'; } },
+    {
+      name: 'non-finite mapped protector HP',
+      addRoster: [{ id: 'invalid-hp-protector', side: 'ally', hp: NaN, alive: true }],
+      mapping: map => { map['invalid-hp-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'non-positive mapped recipient HP',
+      addRoster: [{ id: 'zero-hp-recipient', side: 'ally', hp: 0, alive: true }],
+      mapping: map => { map['zero-hp-recipient'] = 'ally:6'; },
+      mutate: row => { row.target.key = 'ally:6'; }
+    },
     { name: 'missing source log row', removeLog: true },
     { name: 'non-support source log row', sourceKind: 'status' },
+    { name: 'missing support details', sourceDetails: false },
+    { name: 'missing support formula', sourceFormula: false },
+    { name: 'duplicate support log identity', mutate: row => { row.logId = 41; } },
     { name: 'log outside current cursor', mutate: row => { row.logId = 43; } }
   ];
 
@@ -217,8 +241,8 @@ assert.equal(sameResponseBuilderCalls, 0,
     evidence.logRows.push({
       logId: 42,
       kind: testCase.sourceKind || 'support',
-      hasDetails: true,
-      hasFormula: true
+      hasDetails: testCase.sourceDetails !== false,
+      hasFormula: testCase.sourceFormula !== false
     });
     if (testCase.removeLog) evidence.logRows.pop();
 
