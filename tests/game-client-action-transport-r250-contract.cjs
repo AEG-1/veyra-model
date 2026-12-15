@@ -2009,6 +2009,21 @@ async function main() {
   assert.equal(normalizedMixedTypeMeIdentity.decision.isViewerTurn, false);
   assert.equal(normalizedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
   assert.equal(normalizedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
+  const reversedMixedTypeMeIdentityPayload = battlePayload();
+  reversedMixedTypeMeIdentityPayload.me.user_id = 4401;
+  reversedMixedTypeMeIdentityPayload.turn.user_id = '4401';
+  reversedMixedTypeMeIdentityPayload.teams.ally.players_by_num['1'].user_id = '4401';
+  const normalizedReversedMixedTypeMeIdentity =
+    gameClientState.normalizeGameClientBattleState(reversedMixedTypeMeIdentityPayload,
+      { ...actorOptions, pageUserId: '4401' });
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.me.userId, '4401',
+    'numeric source IDs continue to normalize for display/metadata');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'the inverse number/string mismatch is rejected by the raw identity binding');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {
