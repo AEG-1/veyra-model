@@ -1846,6 +1846,42 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
+  const incompleteStateAbstention = [
+    'abstain_incomplete_mechanic_state',
+    'abstain_incomplete_engine_input'
+  ].includes(decision.selectionStatus);
+  if (incompleteStateAbstention) {
+    if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
+        || decision.selectionBlockers.length === 0
+        || !Array.isArray(decision.rankedActions)
+        || decision.rankedActions.length !== legalActions.length
+        || decision.rankedActions.some(row => row.rankingEligible !== false
+          || row.decisionScore !== null)) {
+      fail('GAME_CLIENT_ENGINE_INCOMPLETE_STATE_ABSTENTION_INVALID',
+        'an incomplete Engine-state abstention must preserve every legal candidate without scores or a choice');
+    }
+    return {
+      status: 'decision_abstained',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      selectionStatus: decision.selectionStatus,
+      selectionBlockers: decision.selectionBlockers,
+      chosenAction: null,
+      submission: {
+        status: 'not_attempted',
+        code: decision.selectionStatus === 'abstain_incomplete_mechanic_state'
+          ? 'STRATEGY_MECHANIC_STATE_INCOMPLETE' : 'STRATEGY_ENGINE_INPUT_INCOMPLETE',
+        requestSent: false
+      },
+      decision
+    };
+  }
   if (decision.selectionStatus === 'abstain_unresolved_action_outcomes') {
     if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
         || decision.selectionBlockers.length === 0) {
@@ -1877,7 +1913,9 @@ async function runGameClientEngineTurn({
     };
   }
   const explicitDecisionAbstention = decision.chosenAction == null
-    && decision.selectionStatus === 'abstained_unresolved_proc_outcomes';
+    && ['abstained_unresolved_proc_outcomes',
+      'abstain_incomplete_mechanic_state',
+      'abstain_incomplete_engine_input'].includes(decision.selectionStatus);
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
@@ -2067,8 +2105,10 @@ async function runGameClientEngineTurn({
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
   if (chosen == null) {
-    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
-        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
+    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes',
+      'abstain_incomplete_mechanic_state', 'abstain_incomplete_engine_input'].includes(decision.selectionStatus)
+        || (['abstain_unresolved_action_outcomes', 'abstain_incomplete_mechanic_state',
+          'abstain_incomplete_engine_input'].includes(decision.selectionStatus)
           && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
         'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
