@@ -451,7 +451,7 @@ function featureProvider(observation) {
   featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
-      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
     decisionIneligibleFeatureRowsDeliveredToProvider += observation.features.filter(row =>
       row.decisionEligible === false).length;
     nonPublicOrConditionalFeatureRowsDeliveredToProvider += observation.features.filter(
