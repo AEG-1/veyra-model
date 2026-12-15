@@ -117,6 +117,7 @@ const expectedInteractionPolicyCore = {
   minimumNonlinearRowsPerParameter: 3,
   minimumNonlinearTrainingMatchClusters: 5,
   minimumNonlinearSelectionMatchClusters: 5,
+  clusterUncertaintyMethod: ContinuationModel.MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
   interactionBasis: {
     schema: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
     featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
@@ -369,6 +370,59 @@ assert.equal(selected.decisiveSourceMatchClusterCount, 6);
 assert.equal(selected.outcomeCounts.policySideWins, 20);
 assert.equal(selected.outcomeCounts.opponentSideWins, 5);
 assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
+
+const selectedMatchScore = selected.candidateScores.find(score => score.candidateId === 'always-negative');
+assert.equal(selectedMatchScore.uncertaintyMethod,
+  ContinuationModel.MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD);
+assert.equal(selectedMatchScore.sourceMatchClusterLosses.length, 6,
+  'each decisive source-match cluster retains its own model-selection loss');
+assert.deepEqual(selectedMatchScore.sourceMatchClusterLosses.map(row => row.sourceMatchClusterId),
+  clusterIds.slice().sort());
+assert.equal(selectedMatchScore.sourceMatchClusterLosses.reduce(
+  (sum, row) => sum + row.decisiveRowCount, 0), selected.decisiveRowCount,
+  'per-match loss rows account for every decisive selection row while excluding draws');
+const matchMeans = selectedMatchScore.sourceMatchClusterLosses.map(row => row.meanLogLoss);
+const meanOfMatchMeans = matchMeans.reduce((sum, value) => sum + value, 0) / matchMeans.length;
+const matchMeanSampleDeviation = Math.sqrt(matchMeans.reduce(
+  (sum, value) => sum + (value - meanOfMatchMeans) ** 2, 0) / (matchMeans.length - 1));
+assert.ok(Math.abs(selectedMatchScore.weightedLogLoss - meanOfMatchMeans) < 1e-12,
+  'the published mean remains the equal-source-match metric');
+assert.ok(Math.abs(selectedMatchScore.betweenClusterLogLossStandardDeviation
+  - matchMeanSampleDeviation) < 1e-12);
+assert.ok(Math.abs(selectedMatchScore.betweenClusterLogLossStandardError
+  - matchMeanSampleDeviation / Math.sqrt(matchMeans.length)) < 1e-12);
+assert.equal(selectedMatchScore.betweenClusterLogLossMinimum, Math.min(...matchMeans));
+assert.equal(selectedMatchScore.betweenClusterLogLossMaximum, Math.max(...matchMeans));
+
+// Duplicate every decisive row from one high-volume match with new receipt
+// identities. Its cluster mean and the global equal-cluster mean/dispersion
+// must not improve merely because that match now contributes twice as many rows.
+const duplicatedHighVolumeRows = rows.concat(rows
+  .filter(row => row.sourceMatchClusterId === clusterIds[0] && row.terminalOutcome !== 'draw')
+  .map((row, index) => ({
+    ...row,
+    receiptSha256: Learning.digest({ duplicateOf: row.receiptSha256, repeatIndex: index })
+  })));
+const duplicatedSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: duplicatedHighVolumeRows,
+  featureNames
+});
+const duplicatedMatchScore = duplicatedSelection.candidateScores.find(
+  score => score.candidateId === 'always-negative'
+);
+assert.ok(Math.abs(duplicatedMatchScore.weightedLogLoss - selectedMatchScore.weightedLogLoss) < 1e-12,
+  'duplicating one match cannot change the equal-cluster model-selection metric');
+assert.ok(Math.abs(duplicatedMatchScore.betweenClusterLogLossStandardError
+  - selectedMatchScore.betweenClusterLogLossStandardError) < 1e-12,
+  'duplicating one match cannot spuriously shrink the between-match standard error');
+const duplicatedHighVolumeMatch = duplicatedMatchScore.sourceMatchClusterLosses.find(
+  row => row.sourceMatchClusterId === clusterIds[0]
+);
+assert.equal(duplicatedHighVolumeMatch.decisiveRowCount, 40);
+assert.equal(duplicatedHighVolumeMatch.meanLogLoss,
+  selectedMatchScore.sourceMatchClusterLosses.find(row =>
+    row.sourceMatchClusterId === clusterIds[0]).meanLogLoss);
 
 const pooledSelectionFeatureNames = [
   'signal',
