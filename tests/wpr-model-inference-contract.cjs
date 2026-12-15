@@ -523,6 +523,17 @@ assert.throws(
   error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
   'population-bound WPR factory also rejects legacy receiptValidator injection'
 );
+
+// The browser entry exposes the maintained WPR surface, not the internal
+// StrategicPolicy issuer capability. External browser callers can validate
+// genuine R824 objects but cannot claim the one-time issuer or mint receipts.
+const browserDecisionKernel = global.__require('src/entry/player_decision_kernel.js');
+assert.equal(browserDecisionKernel.wprModelInference, inference);
+assert.equal(Object.hasOwn(browserDecisionKernel, 'strategicPolicy'), false);
+assert.equal(Object.hasOwn(browserDecisionKernel.wprModelInference,
+  'createCandidateContinuationReceiptIssuer'), false);
+assert.equal(Object.hasOwn(browserDecisionKernel.policy,
+  'createCandidateContinuationReceiptIssuer'), false);
 // Root-state WPR remains available and unchanged; only the unsupported
 // candidate-conditioned continuation API is fail-closed.
 assert.equal(evaluatorA.evaluate(
