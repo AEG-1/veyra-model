@@ -1435,7 +1435,8 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.deepEqual(partition.trainingSplitSupport.reasonCodes, ['decisive_rows_below_floor']);
   assert.equal(partition.nonTrainingSplitSupportStatus,
     'not_assessed_role_specific_floors_not_declared');
-  assert.equal(partition.modelStatus, 'unavailable_no_dedicated_continuation_trainer_or_calibration');
+  assert.equal(partition.modelStatus, 'development_fit_and_calibration_not_performed');
+  assert.equal(partition.calibrationStatus, 'development_calibration_not_performed');
   assert.equal(partition.scoringAvailable, false);
   assert.deepEqual(partition.splits.training.sourceMatchClusterIds, splitManifest.trainingClusters);
   assert.deepEqual(partition.splits.modelSelection.sourceMatchClusterIds, splitManifest.modelSelectionClusters);
