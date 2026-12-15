@@ -256,24 +256,40 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
     );
     return { actorId, normalized, descriptor: bound.descriptor, descriptorId: bound.descriptorId };
   }
-  // Compatibility path for direct R385 consumers that do not run through the
-  // native catalog/R420 callback. It remains limited to same-response own data.
-  if (!Array.isArray(payload.me?.skills)) {
-    fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'same-response me.skills must be an explicit array');
+  // Direct R385 callers without the native catalog/R420 callback still use
+  // the same-response descriptor, but only from the R244/R422 normalized
+  // own-data snapshot. Never reopen payload.me.skills or run Array methods on
+  // page-owned rows here: those objects may be Proxies/accessors.
+  const skillRows = normalized.me?.skills;
+  if (!Array.isArray(skillRows)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'normalized same-response me.skills inventory must be an explicit array');
   }
-  const rawRows = payload.me.skills;
-  const matching = rawRows.filter(row => isRecord(row) && String(row.name ?? '') === String(skill.name));
+  const matching = skillRows.filter(row => isRecord(row) && row.name === String(skill.name));
   if (matching.length !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_NOT_UNIQUE', `expected exactly one same-response skill descriptor for ${skill.name}`, {
       skillName: skill.name, matchingDescriptors: matching.length
     });
   }
-  const descriptor = matching[0];
-  if (descriptor.id == null || String(descriptor.id).trim() === '') {
-    fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING', `same-response descriptor for ${skill.name} requires its exact client skill ID`);
+  const normalizedSkill = matching[0];
+  const descriptorMetadata = isRecord(normalizedSkill.descriptorMetadata)
+    ? normalizedSkill.descriptorMetadata : null;
+  const descriptor = descriptorMetadata?.rawDescriptor;
+  if (!isRecord(descriptor)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_SNAPSHOT_MISSING',
+      `normalized same-response descriptor snapshot for ${skill.name} is unavailable`);
   }
-  const descriptorId = String(descriptor.id);
-  const sameIdCount = rawRows.filter(row => isRecord(row) && String(row.id ?? '') === descriptorId).length;
+  const descriptorId = typeof normalizedSkill.id === 'string' ? normalizedSkill.id : '';
+  if (!descriptorId.trim()) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING',
+      `same-response descriptor for ${skill.name} requires its exact client skill ID`);
+  }
+  const rawId = Object.getOwnPropertyDescriptor(descriptor, 'id');
+  if (!rawId || !Object.prototype.hasOwnProperty.call(rawId, 'value')
+      || rawId.value !== descriptorId) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_SNAPSHOT_MISMATCH',
+      `normalized descriptor ID for ${skill.name} does not match its captured raw descriptor`);
+  }
+  const sameIdCount = skillRows.filter(row => isRecord(row) && row.id === descriptorId).length;
   if (sameIdCount !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_ID_AMBIGUOUS', `same-response descriptor ID ${descriptorId} is not unique`, {
       skillName: skill.name, descriptorId, sameIdCount
