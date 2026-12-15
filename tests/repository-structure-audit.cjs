@@ -30,7 +30,7 @@ assert.ok(agentInstructions.includes('Verify actual connector permissions'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(!agentInstructions.includes('issues/148'));
 assert.ok(!agentInstructions.includes('one-file, one-field, one-skill or checklist PRs'));
-assert.ok(agentInstructions.includes('Do not update them for routine pushes, SHAs or green CI'));
+assert.ok(agentInstructions.includes('routine implementation progress belongs in commits and PR checks'));
 assert.ok(agentInstructions.includes('Closed threads remain archives'));
 
 const exactHeadValidationWorkflows = [
