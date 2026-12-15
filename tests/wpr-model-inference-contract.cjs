@@ -1880,12 +1880,17 @@ const scaleWorldObservations = [];
 for (let index = 0; index < 32; index++) {
   const hpFraction = 0.25 + (index % 8) * 0.09;
   const opponentPressure = 0.75 - (index % 8) * 0.08;
-  const worldIdentity = world(
-    'r558-scale-world-' + String(index).padStart(2, '0'),
-    scaleEvidenceClasses[index % scaleEvidenceClasses.length],
-    hpFraction,
-    opponentPressure
-  );
+  const sourceBoundWorldIdentity = Object.freeze({
+    ...world(
+      'r558-scale-world-' + String(index).padStart(2, '0'),
+      scaleEvidenceClasses[index % scaleEvidenceClasses.length],
+      hpFraction,
+      opponentPressure
+    ),
+    evidenceRef: beliefProjection.sourceEvidence.responseRef,
+    evidenceSha256: beliefProjection.sourceEvidence.sha256
+  });
+  const worldIdentity = sourceBoundWorldIdentity;
   const knownnessMap = {
     knownFields: ['self_hp_fraction', 'opponent_pressure']
   };
@@ -1919,6 +1924,7 @@ for (let index = 0; index < 32; index++) {
 const scaleProjection = {
   schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
+  sourceEvidence: beliefProjection.sourceEvidence,
   decisionPointIdentity,
   decisionPointReady: true,
   wprReady: true,
