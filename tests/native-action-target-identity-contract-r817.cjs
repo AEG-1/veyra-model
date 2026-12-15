@@ -536,7 +536,7 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   const fixture = baseRoster();
   const options = inventoryReconciliationProviderOptions(fixture);
   const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
-  const inventoryNames = ['Slash', 'Fireball'];
+  const inventoryNames = ['Slash', 'Fireball', 'UncataloguedSkill'];
   const context = decisionBoundInventoryContext(fixture, inventoryNames);
 
   const actions = provider(fixture.roster, fixture.actorId, context);
@@ -547,17 +547,26 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.skillNames, inventoryNames,
     'the exact complete source inventory remains intact');
   assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.candidateSkillNames, ['Slash']);
-  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames, ['Fireball']);
-  const fireballDisposition = actions._nativeDecisionMetadata.runtimeInventory
-    .unrecognizedSkillDispositions.find(row => row.skillName === 'Fireball');
-  assert.equal(fireballDisposition.status, 'unresolved');
-  assert.equal(fireballDisposition.reasonCode, 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames,
+    ['Fireball', 'UncataloguedSkill']);
+  assert.deepEqual(actions._nativeDecisionMetadata.skillDispositionReport.map(row => row.skillName),
+    ['Slash'],
+    'the canonical class-kit report remains separate for R550 parity consumers');
+  for (const skillName of ['Fireball', 'UncataloguedSkill']) {
+    const disposition = actions._nativeDecisionMetadata.runtimeInventory
+      .unrecognizedSkillDispositions.find(row => row.skillName === skillName);
+    assert.equal(disposition.status, 'unresolved');
+    assert.equal(disposition.reasonCode, 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT');
+    assert.ok(disposition.reason);
+  }
 
   assert.throws(
-    () => assertCompleteNativeDecisionSet(actions, fixture.actorId, { requireDecisionBindingEcho: false }),
+    () => assertCompleteNativeDecisionSet(actions, fixture.actorId),
     error => error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
       && error.unrecognizedRuntimeSkillNames?.includes('Fireball')
-      && error.missingInventoryDispositions?.includes('Fireball'),
+      && error.unrecognizedRuntimeSkillNames?.includes('UncataloguedSkill')
+      && error.missingInventoryDispositions?.includes('Fireball')
+      && error.missingInventoryDispositions?.includes('UncataloguedSkill'),
     'R245 must reject the full decision when any exact inventory skill lacks a class-kit mapping'
   );
 
@@ -570,10 +579,10 @@ function decisionBoundInventoryContext(fixture, skillNames) {
     'known_candidates_with_unrecognized_runtime_skills');
   assert.equal(valueObservation.legalActions.length, 1,
     'value diagnostics preserve the independently materialized Slash sibling');
-  assert.ok(valueObservation.evidence.unresolvedActionDispositions.some(row =>
-    row.skillName === 'Fireball'
-      && row.reasonCode === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT'));
-  assert.equal(valueObservation.evidence.unrecognizedRuntimeSkillDispositions.length, 1);
+  assert.deepEqual(valueObservation.evidence.unresolvedActionDispositions
+    .filter(row => row.reasonCode === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT')
+    .map(row => row.skillName).sort(), ['Fireball', 'UncataloguedSkill']);
+  assert.equal(valueObservation.evidence.unrecognizedRuntimeSkillDispositions.length, 2);
 
   const searchRuntime = NativeActionCatalog.createNativeCatalogStochasticSearchRuntime({
     ...options,
@@ -586,7 +595,8 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   assert.throws(
     () => searchRuntime.turnProvider(fixture.roster, context),
     error => error?.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT'
-      && error.unrecognizedSkillNames?.includes('Fireball'),
+      && error.unrecognizedSkillNames?.includes('Fireball')
+      && error.unrecognizedSkillNames?.includes('UncataloguedSkill'),
     'the multi-turn search runtime must not rank a partial action set'
   );
 }
