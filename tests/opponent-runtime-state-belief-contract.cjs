@@ -1385,9 +1385,14 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1').skillEvents.length > 0);
   assert.ok(belief.worlds[0].knownnessMap.controlledActorSkillEvents.length > 0);
   assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256);
-  const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.some(row => JSON.stringify(row).includes('Observed Status Skill')), false);
-  assert.equal(features.some(row => JSON.stringify(row).includes('Observed Resource Skill')), false);
+  const featureProjection = projectOpponentRuntimeStateFeatures(belief);
+  assert.ok(featureProjection && typeof featureProjection === 'object' && !Array.isArray(featureProjection));
+  assert.ok(Array.isArray(featureProjection.features),
+    'projectOpponentRuntimeStateFeatures returns an envelope containing the feature rows');
+  assert.equal(featureProjection.features.some(row =>
+    JSON.stringify(row).includes('Observed Status Skill')), false);
+  assert.equal(featureProjection.features.some(row =>
+    JSON.stringify(row).includes('Observed Resource Skill')), false);
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
