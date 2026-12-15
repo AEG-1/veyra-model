@@ -174,7 +174,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.25.0');
+  assert.equal(belief.provider.version, '1.26.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1227,6 +1227,140 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     'support participant event history must participate in world-state identity');
   assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
     .supportEvents.length > 0);
+}
+
+
+{
+  const source = payload({ skillInventory: [] });
+  source.new_logs.push(
+    {
+      id: 6, datetime: 'private-status-time', content: 'private status display',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-status-actor' },
+        target: { key: 'ally-key-1', side: 'ally', name: 'private-status-target' },
+        skill: { id: 'status-skill-6', name: 'Observed Status Skill', cost: 501, source_name: 'private-status-source-name' },
+        formula: { effect: 'private-status-effect', duration_full_turns: 2, private_status_formula: 'must-not-enter-skill-event-history' }
+      }
+    },
+    {
+      id: 7, datetime: 'private-resource-time', content: 'private resource display',
+      details: {
+        kind: 'advanced_resource',
+        actor: { key: 'ally-key-1', side: 'ally', name: 'private-resource-actor' },
+        target: { key: 'enemy-key-2', side: 'enemy', name: 'private-resource-target' },
+        skill: { id: 'resource-skill-7', name: 'Observed Resource Skill', cost: 502, source_name: 'private-resource-source-name' },
+        formula: { resource: 'Rage', before: 4, after: 8, max: 10, private_resource_formula: 'must-not-enter-skill-event-history' }
+      }
+    },
+    (() => {
+      const row = log(8, { key: 'enemy-key-2', side: 'enemy' }, { key: 'ally-key-1', side: 'ally' },
+        { attack_core_effective: 170, critical_triggered: false }, 'Observed Attack Skill');
+      row.details.skill.id = 808;
+      row.details.skill.cost = 503;
+      row.details.skill.source_name = 'private-attack-source-name';
+      return row;
+    })(),
+    {
+      id: 9, datetime: 'private-heal-time', content: 'private heal display',
+      details: {
+        kind: 'heal',
+        actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-heal-actor' },
+        target: { key: 'ally-key-1', side: 'ally', name: 'private-heal-target' },
+        skill: null,
+        formula: { heal_amount: 777, private_heal_formula: 'must-not-enter-skill-event-history' },
+        account_id: 'private-event-account-id'
+      }
+    }
+  );
+  source.last_log_id = 9;
+  const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
+  const belief = makeBelief(source, { includeSkillInventory: false });
+  const ally = belief.controlledActor;
+  const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.ok(ally && enemyOne && enemyTwo);
+  assert.equal(belief.provider.version, '1.26.0');
+  assert.equal(belief.coverage.observedSkillEventParticipantCount, 12);
+  for (const actor of [ally, enemyOne, enemyTwo]) {
+    assert.ok(actor.observedSkillEvents.length > 0);
+    assert.match(actor.observedSkillEventEvidenceRevision, /^[0-9a-f]{64}$/);
+  }
+  assert.notEqual(belief.sourceEvidence.sha256, baseline.sourceEvidence.sha256);
+  for (const id of [6, 7, 8, 9]) {
+    assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:' + id));
+  }
+  const byLog = (actor, id) => actor.observedSkillEvents.find(row => row.logId === id);
+  const statusActor = byLog(enemyOne, 6), statusTarget = byLog(ally, 6);
+  assert.equal(statusActor.kind, 'status');
+  assert.equal(statusActor.participantRole, 'actor');
+  assert.equal(statusTarget.participantRole, 'target');
+  assert.equal(statusActor.actorRef, 'enemy:1');
+  assert.equal(statusActor.counterpartRef, 'ally:1');
+  assert.deepEqual(statusActor.skillId, { value: 'status-skill-6', knownness: 'observed_nonempty_text' });
+  assert.deepEqual(statusActor.skillName, { value: 'Observed Status Skill', knownness: 'observed_nonempty_text' });
+  assert.equal(statusActor.schema, 'veyra.observed_skill_event.r246.v1');
+  assert.equal(statusActor.sourcePath, 'new_logs[id=6].details.skill');
+  const resourceActor = byLog(ally, 7);
+  assert.equal(resourceActor.kind, 'advanced_resource');
+  assert.equal(resourceActor.participantRole, 'actor');
+  assert.deepEqual(resourceActor.skillId, { value: 'resource-skill-7', knownness: 'observed_nonempty_text' });
+  const attackTarget = byLog(ally, 8);
+  assert.equal(attackTarget.kind, 'attack');
+  assert.equal(attackTarget.participantRole, 'target');
+  assert.deepEqual(attackTarget.skillId, { value: 808, knownness: 'observed_numeric_positive' });
+  const healTarget = byLog(ally, 9);
+  assert.equal(healTarget.kind, 'heal');
+  assert.equal(healTarget.skillDescriptorKnownness, 'descriptor_absent_or_null_collapsed_by_r246_projection');
+  assert.deepEqual(healTarget.skillId, { value: null, knownness: 'descriptor_absent_or_null_collapsed_by_r246_projection' });
+  assert.deepEqual(healTarget.skillName, { value: null, knownness: 'descriptor_absent_or_null_collapsed_by_r246_projection' });
+  for (const row of [statusActor, statusTarget, resourceActor, attackTarget, healTarget]) {
+    assert.equal(row.participantAttributionKnownness,
+      'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role');
+    assert.equal(row.temporalScope, 'historical_event_descriptor_only_same_response');
+    assert.equal(row.ordering, 'response_log_id_order_not_authenticated_action_order');
+    assert.equal(row.decisionEligible, false);
+    assert.equal(row.decisionEligibilityReason, 'source_authenticated_per_event_cursor_producer_unavailable');
+    assert.equal(row.currentInventoryPromotion, 'forbidden_without_current_actor_skill_inventory_source');
+    assert.deepEqual(Object.keys(row).sort(), [
+      'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentInventoryPromotion',
+      'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
+      'matchId', 'ordering', 'participantAttributionKnownness', 'participantRole', 'schema',
+      'skillDescriptorKnownness', 'skillId', 'skillName', 'source', 'sourcePath', 'temporalScope'
+    ].sort());
+  }
+  const eventHistory = JSON.stringify([ally.observedSkillEvents, enemyOne.observedSkillEvents, enemyTwo.observedSkillEvents]);
+  for (const secret of [
+    'private-status-source-name', 'private-resource-source-name', 'private-attack-source-name',
+    'private-status-actor', 'private-status-target', 'private-resource-actor', 'private-resource-target',
+    'private-heal-actor', 'private-heal-target', 'private-event-account-id', 'private-status-effect',
+    'private_status_formula', 'private_resource_formula', 'private_heal_formula', 'heal_amount',
+    'private heal display', 'private status display', 'private resource display'
+  ]) assert.equal(eventHistory.includes(secret), false, 'skill event history must not expose raw details: ' + secret);
+  for (const row of [...ally.observedSkillEvents, ...enemyOne.observedSkillEvents, ...enemyTwo.observedSkillEvents]) {
+    assert.equal(Object.hasOwn(row, 'cost'), false);
+    assert.equal(Object.hasOwn(row, 'sourceName'), false);
+    assert.equal(row.decisionEligible, false);
+  }
+  assert.equal(ally.actorSkillInventory.status, 'not_supplied_to_belief_provider');
+  assert.deepEqual(ally.actorSkillInventory.skills, []);
+  assert.equal(JSON.stringify(ally.actorSkillInventory).includes('Observed Status Skill'), false);
+  assert.equal(JSON.stringify(ally.actorSkillInventory).includes('Observed Resource Skill'), false);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
+  assert.equal(ally.decisionTimeExchangeObservations.length, 0);
+  const worldAlly = belief.worlds[0].worldState.teammates.find(row => row.unitRef === 'ally:1');
+  const worldEnemy = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldAlly.observedSkillEvents, ally.observedSkillEvents);
+  assert.deepEqual(worldEnemy.observedSkillEvents, enemyOne.observedSkillEvents);
+  assert.deepEqual(belief.worlds[0].worldState.rosterState.find(row => row.ref === 'ally:1').observedSkillEvents,
+    ally.observedSkillEvents);
+  assert.ok(belief.worlds[0].knownnessMap.teammates.find(row => row.unitRef === 'ally:1').skillEvents.length > 0);
+  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1').skillEvents.length > 0);
+  assert.ok(belief.worlds[0].knownnessMap.controlledActorSkillEvents.length > 0);
+  assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256);
+  const features = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(features.some(row => JSON.stringify(row).includes('Observed Status Skill')), false);
+  assert.equal(features.some(row => JSON.stringify(row).includes('Observed Resource Skill')), false);
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
