@@ -18,6 +18,7 @@ const { predictActionValue } = ModelInference;
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { sha256Hex } = __require("src/core/sha256.js");
 const ReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
+const Ensemble = __require('src/strategy/opponent_policy_ensemble.js');
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1907,6 +1908,151 @@ function strategicWorldCellKey(worldId, policyIdentity) {
   return stableSerialize([worldId, policyIdentity.id, policyIdentity.version, policyIdentity.configSha256]);
 }
 
+function validateStrategicMoveProducerDecisionPointPair(
+  plannerPoint, producerPoint, verifiedRootActions, label = 'R824 candidate binding'
+) {
+  const pointKeys = [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ];
+  strategicExactKeys(plannerPoint, pointKeys, label + '.plannerDecisionPointIdentity');
+  strategicExactKeys(producerPoint, pointKeys, label + '.producerDecisionPointIdentity');
+  if (!Array.isArray(verifiedRootActions)
+      || verifiedRootActions.length !== plannerPoint.candidateCount
+      || plannerPoint.candidateCount !== producerPoint.candidateCount) {
+    throw new TypeError(label + ' requires the exact ordered root candidate array');
+  }
+  const sameDecision = plannerPoint.schema === STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+    && producerPoint.schema === STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+    && plannerPoint.actorId === producerPoint.actorId
+    && plannerPoint.side === producerPoint.side
+    && plannerPoint.rootStateSha256 === producerPoint.rootStateSha256
+    && plannerPoint.candidateCount === producerPoint.candidateCount
+    && stableSerialize(strategicDecisionCursor(plannerPoint.decisionCursor,
+      label + '.plannerDecisionPointIdentity.decisionCursor'))
+      === stableSerialize(strategicDecisionCursor(producerPoint.decisionCursor,
+        label + '.producerDecisionPointIdentity.decisionCursor'));
+  if (!sameDecision) {
+    const error = new Error(label + ' producer/planner identities do not describe the same actor, root state, exclusive cursor and candidate count');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+  const normalizedCandidateSetSha256 = sha256Hex(
+    verifiedRootActions.map(action => normalizeAction(action, plannerPoint.actorId))
+  );
+  const rawCandidateSetSha256 = strategicR173HashJson(verifiedRootActions);
+  if (normalizedCandidateSetSha256 !== plannerPoint.candidateSetSha256
+      || rawCandidateSetSha256 !== producerPoint.candidateSetSha256) {
+    const error = new Error(label + ' raw producer and normalized planner digests must independently reproduce the same exact ordered root candidate array');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    error.expectedPlannerCandidateSetSha256 = plannerPoint.candidateSetSha256;
+    error.actualPlannerCandidateSetSha256 = normalizedCandidateSetSha256;
+    error.expectedProducerCandidateSetSha256 = producerPoint.candidateSetSha256;
+    error.actualProducerCandidateSetSha256 = rawCandidateSetSha256;
+    throw error;
+  }
+  return producerPoint;
+}
+
+function buildStrategicMoveR824ProducerDecisionPointIdentity({
+  plannerDecisionPointIdentity, verifiedRootActions
+} = {}) {
+  if (!plannerDecisionPointIdentity || typeof plannerDecisionPointIdentity !== 'object'
+      || !Array.isArray(verifiedRootActions) || verifiedRootActions.length < 1
+      || verifiedRootActions.length > 256) {
+    throw new TypeError('R824 producer decision identity requires the planner identity and 1..256 verified root actions');
+  }
+  const producerPoint = {
+    ...plannerDecisionPointIdentity,
+    candidateSetSha256: strategicR173HashJson(verifiedRootActions)
+  };
+  validateStrategicMoveProducerDecisionPointPair(
+    plannerDecisionPointIdentity, producerPoint, verifiedRootActions
+  );
+  return Object.freeze({
+    ...producerPoint,
+    decisionCursor: Object.freeze({ ...producerPoint.decisionCursor })
+  });
+}
+
+function validateStrategicMoveCandidateSetBindingEnvelopes({
+  candidateSetBindingEnvelopes, evaluation, plannerDecisionPointIdentity,
+  verifiedRootActions, producerDiagnostics = null
+}) {
+  if (evaluation?.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
+      || !Array.isArray(candidateSetBindingEnvelopes)
+      || candidateSetBindingEnvelopes.length < 1
+      || candidateSetBindingEnvelopes.length > 1024
+      || !Array.isArray(evaluation.worldCells)) {
+    throw new TypeError('R824 candidate-set binding requires one or more opt-in v3 producer envelopes');
+  }
+  const producerPoint = evaluation.decisionPoint;
+  validateStrategicMoveProducerDecisionPointPair(
+    plannerDecisionPointIdentity, producerPoint, verifiedRootActions
+  );
+  const boundCells = new Map();
+  for (let envelopeIndex = 0; envelopeIndex < candidateSetBindingEnvelopes.length; envelopeIndex += 1) {
+    const envelope = candidateSetBindingEnvelopes[envelopeIndex];
+    if (envelope?.schema !== Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
+        || !envelope.output || !envelope.output.evaluation) {
+      throw new TypeError('R824 candidate-set binding envelope[' + envelopeIndex + '] has an unsupported schema');
+    }
+    Ensemble.validateCandidateSetBindingEnvelope(envelope, {
+      verifiedRootLegalActions: verifiedRootActions,
+      decisionPointIdentity: producerPoint
+    });
+    if (stableSerialize(envelope.output.evaluation.decisionPoint) !== stableSerialize(producerPoint)) {
+      throw new Error('R824 candidate-set binding page does not share the producer decision point');
+    }
+    for (const cell of envelope.output.evaluation.worldCells) {
+      const key = stableSerialize([cell.worldId, cell.opponentPolicyIdentity]);
+      if (boundCells.has(key)) {
+        const error = new Error('R824 candidate-set binding pages contain a duplicate world/policy cell');
+        error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+        throw error;
+      }
+      boundCells.set(key, stableSerialize(cell));
+    }
+  }
+  if (boundCells.size !== evaluation.worldCells.length) {
+    const error = new Error('R824 candidate-set binding pages do not cover every assembled world/policy cell exactly once');
+    error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+    throw error;
+  }
+  for (const cell of evaluation.worldCells) {
+    const key = stableSerialize([cell.worldId, cell.opponentPolicyIdentity]);
+    const boundCell = boundCells.get(key);
+    if (boundCell === undefined || boundCell !== stableSerialize(cell)) {
+      const error = new Error('assembled v3 world/policy cell differs from its independently bound producer page');
+      error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+      throw error;
+    }
+    boundCells.delete(key);
+  }
+  if (boundCells.size !== 0) {
+    throw new Error('R824 candidate-set binding contains cells not present in the assembled v3 evaluation');
+  }
+  if (candidateSetBindingEnvelopes.length === 1) {
+    const output = candidateSetBindingEnvelopes[0].output;
+    if (stableSerialize(output.evaluation) !== stableSerialize(evaluation)
+        || (producerDiagnostics != null
+          && stableSerialize(output.diagnostics) !== stableSerialize(producerDiagnostics))) {
+      const error = new Error('single-page candidate-set binding output differs from the evaluated producer result');
+      error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+      throw error;
+    }
+  }
+  return Object.freeze({
+    schema: 'veyra.r824.strategic_move_candidate_set_binding_validation.v1',
+    status: 'validated',
+    envelopeCount: candidateSetBindingEnvelopes.length,
+    worldPolicyCellCount: evaluation.worldCells.length,
+    candidateCount: producerPoint.candidateCount,
+    rawCandidateSetSha256: producerPoint.candidateSetSha256,
+    plannerCandidateSetSha256: plannerDecisionPointIdentity.candidateSetSha256
+  });
+}
+
 /**
  * Bind a live decision to its exact actor state, exclusive cursor and ordered
  * legal candidate set. #824 must carry this identity unchanged into every
@@ -2111,28 +2257,60 @@ function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
     error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED';
     throw error;
   }
-  strategicExactKeys(input, ['pages', 'decisionPointIdentity', 'verifiedRootActions'],
-    'R824 page assembly input');
-  const { pages, decisionPointIdentity, verifiedRootActions } = input;
+  const hasCandidateBindings = Object.hasOwn(input, 'candidateSetBindingEnvelopes');
+  strategicExactKeys(input, hasCandidateBindings
+    ? ['pages', 'decisionPointIdentity', 'verifiedRootActions', 'candidateSetBindingEnvelopes']
+    : ['pages', 'decisionPointIdentity', 'verifiedRootActions'],
+  'R824 page assembly input');
+  const {
+    pages, decisionPointIdentity, verifiedRootActions,
+    candidateSetBindingEnvelopes = null
+  } = input;
   if (!Array.isArray(pages) || pages.length < 1 || pages.length > 1024) {
     throw new TypeError('R824 pages must contain from 1 through 1024 producer results');
   }
-  const point = decisionPointIdentity;
-  strategicExactKeys(point, [
+  const plannerPoint = decisionPointIdentity;
+  strategicExactKeys(plannerPoint, [
     'schema', 'actorId', 'side', 'decisionCursor',
     'rootStateSha256', 'candidateSetSha256', 'candidateCount'
   ], 'decisionPointIdentity');
   if (!Array.isArray(verifiedRootActions)
-      || verifiedRootActions.length !== point.candidateCount) {
+      || verifiedRootActions.length !== plannerPoint.candidateCount) {
     throw new TypeError('verifiedRootActions must be the exact ordered root candidate set');
   }
   const verifiedCandidateSetSha256 = sha256Hex(
-    verifiedRootActions.map(action => normalizeAction(action, point.actorId))
+    verifiedRootActions.map(action => normalizeAction(action, plannerPoint.actorId))
   );
-  if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+  if (verifiedCandidateSetSha256 !== plannerPoint.candidateSetSha256) {
     const error = new Error('verified root candidate actions do not reproduce the supplied decision-point candidate-set digest');
     error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
     throw error;
+  }
+  let point = plannerPoint;
+  if (hasCandidateBindings) {
+    if (!Array.isArray(candidateSetBindingEnvelopes)
+        || candidateSetBindingEnvelopes.length !== pages.length) {
+      throw new TypeError('R824 candidate-set binding requires exactly one envelope for every producer page');
+    }
+    const producerPoint = candidateSetBindingEnvelopes[0]?.output?.evaluation?.decisionPoint;
+    validateStrategicMoveProducerDecisionPointPair(
+      plannerPoint, producerPoint, verifiedRootActions, 'R824 page assembly'
+    );
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+      const envelope = candidateSetBindingEnvelopes[pageIndex];
+      Ensemble.validateCandidateSetBindingEnvelope(envelope, {
+        verifiedRootLegalActions: verifiedRootActions,
+        decisionPointIdentity: producerPoint
+      });
+      if (stableSerialize(envelope.output) !== stableSerialize(pages[pageIndex])) {
+        const error = new Error('R824 candidate-set binding envelope[' + pageIndex + '] does not wrap the corresponding original producer page');
+        error.code = 'R824_CANDIDATE_SET_BINDING_MISMATCH';
+        throw error;
+      }
+    }
+    point = producerPoint;
+  } else if (candidateSetBindingEnvelopes !== null) {
+    throw new TypeError('candidateSetBindingEnvelopes must be omitted unless producer pages are bound');
   }
   const pointKey = stableSerialize(point);
   let expectedCellCount = null;
@@ -2470,7 +2648,11 @@ function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
     },
     cells: allPageDiagnostics.flatMap(page => page.cells)
   };
-  const assembled = { evaluation, diagnostics };
+  const assembled = {
+    evaluation,
+    diagnostics,
+    ...(hasCandidateBindings ? { candidateSetBindingEnvelopes } : {})
+  };
   // Full source/evidence/receipt binding and candidate ranking run once in
   // chooseStrategicMove/evaluateStrategicMoveAcrossPolicyWorlds. Running the
   // planner here and discarding its result would repeat the O(cells × candidates)
@@ -2486,6 +2668,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
   }
   const {
     evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
+    candidateSetBindingEnvelopes = null,
     candidateContinuationWprEvaluator = null
   } = input;
   if (candidateContinuationWprEvaluator !== null
@@ -2510,7 +2693,17 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     ['schema', 'actorId', 'side', 'decisionCursor', 'rootStateSha256', 'candidateSetSha256', 'candidateCount'],
     'multiWorldEvaluation.decisionPoint');
   const point = evaluation.decisionPoint;
-  if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+  const hasCandidateBindings = candidateSetBindingEnvelopes !== null;
+  let candidateSetBindingValidation = null;
+  if (hasCandidateBindings) {
+    candidateSetBindingValidation = validateStrategicMoveCandidateSetBindingEnvelopes({
+      candidateSetBindingEnvelopes,
+      evaluation,
+      plannerDecisionPointIdentity: decisionPointIdentity,
+      verifiedRootActions,
+      producerDiagnostics
+    });
+  } else if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
       || point.actorId !== decisionPointIdentity.actorId
       || point.side !== decisionPointIdentity.side
       || point.rootStateSha256 !== decisionPointIdentity.rootStateSha256
@@ -2546,7 +2739,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     const verifiedCandidateSetSha256 = sha256Hex(
       verifiedRootActions.map(action => normalizeAction(action, point.actorId))
     );
-    if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+    const expectedPlannerCandidateSetSha256 = hasCandidateBindings
+      ? decisionPointIdentity.candidateSetSha256 : point.candidateSetSha256;
+    if (verifiedCandidateSetSha256 !== expectedPlannerCandidateSetSha256) {
       const error = new Error('verified root candidate actions do not reproduce the supplied decision-point candidate-set digest');
       error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
       throw error;
@@ -2624,7 +2819,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     error.code = 'STRATEGIC_MULTI_WORLD_WORK_BUDGET_EXCEEDED';
     throw error;
   }
-  const cursorKey = stableSerialize(decisionPointIdentity.decisionCursor);
+  const cursorKey = stableSerialize(point.decisionCursor);
   const cells = [];
   const observedMissingReceiptKeys = [];
   const candidateContinuationWprRows = [];
@@ -3216,6 +3411,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
     summary: {
       schema: STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
       inputEvaluationSchema: evaluation.schema,
+      ...(candidateSetBindingValidation ? { candidateSetBindingValidation } : {}),
       continuationReceiptCoverage: isReceiptV3 ? {
         expectedReceiptCount: receiptCoverage.expectedReceiptCount,
         issuedReceiptCount: receiptCoverage.issuedReceiptCount,
@@ -3839,6 +4035,7 @@ function chooseStrategicMove({
   actionFeatureProvider = null,
   multiWorldEvaluation = null,
   stateWprEvaluation = null,
+  candidateSetBindingEnvelopes: suppliedCandidateSetBindingEnvelopes = null,
   candidateContinuationWprEvaluator = null
 }) {
   const roster = normalizeRoster(state && state.combatants);
@@ -3920,13 +4117,29 @@ function chooseStrategicMove({
   let multiWorldDecisionPointIdentity = null;
   let multiWorldEvaluationPayload = multiWorldEvaluation;
   let multiWorldProducerDiagnostics = null;
+  let multiWorldCandidateSetBindingEnvelopes = suppliedCandidateSetBindingEnvelopes;
   if (multiWorldEvaluation != null
-      && multiWorldEvaluation !== null
+      && typeof multiWorldEvaluation === 'object'
+      && !Array.isArray(multiWorldEvaluation)
+      && multiWorldEvaluation.schema === Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA) {
+    multiWorldCandidateSetBindingEnvelopes = [multiWorldEvaluation];
+    multiWorldEvaluationPayload = multiWorldEvaluation.output?.evaluation;
+    multiWorldProducerDiagnostics = multiWorldEvaluation.output?.diagnostics ?? null;
+  } else if (multiWorldEvaluation != null
       && typeof multiWorldEvaluation === 'object'
       && !Array.isArray(multiWorldEvaluation)
       && Object.hasOwn(multiWorldEvaluation, 'evaluation')) {
-    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics'],
-      'multiWorldEvaluation.producerResult');
+    const hasPageBindings = Object.hasOwn(multiWorldEvaluation, 'candidateSetBindingEnvelopes');
+    strategicExactKeys(multiWorldEvaluation, hasPageBindings
+      ? ['evaluation', 'diagnostics', 'candidateSetBindingEnvelopes']
+      : ['evaluation', 'diagnostics'],
+    'multiWorldEvaluation.producerResult');
+    if (hasPageBindings) {
+      if (multiWorldCandidateSetBindingEnvelopes !== null) {
+        throw new TypeError('supply candidate-set binding envelopes either on the page result or at the planner input, not both');
+      }
+      multiWorldCandidateSetBindingEnvelopes = multiWorldEvaluation.candidateSetBindingEnvelopes;
+    }
     multiWorldEvaluationPayload = multiWorldEvaluation.evaluation;
     multiWorldProducerDiagnostics = multiWorldEvaluation.diagnostics;
   }
@@ -3950,6 +4163,8 @@ function chooseStrategicMove({
       producerDiagnostics: multiWorldProducerDiagnostics,
       decisionPointIdentity: multiWorldDecisionPointIdentity,
       verifiedRootActions: legalActions,
+      ...(multiWorldCandidateSetBindingEnvelopes !== null
+        ? { candidateSetBindingEnvelopes: multiWorldCandidateSetBindingEnvelopes } : {}),
       candidateContinuationWprEvaluator
     });
   }
@@ -4300,7 +4515,8 @@ function chooseStrategicMove({
 const chooseStrategicAttack = chooseStrategicMove;
 
 module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic,
-  buildStrategicMoveDecisionPointIdentity, evaluateStrategicMoveAcrossPolicyWorlds,
+  buildStrategicMoveDecisionPointIdentity, buildStrategicMoveR824ProducerDecisionPointIdentity,
+  evaluateStrategicMoveAcrossPolicyWorlds,
   assembleStrategicMovePolicyWorldEvaluationPages,
   STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
   STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
