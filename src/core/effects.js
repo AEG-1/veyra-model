@@ -5102,6 +5102,33 @@ function reviveUnit(target, options = {}) {
   return { revived: target.alive, hpAdded: target.hp, shieldAdded: target.shield,
     hpRate, shieldRate, shieldDurationFullTurns: 1, expiryClock: 'recipient_owner_turn', source };
 }
+function hasInheritedCriticalCurseOption(options, key) {
+  // Do not use `key in options` here: a Proxy has trap is arbitrary caller
+  // code. Walk the prototype chain through descriptors instead, without
+  // reading inherited values or invoking accessors.
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(options);
+  } catch (_reflectionError) {
+    throw new TypeError('Invalid critical curse');
+  }
+  while (prototype !== null) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+    if (descriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+  }
+  return false;
+}
+
 function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined = true } = {}) {
   let descriptor;
   try {
@@ -5110,13 +5137,9 @@ function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined
     throw new TypeError('Invalid critical curse');
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = key in options;
-    } catch (_reflectionError) {
+    if (hasInheritedCriticalCurseOption(options, key)) {
       throw new TypeError('Invalid critical curse');
     }
-    if (inherited) throw new TypeError('Invalid critical curse');
     return fallback;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -5146,6 +5169,7 @@ function applyCritCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+  if (source != null && typeof source !== 'string') throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
   return { applied: true, chancePenalty, damagePenalty, turns, source };
@@ -5163,6 +5187,8 @@ function applyVarkhorynCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
+  if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
+  if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
   const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
     'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };

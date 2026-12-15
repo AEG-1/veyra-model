@@ -208,4 +208,119 @@ for (const method of ['critical', 'varkhoryn']) {
   ]);
 }
 
+// Missing option defaults are supported without invoking an arbitrary Proxy
+// has trap. Inherited descriptors remain rejected by the prototype walk.
+for (const method of ['critical', 'varkhoryn']) {
+  let hasTrapCalls = 0;
+  const options = method === 'critical'
+    ? { chancePenalty: 0.3, damagePenalty: 0.6, turns: 2 }
+    : { curse: 'attack_down', turns: 2 };
+  const proxy = new Proxy(options, {
+    has() {
+      hasTrapCalls += 1;
+      throw new Error('unexpected Proxy has trap');
+    }
+  });
+  const target = fighter('curse-proxy-missing-source-' + method, 'enemy');
+  const result = method === 'critical'
+    ? api.effects.applyCritCurse(target, proxy)
+    : api.effects.applyVarkhorynCurse(target, proxy);
+  assert.equal(hasTrapCalls, 0, method + ' absent source must not execute a Proxy has trap');
+  assert.equal(result.source, 'Varkhoryn');
+  assert.equal(target.effects.length, method === 'critical' ? 2 : 1);
+}
+
+// Prototype inspection failures are typed rejections before any recipient
+// change. Both a Proxy options getPrototypeOf trap and a Proxy prototype's
+// getOwnPropertyDescriptor trap must be caught without consulting [[Has]].
+{
+  let prototypeTrapCalls = 0;
+  const options = new Proxy({
+    chancePenalty: 0.3,
+    damagePenalty: 0.6,
+    turns: 2
+  }, {
+    getPrototypeOf() {
+      prototypeTrapCalls += 1;
+      throw new Error('prototype inspection unavailable');
+    }
+  });
+  const target = fighter('critical-curse-prototype-trap', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyCritCurse(target, options), TypeError);
+  assert.equal(prototypeTrapCalls, 1);
+  assert.deepEqual(target, before);
+}
+{
+  let descriptorTrapCalls = 0;
+  const hostilePrototype = new Proxy({}, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'source') {
+        descriptorTrapCalls += 1;
+        throw new Error('prototype descriptor inspection unavailable');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const options = Object.assign(Object.create(hostilePrototype), {
+    curse: 'attack_down',
+    turns: 2
+  });
+  const target = fighter('varkhoryn-prototype-descriptor-trap', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyVarkhorynCurse(target, options), TypeError);
+  assert.equal(descriptorTrapCalls, 1);
+  assert.deepEqual(target, before);
+}
+
+// A well-formed but unrecognized outcome remains an explicit unresolved string
+// disposition rather than being coerced, sampled or applied.
+{
+  const target = fighter('varkhoryn-unknown-string-outcome', 'enemy');
+  const before = structuredClone(target);
+  assert.deepEqual(api.effects.applyVarkhorynCurse(target, {
+    curse: 'unobserved_named_outcome',
+    turns: 1
+  }), {
+    applied: false,
+    status: 'unknown_curse_outcome',
+    curse: 'unobserved_named_outcome'
+  });
+  assert.deepEqual(target, before);
+}
+
+// The direct helpers must not let malformed source labels or non-string
+// Varkhoryn outcome values escape into timed rows or unresolved diagnostics.
+for (const source of [{ label: 'caller-object' }, Symbol('source'), 42]) {
+  for (const method of ['critical', 'varkhoryn']) {
+    const target = fighter('curse-invalid-source-' + method + '-' + String(typeof source), 'enemy');
+    const options = method === 'critical'
+      ? { chancePenalty: 0.3, damagePenalty: 0.6, turns: 2, source }
+      : { curse: 'attack_down', turns: 2, source };
+    const before = structuredClone(target);
+    assert.throws(() => method === 'critical'
+      ? api.effects.applyCritCurse(target, options)
+      : api.effects.applyVarkhorynCurse(target, options), TypeError);
+    assert.deepEqual(target, before, method + ' invalid source must reject before mutation');
+  }
+}
+{
+  let coercionGetterCalls = 0;
+  const malformedCurse = {};
+  Object.defineProperty(malformedCurse, 'toString', {
+    get() {
+      coercionGetterCalls += 1;
+      return () => 'attack_down';
+    }
+  });
+  const target = fighter('varkhoryn-non-string-outcome', 'enemy');
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.applyVarkhorynCurse(target, {
+    curse: malformedCurse,
+    turns: 2
+  }), TypeError);
+  assert.equal(coercionGetterCalls, 0, 'non-string outcome must be rejected without coercion');
+  assert.deepEqual(target, before, 'non-string outcome must not mutate the recipient');
+}
+
 console.log('Timed curse duration contract passed: unsafe direct and Engine clocks reject before mutation; safe durations remain applicable.');
