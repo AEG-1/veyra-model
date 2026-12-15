@@ -263,15 +263,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 264135,
-      "sha256": "fd3bbb4f752130865053be6d36437f507819bda678a301190aa035d6df7a48bf"
+      "bytes": 265277,
+      "sha256": "0ee8a10e47ba4c9482e251150ac3f17968356cd7a17b1d616c46c29f96a61ada"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 146973,
-      "sha256": "26fe853ed3a71bc476cde96a68f7a2a99bb97088d1e588ff403efde77a4fdd9f"
+      "bytes": 146769,
+      "sha256": "f38babb6582cf10c3cfc816f6ac920443996e184941f332d29c42165931ee62d"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -291,8 +291,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 85691,
-      "sha256": "23cd6186cff6ec9dd108e1783d23b0e3670a0746f09296ca1103e1d97bbb82cb"
+      "bytes": 107272,
+      "sha256": "520bcc37965e81e979e74c311a4993ab984d96db502224df1db5eba57909e23b"
     },
     {
       "id": "src/core/random_triggers.js",
@@ -417,15 +417,15 @@
       "id": "src/strategy/model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 5208,
-      "sha256": "a05a6e7dbde75673d31219049a55af80f96816624c75c8b7c392fe18933a3c6f"
+      "bytes": 5206,
+      "sha256": "0571ad52e8ec47f53409d0f855af456e9642cdb8e7cdaf9293b2657bddaee0d7"
     },
     {
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 120439,
-      "sha256": "83abf56a810365e385a6ce84422415fb8d5e1c6ef766b24c23feec6ceeeb28c2"
+      "bytes": 125865,
+      "sha256": "4be4120e5a2c74a456a10aedd7b05b9224f42c5d68d7968cf7b7e4133c54c6bb"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 254320,
-      "sha256": "1df6bd4982ad0dca7d201fb1a8fb46ce6ce62b6ad204feb9ee87f870762a83bc"
+      "bytes": 114191,
+      "sha256": "e27e865070755ec3e88f7f5b041b13b9bf93c608f743557a35f8d3baf496b9c7"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -487,8 +487,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 119157,
-      "sha256": "dd4e4ae12da815db7a03ea83bf307d59201fa97db010bc80ae98e0760f7c8f07"
+      "bytes": 77181,
+      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",
@@ -543,22 +543,22 @@
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js",
-      "bytes": 200275,
-      "sha256": "9e682fdc1e13d669153252fc10bdb809c2fa57806a52f963622b9618f6e20a9e"
+      "bytes": 197144,
+      "sha256": "4a12a9c75c06e764f83018723d8579c514f58344775be6f0dd30f5429e1965e5"
     },
     {
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js",
-      "bytes": 83362,
-      "sha256": "fafadfabfab69cc47f51e1410e45ba818c23efa9b162c974a67f9080ea5c52f0"
+      "bytes": 78604,
+      "sha256": "53fe9d89491e447e13c05e0511754d0c5c171e791608ef5a99e915322f69a817"
     },
     {
       "id": "training/pipeline/engine_selfplay_runner.js",
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 76463,
-      "sha256": "3f774ecfd644f8b10c7c85504fead8eebe27e0452d366e168913be389e6ce5cb"
+      "bytes": 73979,
+      "sha256": "fdb71c7170f971863d97dfb47eabf7aaeb3fe98bb7dde631dac9ab8479c02059"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
@@ -592,8 +592,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 181237,
-      "sha256": "5f20909fec6e1bad8bbd229820c2fd534fa232e8b50a5ea7d29e430525d868b5"
+      "bytes": 123033,
+      "sha256": "2bfa717b5597065c58d13ad55809e932e4ac97f27161b6f49a4a1e13322c086a"
     },
     {
       "id": "training/wpr/policy_win_features.js",

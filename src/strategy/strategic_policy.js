@@ -4400,9 +4400,15 @@ function chooseStrategicMove({
   // utilities. Do not resolve the root action again against a single local
   // Engine baseline: incomplete proc/lifecycle previews must not become a
   // hidden second objective or gate on the multi-turn rollout result.
+  // The planner returns its ranked candidates in robust-score order, while
+  // the public action report must be materialized in the caller's source order.
+  // Index once instead of scanning the ranked list for every root action.
+  const multiWorldRankedByCandidateIndex = multiWorldResult
+    ? new Map(multiWorldResult.rankedCandidates.map(row => [row.candidateIndex, row]))
+    : null;
   const reports = multiWorldResult
     ? normalizedActions.map((action, candidateIndex) => {
-      const aggregate = multiWorldResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+      const aggregate = multiWorldRankedByCandidateIndex.get(candidateIndex);
       if (!aggregate) throw new Error(`multi-world result omitted root candidate index ${candidateIndex}`);
       const report = {
         action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
