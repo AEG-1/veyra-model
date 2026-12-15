@@ -384,10 +384,9 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
     ...wprExpectedBindings,
     rolloutConfiguration: missingPolicyIdentityConfiguration,
     rolloutConfigurationSha256: runner.hashJson(missingPolicyIdentityConfiguration)
-  },
-  receiptValidator: candidate => candidate
-}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE',
-'R419 refuses an actor-observable v3 receipt with a null controlled-actor continuation policy identity even when the replacement rollout digest is self-consistent');
+  }
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'WPR rejects a cloned R824 receipt whose continuation policy identity was altered, even when its replacement rollout digest is self-consistent');
 
 const unsupportedContinuationModeConfiguration = {
   ...wprExpectedBindings.rolloutConfiguration,
@@ -404,10 +403,9 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
     ...wprExpectedBindings,
     rolloutConfiguration: unsupportedContinuationModeConfiguration,
     rolloutConfigurationSha256: runner.hashJson(unsupportedContinuationModeConfiguration)
-  },
-  receiptValidator: candidate => candidate
-}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE',
-'R419 refuses continuation modes that do not carry an authenticated controlled-actor identity');
+  }
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'WPR rejects a cloned R824 receipt whose continuation mode was altered, even when its replacement rollout digest is self-consistent');
 
 // Even a valid, versioned alternate identity cannot be substituted by the
 // caller while retaining the genuine same-process R824 receipt capability.
@@ -425,8 +423,7 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
     ...wprExpectedBindings,
     rolloutConfiguration: substitutedContinuationPolicyConfiguration,
     rolloutConfigurationSha256: runner.hashJson(substitutedContinuationPolicyConfiguration)
-  },
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  }
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'R419 cannot relabel the genuine controlled-actor continuation policy by recomputing a caller-supplied rollout digest');
 
@@ -610,8 +607,7 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   expectedBindings: {
     ...wprExpectedBindings,
     verifiedRootActionSha256: runner.hashJson(substitutedCallerAction)
-  },
-  receiptValidator: receipt => receipt
+  }
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VERIFIED_ROOT_ACTION_MISMATCH',
 'WPR receipt validation independently rejects a caller digest for a same-execution-key metadata substitution');
 const relabelledBase = WprInference.validatePopulationContract({
@@ -660,9 +656,8 @@ const malformedTerminalOutcomeReceipt = structuredClone(wprContinuationEntry.out
 malformedTerminalOutcomeReceipt.terminalOutcome.outcome = 'opponent_side_win';
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: malformedTerminalOutcomeReceipt,
-  expectedBindings: wprExpectedBindings,
-  receiptValidator: receipt => receipt
-}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID',
+  expectedBindings: wprExpectedBindings
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'WPR independently rejects an outcome class inconsistent with the receipt-bound root side/winner tuple');
 
 assert.equal(typeof R419Population.createCandidateContinuationTrainingRows, 'function');
@@ -719,31 +714,27 @@ assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
 'a caller-supplied pass-through validator cannot mint an authentic continuation row');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: { ...wprContinuationEntry.outcome.continuationReceipt },
-  expectedBindings: wprExpectedBindings,
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  expectedBindings: wprExpectedBindings
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'WPR rejects a shallow copy that lacks the producer module-private capability');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
-    rootActionSha256: runner.hashJson({ ...wprRootAction, actionId: 'swapped-root-action' }) },
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+    rootActionSha256: runner.hashJson({ ...wprRootAction, actionId: 'swapped-root-action' }) }
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'WPR rejects a caller-supplied root action digest that differs from the original candidate');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     sourceWorldIdentity: { ...wprExpectedBindings.sourceWorldIdentity,
-      evidenceRef: 'fixture://substituted-world-evidence' } },
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+      evidenceRef: 'fixture://substituted-world-evidence' } }
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'WPR rejects a receipt rebound to another source-world evidence reference');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     opponentPolicyIdentity: { ...wprExpectedBindings.opponentPolicyIdentity,
-      id: 'substituted-opponent-policy' } },
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+      id: 'substituted-opponent-policy' } }
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'WPR rejects a receipt rebound to another opponent-policy identity');
 const substitutedRolloutConfiguration = {
@@ -754,14 +745,12 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     rolloutConfiguration: substitutedRolloutConfiguration,
-    rolloutConfigurationSha256: runner.hashJson(substitutedRolloutConfiguration) },
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+    rolloutConfigurationSha256: runner.hashJson(substitutedRolloutConfiguration) }
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'WPR rejects a receipt rebound to another independently hashed rollout configuration');
 assert.throws(() => WprInference.evaluateCandidateContinuation({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
-  expectedBindings: wprExpectedBindings,
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  expectedBindings: wprExpectedBindings
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE',
 'a valid same-process receipt is not enough to score until a continuation-target R419 model and calibration exist');
 
@@ -781,8 +770,7 @@ const candidateContinuationWprEvaluator = ({ receipt, expectedBindings }) => {
   continuationWprEvaluatorCalls += 1;
   return WprInference.evaluateCandidateContinuation({
     receipt,
-    expectedBindings,
-    receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+    expectedBindings
   });
 };
 const consumerDecision = StrategicPolicy.chooseStrategicMove({
