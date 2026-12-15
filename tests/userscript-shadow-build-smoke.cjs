@@ -15,6 +15,49 @@ const gameClientState = require('../runtime/adapters/game_client_state_adapter.j
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
 const manifestPath = outputPath + '.manifest.json';
+
+class TestAbortSignal {
+  constructor() {
+    this.aborted = false;
+    this.reason = undefined;
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener, options = {}) {
+    if (type !== 'abort' || typeof listener !== 'function') return;
+    if (this.aborted) {
+      listener.call(this, { type: 'abort', target: this });
+      return;
+    }
+    this.listeners.set(listener, options?.once === true);
+  }
+
+  removeEventListener(type, listener) {
+    if (type === 'abort') this.listeners.delete(listener);
+  }
+
+  dispatchAbort(reason) {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason;
+    const event = { type: 'abort', target: this };
+    for (const listener of this.listeners.keys()) {
+      listener.call(this, event);
+    }
+    this.listeners.clear();
+  }
+}
+
+class TestAbortController {
+  constructor() {
+    this.signal = new TestAbortSignal();
+  }
+
+  abort(reason) {
+    this.signal.dispatchAbort(reason);
+  }
+}
+
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
 const bundle = fs.readFileSync(outputPath, 'utf8');
 
@@ -152,7 +195,7 @@ function testBootstrapFailureVisibility() {
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
-      AbortController,
+      AbortController: TestAbortController,
       performance: { now: () => 1000 },
       setTimeout: () => 1,
       clearTimeout: () => {},
@@ -371,9 +414,9 @@ async function runScenario({
     __veyraStateFixtureJson: JSON.stringify(responsePayload),
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: (url, options = {}) => {
       fetchCalls.push({ url: String(url), options: { ...options } });
