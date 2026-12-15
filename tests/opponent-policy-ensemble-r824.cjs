@@ -142,6 +142,7 @@ const rootActions = [{
     after: { tokens: 2 }
   },
 }];
+decisionPointIdentity.candidateSetSha256 = runner.hashJson(rootActions);
 const continuationActions = rootActions.map(action => {
   const projected = structuredClone(action);
   delete projected.tokenTransitionEvidence;
@@ -502,6 +503,68 @@ try {
     gridComplete: false
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
+  const candidateSetBinding = result.evaluation.candidateSetBinding;
+  assert.equal(candidateSetBinding.schema, Ensemble.ROOT_CANDIDATE_SET_BINDING_SCHEMA);
+  assert.equal(candidateSetBinding.decisionPointSha256, runner.hashJson(decisionPointIdentity));
+  assert.equal(candidateSetBinding.candidateSetSha256, runner.hashJson(rootActions));
+  assert.equal(candidateSetBinding.candidateCount, rootActions.length);
+  assert.equal(candidateSetBinding.orderedCandidateExecutionIdentitySha256s.length, rootActions.length);
+  assert.equal(candidateSetBinding.bindingSha256,
+    runner.hashJson({
+      schema: candidateSetBinding.schema,
+      decisionPointSha256: candidateSetBinding.decisionPointSha256,
+      candidateSetSha256: candidateSetBinding.candidateSetSha256,
+      candidateCount: candidateSetBinding.candidateCount,
+      orderedCandidateExecutionIdentitySha256s: candidateSetBinding.orderedCandidateExecutionIdentitySha256s
+    }));
+  assert.strictEqual(Ensemble.validateEvaluationCandidateSetBinding(result.evaluation), candidateSetBinding);
+  assert.ok(result.evaluation.worldCells.every(cell =>
+    cell.candidateSetBindingSha256 === candidateSetBinding.bindingSha256
+      && cell.candidateOutcomes.every((row, index) =>
+        row.candidateIndex === index
+          && row.candidateHandle === 'candidate:' + String(index)
+          && row.candidateExecutionIdentitySha256
+            === candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index]
+      )
+  ), 'each world/policy cell must preserve the exact ordered verified root candidate identity binding');
+
+  const reorderedCellEvaluation = {
+    ...result.evaluation,
+    worldCells: result.evaluation.worldCells.map((cell, index) => index === 0
+      ? { ...cell, candidateOutcomes: cell.candidateOutcomes.slice().reverse() } : cell)
+  };
+  assert.throws(
+    () => Ensemble.validateEvaluationCandidateSetBinding(reorderedCellEvaluation),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the evaluation validator must reject a world/policy cell whose candidate rows are reordered'
+  );
+  const substitutedCellEvaluation = {
+    ...result.evaluation,
+    worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
+      ...cell,
+      candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 0
+        ? { ...row, candidateExecutionIdentitySha256: DIGEST('9') } : row)
+    } : cell)
+  };
+  assert.throws(
+    () => Ensemble.validateEvaluationCandidateSetBinding(substitutedCellEvaluation),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the evaluation validator must reject a substituted candidate execution identity'
+  );
+  const duplicatedCellEvaluation = {
+    ...result.evaluation,
+    worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
+      ...cell,
+      candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 1
+        ? { ...row, candidateExecutionIdentitySha256: cell.candidateOutcomes[0].candidateExecutionIdentitySha256 }
+        : row)
+    } : cell)
+  };
+  assert.throws(
+    () => Ensemble.validateEvaluationCandidateSetBinding(duplicatedCellEvaluation),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the evaluation validator must reject duplicated candidate execution identities'
+  );
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
     row.terminalOutcome
       && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256
@@ -1191,6 +1254,53 @@ cellResultCacheMaxBytes: 1048576
     maxCells: 2
   }),
   error => error && error.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions.slice().reverse(),
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
+  'reordering the independently verified root candidate set must not preserve the decision-point binding');
+  const substitutedRootActions = rootActions.map((action, index) => index === 0
+    ? { ...action, targetId: 'enemy-substituted-target' } : action);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: substitutedRootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
+  'substituting a candidate action must invalidate the exact decision-point candidate-set digest');
+  const duplicateRootActions = [rootActions[0], structuredClone(rootActions[0])];
+  const duplicateCandidateSetSha256 = runner.hashJson(duplicateRootActions);
+  const duplicateDecisionPointIdentity = {
+    ...decisionPointIdentity,
+    candidateSetSha256: duplicateCandidateSetSha256
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: duplicateRootActions,
+    verifiedRootCandidateSetSha256: duplicateCandidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: duplicateDecisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE',
+  'execution-equivalent duplicate candidate identities must be rejected even when the raw action-array digest matches');
   const changedOwnSide = worlds.map((world,
   index) => index === 0 ? world: ({
     ...world,
