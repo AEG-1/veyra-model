@@ -22,11 +22,11 @@
     return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
       ? descriptor.value : undefined;
   };
-  // Fetch may live on a Window prototype rather than as an own global
-  // property. Walk only data descriptors with bounded, cycle-safe reflection.
-  // Accessors and reflection failures are unavailable; never use [[Get]].
-  const dataGlobal = name => {
-    let current = root;
+  // Browser APIs may live on a Window prototype rather than as own global
+  // properties. Resolve only data descriptors with bounded, cycle-safe
+  // reflection; an accessor or reflection failure is unavailable.
+  const dataProperty = (receiver, name) => {
+    let current = receiver;
     const visited = new WeakSet();
     for (let depth = 0; current && depth < 64; depth += 1) {
       if (visited.has(current)) return undefined;
@@ -43,7 +43,29 @@
     }
     return undefined;
   };
-  const reflectApply = Reflect.apply;
+  const dataGlobal = name => dataProperty(root, name);
+  const reflectApi = dataGlobal('Reflect');
+  const reflectApply = dataProperty(reflectApi, 'apply');
+  const bindGlobalMethod = name => {
+    const method = dataGlobal(name);
+    return typeof method === 'function' && typeof reflectApply === 'function'
+      ? (...args) => reflectApply(method, root, args) : null;
+  };
+  const fetchImpl = bindGlobalMethod('fetch');
+  const setTimeoutImpl = bindGlobalMethod('setTimeout');
+  const clearTimeoutImpl = bindGlobalMethod('clearTimeout');
+  const setIntervalImpl = bindGlobalMethod('setInterval');
+  const clearIntervalImpl = bindGlobalMethod('clearInterval');
+  const performanceRef = dataGlobal('performance');
+  const performanceNow = dataProperty(performanceRef, 'now');
+  const dateRef = dataGlobal('Date');
+  const dateNow = dataProperty(dateRef, 'now');
+  const nowImpl = typeof performanceNow === 'function'
+    ? () => reflectApply(performanceNow, performanceRef, [])
+    : typeof dateNow === 'function'
+      ? () => reflectApply(dateNow, dateRef, []) : null;
+  const addPageLifecycleListener = bindGlobalMethod('addEventListener');
+  const removePageLifecycleListener = bindGlobalMethod('removeEventListener');
   if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
 
   const doc = root.document;
@@ -115,9 +137,6 @@
   // the session must keep using the constructors validated at installation.
   const URLCtor = ownDataGlobal('URL');
   const URLSearchParamsCtor = ownDataGlobal('URLSearchParams');
-  const fetchFunction = dataGlobal('fetch');
-  const fetchImpl = typeof fetchFunction === 'function'
-    ? (...args) => reflectApply(fetchFunction, root, args) : null;
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
@@ -126,9 +145,16 @@
     // Never defer URL resolution to a page-controlled getter after install.
     : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
       ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
-      : typeof fetchImpl !== 'function'
-        ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
-        : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+      : typeof reflectApply !== 'function'
+        ? 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE'
+        : typeof fetchImpl !== 'function'
+          ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
+          : typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function'
+              || typeof setIntervalImpl !== 'function' || typeof clearIntervalImpl !== 'function'
+            ? 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE'
+            : typeof nowImpl !== 'function'
+              ? 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE'
+              : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
         : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
           : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
@@ -278,6 +304,9 @@
       fetchImpl,
       URLCtor,
       URLSearchParamsCtor,
+      setTimeoutImpl,
+      clearTimeoutImpl,
+      nowImpl,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
@@ -290,7 +319,9 @@
     panel = panelApi.mountVeyraStatusPanel({
       root: mountRoot,
       client,
-      documentRef: doc
+      documentRef: doc,
+      setIntervalImpl,
+      clearIntervalImpl
     });
   } catch (_) {
     try { host?.stop(); } catch (_) { /* keep bootstrap failure isolated */ }
@@ -309,28 +340,14 @@
   // Resolve EventTarget methods from data descriptors, never through a
   // page-overridable [[Get]] on the shared Window object. A page-defined
   // accessor simply disables this optional lifecycle hook without running it.
-  const readPageLifecycleMethod = name => {
-    let current = root;
-    while (current) {
-      let descriptor;
-      try { descriptor = Object.getOwnPropertyDescriptor(current, name); } catch (_) { return null; }
-      if (descriptor) {
-        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          && typeof descriptor.value === 'function' ? descriptor.value : null;
-      }
-      try { current = Object.getPrototypeOf(current); } catch (_) { return null; }
-    }
-    return null;
-  };
   try {
-    const addPageLifecycleListener = readPageLifecycleMethod('addEventListener');
-    pageHideRemoveEventListener = readPageLifecycleMethod('removeEventListener');
-    if (addPageLifecycleListener && pageHideRemoveEventListener) {
+    if (addPageLifecycleListener && removePageLifecycleListener) {
       pageHideListener = () => {
         if (destroyed) return;
         try { host.stop(); } catch (_) { /* page teardown must not leak host errors */ }
       };
-      Reflect.apply(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
+      pageHideRemoveEventListener = removePageLifecycleListener;
+      addPageLifecycleListener('pagehide', pageHideListener, { once: true });
     }
   } catch (_) {
     pageHideListener = null;
@@ -343,7 +360,7 @@
     // released even if Stop or a page-controlled lifecycle hook fails.
     try { host.stop(); } catch (_) {}
     if (pageHideListener && pageHideRemoveEventListener) {
-      try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
+      try { pageHideRemoveEventListener('pagehide', pageHideListener); } catch (_) {}
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
