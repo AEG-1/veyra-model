@@ -547,8 +547,93 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   horizonPlies: 32,
   maxCandidates: 32,
   maxCells: 4,
-  maxTotalBranches: 256
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
 });
+
+assert.equal(result.diagnostics.performance.cellResultCache.enabled, true);
+assert.equal(result.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(result.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(result.diagnostics.performance.cellResultCache.stored, 4);
+assert.equal(result.diagnostics.performance.workload.computedCellCount, 4);
+
+const policySelectionCountsBeforeReplay = {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+};
+const cachedReplay = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.hits, 4);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.misses, 0);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.stored, 0);
+assert.equal(cachedReplay.diagnostics.performance.workload.cachedCellCount, 4);
+assert.equal(cachedReplay.diagnostics.performance.workload.computedCellCount, 0);
+assert.ok(cachedReplay.diagnostics.cells.every(cell => cell.cacheStatus === 'hit'));
+assert.strictEqual(cachedReplay.evaluation.worldCells[0], result.evaluation.worldCells[0],
+  'an exact repeated schedule must reuse the immutable cell and its same-process receipt identities');
+assert.deepEqual(
+  cachedReplay.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
+  result.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
+);
+assert.deepEqual(policySelectionCountsBeforeReplay, {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+}, 'an exact cache hit must not recreate or mutate any stateful opponent policy');
+
+const revisedWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    sourceMatchId: world.scenario.sourceMatchId + '-cache-revision',
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, hp: unit.hp - 1 }
+      : unit)
+  }
+}) : world);
+assert.equal(revisedWorlds[0].worldId, worlds[0].worldId,
+  'the cache invalidation fixture must retain worldId while revising opponent state and match identity');
+const invalidatedCacheRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds: revisedWorlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(invalidatedCacheRun.diagnostics.performance.cellResultCache.hits, 0,
+  'same-worldId opponent-state and match revisions must not reuse old result cells');
+assert.equal(invalidatedCacheRun.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(invalidatedCacheRun.diagnostics.performance.workload.computedCellCount, 4);
 
 assert.equal(
   result.evaluation.worldCells.length,
