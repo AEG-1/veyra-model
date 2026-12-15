@@ -166,11 +166,26 @@ for (const accessorField of ['effect', 'chance']) {
   // Exercise the same boundary through the public one-ply decision consumer.
   // normalizeAction must preserve the proc reference until the preview's
   // descriptor-safe snapshot rejects it; no policy score or action may escape.
-  {
+  for (const field of ['name', 'chance', 'effect']) {
     const policy = global.__require('src/strategy/strategic_policy.js');
     const actor = fighter('one-ply-accessor-actor-' + field, 'ally');
     const target = fighter('one-ply-accessor-target-' + field, 'enemy');
     const before = structuredClone([actor, target]);
+    let getterCalls = 0;
+    const proc = {
+      name: 'one-ply accessor probe',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
+    };
+    Object.defineProperty(proc, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'name' ? 'one-ply accessor probe'
+          : field === 'chance' ? 0.3 : 'unregistered_passive_effect';
+      }
+    });
     const action = {
       actionId: 'one-ply-accessor-proc-' + field,
       actorId: actor.id,
@@ -210,7 +225,6 @@ for (const accessorField of ['effect', 'chance']) {
     assert.equal(policyDraws, 0, field + ' rejection must precede one-ply RNG draws');
     assert.deepEqual([actor, target], before,
       field + ' rejection must leave the one-ply source roster unchanged');
-  }
   }
 }
 
