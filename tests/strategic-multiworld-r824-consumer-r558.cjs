@@ -2020,20 +2020,28 @@ const changedMaterialization = {
 expectConsumerRejects(result.evaluation, changedMaterialization, rootCandidates,
   ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
-const incompleteCoverage = {
-  ...result.evaluation,
-  continuationReceiptCoverage: {
-    ...result.evaluation.continuationReceiptCoverage,
-    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount + 1
+// Retain both original producer-issued page envelopes while altering only
+// aggregate coverage. The consumer must validate those capabilities, then
+// independently reject malformed receipt counts before ranking.
+const incompletePagedCoverage = {
+  ...pagedResult,
+  evaluation: {
+    ...pagedResult.evaluation,
+    continuationReceiptCoverage: {
+      ...pagedResult.evaluation.continuationReceiptCoverage,
+      issuedReceiptCount: pagedResult.evaluation.continuationReceiptCoverage.issuedReceiptCount + 1
+    }
   }
 };
-assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
-  evaluation: incompleteCoverage,
-  producerDiagnostics: result.diagnostics,
-  decisionPointIdentity,
-  verifiedRootActions: rootCandidates,
-  candidateSetBindingEnvelopes: [bindCandidateRowsForConsumerTest(incompleteCoverage)]
-}), error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
-'caller-recomputed candidate-row digests cannot re-authorize a producer-issued sidecar after coverage metadata is changed');
+assert.equal(incompletePagedCoverage.candidateSetBindingEnvelopes[0], pageOneEnvelope);
+assert.equal(incompletePagedCoverage.candidateSetBindingEnvelopes[1], pageTwoEnvelope);
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: incompletePagedCoverage
+}), /continuation receipt coverage does not reconcile/,
+'incomplete aggregate receipt coverage is rejected after authentic page sidecars validate');
 
 console.log('R558 v3 receipt consumer integration passed: authentic R824-issued objects join the maintained planner; copies, swaps, source/rollout substitutions and incomplete coverage fail closed. Synthetic-only evidence; no WPR continuation score or live authorization.');
