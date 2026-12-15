@@ -689,14 +689,16 @@ function makeBelief(source, options = {}) {
 
 {
   const source = payload();
+  // Make the original response malformed before R246 takes its immutable,
+  // capability-issued snapshot. Mutating a detached copy of that snapshot
+  // must not create a counterfeit observation batch.
+  source.new_logs[0].details.formula.pet_defense_contribution = '0';
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
-  const malformed = structuredClone(batch);
-  malformed.attackObservations[0].targetCombatStats.defense.pet.contribution = '0';
   const belief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: null, eventOrder: 8 },
     currentViewerBinding: makeR244CurrentViewerBinding(source),
-    observationBatch: malformed,
+    observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
