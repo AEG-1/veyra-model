@@ -154,6 +154,40 @@ for (const accessorField of ['effect', 'chance']) {
   }
 }
 
+// Stun/Oathshield retains its dedicated input error while the preview shares
+// the exact immutable Engine record (and its private invalid-field marker)
+// through deterministic classification and the filtered resolution list.
+{
+  const { resolveDeterministicAttackPreview } = global.__require('src/strategy/deterministic_forecast.js');
+  const attacker = fighter('deterministic-stun-accessor-attacker', 'ally');
+  const defender = fighter('deterministic-stun-accessor-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let getterCalls = 0;
+  const proc = {
+    name: 'Stun with accessor duration',
+    effect: 'stun',
+    chance: 1,
+    duration: 1
+  };
+  Object.defineProperty(proc, 'duration', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 1;
+    }
+  });
+  assert.throws(() => resolveDeterministicAttackPreview({
+    attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
+    combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'
+    && error.field === 'duration',
+  'deterministic proc filtering must preserve the Engine Stun/Oathshield invalid-field marker');
+  assert.equal(getterCalls, 0, 'the Stun duration getter must not execute in deterministic preview');
+  assert.deepEqual([attacker, defender], before,
+    'invalid Stun duration must reject before deterministic preview mutation');
+}
+
 function runDirect(procConfig, eventKey, prepare = null) {
   const attacker = fighter('no-sample-attacker', 'ally');
   const defender = fighter('no-sample-defender', 'enemy');
