@@ -3938,7 +3938,9 @@ function chooseStrategicMove({
     }),
     chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : (singleWorldChosen?.action ?? null),
     chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : (singleWorldChosen?.decisionScore ?? null),
-    chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis ?? 'multi_world_robust_tie_withheld')
+    chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis
+      ?? (multiWorldResult.summary?.worldPolicyDiversity?.recommendationWithheldReasonCode === 'ROBUST_LEADER_TIE'
+        ? 'multi_world_robust_tie_withheld' : 'multi_world_recommendation_withheld'))
       : (singleWorldChosen?.decisionBasis ?? 'unresolved_proc_outcome_abstention')
   };
 }
