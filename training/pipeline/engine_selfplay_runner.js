@@ -10,6 +10,7 @@ let counterfactualModule = null;
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const RootSource = __require("training/pipeline/engine_simulator_root_source.js");
+const EngineSimulatorIdentity = __require("src/strategy/engine_simulator_identity.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
@@ -19,6 +20,14 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
     version: '1.0.0',
     sourceSha256: '6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b'
   })
+});
+
+const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
+  moduleId: 'training/wpr/candidate_continuation_feature_provider.js',
+  exportName: 'buildCandidateContinuationFeatures',
+  id: 'veyra-candidate-continuation-public-sequence-features',
+  version: '5.0.0',
+  sourceSha256: '08911281674b5939afa5e5f2803f0fb6079fbc0ce8552cfcfb2d64568899148f'
 });
 
 const clone = value => structuredClone(value);
@@ -74,6 +83,34 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     configSha256,
     sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
+  });
+}
+
+function resolveRegisteredCandidateContinuationFeatureProvider() {
+  const registered = REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER;
+  const providerModule = __require(registered.moduleId);
+  const provider = providerModule[registered.exportName];
+  const configSha256 = Learning.digest(providerModule.FEATURE_CONFIG);
+  if (typeof provider !== 'function'
+      || providerModule.FEATURE_PROVIDER_ID !== registered.id
+      || providerModule.FEATURE_PROVIDER_VERSION !== registered.version
+      || providerModule.FEATURE_SCHEMA !== 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v5'
+      || !Array.isArray(providerModule.FEATURE_NAMES)
+      || !providerModule.FEATURE_NAMES.length
+      || typeof configSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(configSha256)) {
+    throw new TypeError('registered candidate-continuation feature provider module/export/config differs from its static registry');
+  }
+  return Object.freeze({
+    id: registered.id,
+    moduleId: registered.moduleId,
+    exportName: registered.exportName,
+    provider,
+    schema: providerModule.FEATURE_SCHEMA,
+    version: registered.version,
+    configSha256,
+    sourceSha256: registered.sourceSha256,
+    featureNames: Object.freeze(providerModule.FEATURE_NAMES.slice())
   });
 }
 
@@ -405,6 +442,14 @@ function buildRollouts({
     throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
   }
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
+  const maintainedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  // Keep foreign/synthetic simulator fixtures on the legacy v6 version-only
+  // path. A full-identity v7 row is emitted only when the match's own simulator
+  // version exactly identifies the maintained R173 implementation.
+  const simulatorIdentity = match.row.simulatorVersion === maintainedSimulatorIdentity.version
+    ? maintainedSimulatorIdentity : null;
+  const simulatorIdentitySha256 = simulatorIdentity
+    ? Learning.digest(simulatorIdentity) : null;
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -484,6 +529,10 @@ function buildRollouts({
       initialStateSnapshot: structuredClone(initialState),
       terminalStateSha256: match.row.finalStateHash,
       simulatorVersion: match.row.simulatorVersion,
+      ...(simulatorIdentity ? {
+        simulatorIdentity: clone(simulatorIdentity),
+        simulatorIdentitySha256
+      } : {}),
       deterministicNoLuck: true
     };
   });
@@ -1452,6 +1501,7 @@ module.exports = {
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
+  resolveRegisteredCandidateContinuationFeatureProvider,
   createTrainedPolicyRuntime
 };
 

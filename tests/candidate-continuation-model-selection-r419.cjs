@@ -1,0 +1,319 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
+const ContinuationFeatures = require('../training/wpr/candidate_continuation_feature_provider.js');
+
+const featureNames = ['signal'];
+
+const projectionNames = [
+  'self_hp_fraction', 'recent_action_count_norm', 'last_action_damage_known',
+  'self_hp_x_incoming_damage_pressure', 'sequence_lag_1_actor_is_opponent'
+];
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'identity_v1'
+), [0.5, 0.25, 1, 0.1, 1]);
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'state_only_ablation_v1'
+), [0.5, 0, 0, 0, 0],
+'state-only ablation removes aggregate and explicit ordered action-lag inputs');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'sequence_only_ablation_v1'
+), [0, 0.25, 1, 0.1, 1],
+'sequence-only ablation retains aggregate and explicit ordered action-lag inputs');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
+  'identity_plus_elementwise_squares_v1'
+), [0.5, -0.25, 0.25, 0.0625],
+'quadratic family appends a deterministic elementwise-square basis');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
+  'constant_only_v1'
+), [0], 'constant baseline ignores features and retains only the fitted intercept');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  [1], ['signal'], 'unversioned_transform'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
+
+ // Exercise both ablations against the complete maintained provider schema,
+ // not a hand-picked vector that can omit newly added ordered event lags.
+const providerFeatureNames = ContinuationFeatures.FEATURE_NAMES.slice();
+const expectedLagFeatureNames = Array.from(
+  { length: ContinuationFeatures.SEQUENCE_ACTION_STEPS },
+  (_, stepIndex) => ContinuationFeatures.SEQUENCE_ACTION_FEATURES.map(name =>
+    'sequence_lag_' + (stepIndex + 1) + '_' + name
+  )
+).flat();
+assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
+assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
+  'every declared action lag must be present in the maintained public feature schema');
+const sequenceInteractionNames = new Set([
+  'self_hp_x_incoming_damage_pressure',
+  'opponent_hp_x_outgoing_damage_pressure',
+  'self_stun_x_incoming_damage_pressure',
+  'self_resource_x_incoming_damage_pressure'
+]);
+const publicSequenceFeatureNames = new Set(providerFeatureNames.filter(name =>
+  name.startsWith('recent_')
+    || name.startsWith('last_action_')
+    || name.startsWith('sequence_lag_')
+    || sequenceInteractionNames.has(name)
+));
+const fullSchemaProbe = providerFeatureNames.map((name, index) =>
+  (index + 1) / (providerFeatureNames.length + 1)
+);
+const fullStateOnly = ContinuationModel.projectCandidateContinuationVector(
+  fullSchemaProbe, providerFeatureNames, 'state_only_ablation_v1'
+);
+const fullSequenceOnly = ContinuationModel.projectCandidateContinuationVector(
+  fullSchemaProbe, providerFeatureNames, 'sequence_only_ablation_v1'
+);
+assert.deepEqual(fullStateOnly, fullSchemaProbe.map((value, index) =>
+  publicSequenceFeatureNames.has(providerFeatureNames[index]) ? 0 : value
+), 'state-only ablation must remove every aggregate, last-action, interaction and ordered-lag feature');
+assert.deepEqual(fullSequenceOnly, fullSchemaProbe.map((value, index) =>
+  publicSequenceFeatureNames.has(providerFeatureNames[index]) ? value : 0
+), 'sequence-only ablation must retain every aggregate, last-action, interaction and ordered-lag feature');
+
+const rows = [];
+const clusterIds = Array.from({ length: 6 }, (_, index) =>
+  (index + 1).toString(16).repeat(64)
+);
+let rowIndex = 0;
+function addRow(clusterIndex, terminalOutcome) {
+  const identity = { clusterIndex, rowIndex, terminalOutcome };
+  rows.push({
+    receiptSha256: Learning.digest(identity),
+    sourceMatchClusterId: clusterIds[clusterIndex],
+    terminalOutcome,
+    features: { signal: 0 }
+  });
+  rowIndex += 1;
+}
+
+// One high-volume match has 20 wins. Five independent, smaller matches each
+// have one loss. A row-weighted metric would prefer the always-positive model;
+// equal total weight per source match must prefer the model that wins on five
+// of the six independent matches.
+for (let index = 0; index < 20; index += 1) addRow(0, 'policy_side_win');
+for (let clusterIndex = 1; clusterIndex < 6; clusterIndex += 1) {
+  addRow(clusterIndex, 'opponent_side_win');
+}
+addRow(0, 'draw');
+
+const candidateFits = [
+  {
+    candidateId: 'always-positive',
+    modelFamily: 'linear_logistic',
+    featureTransform: 'identity_v1',
+    trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 },
+    coefficients: [Math.log(9), 0]
+  },
+  {
+    candidateId: 'always-negative',
+    modelFamily: 'linear_logistic',
+    featureTransform: 'identity_v1',
+    trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.02 },
+    coefficients: [-Math.log(9), 0]
+  }
+];
+
+
+const selectedCoefficients = [0.75, -0.25, 0.125];
+const coefficientBinding = {
+  selectedCoefficientsSha256: Learning.digest(selectedCoefficients)
+};
+assert.equal(ContinuationModel.validateSelectedCandidateCoefficients(
+  coefficientBinding, selectedCoefficients), true);
+assert.throws(() => ContinuationModel.validateSelectedCandidateCoefficients(
+  coefficientBinding, [0.75, -0.25, 0.126]),
+error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_COEFFICIENTS_MISMATCH',
+'model coefficients must remain bound to the selected training fit');
+assert.throws(() => ContinuationModel.validateSelectedCandidateCoefficients(
+  { selectedCoefficientsSha256: 'not-a-digest' }, selectedCoefficients),
+error => error.code === 'WPR_CONTINUATION_MODEL_INVALID');
+
+const selected = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: rows,
+  featureNames
+});
+assert.equal(selected.selectedCandidateId, 'always-negative',
+  'selection uses equal total weight per independent source match, not pooled row count');
+assert.equal(selected.rowCount, 26);
+assert.equal(selected.decisiveRowCount, 25);
+assert.equal(selected.drawExcludedRowCount, 1);
+assert.equal(selected.sourceMatchClusterCount, 6);
+assert.equal(selected.decisiveSourceMatchClusterCount, 6);
+assert.equal(selected.outcomeCounts.policySideWins, 20);
+assert.equal(selected.outcomeCounts.opponentSideWins, 5);
+assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
+
+// A separate held-out-match experiment checks that the nonlinear family adds
+// useful capacity beyond a linear model without leaking its selection matches
+// into fitting. The target is symmetric in signal, so a linear-only model is
+// unable to separate the two tails while the squared basis can.
+const familySignalValues = [-1, -0.75, -0.5, -0.25, 0.25, 0.5, 0.75, 1];
+const trainingFamilyRows = [];
+const selectionFamilyRows = [];
+const trainingFamilyClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 11).toString(16).padStart(64, '0'));
+const selectionFamilyClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 21).toString(16).padStart(64, '0'));
+function buildFamilyRows(target, split, clusters) {
+  clusters.forEach((clusterId, clusterIndex) => {
+    familySignalValues.forEach((signal, signalIndex) => {
+      const terminalOutcome = Math.abs(signal) >= 0.75 ? 'policy_side_win' : 'opponent_side_win';
+      target.push({
+        receiptSha256: Learning.digest({ split, clusterIndex, signalIndex, signal, terminalOutcome }),
+        sourceMatchClusterId: clusterId,
+        terminalOutcome,
+        features: { signal }
+      });
+    });
+  });
+}
+buildFamilyRows(trainingFamilyRows, 'training', trainingFamilyClusters);
+buildFamilyRows(selectionFamilyRows, 'model-selection', selectionFamilyClusters);
+const familyTrainingLabels = trainingFamilyRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
+const familyTrainingWeights = trainingFamilyRows.map(() => 1 / familySignalValues.length);
+const baselineTrainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0 };
+const linearTrainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };
+const quadraticTrainerOptions = { epochs: 1400, learningRate: 0.025, lambda: 0.1 };
+const baselineFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'constant_only_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...baselineTrainerOptions
+});
+const linearFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'identity_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...linearTrainerOptions
+});
+const quadraticFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'identity_plus_elementwise_squares_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...quadraticTrainerOptions
+});
+const familySelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1', trainerOptions: baselineTrainerOptions,
+      coefficients: baselineFamilyFit.coefficients
+    },
+    {
+      candidateId: 'linear-logistic', modelFamily: 'linear_logistic',
+      featureTransform: 'identity_v1', trainerOptions: linearTrainerOptions,
+      coefficients: linearFamilyFit.coefficients
+    },
+    {
+      candidateId: 'quadratic-logistic', modelFamily: 'quadratic_logistic',
+      featureTransform: 'identity_plus_elementwise_squares_v1',
+      trainerOptions: quadraticTrainerOptions, coefficients: quadraticFamilyFit.coefficients
+    }
+  ],
+  selectionRows: selectionFamilyRows,
+  featureNames: ['signal']
+});
+assert.equal(familySelection.selectedCandidateId, 'quadratic-logistic');
+assert.equal(familySelection.selectedModelFamily, 'quadratic_logistic');
+assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'quadratic-logistic').weightedLogLoss
+  < familySelection.candidateScores.find(score => score.candidateId === 'linear-logistic').weightedLogLoss,
+'held-out match clusters select nonlinear curvature when it improves weighted log loss');
+assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'quadratic-logistic').weightedLogLoss
+  < familySelection.candidateScores.find(score => score.candidateId === 'cluster-prevalence-baseline').weightedLogLoss,
+'held-out nonlinear model beats the training-only cluster-weighted prevalence baseline');
+assert.notEqual(trainingFamilyClusters[0], selectionFamilyClusters[0],
+  'family comparison uses distinct source-match clusters for fitting and selection');
+
+const widerFeatureNames = ['signal', 'state_a', 'state_b', 'state_c'];
+const widerSelectionRows = rows.map(row => ({
+  ...row,
+  features: { signal: row.features.signal, state_a: 0, state_b: 0, state_c: 0 }
+}));
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    { candidateId: 'linear-wide', modelFamily: 'linear_logistic', featureTransform: 'identity_v1',
+      trainerOptions: linearTrainerOptions, coefficients: Array(5).fill(0) },
+    { candidateId: 'quadratic-wide', modelFamily: 'quadratic_logistic',
+      featureTransform: 'identity_plus_elementwise_squares_v1',
+      trainerOptions: quadraticTrainerOptions, coefficients: Array(9).fill(0) }
+  ],
+  selectionRows: widerSelectionRows,
+  featureNames: widerFeatureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'quadratic model families are excluded below three decisive observations per fitted coefficient');
+
+const changedDrawFeatures = rows.map(row => row.terminalOutcome === 'draw'
+  ? { ...row, features: { signal: 999999 } } : row);
+const drawExcluded = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: changedDrawFeatures,
+  featureNames
+});
+assert.deepEqual(drawExcluded.candidateScores, selected.candidateScores,
+  'draw feature values are retained in row provenance but excluded from binary log-loss');
+
+const fourClusterRows = rows.map((row, index) => ({
+  ...row,
+  sourceMatchClusterId: clusterIds[index % 4]
+}));
+assert.equal(fourClusterRows.filter(row => row.terminalOutcome !== 'draw').length, 25);
+assert.equal(new Set(fourClusterRows.filter(row => row.terminalOutcome !== 'draw')
+  .map(row => row.sourceMatchClusterId)).size, 4);
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: fourClusterRows,
+  featureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'five independent decisive source matches are required even when the row floor is met');
+
+const reversed = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: candidateFits.slice().reverse(),
+  selectionRows: rows.slice().reverse(),
+  featureNames
+});
+assert.equal(reversed.selectedCandidateId, selected.selectedCandidateId);
+assert.deepEqual(reversed.candidateScores, selected.candidateScores);
+assert.equal(reversed.rowsSha256, selected.rowsSha256,
+  'selection digest is independent of input row order');
+
+const tied = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    { candidateId: 'z-candidate', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: candidateFits[0].trainerOptions, coefficients: [0, 0] },
+    { candidateId: 'a-candidate', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: candidateFits[1].trainerOptions, coefficients: [0, 0] }
+  ],
+  selectionRows: rows,
+  featureNames
+});
+assert.equal(tied.selectedCandidateId, 'a-candidate',
+  'equal model-selection scores use the frozen lexical candidate-ID tie-break');
+
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: rows.slice(6),
+  featureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'model selection requires a minimum decisive-row count and independent match support');
+
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: rows.map((row, index) => index === 0
+    ? { ...row, features: { signal: NaN } } : row),
+  featureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_FEATURES_INVALID');
+
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: rows.concat(rows[0]),
+  featureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_RECEIPT_DUPLICATE');
+
+process.stdout.write('R419 continuation model-selection partition and cluster-weighted scoring contract passed\n');

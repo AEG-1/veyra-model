@@ -1,7 +1,12 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+global.nativeRequire = require;
+global.__nativeRequire = require;
+
 const assert = require('node:assert/strict');
 const Quality = require('../training/evaluation/strategic_multiworld_quality.js');
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 
 const sha = value => require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest = character => character.repeat(64);
@@ -485,5 +490,118 @@ assert.equal(tieResult.selectedCandidate.candidateHandle, null);
 assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
 assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
 assert.equal(tieFixtures.plannerResult.chosenAction, null);
+
+// Exercise the maintained Strategic Move world-policy aggregator directly.
+// The reference medians below are computed independently from ordinary arrays;
+// this protects scratch-buffer reuse from changing the public ranking contract.
+const plannerCursor = { turnNo: 7, actionIndex: 2, eventOrder: 19 };
+const plannerDecisionPoint = {
+  schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+  actorId: 'planner-median-fixture-actor',
+  side: 'ally',
+  decisionCursor: plannerCursor,
+  rootStateSha256: sha({ plannerRoot: true }),
+  candidateSetSha256: sha(['candidate:0', 'candidate:1', 'candidate:2']),
+  candidateCount: 3
+};
+const plannerBeliefIdentity = {
+  id: 'planner-median-fixture-belief', version: '1.0.0',
+  configSha256: digest('a'), sourceSha256: digest('b')
+};
+const plannerSimulatorIdentity = {
+  id: 'planner-median-fixture-simulator', version: '1.0.0',
+  configSha256: digest('c'), sourceSha256: digest('d')
+};
+const plannerEvaluatorIdentity = {
+  id: 'planner-median-fixture-utility', version: '1.0.0',
+  configSha256: digest('e')
+};
+const plannerPolicies = [
+  { id: 'planner-policy-aggressive', version: '1.0.0', configSha256: digest('f') },
+  { id: 'planner-policy-defensive', version: '1.0.0', configSha256: digest('1') }
+];
+const plannerUtilityMatrix = [
+  [10, 8, 5],
+  [9, 10, 6],
+  [8, 6, 9],
+  [10, 7, 9]
+];
+const plannerWorldCells = [];
+for (let worldIndex = 0; worldIndex < 2; worldIndex += 1) {
+  const worldId = 'planner-median-world-' + worldIndex;
+  const worldStateSha256 = sha({ worldId, state: 'synthetic' });
+  for (let policyIndex = 0; policyIndex < 2; policyIndex += 1) {
+    const cellIndex = worldIndex * 2 + policyIndex;
+    const evidenceRef = 'fixture://planner-median/' + worldId;
+    const candidateOutcomes = plannerUtilityMatrix[cellIndex].map((utility, candidateIndex) => ({
+      candidateHandle: 'candidate:' + candidateIndex,
+      utility,
+      complete: true,
+      completedPlies: 4,
+      terminal: true,
+      finalStateSha256: sha({ worldId, policyIndex, candidateIndex, final: true }),
+      trajectorySha256: sha({ worldId, policyIndex, candidateIndex, trajectory: true })
+    }));
+    plannerWorldCells.push({
+      worldId,
+      worldStateSha256,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef,
+      evidenceSha256: sha({ evidenceRef }),
+      knownnessSha256: null,
+      beliefProviderIdentity: plannerBeliefIdentity,
+      decisionCursor: plannerCursor,
+      opponentPolicyIdentity: plannerPolicies[policyIndex],
+      simulatorIdentity: plannerSimulatorIdentity,
+      utilityEvaluatorIdentity: plannerEvaluatorIdentity,
+      horizonPlies: 4,
+      candidateOutcomes
+    });
+  }
+}
+const plannerEvaluation = {
+  schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+  decisionPoint: plannerDecisionPoint,
+  worldInventory: { complete: false },
+  coverage: {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  },
+  worldCells: plannerWorldCells
+};
+const plannerAggregation = () => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: plannerEvaluation,
+  decisionPointIdentity: plannerDecisionPoint
+});
+function independentMedian(values) {
+  const sorted = values.slice().sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+const plannerAggregateResult = plannerAggregation();
+assert.equal(plannerAggregateResult.chosenCandidateHandle, 'candidate:0');
+assert.equal(plannerAggregateResult.summary.completedCellCount, 4);
+assert.equal(plannerAggregateResult.summary.candidateOutcomeCount, 12);
+assert.equal(plannerAggregateResult.summary.probabilitiesAssigned, false);
+for (let candidateIndex = 0; candidateIndex < plannerDecisionPoint.candidateCount; candidateIndex += 1) {
+  const candidate = plannerAggregateResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+  const cellUtilities = [];
+  const cellRanks = [];
+  for (const cell of plannerWorldCells) {
+    const utility = cell.candidateOutcomes[candidateIndex].utility;
+    const rank = 1 + cell.candidateOutcomes.filter(row => row.utility > utility).length;
+    cellUtilities.push(utility);
+    cellRanks.push(rank);
+  }
+  assert.equal(candidate.medianUtilityAcrossEnumeratedCells, independentMedian(cellUtilities),
+    'reused scratch storage must preserve independently computed utility medians');
+  assert.equal(candidate.medianRankAcrossEnumeratedCells, independentMedian(cellRanks),
+    'reused scratch storage must preserve independently computed competition-rank medians');
+}
+assert.deepEqual(plannerAggregation(), plannerAggregateResult,
+  'a second evaluation must not observe sorted scratch data from the prior call');
 
 console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');

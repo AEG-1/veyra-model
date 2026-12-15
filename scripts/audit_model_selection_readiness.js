@@ -124,7 +124,18 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
       'validateCandidateCoverageReceiptR489(',
       'prepareTrainingRunInputsInternal(api, candidateCoverage)'
     ]);
-  const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
+  const candidateWprBudgetSection = section(
+    lock, 'candidateWpr: {', '},\n      actionValue:', 'R274 Gate 0 candidate-WPR budget'
+  );
+  const candidateWprBudgetFrozen = [
+    'maxPairs: 12',
+    'maxPlies: 160',
+    'maxMatches: 24',
+    'maxRolloutRowsPerPolicy: 3840',
+    'maxRolloutRowsTotal: 7680',
+    'maxWprFits: 1',
+    "wprTrainerOptionsRef: 'wprFit'"
+  ].every(marker => candidateWprBudgetSection.includes(marker));
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
   const review = {
@@ -166,7 +177,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     trainerOptionsPersisted: review,
     blockers,
-    nextRequiredChange: 'The single diagnostic candidate/candidate-keyed WPR composition now exists in source, but the separate candidateWpr per-cell budget is not in the approved Gate 0 lock. Keep it NOT_RUN until a reviewed Gate 0 amendment freezes the exact pair/match/rollout ceilings; one-fit-per-cell, known-subset candidate coverage, no comparable shortlist and no accepted #489 receipt remain.'
+    nextRequiredChange: 'The per-cell R274 candidate-WPR budget is now source-bound in the draft Gate 0 identity, but the lock is not owner-frozen and the separate #489 receipt is still absent. The action-value model remains a known-subset diagnostic with one fit per cell; these remaining gates keep candidate coverage and model-selection readiness NOT_READY.'
   };
 }
 function auditRepository(repoRoot = ROOT) {

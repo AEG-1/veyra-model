@@ -31,12 +31,16 @@ function trainingModules() {
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
+  const CandidateContinuationFeatures = require(path.join(ROOT, 'training/wpr/candidate_continuation_feature_provider.js'));
+  const CandidateContinuationRows = require(path.join(ROOT, 'training/wpr/candidate_continuation_training_rows.js'));
+  const CandidateContinuationModel = require(path.join(ROOT, 'training/wpr/candidate_continuation_wpr_model.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
   const R550 = require(path.join(ROOT, 'scripts/candidate_coverage_bridge.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  const EngineSimulatorIdentity = require(path.join(ROOT, 'src/strategy/engine_simulator_identity.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, CandidateContinuationFeatures, CandidateContinuationRows, CandidateContinuationModel, Counterfactual, EngineSimulatorIdentity, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -217,8 +221,14 @@ function makePopulationContract(populationId, matchMode, policies) {
       enemy: { engine: slots, gameAi: 0, player: 0 }
     };
   }
+  const simulatorIdentity = Stack.EngineSimulatorIdentity.getSimulatorIdentity();
+  const simulatorIdentitySha256 = Stack.Learning.digest(simulatorIdentity);
+  if (simulatorIdentity.version !== Stack.Counterfactual.SIMULATION_VERSION) {
+    fail('Stage D R173 identity does not match the loaded counterfactual runner version',
+      'STAGE_D_SIMULATOR_IDENTITY_MISMATCH');
+  }
   const contract = {
-    schema: 'veyra.wpr.population_domain.r419.v1',
+    schema: Stack.R419.SCHEMA_V2,
     populationId,
     matchMode,
     sourceKind: 'engine_simulator',
@@ -227,7 +237,9 @@ function makePopulationContract(populationId, matchMode, policies) {
     policyId: policies.policyA.id,
     policyVersion: policies.policyA.version,
     policyConfigSha256: policies.policyA.configSha256,
-    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    simulatorVersion: simulatorIdentity.version,
+    simulatorIdentity,
+    simulatorIdentitySha256,
     opponentPolicyId: policies.policyB.id,
     opponentPolicyVersion: policies.policyB.version,
     opponentPolicyConfigSha256: policies.policyB.configSha256,
@@ -335,6 +347,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
   'tests/plan07-stage-d-training-runner-contract.cjs',
+  'tests/candidate-wpr-budget-contract-r274.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
@@ -347,9 +360,19 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
   'training/pipeline/engine_simulator_root_source.js',
+  'src/strategy/engine_simulator_identity.js',
+  'data/r173_simulator_identity.json',
   'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
+  'training/pipeline/engine_stage1_candidate_wpr.js',
   'training/wpr/engine_selfplay_wpr_population.js',
+  'training/wpr/candidate_continuation_feature_provider.js',
+  'training/wpr/candidate_continuation_training_rows.js',
+  'training/wpr/candidate_continuation_wpr_model.js',
+  'tests/candidate-continuation-feature-provider-r419.cjs',
+  'tests/strategic-multiworld-r824-consumer-r558.cjs',
+  'tests/candidate-continuation-model-selection-r419.cjs',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
   'training/wpr/policy_win_features.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',
@@ -459,6 +482,15 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
         maxPairs: 12,
         maxPlies: 160,
         seatSwapped: true
+      },
+      candidateWpr: {
+        maxPairs: 12,
+        maxPlies: 160,
+        maxMatches: 24,
+        maxRolloutRowsPerPolicy: 3840,
+        maxRolloutRowsTotal: 7680,
+        maxWprFits: 1,
+        wprTrainerOptionsRef: 'wprFit'
       },
       actionValue: {
         maxPlies: 120,
@@ -2347,10 +2379,9 @@ function runPreparedCell(api, cell, options) {
     actionOracle.blocker = { code: 'ACTION_VALUE_REQUIRES_FIVE_INDEPENDENT_TRAINING_ROOTS', disposition: 'not_run' };
   }
 
-  // A second candidate-vs-baseline tournament is additional compute beyond the
-  // frozen baseline self-play cap. The current Gate 0 draft intentionally has
-  // no budgets.candidateWpr field, so this path must remain NOT_RUN with zero
-  // extra pairs until that exact budget is reviewed and frozen.
+  // A second candidate-vs-baseline tournament is additional compute beyond
+  // baseline self-play. It is admitted only by the exact per-cell budgets.candidateWpr
+  // tuple frozen into Gate 0; without an action-value model it remains NOT_RUN.
   let candidateWpr;
   if (!actionModel) {
     candidateWpr = {
@@ -2490,9 +2521,8 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
     actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    // The current Gate 0 lock deliberately omits this additional tournament
-    // budget. A future explicitly locked tuple is preflighted above, before any
-    // training roots are prepared; null keeps the tournament disabled.
+    // This exact per-cell tournament ceiling was validated from the Gate 0
+    // lock before any training roots were prepared; no runtime override exists.
     candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
