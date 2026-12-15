@@ -555,12 +555,14 @@ function applySupportTargetPreference(profile, input, selected) {
       && input.candidates[candidateIndex] === row;
     const targetRef = String(row.target || '');
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
     const target = byRef.get(targetRef);
     const health = target?.public;
     const hp = health?.hp;
     const maxHP = health?.maxHP;
     if (!handleMatch || !handleBoundToCurrentSet
-        || !targetMatch || !target || target.side !== 'self'
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self'
         || !isRecord(health) || health.alive !== true
         || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
         || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
@@ -574,7 +576,7 @@ function applySupportTargetPreference(profile, input, selected) {
     return {
       candidate: row,
       healthFraction: hp / maxHP,
-      slot: Number(targetMatch[1]),
+      slot: targetSlot,
       index: candidateIndex
     };
   });
