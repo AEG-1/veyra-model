@@ -315,7 +315,7 @@ assert.deepEqual(evaluation.evaluation.coverage, {
   completedCellCount: 4,
   missingCellKeys: [],
   gridComplete: true
-});
+}, 'R824 world-policy cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === 1
