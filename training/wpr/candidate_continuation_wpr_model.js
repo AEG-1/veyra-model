@@ -16,7 +16,7 @@ const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
 const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v2';
 const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
 const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-and-sequence-ablation-grid';
-const MODEL_SELECTION_POLICY_VERSION = '2.0.0';
+const MODEL_SELECTION_POLICY_VERSION = '2.1.0';
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
@@ -24,6 +24,7 @@ const MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),
   Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'sequence_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'recency-pooled-action-lags-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_plus_recency_pooled_action_lags_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.03, lambda: 0.05 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-default', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.1 }) }),
@@ -200,6 +201,68 @@ function isPublicSequenceFeature(name) {
     || name === 'self_resource_x_incoming_damage_pressure';
 }
 
+function projectRecencyPooledActionLagFeatures(vector, featureNames) {
+  const lagCount = 4;
+  const recencyWeights = [8 / 15, 4 / 15, 2 / 15, 1 / 15];
+  const indicesByLag = Array.from({ length: lagCount }, () => new Map());
+  const suffixOrder = [];
+  const seenNames = new Set();
+
+  for (let index = 0; index < featureNames.length; index += 1) {
+    const name = featureNames[index];
+    if (seenNames.has(name)) {
+      fail('recency-pooled continuation features must be unique',
+        'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+    }
+    seenNames.add(name);
+    const match = /^sequence_lag_([0-9]+)_(.+)$/.exec(name);
+    if (!match) {
+      if (name.startsWith('sequence_lag_')) {
+        fail('recency-pooled continuation feature has a malformed action-lag name',
+          'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+      }
+      continue;
+    }
+    const lag = Number(match[1]);
+    const suffix = match[2];
+    if (!Number.isSafeInteger(lag) || lag < 1 || lag > lagCount) {
+      fail('recency-pooled continuation feature has an unsupported action-lag index',
+        'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+    }
+    const bucket = indicesByLag[lag - 1];
+    if (bucket.has(suffix)) {
+      fail('recency-pooled continuation features contain a duplicate action-lag member',
+        'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+    }
+    bucket.set(suffix, index);
+    if (lag === 1) suffixOrder.push(suffix);
+  }
+
+  if (suffixOrder.length === 0 || new Set(suffixOrder).size !== suffixOrder.length
+      || indicesByLag.some(bucket => bucket.size !== suffixOrder.length
+        || suffixOrder.some(suffix => !bucket.has(suffix)))) {
+    fail('recency-pooled continuation features require the same complete suffix set at all four lags',
+      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+  }
+
+  const projected = [];
+  for (let index = 0; index < featureNames.length; index += 1) {
+    if (!featureNames[index].startsWith('sequence_lag_')) projected.push(vector[index]);
+  }
+  for (const suffix of suffixOrder) {
+    let pooled = 0;
+    for (let lag = 0; lag < lagCount; lag += 1) {
+      pooled += recencyWeights[lag] * vector[indicesByLag[lag].get(suffix)];
+    }
+    if (!Number.isFinite(pooled)) {
+      fail('recency-pooled continuation feature projection overflowed',
+        'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
+    }
+    projected.push(pooled);
+  }
+  return projected;
+}
+
 function projectCandidateContinuationVector(vector, featureNames, featureTransform) {
   if (!Array.isArray(vector) || !Array.isArray(featureNames)
       || vector.length !== featureNames.length || vector.length < 1
@@ -218,6 +281,9 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
   if (featureTransform === 'sequence_only_ablation_v1') {
     return vector.map((value, index) => isPublicSequenceFeature(featureNames[index]) ? value : 0);
   }
+  if (featureTransform === 'identity_plus_recency_pooled_action_lags_v1') {
+    return projectRecencyPooledActionLagFeatures(vector, featureNames);
+  }
   if (featureTransform === 'identity_plus_elementwise_squares_v1') {
     const expanded = vector.concat(vector.map(value => value * value));
     if (expanded.some(value => !Number.isFinite(value))) {
@@ -233,7 +299,8 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
 function validateModelFamilyTransform(modelFamily, featureTransform, label) {
   const valid = (modelFamily === 'constant_logistic' && featureTransform === 'constant_only_v1')
     || (modelFamily === 'linear_logistic'
-      && ['identity_v1', 'state_only_ablation_v1', 'sequence_only_ablation_v1'].includes(featureTransform))
+      && ['identity_v1', 'state_only_ablation_v1', 'sequence_only_ablation_v1',
+        'identity_plus_recency_pooled_action_lags_v1'].includes(featureTransform))
     || (modelFamily === 'quadratic_logistic'
       && featureTransform === 'identity_plus_elementwise_squares_v1');
   if (!valid) {

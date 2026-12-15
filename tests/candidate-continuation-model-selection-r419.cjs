@@ -68,6 +68,42 @@ const expectedLagFeatureNames = Array.from(
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
+
+const recencyInput = providerFeatureNames.map(() => 0);
+const lagFeatureIndex = (step, suffix) => providerFeatureNames.indexOf(
+  'sequence_lag_' + step + '_' + suffix
+);
+recencyInput[providerFeatureNames.indexOf('self_hp_fraction')] = 0.42;
+recencyInput[lagFeatureIndex(1, 'actor_is_opponent')] = 1;
+recencyInput[lagFeatureIndex(2, 'actor_is_opponent')] = 0;
+recencyInput[lagFeatureIndex(3, 'actor_is_opponent')] = 1;
+recencyInput[lagFeatureIndex(4, 'actor_is_opponent')] = 0;
+recencyInput[lagFeatureIndex(1, 'events_since_cutoff_norm')] = 0;
+recencyInput[lagFeatureIndex(2, 'events_since_cutoff_norm')] = 0.25;
+recencyInput[lagFeatureIndex(3, 'events_since_cutoff_norm')] = 0.5;
+recencyInput[lagFeatureIndex(4, 'events_since_cutoff_norm')] = 0.75;
+const recencyPooled = ContinuationModel.projectCandidateContinuationVector(
+  recencyInput, providerFeatureNames, 'identity_plus_recency_pooled_action_lags_v1'
+);
+const nonLagFeatureCount = providerFeatureNames.length - expectedLagFeatureNames.length;
+assert.equal(recencyPooled.length, nonLagFeatureCount + ContinuationFeatures.SEQUENCE_ACTION_FEATURES.length,
+  'pooled-lag projection shares one coefficient basis across the four chronological slots');
+assert.equal(recencyPooled[providerFeatureNames.indexOf('self_hp_fraction')], 0.42,
+  'non-lag state inputs retain their original values and order');
+assert.ok(Math.abs(recencyPooled[nonLagFeatureCount
+  + ContinuationFeatures.SEQUENCE_ACTION_FEATURES.indexOf('actor_is_opponent')] - 10 / 15) < 1e-12,
+  'newest and older action slots combine with frozen 8:4:2:1 recency weights');
+assert.ok(Math.abs(recencyPooled[nonLagFeatureCount
+  + ContinuationFeatures.SEQUENCE_ACTION_FEATURES.indexOf('events_since_cutoff_norm')] - 2.75 / 15) < 1e-12,
+  'event-age lag values use the same explicit recency pooling rule');
+const incompleteLagNames = providerFeatureNames.filter(name =>
+  name !== 'sequence_lag_4_actor_is_opponent');
+const incompleteLagVector = recencyInput.filter((_, index) =>
+  providerFeatureNames[index] !== 'sequence_lag_4_actor_is_opponent');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  incompleteLagVector, incompleteLagNames, 'identity_plus_recency_pooled_action_lags_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+  'a missing lag member may not silently change the shared temporal basis');
 const sequenceInteractionNames = new Set([
   'self_hp_x_incoming_damage_pressure',
   'opponent_hp_x_outgoing_damage_pressure',
@@ -169,6 +205,48 @@ assert.equal(selected.decisiveSourceMatchClusterCount, 6);
 assert.equal(selected.outcomeCounts.policySideWins, 20);
 assert.equal(selected.outcomeCounts.opponentSideWins, 5);
 assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
+
+const pooledSelectionFeatureNames = [
+  'signal',
+  'sequence_lag_1_signal',
+  'sequence_lag_2_signal',
+  'sequence_lag_3_signal',
+  'sequence_lag_4_signal'
+];
+const pooledSelectionRows = rows.map(row => ({
+  ...row,
+  features: {
+    signal: row.features.signal,
+    sequence_lag_1_signal: row.features.signal,
+    sequence_lag_2_signal: 0,
+    sequence_lag_3_signal: 0,
+    sequence_lag_4_signal: 0
+  }
+}));
+const pooledSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'constant-reference',
+      modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0 },
+      coefficients: [0, 0]
+    },
+    {
+      candidateId: 'recency-pooled-temporal',
+      modelFamily: 'linear_logistic',
+      featureTransform: 'identity_plus_recency_pooled_action_lags_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 },
+      coefficients: [0, 0, 0]
+    }
+  ],
+  selectionRows: pooledSelectionRows,
+  featureNames: pooledSelectionFeatureNames
+});
+assert.equal(pooledSelection.candidateScores.length, 2);
+assert.equal(pooledSelection.candidateScores.find(row =>
+  row.candidateId === 'recency-pooled-temporal').modelFamily, 'linear_logistic',
+  'pooled temporal basis participates in the same source-match-weighted candidate-selection path');
 
 // A separate held-out-match experiment checks that the nonlinear family adds
 // useful capacity beyond a linear model without leaking its selection matches
