@@ -175,7 +175,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.22.0');
+  assert.equal(belief.provider.version, '1.23.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -543,11 +543,29 @@ function makeBelief(source, options = {}) {
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
-  assert.equal(forgedInventoryBelief.controlledActor.actorSkillInventory.status,
-    'not_supplied_to_belief_provider');
-  assert.equal(forgedInventoryBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+  assert.equal(forgedInventoryBelief.controlledActor, null,
+    'caller hints must never be emitted as an authenticated controlledActor');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.actorRole,
+    'unbound_perspective_hint');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.ref, 'ally:1');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.side, 'ally');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.actorId, null);
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.bindingVerified, false);
+  assert.equal(Object.hasOwn(forgedInventoryBelief.callerAssertedPerspectiveHint, 'actorSkillInventory'), false);
+  assert.equal(Object.hasOwn(forgedInventoryBelief.callerAssertedPerspectiveHint, 'currentPrivateProfile'), false);
+  assert.equal(forgedInventoryBelief.perspective.actorRef, null);
+  assert.equal(forgedInventoryBelief.perspective.actorId, null);
+  assert.equal(forgedInventoryBelief.perspective.side, null);
+  assert.equal(forgedInventoryBelief.perspective.bindingVerified, false);
+  assert.equal(forgedInventoryBelief.teammates.length, 0);
+  assert.equal(forgedInventoryBelief.opponents.length, 0);
+  assert.equal(forgedInventoryBelief.worlds.length, 0);
+  assert.equal(forgedInventoryBelief.coverage.teammateCount, 0);
+  assert.equal(forgedInventoryBelief.coverage.opponentCount, 0);
   assert.equal(forgedInventoryBelief.callerAssertedDecisionContext.status,
     'unbound_current_viewer_context');
+  assert.throws(() => projectOpponentRuntimeStateFeatures(forgedInventoryBelief),
+    /public opponent features require a normalizer-bound current-viewer perspective/);
 }
 
 {
