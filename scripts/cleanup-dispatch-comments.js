@@ -98,7 +98,7 @@ function linkedCommentIdsForBodies(issueBodies) {
 }
 
 function selectRetentionSet(comments, {
-  keepLatest, keepPerAuthor = 3, keepIds = [], pinMarkers = []
+  keepLatest, keepPerAuthor = 2, keepIds = [], pinMarkers = []
 }) {
   const ordered = comments.slice().sort((a, b) => {
     const left = Date.parse(a.created_at);
@@ -107,38 +107,54 @@ function selectRetentionSet(comments, {
     const rightTime = Number.isFinite(right) ? right : 0;
     return rightTime - leftTime || Number(b.id) - Number(a.id);
   });
-  const keep = new Set(ordered.slice(0, keepLatest).map(row => row.id));
   const commentIds = new Set(ordered.map(row => row.id));
+  const protectedIds = new Set();
   for (const id of keepIds) {
-    if (commentIds.has(id)) keep.add(id);
+    if (commentIds.has(id)) protectedIds.add(id);
   }
 
-  // Preserve a compact, fair amount of recent context for every contributor.
-  // Unknown authors and invalid timestamps are retained rather than guessed at.
+  // Body-linked evidence, the explicitly pinned #492 snapshot, and rows whose
+  // author/timestamp cannot safely be interpreted are outside the ordinary cap.
+  const validAuthor = row => typeof row.user?.login === 'string' && row.user.login.length > 0;
+  const validTimestamp = row => Number.isFinite(Date.parse(row.created_at));
+  for (const row of ordered) {
+    if (!validAuthor(row) || !validTimestamp(row)
+        || pinMarkers.some(marker => String(row.body || '').includes(marker))) {
+      protectedIds.add(row.id);
+    }
+  }
+
+  const keep = new Set(protectedIds);
   const retainedByAuthor = new Map();
   for (const row of ordered) {
-    const author = row.user?.login;
-    const created = Date.parse(row.created_at);
-    if (!author || !Number.isFinite(created)) {
-      keep.add(row.id);
-      continue;
-    }
+    if (!protectedIds.has(row.id) || !validAuthor(row) || !validTimestamp(row)) continue;
+    const author = row.user.login;
+    retainedByAuthor.set(author, (retainedByAuthor.get(author) || 0) + 1);
+  }
 
+  // First retain up to the per-contributor allowance, newest first. Then
+  // enforce a hard global cap on ordinary comments; the protected evidence
+  // above is never removed even when it alone exceeds the cap.
+  for (const row of ordered) {
+    if (protectedIds.has(row.id)) continue;
+    const author = row.user.login;
     const retainedCount = retainedByAuthor.get(author) || 0;
     if (retainedCount < keepPerAuthor) {
       keep.add(row.id);
       retainedByAuthor.set(author, retainedCount + 1);
     }
-    if (pinMarkers.some(marker => String(row.body || '').includes(marker))) {
-      keep.add(row.id);
-    }
   }
+
+  const protectedCount = protectedIds.size;
+  const ordinaryLimit = Math.max(0, keepLatest - protectedCount);
+  const ordinaryKept = ordered.filter(row => keep.has(row.id) && !protectedIds.has(row.id));
+  for (const row of ordinaryKept.slice(ordinaryLimit)) keep.delete(row.id);
+
   return {
     keep,
     deleteCandidates: ordered.filter(row => !keep.has(row.id))
   };
 }
-
 async function main(environment = process.env) {
   const config = requireEnvironment(environment);
   const [issueBodies, commentsByIssue] = await Promise.all([
