@@ -580,8 +580,10 @@ for (const cell of evaluation.evaluation.worldCells) {
       const controlPartyApAttack = controlTrace.events.find(event => event.type === 'attack_action'
         && event.actorId === PARTY_AP_RECIPIENT_ID && event.skill === 'Slash');
       assert.ok(controlPartyApAttack, 'the same teammate must attack in the paired control branch');
-      assert.ok(partyApAttack.targetDamage > controlPartyApAttack.targetDamage,
-        'the native party AP contribution must change the maintained Engine damage, not merely the trace');
+      assert.ok(partyApAttack.retaliationDamage < controlPartyApAttack.retaliationDamage,
+        'the native party AP contribution must reduce the later attack\'s retaliation stage under the maintained combat formula');
+      assert.equal(partyApAttack.targetDamage, controlPartyApAttack.targetDamage,
+        'the maintained armor-penetration contract changes retaliation damage, not target-side damage');
 
       const recipientOwnerEnd = events.find(event => event.type === 'owner_turn_end'
         && event.actorId === PARTY_AP_RECIPIENT_ID);
@@ -659,5 +661,5 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCoun
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 console.log(
-  'R824 native Sanctified Breach response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the native 10% party AP source is additive, changes a teammate\'s later Engine damage, survives the caster\'s application owner-end, expires at each recipient\'s own first owner-end, preserves the 3% baseline, and settles the canonical three-token/+25 Grace transition; attack-only control and 20 simulator receipts pass; synthetic-only.'
+  'R824 native Sanctified Breach response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; native 10% party AP reduces a teammate\'s retaliation damage on its later attack, survives the caster\'s application owner-end, expires at each recipient\'s own first owner-end, preserves the 3% baseline, and settles the canonical three-token/+25 Grace transition; attack-only control and 20 simulator receipts pass; synthetic-only.'
 );
