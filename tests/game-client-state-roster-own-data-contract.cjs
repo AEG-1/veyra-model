@@ -150,6 +150,211 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+// The controlled skill inventory is exposed to the belief provider only
+// through an R244-owned WeakMap sidecar on the exact normalized response object.
+{
+  const payload = battlePayload();
+  const before = structuredClone(payload);
+  const normalized = normalize(payload);
+  const observation = gameClientState.readNormalizedR244SkillInventoryObservation(normalized);
+  const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalized);
+  assert.ok(observation, 'a verified living current-account turn owns a private skill snapshot');
+  assert.deepEqual(viewerBinding, {
+    source: 'r244_same_response_turn_binding',
+    currentViewerTurnVerified: true,
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    unitKey: 'ally:1',
+    side: 'ally',
+    actorId: 'game-client:ally:1'
+  });
+  assert.equal(Object.isFrozen(viewerBinding), true,
+    'the current-viewer identity is a normalizer-owned immutable capability');
+  normalized.turn.key = 'enemy:1';
+  normalized.turn.side = 'enemy';
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized).unitKey, 'ally:1',
+    'mutating the public normalized projection cannot rewrite the private actor binding');
+  normalized.turn.key = 'ally:1';
+  normalized.turn.side = 'ally';
+  assert.deepEqual({
+    schemaVersion: observation.schemaVersion,
+    source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
+    matchId: observation.matchId,
+    turnNo: observation.turnNo,
+    lastLogId: observation.lastLogId,
+    actorUnitKey: observation.actorUnitKey,
+    actorSide: observation.actorSide,
+    sourceFieldState: observation.sourceFieldState
+  }, {
+    schemaVersion: '1.0.0',
+    source: 'r244_normalized_me_skills',
+    sourceEndpoint: 'pvp_battle_state.php',
+    sourcePath: 'me.skills',
+    temporalScope: 'current_same_response_actor_inventory',
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    actorUnitKey: 'ally:1',
+    actorSide: 'ally',
+    sourceFieldState: 'nonempty_array'
+  });
+  assert.equal(observation.skills[0].name, 'Slash');
+  assert.deepEqual(payload, before, 'R244 sidecar construction must not mutate the raw response');
+  assert.equal(Object.isFrozen(observation), true);
+  assert.equal(Object.isFrozen(observation.skills), true);
+  assert.equal(Object.isFrozen(observation.skills[0]), true);
+  normalized.me.skills[0].name = 'caller-mutated-copy';
+  assert.equal(observation.skills[0].name, 'Slash',
+    'trusted inventory is an immutable snapshot, not the public mutable normalized row');
+
+  const copiedState = { ...normalized };
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(copiedState), null,
+    'copying visible normalized fields cannot forge the private R244 capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(copiedState), null,
+    'copying visible normalized fields cannot forge public effect provenance');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(copiedState), null,
+    'copying visible normalized fields cannot forge the current-viewer identity capability');
+
+  const wrongTurnPayload = battlePayload();
+  wrongTurnPayload.turn.user_id = 'another-account';
+  const wrongTurn = normalize(wrongTurnPayload);
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue an inventory capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a response-bound roster capability');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a current-viewer identity capability');
+
+  const inventoryDisabled = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    includeSkillInventory: false
+  });
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(inventoryDisabled), null,
+    'normalization that excludes skills cannot issue an inventory capability');
+  const effects = gameClientState.readNormalizedR244EffectMemberObservations(inventoryDisabled);
+  assert.ok(effects,
+    'excluding private skills does not suppress public same-response roster effect provenance');
+  assert.equal(effects.source, 'r244_normalized_roster_effect_members');
+  assert.equal(effects.actors.find(row => row.actorUnitKey === 'ally:1').effectsFieldState,
+    'empty_array');
+  const inventoryDisabledBinding =
+    gameClientState.readNormalizedR244CurrentViewerBinding(inventoryDisabled);
+  assert.deepEqual(inventoryDisabledBinding, viewerBinding,
+    'disabling optional private skill projection preserves the independent exact viewer-turn capability');
+}
+
+// R245 must use the same descriptor/value observation made by R244. A
+// mutable Proxy descriptor cannot change a source field's knownness between
+// normalization and Native projection, and the Native bridge must not invoke
+// a second getter/read from the raw response row.
+for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] of [
+  ['hp', 'hp', 'hp', 100, 'number_positive'],
+  ['hp_max', 'hpMax', 'maxHP', 100, 'number_positive'],
+  ['shield', 'shield', 'shield', 7, 'number_positive'],
+  ['tokens', 'tokens', 'tokens', 0, 'number_zero'],
+  ['tokens_max', 'tokensMax', 'tokensMax', 40, 'number_positive'],
+  ['advanced_resource', 'advancedResource', 'resource', 0, 'number_zero'],
+  ['advanced_resource_max', 'advancedResourceMax', 'resourceMax', 100, 'number_positive']
+]) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row[rawField] = sourceValue;
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === rawField) {
+        descriptorReads += 1;
+        if (descriptorReads > 1) {
+          return {
+            configurable: true,
+            enumerable: true,
+            get() {
+              getterReads += 1;
+              return null;
+            }
+          };
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === rawField) {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the raw source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor[nativeField], sourceValue,
+    rawField + ' Native value must derive from the descriptor snapshot');
+  assert.equal(actor.sourceFieldStates[rawField], expectedState,
+    rawField + ' knownness must derive from the same descriptor snapshot');
+  assert.equal(descriptorReads, 1, rawField + ' descriptor must be inspected once');
+  assert.equal(getterReads, 0, rawField + ' raw getter must not execute');
+}
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_class_name = '';
+  row.role = 'Warrior';
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'role') {
+        descriptorReads += 1;
+        if (descriptorReads > 1) return undefined;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'role') {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the role source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(actor.sourceFieldStates.role, 'nonempty_string');
+  assert.equal(descriptorReads, 1, 'fallback role descriptor must be inspected once');
+  assert.equal(getterReads, 0, 'fallback role getter must not execute');
+}
+
+// Native-only state evidence must not widen the stable R244 public status map.
+{
+  const normalized = normalize(battlePayload());
+  const actor = normalized.teams.ally.find(unit => unit.key === 'ally:1');
+  assert.ok(actor && actor.sourceFieldStates);
+  assert.deepEqual({ ...actor.sourceFieldStates }, {
+    hp: 'number_positive',
+    alive: 'boolean_true',
+    hp_max: 'number_positive',
+    shield: 'absent',
+    reviveShieldAmount: 'absent',
+    reviveShieldTurns: 'absent'
+  });
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(actor, 'tokens'),
+    'uninspectable',
+    'Native-only token provenance stays outside the public R244 status capability');
+}
+
 // The native bridge uses role only as a fallback when no advanced class
 // is available. A populated advanced_class_name must prevent role reads in
 // both normalization and source-field provenance construction.
@@ -1075,6 +1280,71 @@ for (const [field, inheritedValue] of [
     `${field}: inherited data must remain invalid when Proxy has reports absent`
   );
   assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
+}
+
+
+ // Native Poison/Bleed status values and source states must use the exact R244
+// descriptor snapshot. A second raw-row inspection could otherwise read a
+// changed descriptor and split the value from its knownness.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const sourceValues = {
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 8
+  };
+  const laterValues = {
+    poisonTurns: 9,
+    poisoned: false,
+    bleedStacks: 1,
+    bleedTurns: 3
+  };
+  Object.assign(enemyRow, sourceValues);
+  const descriptorReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  const getterReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        descriptorReads[key] += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: descriptorReads[key] === 1 ? sourceValues[key] : laterValues[key]
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        getterReads[key] += 1;
+        throw new Error('Native status projection must not read the raw row');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads,
+    { poisonTurns: 1, poisoned: 1, bleedStacks: 1, bleedTurns: 1 },
+    'R244 captures each Native Poison/Bleed status descriptor exactly once');
+  assert.deepEqual(getterReads,
+    { poisonTurns: 0, poisoned: 0, bleedStacks: 0, bleedTurns: 0 },
+    'Native status projection does not invoke raw-row getters');
+  for (const [field, value] of Object.entries(sourceValues)) {
+    assert.equal(nativeEnemy[field], value,
+      field + ' Native value comes from the first descriptor snapshot');
+    assert.equal(nativeEnemy.sourceFieldStates[field], value === true
+      ? 'boolean_true' : 'number_positive',
+    field + ' Native knownness comes from the same descriptor snapshot');
+  }
 }
 
 // Reflection failures while reading either Bleed counter are normalized
