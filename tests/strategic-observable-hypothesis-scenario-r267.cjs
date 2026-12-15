@@ -1574,11 +1574,13 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     evaluation: makeEvaluation(), decisionPointIdentity: decisionPoint
   });
   assert.equal(evaluated.summary.stateWorldCount, 2);
-  assert.deepEqual(evaluated.summary.worldKnownness, makeEvaluation().worldCells.map(cell => ({
-    worldId: cell.worldId,
-    worldStateSha256: cell.worldStateSha256,
-    knownnessSha256: null
-  })));
+  assert.deepEqual(evaluated.summary.worldKnownness, makeEvaluation().worldCells
+    .filter((cell, index, rows) => rows.findIndex(candidate => candidate.worldId === cell.worldId) === index)
+    .map(cell => ({
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: null
+    })));
   assert.equal(evaluated.summary.opponentPolicyCount, 2);
   assert.equal(evaluated.summary.gridComplete, true);
   assert.equal(evaluated.summary.worldInventoryComplete, false);
