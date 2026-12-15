@@ -357,6 +357,92 @@ function exerciseFetchAccessorRejectedAtBootstrap() {
 }
 exerciseFetchAccessorRejectedAtBootstrap();
 
+function exerciseTimerApiAccessorRejectedAtBootstrap(globalName) {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('timer accessor must fail before any request'); },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {}
+  };
+  Object.defineProperty(sandbox, globalName, {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error(globalName + ' accessor must not execute during bootstrap');
+    }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0,
+    globalName + ': bootstrap rejects the scheduling accessor without invoking it');
+  assert.equal(body.children.length, 1,
+    globalName + ': unavailable scheduling API produces one static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode,
+    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+for (const globalName of ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']) {
+  exerciseTimerApiAccessorRejectedAtBootstrap(globalName);
+}
+
+function exerciseReflectApplyAccessorRejectedAtBootstrap() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    fetch: async () => { throw new Error('unavailable apply must stop bootstrap'); },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    performance: { now: () => 1000 }
+  });
+  vm.runInContext(`
+    let calls = 0;
+    Object.defineProperty(Reflect, 'apply', {
+      configurable: true,
+      get() {
+        calls += 1;
+        throw new Error('Reflect.apply accessor must not execute');
+      }
+    });
+    globalThis.__VEYRA_REFLECT_APPLY_GETS = () => calls;
+  `, context);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.equal(context.__VEYRA_REFLECT_APPLY_GETS(), 0,
+    'bootstrap rejects an accessor-backed Reflect.apply by descriptor inspection');
+  assert.equal(body.children.length, 1);
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseReflectApplyAccessorRejectedAtBootstrap();
+
 function exerciseInheritedFetchAccessorRejected() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
@@ -571,12 +657,20 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
 }
 exerciseBootstrapIdentityOwnDataBoundary();
 
-// Start must use the URL APIs captured from own data descriptors during
-// bootstrap, not page-replaced globals that may change before the user clicks.
-function exerciseUrlConstructorsPinnedAtBootstrap() {
+// Start and the polling/status schedulers must use browser methods captured
+// from data descriptors during bootstrap, not page-replaced globals.
+function exerciseRuntimeApisPinnedAtBootstrap() {
   let client;
   let hostOptions;
+  let panelOptions;
   let observedStartContext;
+  let performanceReceiverOK = false;
+  const performanceObject = {
+    now() {
+      performanceReceiverOK = this === performanceObject;
+      return 4321;
+    }
+  };
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   const browserHostApi = {
@@ -594,8 +688,9 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     }
   };
   const panelApi = {
-    mountVeyraStatusPanel({ client: mountedClient }) {
-      client = mountedClient;
+    mountVeyraStatusPanel(options) {
+      panelOptions = options;
+      client = options.client;
       return { refresh() { return true; }, destroy() {} };
     }
   };
@@ -604,22 +699,67 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    performance: performanceObject,
+    __VEYRA_ORIGINAL_PERFORMANCE: performanceObject,
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
   });
-  // Model WindowOrWorkerGlobalScope.fetch as an inherited data method.
+  // Model WindowOrWorkerGlobalScope methods as inherited data methods.
   vm.runInContext(`
-    Object.defineProperty(Object.getPrototypeOf(globalThis), 'fetch', {
-      configurable: true,
-      value: function(url, init) {
-        globalThis.__VEYRA_PINNED_FETCH_CALLS =
-          (globalThis.__VEYRA_PINNED_FETCH_CALLS || 0) + 1;
-        globalThis.__VEYRA_PINNED_FETCH_RECEIVER_OK = this === globalThis;
-        globalThis.__VEYRA_PINNED_FETCH_ARGUMENTS_OK =
-          url === '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1'
-          && init && init.method === 'GET';
-        return Promise.resolve({ ok: true });
+    const globalPrototype = Object.getPrototypeOf(globalThis);
+    Object.defineProperties(globalPrototype, {
+      fetch: {
+        configurable: true,
+        value: function(url, init) {
+          globalThis.__VEYRA_PINNED_FETCH_CALLS =
+            (globalThis.__VEYRA_PINNED_FETCH_CALLS || 0) + 1;
+          globalThis.__VEYRA_PINNED_FETCH_RECEIVER_OK = this === globalThis;
+          globalThis.__VEYRA_PINNED_FETCH_ARGUMENTS_OK =
+            url === '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1'
+            && init && init.method === 'GET';
+          return Promise.resolve({ ok: true });
+        }
+      },
+      setTimeout: {
+        configurable: true,
+        value: function(callback, delay) {
+          globalThis.__VEYRA_PINNED_TIMEOUT_CALLS =
+            (globalThis.__VEYRA_PINNED_TIMEOUT_CALLS || 0) + 1;
+          globalThis.__VEYRA_PINNED_TIMEOUT_RECEIVER_OK = this === globalThis;
+          globalThis.__VEYRA_PINNED_TIMEOUT_DELAY = delay;
+          callback();
+          return 'timeout-token';
+        }
+      },
+      clearTimeout: {
+        configurable: true,
+        value: function(token) {
+          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS =
+            (globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS || 0) + 1;
+          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_RECEIVER_OK = this === globalThis;
+          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_TOKEN = token;
+        }
+      },
+      setInterval: {
+        configurable: true,
+        value: function(callback, delay) {
+          globalThis.__VEYRA_PINNED_INTERVAL_CALLS =
+            (globalThis.__VEYRA_PINNED_INTERVAL_CALLS || 0) + 1;
+          globalThis.__VEYRA_PINNED_INTERVAL_RECEIVER_OK = this === globalThis;
+          globalThis.__VEYRA_PINNED_INTERVAL_DELAY = delay;
+          callback();
+          return 'interval-token';
+        }
+      },
+      clearInterval: {
+        configurable: true,
+        value: function(token) {
+          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS =
+            (globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS || 0) + 1;
+          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_RECEIVER_OK = this === globalThis;
+          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_TOKEN = token;
+        }
       }
     });
   `, context);
@@ -632,6 +772,16 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     'the browser host receives the exact URLSearchParams constructor captured during bootstrap');
   assert.equal(typeof hostOptions.fetchImpl, 'function',
     'the browser host receives the data-descriptor fetch implementation captured at bootstrap');
+  for (const name of ['setTimeoutImpl', 'clearTimeoutImpl']) {
+    assert.equal(typeof hostOptions[name], 'function',
+      'the browser host receives the pinned ' + name + ' implementation');
+  }
+  for (const name of ['setIntervalImpl', 'clearIntervalImpl']) {
+    assert.equal(typeof panelOptions[name], 'function',
+      'the status panel receives the pinned ' + name + ' implementation');
+  }
+  assert.equal(typeof hostOptions.nowImpl, 'function',
+    'the browser host receives a pinned local clock implementation');
 
   vm.runInContext(`
     Object.defineProperty(globalThis, 'URL', {
@@ -650,12 +800,54 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
         throw new Error('page URLSearchParams accessor must not execute after bootstrap');
       }
     });
-    Object.defineProperty(globalThis, 'fetch', {
-      configurable: true,
-      get() {
-        globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS =
-          (globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS || 0) + 1;
-        throw new Error('page fetch accessor must not execute after bootstrap');
+    Object.defineProperties(globalThis, {
+      fetch: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS || 0) + 1;
+          throw new Error('page fetch accessor must not execute after bootstrap');
+        }
+      },
+      setTimeout: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS || 0) + 1;
+          throw new Error('page setTimeout accessor must not execute after bootstrap');
+        }
+      },
+      clearTimeout: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS || 0) + 1;
+          throw new Error('page clearTimeout accessor must not execute after bootstrap');
+        }
+      },
+      setInterval: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS || 0) + 1;
+          throw new Error('page setInterval accessor must not execute after bootstrap');
+        }
+      },
+      clearInterval: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS || 0) + 1;
+          throw new Error('page clearInterval accessor must not execute after bootstrap');
+        }
+      },
+      performance: {
+        configurable: true,
+        get() {
+          globalThis.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS =
+            (globalThis.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS || 0) + 1;
+          throw new Error('page performance accessor must not execute after bootstrap');
+        }
       }
     });
   `, context);
@@ -681,9 +873,42 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     'the pinned fetch implementation receives the exact same-origin GET shape');
   assert.equal(context.__VEYRA_TEST_REPLACED_FETCH_GETS, undefined,
     'the page-replaced fetch accessor is never invoked after bootstrap');
+  assert.equal(hostOptions.nowImpl(), 4321,
+    'the clock uses the exact performance.now function captured before page replacement');
+  assert.equal(performanceReceiverOK, true,
+    'the pinned performance clock preserves its original receiver');
+  hostOptions.setTimeoutImpl(() => {
+    context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS =
+      (context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS || 0) + 1;
+  }, 125);
+  hostOptions.clearTimeoutImpl('timeout-token');
+  panelOptions.setIntervalImpl(() => {
+    context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS =
+      (context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS || 0) + 1;
+  }, 1000);
+  panelOptions.clearIntervalImpl('interval-token');
+  assert.equal(context.__VEYRA_PINNED_TIMEOUT_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_TIMEOUT_RECEIVER_OK, true);
+  assert.equal(context.__VEYRA_PINNED_TIMEOUT_DELAY, 125);
+  assert.equal(context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_RECEIVER_OK, true);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_TOKEN, 'timeout-token');
+  assert.equal(context.__VEYRA_PINNED_INTERVAL_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_INTERVAL_RECEIVER_OK, true);
+  assert.equal(context.__VEYRA_PINNED_INTERVAL_DELAY, 1000);
+  assert.equal(context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS, 1);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_RECEIVER_OK, true);
+  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_TOKEN, 'interval-token');
+  assert.equal(context.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS, undefined);
+  assert.equal(context.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS, undefined);
+  assert.equal(context.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS, undefined);
+  assert.equal(context.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS, undefined);
+  assert.equal(context.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS, undefined);
   context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
 }
-exerciseUrlConstructorsPinnedAtBootstrap();
+exerciseRuntimeApisPinnedAtBootstrap();
 
 // Navigating away (including entering the back-forward cache) stops the
 // running shadow session immediately. Returning to the page never auto-starts.
