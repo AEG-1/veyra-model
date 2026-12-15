@@ -455,7 +455,12 @@ function normalizeTargetPosterior(value) {
   }
   const normalized = {};
   for (const type of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, type);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, type);
+    } catch (_error) {
+      throw targetPosteriorError('targetPosterior.' + type + ' descriptor could not be safely inspected');
+    }
     if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true
         || typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)
         || descriptor.value < 0) {
