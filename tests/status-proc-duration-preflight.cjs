@@ -208,6 +208,39 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(getterCalls, 0, 'a known non-trigger must not consult the invalid Stun accessor');
 }
 {
+  // Runebound Slash requests the wider attacker shield/formula snapshot, but
+  // an accessor-backed Stun counter remains irrelevant on a known false
+  // trigger. It must not be read or make the unrelated shield action fail.
+  const fixture = makeStunPreflightFixture('stun-runebound-known-nontrigger', 0);
+  fixture.owner.class = 'Magic Knight';
+  fixture.owner.role = 'Mage';
+  fixture.owner.resource = 0;
+  fixture.owner.resourceMax = 100;
+  fixture.owner.advanced_resource_name = 'Runic Energy';
+  fixture.proc.recipient = 'attacker';
+  let getterCalls = 0;
+  Object.defineProperty(fixture.owner, 'stunTurns', {
+    enumerable: true, configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Runebound Slash' },
+    eventKey: 'stun-runebound-known-nontrigger',
+    rng: new api.triggers.RandomStream(55159),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(getterCalls, 0,
+    'the Runebound attacker shield projection must not inspect an unrelated known-nontrigger Stun accessor');
+  assert.equal(fixture.owner.oathShieldCooldown, 0);
+  assert.equal(fixture.owner.oathShieldLayer, null);
+}
+{
   // The direct Engine must not reinterpret absent defender Stun state as zero.
   // Its typed input error occurs before any damage or Oathshield mutation.
   const fixture = makeStunPreflightFixture('stun-missing-defender-state');

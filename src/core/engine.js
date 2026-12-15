@@ -762,7 +762,7 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
   'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
-  'stunTurns', 'poisonTurns', 'poisoned', 'burnTurns',
+  'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
   'effects', 'targetMarks',
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
