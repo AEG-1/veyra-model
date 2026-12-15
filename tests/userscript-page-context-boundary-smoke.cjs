@@ -403,6 +403,51 @@ function exerciseInheritedFetchAccessorRejected() {
 exerciseInheritedFetchAccessorRejected();
 
 
+function exerciseFetchPrototypeWalkIsBounded() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    VEYRA_DECISION_KERNEL_R508: {},
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        throw new Error('host must not be created when fetch prototype traversal is incomplete');
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() {
+        throw new Error('panel must not be mounted when fetch prototype traversal is incomplete');
+      }
+    }
+  });
+  vm.runInContext(`
+    const prototypeChain = Array.from({ length: 65 }, () => ({}));
+    let prototypeReads = 0;
+    Object.getPrototypeOf = function() {
+      prototypeReads += 1;
+      return prototypeChain[prototypeReads - 1] || null;
+    };
+    globalThis.__VEYRA_FETCH_PROTOTYPE_READS = () => prototypeReads;
+  `, context);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.equal(context.__VEYRA_FETCH_PROTOTYPE_READS(), 64,
+    'fetch discovery stops after the documented 64 prototype descriptors');
+  assert.equal(body.children.length, 1,
+    'an overlong prototype chain fails closed with a static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseFetchPrototypeWalkIsBounded();
+
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
 // test assertCurrentTurnRosterIdentity itself rather than relying on R245 to
