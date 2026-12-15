@@ -1781,7 +1781,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
         minProbability: 0.38, maxProbability: 0.42, cellCount: 2 }
     ];
     return {
-      schema: 'veyra.wpr.conditional_world_matrix.r558.v1',
+      schema: 'veyra.wpr.conditional_world_matrix.r558.v2',
       status: 'complete_conditional_world_matrix',
       decisionPointIdentity: decisionPoint,
       ownPolicyIdentity: policyIdentity('r558-controlled-policy', 'a'.repeat(64)),
@@ -1794,6 +1794,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
         sourceSha256: 'c'.repeat(64)
       },
       stateWorldCount: 2,
+      worldIdCount: 2,
       opponentPolicyCount: 2,
       expectedCellCount: 4,
       completedCellCount: 4,
@@ -1861,6 +1862,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle, 'candidate:0');
   assert.equal(integratedWorldDecision.multiWorldPlanner.probabilitiesAssigned, false);
   assert.equal(integratedWorldDecision.stateWpr.status, 'aligned_conditional_world_wpr');
+  assert.equal(integratedWorldDecision.stateWpr.stateWorldCount, 2);
+  assert.equal(integratedWorldDecision.stateWpr.worldIdCount, 2);
   assert.equal(integratedWorldDecision.stateWpr.probability, null,
     'state-WPR remains a conditional range and never collapses to a world-weighted scalar');
   assert.deepEqual(integratedWorldDecision.stateWpr.probabilityRange, { min: 0.38, max: 0.74 });
@@ -1880,6 +1883,48 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   }, 'Strategic Move must retain the exact v1.6 decision-eligibility receipt from WPR');
   assert.equal(integratedWorldDecision.stateWpr.worldInventory.complete, false,
     'the joined decision must retain the upstream incomplete-world-inventory disposition');
+
+  // The WPR join preserves source-world identity for every prediction cell,
+  // while reconciling semantic diversity independently. Two source IDs that
+  // alias the same state/knownness materialization are one semantic world,
+  // not two, and do not produce a Strategic Move recommendation.
+  const aliasedWorldAIdentity = realWorldCells[0];
+  const aliasedWorldKnownness = aliasedWorldAIdentity.knownnessSha256;
+  const aliasedWorldCells = realWorldCells.map(item => item.worldId === 'r558-world-b'
+    ? {
+      ...item,
+      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
+      knownnessSha256: aliasedWorldKnownness
+    }
+    : item);
+  const aliasedStateWprEvaluation = makeStateWprEvaluation({ stateWorldCount: 1 });
+  aliasedStateWprEvaluation.worldKnownness = aliasedStateWprEvaluation.worldKnownness.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+  aliasedStateWprEvaluation.perWorld = aliasedStateWprEvaluation.perWorld.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+  aliasedStateWprEvaluation.predictions = aliasedStateWprEvaluation.predictions.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+  const aliasedIntegratedDecision = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(aliasedWorldCells),
+    stateWprEvaluation: aliasedStateWprEvaluation
+  });
+  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.stateWorldCount, 1);
+  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.worldIdCount, 2);
+  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.worldPolicyDiversity
+    .recommendationWithheldReasonCode, 'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+  assert.equal(aliasedIntegratedDecision.stateWpr.status, 'aligned_conditional_world_wpr');
+  assert.equal(aliasedIntegratedDecision.stateWpr.stateWorldCount, 1);
+  assert.equal(aliasedIntegratedDecision.stateWpr.worldIdCount, 2);
+  assert.equal(aliasedIntegratedDecision.stateWpr.worldInventory.generatedWorldCount, 2,
+    'world inventory remains counted by source IDs despite one semantic world');
+  assert.equal(aliasedIntegratedDecision.stateWpr.probability, null);
+  assert.equal(aliasedIntegratedDecision.stateWpr.liveSubmissionAuthorized, false);
+  assert.equal(aliasedIntegratedDecision.chosenAction, null,
+    'the WPR alias join must not restore a withheld Strategic Move action');
 
   const decisionIneligibleProjectionDecision = StrategicPolicy.chooseStrategicMove({
     state: rootState,
@@ -1955,6 +2000,18 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(v7JoinedDecision.stateWpr.status, 'aligned_conditional_world_wpr');
   assert.equal(v7JoinedDecision.stateWpr.probability, null);
   assert.equal(v7JoinedDecision.stateWpr.liveSubmissionAuthorized, false);
+
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      worldIdCount: 1
+    })
+  }), /coverage or probability semantics/,
+  'the WPR join rejects source-world counts that disagree with the exact Strategic Move grid');
 
   assert.throws(() => StrategicPolicy.chooseStrategicMove({
     state: rootState,
