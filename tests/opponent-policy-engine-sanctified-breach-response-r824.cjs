@@ -140,7 +140,7 @@ function makeExcludedSkill(skillName) {
   return {
     skillName,
     status: 'excluded',
-    reasonCode: 'r824_heal_fixture_inventory_exclusion',
+    reasonCode: 'r824_party_ap_fixture_inventory_exclusion',
     reason: 'This synthetic actor fixture exposes only its declared attack slots.',
     evidence: FIXTURE_EVIDENCE
   };
@@ -150,7 +150,7 @@ function makeExcludedNativeAction(skillName) {
   return {
     skillName,
     status: 'excluded',
-    reasonCode: 'r824_heal_fixture_native_action_exclusion',
+    reasonCode: 'r824_party_ap_fixture_native_action_exclusion',
     reason: 'This synthetic actor fixture does not expose this native support action.',
     evidence: FIXTURE_EVIDENCE
   };
@@ -458,7 +458,7 @@ assert.deepEqual(evaluation.evaluation.coverage, {
   completedCellCount: 4,
   missingCellKeys: [],
   gridComplete: true
-}, 'R824 native Heal cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+}, 'R824 native Sanctified Breach cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.equal(capturedRuns.length, 4);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
@@ -659,5 +659,5 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCoun
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 console.log(
-  'R824 native Heal response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the Heal rotation uses complete same-side recipient coverage and a complete pre_poison multiplier, executes the native 5% max-HP Heal, and advances to Power Slash on the Cleric\'s next natural turn; the attack-only control does not Heal; synthetic-only.'
+  'R824 native Sanctified Breach response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the native 10% party AP source is additive, changes a teammate\'s later Engine damage, survives the caster\'s application owner-end, expires at each recipient\'s own first owner-end, preserves the 3% baseline, and settles the canonical three-token/+25 Grace transition; attack-only control and 20 simulator receipts pass; synthetic-only.'
 );
