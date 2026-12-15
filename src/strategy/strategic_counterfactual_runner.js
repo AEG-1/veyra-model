@@ -618,11 +618,14 @@ function ownerQueueRosterSnapshot(roster) {
 
 function ownerTurnResolutionSnapshot(roster) {
   const fields = ['side', 'alive', 'hp', 'maxHP', 'attackCore', 'attackEquipment',
-    'petAttackContribution', 'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'poisonTurns',
+    'petAttackContribution', 'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'armorPenBuff',
+    'partyArmorPenBuff', 'partyArmorPenTurns', 'poisonTurns',
     'chaosMarks', 'chaosRecoveryTurns', 'chaosRecoveryRate'];
   return roster.map(unit => {
     const row = { unitId: String(unit.id) };
     for (const field of fields) row[field] = unit[field] ?? 0;
+    row.partyArmorPenApplierId = unit.partyArmorPenApplierId ?? null;
+    row.partyArmorPenSkipNextOwnerEnd = unit.partyArmorPenSkipNextOwnerEnd === true;
     row.chaosRecoveryChains = clone(unit.chaosRecoveryChains || []);
     return row;
   });
@@ -2020,14 +2023,16 @@ function resolveAction(roster, action, eventId, traceEvents,
     const targetAfter = action.targetId == null ? null : clone(findUnit(afterState, action.targetId));
     const supportRecipientsBefore = skill.name === 'Sanctified Breach'
       ? before.filter(unit => String(unit.side) === String(actor.side) && unit.alive && unit.hp > 0).map(unit => ({
-          unitId: String(unit.id), partyArmorPenTurns: unit.partyArmorPenTurns,
-          partyArmorPenBuff: unit.partyArmorPenBuff, partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
+          unitId: String(unit.id), armorPenBuff: unit.armorPenBuff,
+          partyArmorPenTurns: unit.partyArmorPenTurns, partyArmorPenBuff: unit.partyArmorPenBuff,
+          partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
           partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd
         })) : [];
     const supportRecipientsAfter = skill.name === 'Sanctified Breach'
       ? afterState.filter(unit => String(unit.side) === String(actor.side) && unit.alive && unit.hp > 0).map(unit => ({
-          unitId: String(unit.id), partyArmorPenTurns: unit.partyArmorPenTurns,
-          partyArmorPenBuff: unit.partyArmorPenBuff, partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
+          unitId: String(unit.id), armorPenBuff: unit.armorPenBuff,
+          partyArmorPenTurns: unit.partyArmorPenTurns, partyArmorPenBuff: unit.partyArmorPenBuff,
+          partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
           partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd
         })) : [];
     const nativeEvents = clone(output.events || []);
@@ -2039,6 +2044,7 @@ function resolveAction(roster, action, eventId, traceEvents,
       stateBeforeSnapshot: before, stateAfterSnapshot: clone(afterState),
       nativeEvents,
       supportEffect: nativeEvents.find(item => item?.supportEffect)?.supportEffect ?? null,
+      resourceTransition: nativeEvents.find(item => item?.resourceTransition)?.resourceTransition ?? null,
       lifecycleUncertainty: nativeEvents.flatMap(item => Array.isArray(item?.lifecycleUncertainty) ? item.lifecycleUncertainty : []),
       shieldLedgersBefore: shieldRosterSnapshot(before), shieldLedgersAfter: shieldRosterSnapshot(afterState),
       aegisProtectionsBefore: aegisRosterSnapshot(before), aegisProtectionsAfter: aegisRosterSnapshot(afterState),
