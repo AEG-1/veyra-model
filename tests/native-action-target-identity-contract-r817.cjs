@@ -646,6 +646,22 @@ function expectAvailabilityResultRejected(label, result, getterCount = () => 0) 
 }
 
 {
+  expectAvailabilityResultRejected('availability array root record', []);
+}
+{
+  const result = validAvailabilityResult();
+  result.gates = [];
+  expectAvailabilityResultRejected('availability array gate container',
+    result, () => 0);
+}
+{
+  const result = validAvailabilityResult();
+  result.gates.cooldown = [];
+  expectAvailabilityResultRejected('availability array nested gate record',
+    result, () => 0);
+}
+
+{
   const result = validAvailabilityResult();
   let getterReads = 0;
   Object.defineProperty(result, 'status', {
