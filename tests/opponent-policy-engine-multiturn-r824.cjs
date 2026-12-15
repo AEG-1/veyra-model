@@ -474,23 +474,33 @@ assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hyp
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
 function trackTargetPolicy(descriptor, observations) {
+  let nextPolicyInstanceId = 0;
   return Object.freeze({
     id: descriptor.id,
     version: descriptor.version,
     configSha256: descriptor.configSha256,
     createPolicy() {
       const delegate = descriptor.createPolicy();
+      const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      let decisionsSinceRestore = 0;
+      const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
       return {
         id: delegate.id,
         version: delegate.version,
         configSha256: delegate.configSha256,
         selectAction(input) {
+          const branchDecisionOrdinal = decisionsSinceRestore;
+          const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
           const selectedHandle = delegate.selectAction(input);
           const actorRef = input.observation.perspective.actorRef;
           const actor = input.observation.units.find(unit => unit.ref === actorRef);
           const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
           const state = delegate.snapshotState();
           observations.push({
+            policyInstanceId,
+            branchDecisionOrdinal,
+            stateBeforeSha256,
+            initialDelegateStateSha256,
             ply: input.ply,
             actorRef,
             observationSha256: runner.hashJson(input.observation),
@@ -501,13 +511,20 @@ function trackTargetPolicy(descriptor, observations) {
             selectedHandle,
             selectedTarget: selected?.target
           });
+          decisionsSinceRestore += 1;
           return selectedHandle;
         },
         snapshotState() {
-          return delegate.snapshotState();
+          return {
+            delegate: delegate.snapshotState(),
+            decisionsSinceRestore
+          };
         },
         restoreState(snapshot) {
-          return delegate.restoreState(snapshot);
+          assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore),
+            'R824 stateful target policy must restore its branch-local decision counter');
+          delegate.restoreState(snapshot.delegate);
+          decisionsSinceRestore = snapshot.decisionsSinceRestore;
         }
       };
     }
@@ -631,6 +648,35 @@ function findSameStateTargetSelectionDifference(lowRows, highRows) {
   }
   return null;
 }
+function assertStatefulTargetPolicyBranchIsolation(rows, label) {
+  const byPolicyInstance = new Map();
+  for (const row of rows) {
+    if (!byPolicyInstance.has(row.policyInstanceId)) {
+      byPolicyInstance.set(row.policyInstanceId, []);
+    }
+    byPolicyInstance.get(row.policyInstanceId).push(row);
+  }
+  assert.ok(byPolicyInstance.size >= 2,
+    label + ' must exercise independent stateful policy instances across opponent worlds');
+  for (const [policyInstanceId, instanceRows] of byPolicyInstance) {
+    assert.equal(instanceRows[0].branchDecisionOrdinal, 0,
+      label + ' policy instance ' + policyInstanceId + ' must start from the branch baseline');
+    const branchStarts = instanceRows.filter(row => row.branchDecisionOrdinal === 0);
+    assert.ok(branchStarts.length >= 2,
+      label + ' policy instance ' + policyInstanceId + ' must start multiple forced-root branches');
+    assert.ok(branchStarts.every(row => row.stateBeforeSha256 === row.initialDelegateStateSha256),
+      label + ' must restore the exact delegate policy snapshot before each forced-root candidate branch');
+    let expectedOrdinal = 0;
+    for (const row of instanceRows) {
+      assert.equal(row.branchDecisionOrdinal, expectedOrdinal,
+        label + ' policy instance ' + policyInstanceId + ' must not leak call state across candidate branches');
+      expectedOrdinal += 1;
+      if (row.branchDecisionOrdinal === 0 && row !== instanceRows[0]) expectedOrdinal = 1;
+    }
+  }
+}
+assertStatefulTargetPolicyBranchIsolation(lowestTargetSelections, 'R378 low-target policy');
+assertStatefulTargetPolicyBranchIsolation(highestTargetSelections, 'R378 high-target policy');
 const targetSelectionDifference = findSameStateTargetSelectionDifference(
   lowestTargetSelections,
   highestTargetSelections
