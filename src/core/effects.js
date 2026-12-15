@@ -3022,11 +3022,168 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
     recipientOwnerTurnsRemaining: layer.recipientOwnerTurnsRemaining, expiryClock: layer.expiryClock };
 }
 
+function shieldLedgerInputFailure(unit, field, reason) {
+  let unitId = null;
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      unitId = descriptor.value == null ? null : String(descriptor.value);
+    }
+  } catch (_reflectionError) {}
+  const error = new TypeError('Shield ledger input must use own data properties');
+  error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+  error.unitId = unitId;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function snapshotShieldLedgerRecord(value, fieldPath) {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return value;
+  let prototype;
+  let names;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    names = Object.getOwnPropertyNames(value);
+  } catch (_reflectionError) {
+    shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    shieldLedgerInputFailure(null, fieldPath, 'non_plain_record');
+  }
+  const snapshot = Object.create(null);
+  for (const key of names) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(null, fieldPath + '.' + key, 'reflection_failure');
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      shieldLedgerInputFailure(null, fieldPath + '.' + key, 'own_accessor');
+    }
+    let entry = descriptor.value;
+    if (key === 'components' && Array.isArray(entry)) {
+      entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components');
+    }
+    Object.defineProperty(snapshot, key, {
+      value: entry, enumerable: true, writable: true, configurable: true
+    });
+  }
+  return snapshot;
+}
+
+function snapshotShieldLedgerComponents(value, fieldPath) {
+  let prototype;
+  let lengthDescriptor;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
+  }
+  if (prototype !== Array.prototype || !lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+      || lengthDescriptor.value > 16) {
+    shieldLedgerInputFailure(null, fieldPath, 'invalid_array');
+  }
+  const snapshot = new Array(lengthDescriptor.value);
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'own_accessor');
+    }
+    const entry = descriptor.value;
+    snapshot[index] = entry && typeof entry === 'object' && !Array.isArray(entry)
+      ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']')
+      : entry;
+  }
+  return snapshot;
+}
+
+// Validate a descriptor-only snapshot so no shield source, aggregate or nested
+// bundle getter can execute while a grant preflights a possibly unhit recipient.
+// Keep each source validator in its established order so malformed typed layers
+// retain their source-specific error codes.
+function validateCompleteShieldLedgerState(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    shieldLedgerInputFailure(unit, 'combatant', 'object_required');
+  }
+  const snapshot = Object.create(null);
+  const ledgerFields = [
+    'oathShieldLayer',
+    'manaShieldLayer',
+    'divineBarrierLayer',
+    'runicMomentumLayer',
+    'runeboundSlashLayer',
+    'radiantGuardShieldLayer',
+    'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle',
+    'coGrantShieldBundle'
+  ];
+  const scalarFields = [
+    'id', 'shield', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+  ];
+  for (const field of [...scalarFields, ...ledgerFields]) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    }
+    if (!descriptor) {
+      // Required shield ledgers/counters are deliberately left absent so their
+      // existing validators emit the established source-specific missing-state
+      // error. Inherited optional Revive fields are not treated as zero.
+      if (['reviveShieldAmount', 'reviveShieldTurns', 'id'].includes(field)) {
+        let inherited = false;
+        try { inherited = field in unit; } catch (_reflectionError) {
+          shieldLedgerInputFailure(unit, field, 'reflection_failure');
+        }
+        if (inherited && field !== 'id') {
+          shieldLedgerInputFailure(unit, field, 'inherited');
+        }
+      }
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      shieldLedgerInputFailure(unit, field, 'own_accessor');
+    }
+    const value = ledgerFields.includes(field)
+      ? snapshotShieldLedgerRecord(descriptor.value, field)
+      : descriptor.value;
+    Object.defineProperty(snapshot, field, {
+      value, enumerable: true, writable: true, configurable: true
+    });
+  }
+
+  validateOathShieldLayerState(snapshot, { allowAbsent: false });
+  validateManaShieldLayerState(snapshot, { allowAbsent: false });
+  validateDivineBarrierLayerState(snapshot, { allowAbsent: false });
+  validateRunicMomentumLayerState(snapshot, { allowAbsent: false });
+  validateRuneboundSlashLayerState(snapshot, { allowAbsent: false });
+  validateRadiantGuardShieldLayerState(snapshot, { allowAbsent: false });
+  validateSacredOathShieldLayerState(snapshot, { allowAbsent: false });
+  validateRadiantGuardSacredOathBundleState(snapshot, { allowAbsent: false });
+  validateRunicSkillCoGrantBundleState(snapshot, { allowAbsent: false });
+  return inspectShieldLedger(snapshot);
+}
+
 function assertDivineBarrierGrantReady(recipient) {
   if (!recipient || typeof recipient !== 'object') throw new TypeError('Divine Barrier grant requires a recipient combatant');
-  validateDivineBarrierLayerState(recipient, { allowAbsent: false });
+  // The team recipient can be unhit in this exchange; do not invoke any
+  // accessor-backed or inherited ledger while validating its grant readiness.
+  validateCompleteShieldLedgerState(recipient);
   assertNoActiveRunicMomentumShieldLayer(recipient, 'Divine Barrier');
   assertNoActiveRuneboundSlashShieldLayer(recipient, 'Divine Barrier');
+  inspectShieldLedger(recipient);
   if (!Object.prototype.hasOwnProperty.call(recipient, 'shield')
       || typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield !== 0
       || recipient.divineBarrierLayer !== null
