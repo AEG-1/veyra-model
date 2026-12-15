@@ -1247,10 +1247,9 @@ assert.equal(consumerDecision.rankedActions.every(row =>
 // R824 currently binds raw verified actions, while Strategic Move uses a
 // normalized-action digest. Keep both identities explicit and prove that each
 // independently reproduces the same caller-verified ordered action array.
-const producerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
-  plannerDecisionPointIdentity: decisionPointIdentity,
-  verifiedRootActions: rootCandidates
-});
+// Reuse the raw-action producer identity established before the first
+// producer invocation; its digest intentionally differs from the planner's
+// normalized candidate digest.
 assert.equal(producerDecisionPointIdentity.candidateSetSha256, runner.hashJson(rootCandidates));
 assert.notEqual(producerDecisionPointIdentity.candidateSetSha256,
   decisionPointIdentity.candidateSetSha256,
