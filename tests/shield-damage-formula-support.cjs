@@ -837,6 +837,52 @@ async function main() {
     }
   }
 
+
+  // The Eclipse Sever/Runebound skill co-grant is another direct grant entry
+  // point. It must share the same descriptor-safe complete-ledger boundary.
+  {
+    const owner = makeCombatant('runic-cogrant-accessor-preflight', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    let getterCalls = 0;
+    const hostileGetter = function () {
+      getterCalls += 1;
+      owner.shield = 1000;
+      return null;
+    };
+    Object.defineProperty(owner, 'radiantGuardShieldLayer', {
+      configurable: true,
+      enumerable: true,
+      get: hostileGetter
+    });
+    const before = Reflect.ownKeys(owner).map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+      return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? [key, 'data', descriptor.enumerable, descriptor.writable,
+          descriptor.configurable, structuredClone(descriptor.value)]
+        : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+          descriptor.get, descriptor.set];
+    });
+    assert.throws(() => api.effects.applyRunicSkillShieldCoGrantBundle(owner, 100, {
+      skillName: 'Eclipse Sever',
+      applierId: owner.id,
+      fullRunicEnergyConsumed: true,
+      connectedHit: true
+    }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.unitId === owner.id
+      && error.field === 'radiantGuardShieldLayer'
+      && error.reason === 'own_accessor');
+    assert.equal(getterCalls, 0, 'Runic skill co-grant must not execute a source-ledger getter');
+    assert.deepEqual(Reflect.ownKeys(owner).map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+      return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? [key, 'data', descriptor.enumerable, descriptor.writable,
+          descriptor.configurable, structuredClone(descriptor.value)]
+        : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+          descriptor.get, descriptor.set];
+    }), before, 'Runic skill co-grant must reject before any owner mutation');
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
