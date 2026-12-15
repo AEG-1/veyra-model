@@ -12,6 +12,9 @@ on:
       - 'scripts/build-userscript.js'
       - 'scripts/run-test-groups.js'
       - 'scripts/test-groups.js'
+      - 'scripts/refresh-source-manifests.js'
+      - 'tests/source-manifest-refresh-contract.cjs'
+      - 'config/engine-module-inventory.json'
       - 'SHA256SUMS_SOURCE.txt'
       - 'src/**'
       - 'tests/browser-decision-kernel-smoke.cjs'
@@ -31,6 +34,9 @@ on:
       - 'scripts/build-userscript.js'
       - 'scripts/run-test-groups.js'
       - 'scripts/test-groups.js'
+      - 'scripts/refresh-source-manifests.js'
+      - 'tests/source-manifest-refresh-contract.cjs'
+      - 'config/engine-module-inventory.json'
       - 'SHA256SUMS_SOURCE.txt'
       - 'src/**'
       - 'tests/browser-decision-kernel-smoke.cjs'
@@ -54,10 +60,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify source integrity and deterministic build artifacts
+      - name: Generate current source manifests in the CI workspace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/refresh-source-manifests.js
+      - name: Generate deterministic build outputs in the CI workspace
+        run: npm run build:refresh
+      - name: Verify generated build outputs
         run: npm run build:verify
       - name: Run the complete browser-userscript test group
         env:

@@ -1,0 +1,405 @@
+{
+  "schema": "veyra.engine.module_path_inventory.v1",
+  "modules": [
+    {
+      "id": "data/nonultimate_advanced_resource_readiness_rules_research182.json",
+      "oldId": "data/nonultimate_advanced_resource_readiness_rules_research182.json",
+      "type": "json"
+    },
+    {
+      "id": "data/nonultimate_advanced_resource_readiness_rules_research187.json",
+      "oldId": "data/nonultimate_advanced_resource_readiness_rules_research187.json",
+      "type": "json"
+    },
+    {
+      "id": "data/nonultimate_advanced_resource_readiness_rules_research188.json",
+      "oldId": "data/nonultimate_advanced_resource_readiness_rules_research188.json",
+      "type": "json"
+    },
+    {
+      "id": "data/nonultimate_advanced_resource_readiness_rules_research190.json",
+      "oldId": "data/nonultimate_advanced_resource_readiness_rules_research190.json",
+      "type": "json"
+    },
+    {
+      "id": "data/nonultimate_no_advanced_resource_readiness_rules_research189.json",
+      "oldId": "data/nonultimate_no_advanced_resource_readiness_rules_research189.json",
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v3.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/r173_simulator_identity.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/skill_book.json",
+      "oldId": "data/skill_book.json",
+      "type": "json"
+    },
+    {
+      "id": "data/skill_cost_reference_2026-11-06.json",
+      "oldId": "data/skill_cost_reference_2026-11-06.json",
+      "type": "json"
+    },
+    {
+      "id": "data/skill_riders.json",
+      "oldId": "data/skill_riders.json",
+      "type": "json"
+    },
+    {
+      "id": "data/unit_frostfire_profiles.json",
+      "oldId": "data/unit_frostfire_profiles.json",
+      "type": "json"
+    },
+    {
+      "id": "research/capture/capture_observation_adapter.js",
+      "oldId": "research/capture/capture_observation_adapter_research247.js",
+      "type": "js"
+    },
+    {
+      "id": "research/capture/capture_tick_reconciler.js",
+      "oldId": "research/capture/capture_tick_reconciler_r430.js",
+      "type": "js"
+    },
+    {
+      "id": "research/capture/capture_turn_cycle_observer.js",
+      "oldId": "research/capture/capture_turn_cycle_observer_r439.js",
+      "type": "js"
+    },
+    {
+      "id": "research/counterfactual/native_counterfactual_adapter.js",
+      "oldId": "research/counterfactual/native_counterfactual_adapter_research236.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/game_client_action_transport.js",
+      "oldId": "runtime/adapters/game_client_action_transport_research245.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/game_client_log_observation.js",
+      "oldId": "runtime/adapters/game_client_log_observation_research246.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/game_client_observation_transport.js",
+      "oldId": "runtime/adapters/game_client_observation_transport_research249.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/game_client_state_adapter.js",
+      "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/live_combat_stat_observation.js",
+      "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/live_decision_observation.js",
+      "oldId": "runtime/adapters/live_decision_observation_research248.js",
+      "type": "js"
+    },
+    {
+      "id": "runtime/adapters/source_field_state.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "runtime/safety/production_runtime_controls.js",
+      "oldId": "runtime/safety/production_runtime_controls_r459.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/aegis_recipient_sets_shared.js",
+      "oldId": "src/actions/aegis_recipient_sets_shared_r448.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/current_viewer_action_envelope_provider.js",
+      "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/current_viewer_native_legal_action_provider.js",
+      "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
+      "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/current_viewer_target_provider.js",
+      "oldId": "src/actions/current_viewer_target_provider_r423.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/native_action_catalog.js",
+      "oldId": "src/native_action_catalog.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/native_availability_evidence_adapter.js",
+      "oldId": "src/actions/native_availability_evidence_adapter_r385.js",
+      "type": "js"
+    },
+    {
+      "id": "src/actions/native_availability_evidence_instrumentation.js",
+      "oldId": "src/actions/native_availability_evidence_instrumentation_r386.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/advanced_resource.js",
+      "oldId": "src/advanced_resource.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/combat_math.js",
+      "oldId": "src/combat_math.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/deep_equal.js",
+      "oldId": "src/deep_equal.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/effects.js",
+      "oldId": "src/effects.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/engine.js",
+      "oldId": "src/engine.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/frostfire_profiles.js",
+      "oldId": "src/frostfire_profiles.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/native_transition.js",
+      "oldId": "src/native_transition.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/native_turn_preparation.js",
+      "oldId": "src/native_turn_preparation.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/random_triggers.js",
+      "oldId": "src/random_triggers.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/roster_slots.js",
+      "oldId": "src/roster_slots.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/sha256.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/core/shield_ledger.js",
+      "oldId": "src/shield_ledger.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/skill_rules.js",
+      "oldId": "src/skill_rules.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/terminal_state.js",
+      "oldId": "src/terminal_state.js",
+      "type": "js"
+    },
+    {
+      "id": "src/core/turn_scheduler.js",
+      "oldId": "src/turn_scheduler.js",
+      "type": "js"
+    },
+    {
+      "id": "src/entry/headless_automator_entry.js",
+      "oldId": "src/headless_automator_entry.js",
+      "type": "js"
+    },
+    {
+      "id": "src/entry/player_decision_kernel.js",
+      "oldId": "src/entry/player_decision_kernel_r508.js",
+      "type": "js"
+    },
+    {
+      "id": "src/runtime/headless_policy_binding.js",
+      "oldId": "src/runtime/r455_policy_binding_r508.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/deterministic_forecast.js",
+      "oldId": "src/deterministic_forecast.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/engine_simulator_identity.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/live_hypothesis_decision.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/live_mechanics_hypothesis_provider.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/model_inference.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/opponent_policy_ensemble.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/policy_runtime.js",
+      "oldId": "src/strategy/r455_policy_runtime.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_counterfactual_runner.js",
+      "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_observable_counterfactual.js",
+      "oldId": "src/strategy/strategic_observable_counterfactual_research267.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_observation.js",
+      "oldId": "src/strategic_observation.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_policy.js",
+      "oldId": "src/strategic_policy.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_public_history_branch.js",
+      "oldId": "src/strategic_public_history_branch.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_value_features.js",
+      "oldId": "src/strategic_value_features.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_value_observation.js",
+      "oldId": "src/strategic_value_observation.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/wpr_model_inference.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "training/evaluation/engine_selfplay_elo.js",
+      "oldId": "src/engine_selfplay_elo.js",
+      "type": "js"
+    },
+    {
+      "id": "training/evaluation/strategic_decision_benchmark.js",
+      "oldId": "training/evaluation/strategic_decision_benchmark_research186.js",
+      "type": "js"
+    },
+    {
+      "id": "training/evaluation/strategic_move_elo.js",
+      "oldId": "src/strategic_move_elo.js",
+      "type": "js"
+    },
+    {
+      "id": "training/evaluation/strategic_multiworld_quality.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "training/models/r455/model.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "training/opponents/engine_hybrid_policy_r377.js",
+      "oldId": "src/engine_hybrid_policy_r377.js",
+      "type": "js"
+    },
+    {
+      "id": "training/opponents/game_ai_behavior_policy_r376.js",
+      "oldId": "src/game_ai_behavior_policy_r376.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/engine_learning_pipeline.js",
+      "oldId": "src/engine_learning_pipeline.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/engine_selfplay_learning.js",
+      "oldId": "src/engine_selfplay_learning.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/engine_selfplay_runner.js",
+      "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/engine_simulator_root_source.js",
+      "oldId": "training/pipeline/engine_simulator_root_source_r557.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/engine_stage1_candidate_wpr.js",
+      "oldId": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
+      "type": "js"
+    },
+    {
+      "id": "training/wpr/engine_selfplay_wpr_population.js",
+      "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
+      "type": "js"
+    },
+    {
+      "id": "training/wpr/policy_win_features.js",
+      "oldId": "src/policy_win_features.js",
+      "type": "js"
+    }
+  ]
+}
