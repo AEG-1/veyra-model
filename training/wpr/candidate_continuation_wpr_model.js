@@ -3,6 +3,7 @@
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
+const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
 
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
@@ -202,8 +203,14 @@ function isPublicSequenceFeature(name) {
 }
 
 function projectRecencyPooledActionLagFeatures(vector, featureNames) {
-  const lagCount = 4;
+  const lagCount = CandidateContinuationFeatures.SEQUENCE_ACTION_STEPS;
   const recencyWeights = [8 / 15, 4 / 15, 2 / 15, 1 / 15];
+  if (!Number.isSafeInteger(lagCount) || lagCount !== recencyWeights.length
+      || !Array.isArray(CandidateContinuationFeatures.SEQUENCE_ACTION_FEATURES)
+      || !CandidateContinuationFeatures.SEQUENCE_ACTION_FEATURES.length) {
+    fail('recency-pooled continuation projection is incompatible with the registered action-lag schema',
+      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+  }
   const indicesByLag = Array.from({ length: lagCount }, () => new Map());
   const suffixOrder = [];
   const seenNames = new Set();
