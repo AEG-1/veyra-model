@@ -2238,4 +2238,195 @@ assert.equal(baseline.initialState[0].side, 'ally',
  console.log('R267 Frostfire sensitivity passed: 10 historical rates remain unweighted alternatives; current loadout is not promoted; candidate set is unchanged.');
 }
 
+/* Frostfire source provenance must be explicit own-data absence before a
+ * historical sensitivity alternative can add its simulator-only state. */
+{
+  const frostfireTargetId = 'ally-2';
+  const frostfireValue = [{
+    remainingDamage: 8,
+    totalDamage: 8,
+    turns: 2,
+    turnsRemaining: 2
+  }];
+  const frostfireGroup = [{
+    id: 'frostfire-own-data-provenance-canary',
+    rationale: 'The historical-rate hypothesis may add only a fresh two-turn Frostfire record when the exact recipient field is explicitly absent; malformed, inherited or source-present state is not overwritten.',
+    evidenceRefs: [
+      'data/unit_frostfire_profiles.json',
+      'src/core/effects.js#addFrostfire',
+      'tests/frostfire-state-boundary-r548.cjs',
+      'tests/strategic-observable-hypothesis-scenario-r267.cjs'
+    ],
+    options: [
+      {
+        id: 'baseline-unobserved',
+        assumption: 'Preserve the observed baseline without adding Frostfire.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'fresh-two-turn-sensitivity',
+        assumption: 'Tier-1 simulator sensitivity: a fresh, non-Aegis two-turn Frostfire record is added only when source provenance explicitly says the recipient field was absent.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: frostfireTargetId,
+          path: ['frostfireEffects'],
+          op: 'set',
+          value: frostfireValue
+        }]
+      }
+    ]
+  }];
+
+  function makeFrostfireCanaryScenario() {
+    const scenario = structuredClone(baseline);
+    scenario.scenarioId = 'r267-frostfire-own-data-provenance-canary';
+    const target = scenario.initialState.find(unit => unit.id === frostfireTargetId);
+    assert.ok(target);
+    target.sourceFieldStates = { frostfireEffects: 'absent' };
+    return scenario;
+  }
+
+  function makeFrostfireCanarySet(scenario) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-frostfire-own-data-provenance-canary',
+      baselineScenario: scenario,
+      hypothesisGroups: frostfireGroup
+    });
+  }
+
+  const positiveScenario = makeFrostfireCanaryScenario();
+  const positiveSet = makeFrostfireCanarySet(positiveScenario);
+  assert.equal(positiveSet.scenarios.length, 2);
+  assert.equal(positiveSet.coverage.rejectedCombinations.length, 0);
+  const appliedWorld = positiveSet.scenarios.find(world =>
+    world.hypothesisTrace[0]?.optionId === 'fresh-two-turn-sensitivity');
+  assert.ok(appliedWorld);
+  assert.deepEqual(
+    appliedWorld.initialState.find(unit => unit.id === frostfireTargetId).frostfireEffects,
+    frostfireValue
+  );
+  assert.equal(
+    Object.hasOwn(positiveScenario.initialState.find(unit => unit.id === frostfireTargetId), 'frostfireEffects'),
+    false,
+    'Frostfire alternatives must not mutate the source baseline'
+  );
+
+  // Source-present, missing-provenance and contradictory provenance are all
+  // rejected as a single incomplete combination, never overwritten.
+  for (const [label, configure, expectedReason] of [
+    ['unit-state-present', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      unit.frostfireEffects = [];
+    }, 'cannot overwrite source-present Frostfire state'],
+    ['provenance-entry-missing', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      unit.sourceFieldStates = {};
+    }, 'requires own-data absent provenance for Frostfire'],
+    ['provenance-entry-present', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      unit.sourceFieldStates = { frostfireEffects: 'present' };
+    }, 'cannot overwrite source-present or unknown Frostfire provenance']
+  ]) {
+    const scenario = makeFrostfireCanaryScenario();
+    configure(scenario);
+    const unchanged = structuredClone(scenario.initialState);
+    const result = makeFrostfireCanarySet(scenario);
+    assert.equal(result.scenarios.length, 1, label + ' must not add a Frostfire world');
+    assert.equal(result.coverage.rejectedCombinations.length, 1, label + ' rejection count');
+    assert.match(result.coverage.rejectedCombinations[0].reason, new RegExp(expectedReason));
+    assert.deepEqual(scenario.initialState, unchanged, label + ' must not mutate its baseline');
+  }
+
+  // Accessor-backed fields and ledgers reject before structuredClone so no
+  // getter can erase provenance or run during a speculative branch build.
+  for (const [label, configure, expectedReason] of [
+    ['unit-state-accessor', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      delete unit.sourceFieldStates;
+      Object.defineProperty(unit, 'frostfireEffects', {
+        configurable: true,
+        enumerable: true,
+        get() { throw new Error('frostfire-state-getter-must-not-run'); }
+      });
+    }, /accessor-backed Frostfire state/],
+    ['source-ledger-accessor', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      Object.defineProperty(unit, 'sourceFieldStates', {
+        configurable: true,
+        enumerable: true,
+        get() { throw new Error('source-field-ledger-getter-must-not-run'); }
+      });
+    }, /accessor-backed or non-enumerable sourceFieldStates provenance for Frostfire/],
+    ['nested-ledger-accessor', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      const ledger = {};
+      Object.defineProperty(ledger, 'frostfireEffects', {
+        configurable: true,
+        enumerable: true,
+        get() { throw new Error('nested-frostfire-provenance-getter-must-not-run'); }
+      });
+      unit.sourceFieldStates = ledger;
+    }, /accessor-backed or non-enumerable Frostfire provenance/]
+  ]) {
+    const scenario = makeFrostfireCanaryScenario();
+    configure(scenario);
+    assert.throws(() => makeFrostfireCanarySet(scenario), expectedReason, label);
+  }
+
+  for (const [label, configure, expectedReason] of [
+    ['inherited-state', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      const prototype = Object.create(Object.getPrototypeOf(unit));
+      Object.defineProperty(prototype, 'frostfireEffects', {
+        configurable: true, enumerable: true, value: []
+      });
+      Object.setPrototypeOf(unit, prototype);
+    }, /cannot trust inherited Frostfire state/],
+    ['inherited-ledger', scenario => {
+      const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+      const prototype = Object.create(null);
+      Object.defineProperty(prototype, 'frostfireEffects', {
+        configurable: true, enumerable: true, value: 'absent'
+      });
+      unit.sourceFieldStates = Object.create(prototype);
+    }, /cannot trust inherited Frostfire provenance/]
+  ]) {
+    const scenario = makeFrostfireCanaryScenario();
+    configure(scenario);
+    assert.throws(() => makeFrostfireCanarySet(scenario), expectedReason, label);
+  }
+
+  // A Proxy returning a fresh prototype on each getPrototypeOf call must not
+  // make descriptor inspection unbounded. Preflight rejects before cloning or
+  // mutating the original target and invokes no property getters.
+  {
+    let prototypeReads = 0;
+    const freshPrototype = () => new Proxy(Object.create(null), {
+      getPrototypeOf() {
+        prototypeReads += 1;
+        return freshPrototype();
+      }
+    });
+    const scenario = makeFrostfireCanaryScenario();
+    const target = scenario.initialState.find(unit => unit.id === frostfireTargetId);
+    const beforeNames = Object.getOwnPropertyNames(target).sort();
+    const proxyTarget = new Proxy(target, {
+      getPrototypeOf() {
+        prototypeReads += 1;
+        return freshPrototype();
+      }
+    });
+    scenario.initialState[scenario.initialState.indexOf(target)] = proxyTarget;
+    assert.throws(
+      () => makeFrostfireCanarySet(scenario),
+      /cyclic or excessively deep inherited Frostfire provenance/,
+      'fresh-prototype Proxy chains must be bounded and fail closed'
+    );
+    assert.ok(prototypeReads > 0 && prototypeReads <= 65);
+    assert.deepEqual(Object.getOwnPropertyNames(target).sort(), beforeNames);
+    assert.equal(Object.hasOwn(target, 'frostfireEffects'), false);
+  }
+}
+
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
