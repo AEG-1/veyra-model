@@ -196,8 +196,8 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
   'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
   'incomingDamage'
  );
- assert.equal(prototypeReads, 2,
-  'a repeated prototype should be rejected on the first cycle');
+ assert.equal(prototypeReads, 1,
+  'the repeated prototype identity should be rejected before a second read');
  assert.equal(hasTrapCalls, 0,
   'cycle validation must not invoke the options Proxy has trap');
 }
