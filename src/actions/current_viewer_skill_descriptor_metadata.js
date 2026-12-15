@@ -533,7 +533,7 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
     const currentViewerBinding = inventoryCapability.currentViewerBinding;
     if (!currentViewerBinding
         || currentViewerBinding.currentViewerTurnVerified !== true
-        || currentViewerBinding.matchId !== identity.matchId
+        || String(currentViewerBinding.matchId) !== identity.matchId
         || currentViewerBinding.turnNo !== identity.turnNo
         || currentViewerBinding.lastLogId !== identity.lastLogId
         || currentViewerBinding.unitKey !== identity.actorBattleKey
