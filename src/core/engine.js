@@ -238,12 +238,26 @@ function inspectStatusProcPrototype(proc, index, fields) {
 }
 
 function snapshotStatusProcConfig(procConfig) {
-  if (Array.isArray(procConfig) && STATUS_PROC_CONFIG_SNAPSHOTS.has(procConfig)) return procConfig;
-  if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
+  const rejectArray = () => {
     const error = new TypeError('procConfig must be a plain array of observed proc records');
     error.code = 'STRATEGY_PROC_CONFIG_INVALID';
     throw error;
+  };
+  let isArray;
+  try {
+    isArray = Array.isArray(procConfig);
+  } catch (_reflectionError) {
+    rejectArray();
   }
+  if (!isArray) rejectArray();
+  if (STATUS_PROC_CONFIG_SNAPSHOTS.has(procConfig)) return procConfig;
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(procConfig);
+  } catch (_reflectionError) {
+    rejectArray();
+  }
+  if (prototype !== Array.prototype) rejectArray();
   const snapshots = [];
   for (let index = 0; index < procConfig.length; index += 1) {
     const entryDescriptor = Object.getOwnPropertyDescriptor(procConfig, String(index));

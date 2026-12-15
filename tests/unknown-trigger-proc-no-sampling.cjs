@@ -243,8 +243,52 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(counters.has, 0);
   assert.equal(counters.get, 0);
   assert.equal(actual.draws, 0);
-  assert.ok(actual.preview,
-    'deterministic preview must complete while preserving the inherited flatBonus unresolved boundary');
+  const row = actual.preview.result.procs.find(item => item.effect === 'mana_shield');
+  assert.ok(row, 'deterministic preview must retain the Mana Shield proc result');
+  assert.equal(row.applied.status, 'unknown_shield_flat_bonus',
+    'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
+}
+
+// A Proxy around the procConfig array can throw from getPrototypeOf before
+// any proc is inspected. Normalize that reflection failure to the same typed
+// pre-sampling rejection; do not draw RNG or mutate either combatant.
+{
+  const attacker = fighter('proc-array-proxy-attacker', 'ally');
+  const defender = fighter('proc-array-proxy-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let prototypeReads = 0;
+  const procConfig = new Proxy([], {
+    getPrototypeOf() {
+      prototypeReads += 1;
+      throw new Error('hostile procConfig array prototype');
+    }
+  });
+  let draws = 0;
+  const originalNext = NativeRandomStream.prototype.next;
+  NativeRandomStream.prototype.next = function countedProcArrayNext() {
+    draws += 1;
+    return originalNext.call(this);
+  };
+  try {
+    assert.throws(() => Engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'proc-array-proxy-reflection-failure',
+      rng: new NativeRandomStream(81052),
+      procConfig,
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID',
+    'a throwing procConfig array prototype trap must become a typed input rejection');
+  } finally {
+    NativeRandomStream.prototype.next = originalNext;
+  }
+  assert.equal(prototypeReads, 1, 'the procConfig array prototype must be inspected once');
+  assert.equal(draws, 0, 'procConfig array reflection rejection must happen before RNG draws');
+  assert.deepEqual([attacker, defender], before,
+    'procConfig array reflection rejection must not mutate source combatants');
 }
 
 // A Proxy may report itself as its own prototype, or synthesize an endless
