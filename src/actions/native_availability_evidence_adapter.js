@@ -12,6 +12,7 @@
  */
 
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
 const currentViewerSkillDescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook, riderBook } = __require('src/core/skill_rules.js');
 
@@ -178,8 +179,9 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   const side = context.gameClientBattleSide;
   const payload = context.gameClientState;
-  if (!['ally', 'enemy'].includes(side) || !isRecord(payload)) {
-    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING', 'current-viewer state payload and explicit ally/enemy side are required');
+  if (!['ally', 'enemy'].includes(side) || (!hasBoundDescriptor && !isRecord(payload))) {
+    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
+      'current-viewer state capability and explicit ally/enemy side are required');
   }
   const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
   if (String(context.gameClientActorId ?? '') !== actorId
@@ -196,14 +198,38 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   // When R420 has supplied the detached descriptor, validate actor/turn state
   // without re-reading me.skills. Its raw page rows may be Proxies whose own
   // descriptors change after R420 captured the authoritative snapshot.
-  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
-    myBattleSide: side,
-    pageUserId: context.gameClientPageUserId,
-    allyLayout: context.gameClientAllyLayout,
-    enemyLayout: context.gameClientEnemyLayout,
-    isSoloBattle: context.gameClientIsSoloBattle,
-    includeSkillInventory: !hasBoundDescriptor
-  });
+  let normalized;
+  if (hasBoundDescriptor) {
+    // The native catalog supplies the same R244 immutable state and skill
+    // inventory capabilities captured before the page-owned Engine callback.
+    // Do not re-normalize the mutable raw response here: nested me.skills,
+    // roster or profile values may have been replaced by Proxies since R244.
+    normalized = context.gameClientNormalizedStateSnapshot;
+    const stateCapability = gameClientState.readIssuedNormalizedR244StateSnapshotCapability(normalized);
+    const inventoryObservation = context.gameClientSkillInventoryObservation;
+    const inventoryCapability = SourceResponseIdentity.readNormalizedR244SkillInventoryCapability(
+      inventoryObservation);
+    if (!normalized || !stateCapability || !inventoryCapability
+        || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || stateCapability.currentViewerBinding !== inventoryCapability.currentViewerBinding
+        || !SourceResponseIdentity.isNormalizedR244SkillInventoryObservationUnchanged(inventoryObservation)) {
+      fail('R385_AVAILABILITY_SOURCE_SNAPSHOT_INVALID',
+        'R385 requires the unchanged pre-callback R244 normalized-state and skill-inventory capabilities');
+    }
+  } else {
+    // Direct/diagnostic consumers without an R420 decision binding retain the
+    // existing current-viewer adapter path. This path does not participate in
+    // the strict Native catalog callback composition.
+    normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      myBattleSide: side,
+      pageUserId: context.gameClientPageUserId,
+      allyLayout: context.gameClientAllyLayout,
+      enemyLayout: context.gameClientEnemyLayout,
+      isSoloBattle: context.gameClientIsSoloBattle,
+      includeSkillInventory: true
+    });
+  }
   if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
       || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
       || String(normalized.me.userId) !== String(context.gameClientActorUserId)
