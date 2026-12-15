@@ -24,7 +24,7 @@ function payload() {
         '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
       } },
       enemy: { players_by_num: {
-        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100 }
+        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100 }
       } }
     },
     last_log_id: 12,
