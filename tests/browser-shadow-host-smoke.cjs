@@ -5,61 +5,9 @@ const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const { URL, URLSearchParams } = require('node:url');
 global.__require = id => require('../' + id);
-const { createSameOriginStateFetch, createVeyraBrowserShadowHost: createVeyraBrowserShadowHostImpl } =
+const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
-
-class TestAbortSignal {
-  constructor() {
-    this.aborted = false;
-    this.reason = undefined;
-    this.listeners = new Map();
-  }
-
-  addEventListener(type, listener, options = {}) {
-    if (type !== 'abort' || typeof listener !== 'function') return;
-    if (this.aborted) {
-      listener.call(this, { type: 'abort', target: this });
-      return;
-    }
-    this.listeners.set(listener, options?.once === true);
-  }
-
-  removeEventListener(type, listener) {
-    if (type === 'abort') this.listeners.delete(listener);
-  }
-
-  dispatchAbort(reason) {
-    if (this.aborted) return;
-    this.aborted = true;
-    this.reason = reason;
-    const event = { type: 'abort', target: this };
-    for (const listener of this.listeners.keys()) {
-      listener.call(this, event);
-    }
-    this.listeners.clear();
-  }
-}
-
-class TestAbortController {
-  constructor() {
-    this.signal = new TestAbortSignal();
-  }
-
-  abort(reason) {
-    this.signal.dispatchAbort(reason);
-  }
-}
-
-// The Node 22 workflow does not guarantee a browser AbortController global.
-// Supply a deterministic test default for direct host calls; individual cases
-// can override it to assert the exact constructor delivered by the userscript.
-function createVeyraBrowserShadowHost(options = {}) {
-  return createVeyraBrowserShadowHostImpl({
-    AbortControllerImpl: TestAbortController,
-    ...options
-  });
-}
 
 function deferred() {
   let resolve;
@@ -350,9 +298,17 @@ async function main() {
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
   const browserContext = vm.createContext({
-    TextEncoder, URL, URLSearchParams, structuredClone, AbortController: TestAbortController,
+    TextEncoder, URL, URLSearchParams, AbortController,
     setTimeout, clearTimeout
   });
+  // Response.json() and structuredClone run in the browser's realm. The
+  // test's host-realm structuredClone returns host-prototype objects, which
+  // correctly fail R246's same-realm plain-data snapshot contract. Model the
+  // JSON response clone with the VM realm's JSON intrinsics instead.
+  vm.runInContext(
+    'globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
+    browserContext
+  );
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
@@ -371,103 +327,14 @@ async function main() {
   assert.equal(engineApi.production.activationAuthorized,false);
 
   let contextCalls=0;
+  let providerCalls=0;
   const runtimeRequests=[];
   const errors=[];
+  const results=[];
   let clock=1000;
   let timers=0;
   const timerFn=()=>++timers;
   const clearTimer=()=>{};
-
-  // The browser host must thread its captured AbortController into both
-  // maintained R245 consumers: request-deadline transport and own-turn poller.
-  // Stopping the explicit read-only session must abort the in-flight state GET.
-  let pinnedAbortControllerConstructions = 0;
-  class PinnedAbortController extends TestAbortController {
-    constructor() {
-      super();
-      pinnedAbortControllerConstructions += 1;
-    }
-  }
-  let transportAbortControllerOption = null;
-  let autoPlayerAbortControllerOption = null;
-  const instrumentedEngineApi = Object.create(engineApi);
-  Object.defineProperties(instrumentedEngineApi, {
-    createGameClientActionTransport: {
-      value(options) {
-        transportAbortControllerOption = options.AbortControllerImpl;
-        return engineApi.createGameClientActionTransport(options);
-      }
-    },
-    createGameClientAutoPlayer: {
-      value(options) {
-        autoPlayerAbortControllerOption = options.AbortControllerImpl;
-        return engineApi.createGameClientAutoPlayer(options);
-      }
-    }
-  });
-  const fetchStarted = deferred();
-  const fetchAborted = deferred();
-  let capturedStateSignal = null;
-  const abortControllerHost = createVeyraBrowserShadowHost({
-    engineApi: instrumentedEngineApi,
-    locationRef: { href: pageHref },
-    URLCtor: URL,
-    URLSearchParamsCtor: URLSearchParams,
-    AbortControllerImpl: PinnedAbortController,
-    fetchImpl: (url, options = {}) => {
-      capturedStateSignal = options.signal;
-      fetchStarted.resolve();
-      return new Promise((resolve, reject) => {
-        const onAbort = () => {
-          fetchAborted.resolve();
-          const error = new Error('captured AbortController cancelled the read-only state GET');
-          error.name = 'AbortError';
-          reject(error);
-        };
-        if (capturedStateSignal?.aborted === true) onAbort();
-        else capturedStateSignal?.addEventListener('abort', onAbort, { once: true });
-      });
-    },
-    getStartContext: () => ({
-      matchId: 7001,
-      pageUserId: 'u-1',
-      myBattleSide: 'ally',
-      isSoloBattle: true,
-      initialSinceLogId: 12,
-      engineInputProvider: () => { throw new Error('the pending state GET must not reach Engine input'); }
-    }),
-    setTimeoutImpl: timerFn,
-    clearTimeoutImpl: clearTimer,
-    onError: () => {}
-  });
-  assert.equal(abortControllerHost.startShadow(), true,
-    'the explicit read-only host session starts with the captured AbortController');
-  await fetchStarted.promise;
-  assert.strictEqual(transportAbortControllerOption, PinnedAbortController,
-    'the R245 deadline transport receives the exact captured AbortController');
-  assert.strictEqual(autoPlayerAbortControllerOption, PinnedAbortController,
-    'the R245 own-turn poller receives the exact captured AbortController');
-  assert.ok(capturedStateSignal && typeof capturedStateSignal.aborted === 'boolean',
-    'the real R245 state GET receives an AbortSignal from the injected constructor');
-  assert.ok(pinnedAbortControllerConstructions >= 2,
-    'the injected constructor creates both poller lifecycle and request-deadline controllers');
-  assert.equal(abortControllerHost.stop(), true,
-    'Stop invalidates the current read-only session');
-  await fetchAborted.promise;
-  assert.equal(capturedStateSignal.aborted, true,
-    'Stop propagates through the poller signal and aborts the R245 deadline-backed fetch');
-  assert.equal(pinnedAbortControllerConstructions >= 2, true);
-
-  assert.throws(() => createVeyraBrowserShadowHost({
-    engineApi,
-    locationRef: { href: pageHref },
-    getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
-    AbortControllerImpl: null,
-    setTimeoutImpl: timerFn,
-    clearTimeoutImpl: clearTimer,
-    nowImpl: () => clock
-  }), error => error?.code === 'VEYRA_BROWSER_ABORT_CONTROLLER_REQUIRED',
-  'the host rejects missing captured AbortController support before Start');
 
   // Start context is an authorization/identity boundary. Every consumed field
   // must be captured from an own data descriptor before any network request.
@@ -790,8 +657,22 @@ async function main() {
   }
 
   let receivedStartOptions = null;
+  const pollerErrorCodes = [];
+  const providerBoundaryEngineApi = Object.assign({},engineApi,{
+    createGameClientAutoPlayer(options) {
+      return engineApi.createGameClientAutoPlayer({
+        ...options,
+        onError:error=>{
+          const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)
+            ? error.code : 'UNCLASSIFIED_RUNTIME_ERROR';
+          pollerErrorCodes.push(code);
+          options.onError(error);
+        }
+      });
+    }
+  });
   const host = createVeyraBrowserShadowHost({
-    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    engineApi:providerBoundaryEngineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async(url,options)=>{
       runtimeRequests.push({url,options});
       return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
@@ -802,9 +683,10 @@ async function main() {
       assert.deepEqual(startOptions,{pageUserId:'u-1',myBattleSide:'ally'},
         'explicit panel pin values are forwarded without a hidden account lookup');
       return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
-        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
+        engineInputProvider:async()=>{providerCalls+=1;throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
     },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onResult:result=>results.push(result),
     onError:error=>errors.push(error)
   });
   assert.equal(contextCalls,0,'host construction never reads account or match context');
@@ -824,6 +706,10 @@ async function main() {
   assert.equal(runtimeRequests[0].options.redirect,'manual');
   assert.equal(runtimeRequests[0].options.cache,'no-store');
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
+  assert.equal(providerCalls,1,
+    'the poller reaches the page-owned Engine input provider after a valid state read; result='
+      + JSON.stringify(results.at(-1) ?? null) + '; hostErrors=' + JSON.stringify(errors)
+      + '; pollerErrorCodes=' + JSON.stringify(pollerErrorCodes));
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;

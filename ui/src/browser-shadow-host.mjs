@@ -525,7 +525,6 @@ export function createVeyraBrowserShadowHost({
   getStartContext,
   locationRef = globalThis.location,
   fetchImpl = globalThis.fetch,
-  AbortControllerImpl = globalThis.AbortController,
   URLCtor = globalThis.URL,
   URLSearchParamsCtor = globalThis.URLSearchParams,
   pollIntervalMs = 650,
@@ -550,9 +549,6 @@ export function createVeyraBrowserShadowHost({
   if (!locationRef || typeof locationRef.href !== 'string') fail('VEYRA_BROWSER_LOCATION_REQUIRED', 'a browser page location is required');
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
     fail('VEYRA_BROWSER_POLL_INTERVAL_INVALID', 'pollIntervalMs must be an integer between 250 and 10000');
-  }
-  if (typeof AbortControllerImpl !== 'function') {
-    fail('VEYRA_BROWSER_ABORT_CONTROLLER_REQUIRED', 'a captured AbortController constructor is required');
   }
   if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
     fail('VEYRA_BROWSER_TIMERS_REQUIRED', 'browser timeout functions are required');
@@ -1126,8 +1122,7 @@ export function createVeyraBrowserShadowHost({
       };
       const baseTransport = engineApi.createGameClientActionTransport({
         fetchImpl: guardedTransportFetch,
-        URLSearchParamsCtor,
-        AbortControllerImpl
+        URLSearchParamsCtor
       });
       if (!baseTransport || typeof baseTransport.readBattleState !== 'function'
           || typeof baseTransport.reconcileFreshState !== 'function'
@@ -1288,8 +1283,7 @@ export function createVeyraBrowserShadowHost({
         onResult: reportResult,
         onError: reportError,
         setTimeoutImpl: schedulePoll,
-        clearTimeoutImpl,
-        AbortControllerImpl
+        clearTimeoutImpl
       });
       pinned = Object.freeze({
         matchId: context.matchId,
