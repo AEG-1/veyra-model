@@ -724,6 +724,7 @@ const oneWorldTwoPoliciesDecision = chooseFromPlannerCells(plannerWorldCells.sli
 assert.equal(oneWorldTwoPoliciesDecision.chosenAction, null,
   'the outer Strategic Move consumer must not select an action from one opponent state');
 assert.equal(oneWorldTwoPoliciesDecision.chosenScore, null);
+assert.equal(oneWorldTwoPoliciesDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
 assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.chosenCandidateHandle, null);
 assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, false);
 assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
@@ -739,6 +740,7 @@ const twoWorldsOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.filt
 assert.equal(twoWorldsOnePolicyDecision.chosenAction, null,
   'the outer Strategic Move consumer must not select an action from one response policy');
 assert.equal(twoWorldsOnePolicyDecision.chosenScore, null);
+assert.equal(twoWorldsOnePolicyDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
 assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.chosenCandidateHandle, null);
 assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
 assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, false);
@@ -754,6 +756,7 @@ const diversePlannerDecision = chooseFromPlannerCells(plannerWorldCells);
 assert.ok(diversePlannerDecision.chosenAction,
   'a complete 2×2 world-policy grid with a unique robust leader may select');
 assert.ok(diversePlannerDecision.chosenScore !== null);
+assert.equal(diversePlannerDecision.chosenDecisionBasis, 'robust_maximin_across_state_policy_worlds');
 assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
 assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
 assert.equal(diversePlannerDecision.multiWorldPlanner.recommendation.reasonCode, null);
