@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.23.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.23.0';
+const PROVIDER_VERSION = '1.24.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.24.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -173,6 +173,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   exchangeCombatStatBreakdownSchema: EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA,
   exchangeCombatStatBreakdownScope: 'allow_listed_r246_components_typed_actor_target_bound_exchange_only_no_current_profile_promotion',
   resourceTransitionScope: 'same_response_actor_bound_event_transition_not_current_resource_or_decision_time',
+  effectEventScope: 'same_response_actor_bound_historical_participant_events_no_lifecycle_or_decision_promotion',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
   worldLikelihoods: 'uncalibrated_not_assigned',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
@@ -645,6 +646,224 @@ function resourceTransitionKnownnessForDigest(observations) {
   }));
 }
 
+function normalizeEventSourceValue(source, candidateFields, valueType) {
+  if (!isRecord(source)) {
+    return { value: null, knownness: 'malformed_event_source_projection',
+      sourceField: null, sourceFieldState: 'unverified', aliasFieldStates: {} };
+  }
+  const statusRead = ownField(source, 'status');
+  const fieldRead = ownField(source, 'field');
+  const fieldStateRead = ownField(source, 'fieldState');
+  const valueRead = ownField(source, 'value');
+  const statesRead = ownField(source, 'fieldStates');
+  const aliasFieldStates = {};
+  const states = statesRead.present && statesRead.status === 'present'
+    && isRecord(statesRead.value) ? statesRead.value : {};
+  for (const field of candidateFields) {
+    const state = ownField(states, field);
+    aliasFieldStates[field] = state.present && state.status === 'present'
+      && typeof state.value === 'string' ? state.value : 'unverified';
+  }
+  if (!statusRead.present || statusRead.status !== 'present'
+      || typeof statusRead.value !== 'string') {
+    return { value: null, knownness: 'malformed_event_source_status',
+      sourceField: null, sourceFieldState: 'unverified', aliasFieldStates };
+  }
+  if (statusRead.value === 'absent') {
+    return { value: null, knownness: 'source_field_absent',
+      sourceField: null, sourceFieldState: 'absent', aliasFieldStates };
+  }
+  if (statusRead.value === 'ambiguous_multiple_fields') {
+    return { value: null, knownness: 'ambiguous_multiple_source_fields',
+      sourceField: null, sourceFieldState: 'ambiguous_multiple_fields', aliasFieldStates };
+  }
+  if (statusRead.value !== 'single_field'
+      || !fieldRead.present || fieldRead.status !== 'present'
+      || typeof fieldRead.value !== 'string'
+      || !candidateFields.includes(fieldRead.value)
+      || !fieldStateRead.present || fieldStateRead.status !== 'present'
+      || typeof fieldStateRead.value !== 'string'
+      || !valueRead.present || valueRead.status !== 'present') {
+    return { value: null, knownness: 'malformed_event_source_selection',
+      sourceField: null, sourceFieldState: 'unverified', aliasFieldStates };
+  }
+
+  const raw = valueRead.value;
+  const sourceField = fieldRead.value;
+  const sourceFieldState = fieldStateRead.value;
+  if (raw === null) {
+    return { value: null, knownness: 'explicit_null',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  if (valueType === 'string') {
+    if (typeof raw !== 'string') {
+      return { value: null, knownness: 'malformed_string_type',
+        sourceField, sourceFieldState, aliasFieldStates };
+    }
+    if (!raw.trim()) {
+      return { value: null, knownness: 'malformed_empty_string',
+        sourceField, sourceFieldState, aliasFieldStates };
+    }
+    return { value: raw, knownness: 'observed_nonempty_string',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  if (typeof raw !== 'number') {
+    return { value: null, knownness: 'malformed_numeric_type',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  if (!Number.isFinite(raw)) {
+    return { value: null, knownness: 'malformed_non_finite_number',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  if (!Number.isSafeInteger(raw)) {
+    return { value: null, knownness: 'malformed_unsafe_integer',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  if (raw < 0) {
+    return { value: null, knownness: 'malformed_negative_number',
+      sourceField, sourceFieldState, aliasFieldStates };
+  }
+  return { value: raw, knownness: raw === 0
+    ? 'observed_numeric_zero' : 'observed_numeric_positive',
+  sourceField, sourceFieldState, aliasFieldStates };
+}
+
+function normalizeActorEffectEventObservations({
+  identity, matchId, observationBatch, batchCursor, rosterByKey
+} = {}) {
+  const logRows = new Map();
+  for (const row of observationBatch.logRows) {
+    if (!isRecord(row)) continue;
+    const logIdRead = ownField(row, 'logId');
+    if (logIdRead.present && logIdRead.status === 'present' && Number.isSafeInteger(logIdRead.value)) {
+      logRows.set(logIdRead.value, row);
+    }
+  }
+  const projected = [];
+  for (const row of observationBatch.effectObservations) {
+    if (!isRecord(row)) continue;
+    const rowMatchId = ownField(row, 'matchId');
+    const logId = ownField(row, 'logId');
+    const kind = ownField(row, 'kind');
+    const source = ownField(row, 'source');
+    const temporalScope = ownField(row, 'temporalScope');
+    if (!rowMatchId.present || rowMatchId.status !== 'present'
+        || String(rowMatchId.value) !== String(matchId)
+        || !logId.present || logId.status !== 'present'
+        || !Number.isSafeInteger(logId.value) || logId.value < 1
+        || logId.value > batchCursor.lastLogId
+        || logId.value <= (batchCursor.sinceLogId ?? -1)
+        || !kind.present || kind.status !== 'present'
+        || !['passive', 'status'].includes(kind.value)
+        || !source.present || source.status !== 'present' || source.value !== SOURCE
+        || !temporalScope.present || temporalScope.status !== 'present'
+        || temporalScope.value !== 'event_application_or_refresh_requires_lifecycle_reducer') continue;
+
+    const sourceLog = logRows.get(logId.value);
+    const sourceLogKind = sourceLog ? ownField(sourceLog, 'kind') : { present: false };
+    const hasDetails = sourceLog ? ownField(sourceLog, 'hasDetails') : { present: false };
+    if (!sourceLogKind.present || sourceLogKind.status !== 'present'
+        || sourceLogKind.value !== kind.value
+        || !hasDetails.present || hasDetails.status !== 'present' || hasDetails.value !== true) continue;
+
+    const actorRead = ownField(row, 'actor');
+    const targetRead = ownField(row, 'target');
+    const actor = actorRead.present && actorRead.status === 'present' && isRecord(actorRead.value)
+      ? actorRead.value : null;
+    const target = targetRead.present && targetRead.status === 'present' && isRecord(targetRead.value)
+      ? targetRead.value : null;
+    const effectRead = ownField(row, 'effectSource');
+    const durationRead = ownField(row, 'durationFullTurnsSource');
+    const effect = normalizeEventSourceValue(
+      effectRead.present && effectRead.status === 'present' ? effectRead.value : null,
+      ['effect', 'curse', 'status'], 'string');
+    const durationFullTurns = normalizeEventSourceValue(
+      durationRead.present && durationRead.status === 'present' ? durationRead.value : null,
+      ['duration_full_turns', 'duration_turns'], 'number');
+
+    const participants = [
+      { role: 'actor', source: actor, other: target },
+      { role: 'target', source: target, other: actor }
+    ];
+    for (const participant of participants) {
+      if (!participant.source) continue;
+      const key = ownField(participant.source, 'key');
+      const side = ownField(participant.source, 'side');
+      if (!key.present || key.status !== 'present'
+          || typeof key.value !== 'string' || !key.value.trim()
+          || !side.present || side.status !== 'present'
+          || !['ally', 'enemy'].includes(side.value)) continue;
+      const mapped = rosterByKey.get(side.value + '|' + key.value);
+      if (!mapped || mapped.identity.ref !== identity.ref) continue;
+
+      let counterpartRef = null;
+      let counterpartKnownness = 'other_log_participant_not_bound_to_same_response_roster';
+      if (participant.other) {
+        const otherKey = ownField(participant.other, 'key');
+        const otherSide = ownField(participant.other, 'side');
+        if (otherKey.present && otherKey.status === 'present'
+            && typeof otherKey.value === 'string' && otherKey.value.trim()
+            && otherSide.present && otherSide.status === 'present'
+            && ['ally', 'enemy'].includes(otherSide.value)) {
+          const otherMapped = rosterByKey.get(otherSide.value + '|' + otherKey.value);
+          if (otherMapped) {
+            counterpartRef = otherMapped.identity.ref;
+            counterpartKnownness = 'matched_same_response_roster_actor';
+          }
+        }
+      }
+      projected.push({
+        matchId: String(matchId),
+        logId: logId.value,
+        actorRef: identity.ref,
+        participantRole: participant.role,
+        counterpartRef,
+        counterpartKnownness,
+        kind: kind.value,
+        source: SOURCE,
+        sourcePath: 'new_logs[id=' + logId.value + '].details.formula',
+        evidenceRef: 'live-response:' + String(matchId) + ':log:' + logId.value,
+        effect,
+        durationFullTurns,
+        temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer',
+        ordering: 'response_log_id_order_not_authenticated_action_order',
+        effectOwnershipKnownness: 'log_actor_and_target_roles_do_not_identify_effect_applier_or_recipient',
+        decisionEligible: false,
+        decisionEligibilityReason: 'source_authenticated_per_event_cursor_producer_unavailable',
+        currentStatePromotion: 'forbidden_without_effect_lifecycle_reducer'
+      });
+    }
+  }
+  projected.sort((a, b) => a.logId - b.logId || a.participantRole.localeCompare(b.participantRole));
+  return projected;
+}
+
+function effectEventKnownnessForDigest(observations) {
+  return (Array.isArray(observations) ? observations : []).map(row => ({
+    logId: row.logId,
+    actorRef: row.actorRef,
+    participantRole: row.participantRole,
+    counterpartRef: row.counterpartRef,
+    kind: row.kind,
+    effect: {
+      knownness: fieldKnownnessForDigest(row.effect && row.effect.knownness),
+      sourceField: row.effect && row.effect.sourceField,
+      sourceFieldState: fieldKnownnessForDigest(row.effect && row.effect.sourceFieldState),
+      aliasFieldStates: Object.fromEntries(Object.entries(row.effect?.aliasFieldStates || {})
+        .map(([field, state]) => [field, fieldKnownnessForDigest(state)]))
+    },
+    durationFullTurns: {
+      knownness: fieldKnownnessForDigest(row.durationFullTurns && row.durationFullTurns.knownness),
+      sourceField: row.durationFullTurns && row.durationFullTurns.sourceField,
+      sourceFieldState: fieldKnownnessForDigest(row.durationFullTurns && row.durationFullTurns.sourceFieldState),
+      aliasFieldStates: Object.fromEntries(Object.entries(row.durationFullTurns?.aliasFieldStates || {})
+        .map(([field, state]) => [field, fieldKnownnessForDigest(state)]))
+    },
+    temporalScope: row.temporalScope,
+    decisionEligible: row.decisionEligible
+  }));
+}
+
 function validateObservationBatch(batch, matchId) {
   if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
@@ -652,7 +871,8 @@ function validateObservationBatch(batch, matchId) {
       || !Number.isSafeInteger(batch.turnNo) || batch.turnNo < 0
       || !Number.isSafeInteger(batch.lastLogId) || batch.lastLogId < 0
       || !Array.isArray(batch.rosterState) || !Array.isArray(batch.attackObservations)
-      || !Array.isArray(batch.resourceObservations) || !Array.isArray(batch.logRows)
+      || !Array.isArray(batch.resourceObservations) || !Array.isArray(batch.effectObservations)
+      || !Array.isArray(batch.logRows)
       || !isRecord(batch.cursor)) {
     throw new TypeError('observationBatch must be an exact R246 state-response observation');
   }
@@ -2240,6 +2460,10 @@ function buildActorRuntimeState({
     identity, matchId, observationBatch, batchCursor, rosterByKey
   });
   const resourceTransitionEvidenceRevision = sha256(resourceTransitionObservations);
+  const effectEventObservations = normalizeActorEffectEventObservations({
+    identity, matchId, observationBatch, batchCursor, rosterByKey
+  });
+  const effectEventEvidenceRevision = sha256(effectEventObservations);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -2292,6 +2516,7 @@ function buildActorRuntimeState({
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
   evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
+  evidenceRefs.push(...effectEventObservations.map(row => row.evidenceRef));
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
@@ -2357,6 +2582,8 @@ function buildActorRuntimeState({
     effectMemberObservations,
     resourceTransitionObservations,
     resourceTransitionEvidenceRevision,
+    effectEventObservations,
+    effectEventEvidenceRevision,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
@@ -2456,8 +2683,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         .filter(ref => typeof ref === 'string' && ref.length > 0);
       const resourceEvidenceRefs = actorStates.flatMap(actor =>
         (actor.resourceTransitionObservations || []).map(row => row.evidenceRef));
+      const effectEventEvidenceRefs = actorStates.flatMap(actor =>
+        (actor.effectEventObservations || []).map(row => row.evidenceRef));
       const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
-        ...effectEvidenceRefs, ...resourceEvidenceRefs];
+        ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -2492,6 +2721,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
+        effectEvents: effectEventKnownnessForDigest(teammate.effectEventObservations),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
           missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
@@ -2517,6 +2747,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           .map(row => [row.field, rowKnownnessForDigest(row)])),
         controlledActorResourceTransitions: resourceTransitionKnownnessForDigest(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
+        controlledActorEffectEvents: effectEventKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.effectEventObservations),
         controlledActorEngineRoster: {
           readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
           missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
@@ -2579,6 +2811,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               opponent.exchangeStatBreakdownObservations),
             status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
+            effectEvents: effectEventKnownnessForDigest(opponent.effectEventObservations),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
               missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
@@ -2613,6 +2846,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
         resourceTransitionObservations: stableValue(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
+        effectEventObservations: stableValue(
+          worldContext.controlledActorRuntimeState.effectEventObservations),
+        effectEventEvidenceRevision: worldContext.controlledActorRuntimeState.effectEventEvidenceRevision,
         exchangeStatBreakdownObservations: stableValue(
           worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
         effectMemberObservations: stableValue(
@@ -2632,6 +2868,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         exchangeStatBreakdownObservations: stableValue(teammate.exchangeStatBreakdownObservations),
         statusObservations: stableValue(teammate.statusObservations),
         resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
+        effectEventObservations: stableValue(teammate.effectEventObservations),
+        effectEventEvidenceRevision: teammate.effectEventEvidenceRevision,
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
         unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
@@ -2650,6 +2888,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           exchangeStatBreakdownObservations: stableValue(opponent.exchangeStatBreakdownObservations),
           statusObservations: stableValue(opponent.statusObservations),
           resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
+          effectEventObservations: stableValue(opponent.effectEventObservations),
+          effectEventEvidenceRevision: opponent.effectEventEvidenceRevision,
           effectMemberObservations: stableValue(opponent.effectMemberObservations),
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
@@ -3022,6 +3262,8 @@ function buildOpponentRuntimeStateBelief({
       effectMemberObservations: controlledActor.effectMemberObservations,
       resourceTransitionEvidenceRevision: controlledActor.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: controlledActor.resourceTransitionObservations,
+      effectEventEvidenceRevision: controlledActor.effectEventEvidenceRevision,
+      effectEventObservations: controlledActor.effectEventObservations,
       engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
@@ -3059,7 +3301,9 @@ function buildOpponentRuntimeStateBelief({
         effectMemberObservations: normalizeCurrentEffectMemberObservations(
           effectMemberObservationSnapshot, identity, matchId, observationBatch),
         resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
-        resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || []
+        resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || [],
+        effectEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.effectEventEvidenceRevision || null,
+        effectEventObservations: runtimeStateByRef.get(identity.ref)?.effectEventObservations || []
       };
     }),
     teammates: currentViewerBindingVerified ? teammates.map(unit => ({
@@ -3069,6 +3313,8 @@ function buildOpponentRuntimeStateBelief({
       statusObservations: unit.statusObservations,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
+      effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
+      effectEventObservations: unit.effectEventObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3085,6 +3331,8 @@ function buildOpponentRuntimeStateBelief({
       statusObservations: unit.statusObservations,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
+      effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
+      effectEventObservations: unit.effectEventObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3237,6 +3485,8 @@ function buildOpponentRuntimeStateBelief({
       privateProfileRevisionKnown: false,
       observedResourceTransitionCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
+      observedEffectEventParticipantCount: [controlledActor, ...teammates, ...opponents]
+        .reduce((sum, unit) => sum + unit.effectEventObservations.length, 0),
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
