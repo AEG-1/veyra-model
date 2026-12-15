@@ -337,6 +337,88 @@ assert.equal(supportedPublicStateActionSelection.candidateScores.find(score =>
   score.candidateId === 'public-state-action-supported-candidate').featureTransform,
 ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
 'v2 interaction candidates pass the direct selector once the independent row floor is met');
+
+// Synthetic structural positive control: a deliberately XOR-shaped response
+// exists only in the product of a public status burden and newest public action.
+// Separate source-match clusters prove the v2 basis can express this pattern
+// when a plain additive linear model cannot. This is not game-outcome evidence,
+// calibration, or WPR qualification.
+const statusActionFeature = 'self_public_effect_stack_mean_norm';
+const statusActionLagFeature = 'sequence_lag_1_actor_is_opponent';
+const syntheticStatusActionOptions = { epochs: 300, learningRate: 0.05, lambda: 0.01 };
+function buildSyntheticStatusActionRows(split, firstClusterIndex) {
+  const result = [];
+  for (let clusterIndex = 0; clusterIndex < 6; clusterIndex += 1) {
+    for (let rowIndex = 0; rowIndex < 98; rowIndex += 1) {
+      const combination = (rowIndex + clusterIndex) % 4;
+      const statusBurden = combination >> 1;
+      const newestOpponentAction = combination & 1;
+      const features = Object.fromEntries(providerFeatureNames.map(name => [name, 0]));
+      features[statusActionFeature] = statusBurden;
+      features[statusActionLagFeature] = newestOpponentAction;
+      result.push({
+        receiptSha256: Learning.digest({ split, clusterIndex, rowIndex }),
+        sourceMatchClusterId: (firstClusterIndex + clusterIndex).toString(16).padStart(64, '0'),
+        terminalOutcome: statusBurden !== newestOpponentAction
+          ? 'policy_side_win' : 'opponent_side_win',
+        features
+      });
+    }
+  }
+  return result;
+}
+const syntheticStatusActionTrainingRows = buildSyntheticStatusActionRows('training', 91);
+const syntheticStatusActionSelectionRows = buildSyntheticStatusActionRows('selection', 101);
+const syntheticStatusActionLabels = syntheticStatusActionTrainingRows.map(row =>
+  row.terminalOutcome === 'policy_side_win' ? 1 : 0);
+const syntheticStatusActionWeights = syntheticStatusActionTrainingRows.map(() => 1 / 98);
+const syntheticStatusActionVectors = syntheticStatusActionTrainingRows.map(row =>
+  providerFeatureNames.map(name => row.features[name]));
+const syntheticLinearFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: syntheticStatusActionVectors,
+  labels: syntheticStatusActionLabels,
+  sampleWeights: syntheticStatusActionWeights,
+  ...syntheticStatusActionOptions
+});
+const syntheticInteractionFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: syntheticStatusActionVectors.map(vector =>
+    ContinuationModel.projectCandidateContinuationVector(
+      vector, providerFeatureNames, ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2
+    )),
+  labels: syntheticStatusActionLabels,
+  sampleWeights: syntheticStatusActionWeights,
+  ...syntheticStatusActionOptions
+});
+const syntheticStatusActionSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'synthetic-linear-additive-reference',
+      modelFamily: 'linear_logistic',
+      featureTransform: 'identity_v1',
+      trainerOptions: syntheticStatusActionOptions,
+      coefficients: syntheticLinearFit.coefficients
+    },
+    {
+      candidateId: 'synthetic-public-status-action-interaction',
+      modelFamily: 'interaction_logistic',
+      featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+      trainerOptions: syntheticStatusActionOptions,
+      coefficients: syntheticInteractionFit.coefficients
+    }
+  ],
+  selectionRows: syntheticStatusActionSelectionRows,
+  featureNames: providerFeatureNames
+});
+const syntheticLinearLoss = syntheticStatusActionSelection.candidateScores.find(score =>
+  score.candidateId === 'synthetic-linear-additive-reference').weightedLogLoss;
+const syntheticInteractionLoss = syntheticStatusActionSelection.candidateScores.find(score =>
+  score.candidateId === 'synthetic-public-status-action-interaction').weightedLogLoss;
+assert.equal(syntheticStatusActionSelection.selectedCandidateId,
+  'synthetic-public-status-action-interaction');
+assert.ok(syntheticInteractionLoss < syntheticLinearLoss,
+  'the v2 interaction can fit the held-out status/action product pattern better than the additive linear reference');
+assert.equal(syntheticStatusActionSelection.sourceMatchClusterCount, 6);
+assert.equal(syntheticStatusActionSelection.decisiveSourceMatchClusterCount, 6);
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
