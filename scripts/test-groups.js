@@ -11,6 +11,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
+    'tests/native-turn-support-shield-transaction-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
     'tests/burn-counter-own-data-contract.cjs',
     'tests/miracle-thread-owner-turn-counter-contract.cjs',
@@ -28,6 +29,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/status-proc-duration-preflight.cjs',
     'tests/unknown-trigger-proc-no-sampling.cjs',
     'tests/witch-hunt-mark-own-data-contract.cjs',
+    'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
+    'tests/witch-hunt-live-source-noninference-contract.cjs',
     'tests/timed-curse-safe-integer-duration.cjs',
     'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
@@ -70,8 +73,8 @@ const TEST_GROUPS = Object.freeze({
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
     'tests/game-client-action-transport-r250-contract.cjs',
-    'tests/current-viewer-token-cost-evidence.cjs',
     'tests/current-viewer-provider-composition-boundary.cjs',
+    'tests/current-viewer-token-cost-evidence.cjs',
     'tests/native-action-target-identity-contract-r817.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',
     'tests/game-client-log-observation-r246-contract.cjs',
@@ -127,7 +130,7 @@ const TEST_GROUPS = Object.freeze({
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
-    'tests/capture-manifest-loadout-evidence-r247-r439.cjs',
+    'tests/capture-manifest-loadout-evidence-r247-r439.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',
