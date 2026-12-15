@@ -832,24 +832,28 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     fail('STRATEGY_TARGET_COVERAGE_MISSING',
       `${skill.name} targetProvider requires coverage for every roster member`);
   }
+  const coverageData = readOwnDataTargetRecord(
+    coverage, skill.name + ' target coverage', 'STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID');
   const allowedFields = ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits'];
-  const unknownFields = Object.keys(coverage).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverage, key));
+  const unknownFields = Object.keys(coverageData).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverageData, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
       `${skill.name} target coverage must contain exactly evaluatedUnitIds, eligibleUnitIds and excludedUnits`,
       { missingFields, unknownFields: unknownFields.sort() });
   }
-  for (const field of allowedFields) {
-    if (!Array.isArray(coverage[field])) {
-      fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
-        `${skill.name} target coverage ${field} must be an array`, { field });
-    }
-  }
+  const evaluatedRaw = readOwnDataTargetArray(
+    coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const eligibleRaw = readOwnDataTargetArray(
+    coverageData.eligibleUnitIds, skill.name + ' eligibleUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+  const excludedRaw = readOwnDataTargetArray(
+    coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
 
-  const rosterIds = roster.map(unit => String(unit.id));
+  const rosterIds = roster.map((unit, index) => normalizeNativeTargetIdentity(
+    unit.id, skill.name + ' roster[' + index + '].id', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   const rosterSet = new Set(rosterIds);
-  const evaluated = coverage.evaluatedUnitIds.map(String);
+  const evaluated = evaluatedRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (evaluated.some(id => !id.trim()) || new Set(evaluated).size !== evaluated.length
       || evaluated.length !== rosterIds.length || evaluated.some(id => !rosterSet.has(id))
       || rosterIds.some(id => !evaluated.includes(id))) {
@@ -858,7 +862,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { rosterIds, evaluatedUnitIds: evaluated });
   }
 
-  const eligible = coverage.eligibleUnitIds.map(String);
+  const eligible = eligibleRaw.map((id, index) => normalizeNativeTargetIdentity(
+    id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (eligible.some(id => !id.trim()) || new Set(eligible).size !== eligible.length
       || eligible.some(id => !rosterSet.has(id))) {
     fail('STRATEGY_TARGET_COVERAGE_ELIGIBLE_INVALID',
@@ -866,7 +871,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { eligibleUnitIds: eligible });
   }
   const eligibleSet = new Set(eligible);
-  const vacantIds = roster.filter(unit => unit.slotVacant === true).map(unit => String(unit.id));
+  const vacantIds = roster.filter(unit => unit.slotVacant === true)
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' vacant roster ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   const wronglyEligibleVacancies = vacantIds.filter(id => eligibleSet.has(id));
   if (wronglyEligibleVacancies.length) {
     fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
@@ -875,17 +882,18 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   }
 
   const excluded = new Map();
-  for (const row of coverage.excludedUnits) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) {
-      fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
-        `${skill.name} excluded-unit assessments must be objects`);
-    }
+  for (const [index, rawRow] of excludedRaw.entries()) {
+    const row = readOwnDataTargetRecord(
+      rawRow, skill.name + ' excludedUnits[' + index + ']',
+      'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
     const keys = Object.keys(row).sort();
     if (keys.length !== 3 || keys[0] !== 'evidence' || keys[1] !== 'reason' || keys[2] !== 'unitId') {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusions must contain exactly unitId, reason and evidence`, { fields: keys });
     }
-    const id = String(row.unitId);
+    const id = normalizeNativeTargetIdentity(
+      row.unitId, skill.name + ' excludedUnits[' + index + '].unitId',
+      'STRATEGY_TARGET_COVERAGE_ID_INVALID');
     if (!id.trim() || !rosterSet.has(id) || eligibleSet.has(id) || excluded.has(id)) {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusion ${id || '(blank)'} is unknown, duplicated or also eligible`, { unitId: id });
@@ -900,7 +908,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
 
   const incorrectlyClassifiedVacancies = vacantIds.filter(id => excluded.get(id)?.reason !== 'vacant_slot');
   const realCombatantsMarkedVacant = roster.filter(unit => unit.slotVacant !== true)
-    .map(unit => String(unit.id)).filter(id => excluded.get(id)?.reason === 'vacant_slot');
+    .map(unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' roster unit ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'))
+    .filter(id => excluded.get(id)?.reason === 'vacant_slot');
   if (incorrectlyClassifiedVacancies.length || realCombatantsMarkedVacant.length) {
     fail('STRATEGY_TARGET_VACANCY_EXCLUSION_INVALID',
       `${skill.name} target coverage must exclude every vacancy as vacant_slot and must not label a real combatant vacant`,
@@ -916,8 +926,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   }
 
   const candidateIds = validatedSpecs.flatMap(spec => [
-    ...(spec.targetId == null ? [] : [String(spec.targetId)]),
-    ...spec.targetIds.map(String)
+    ...(spec.targetId == null ? [] : [spec.targetId]),
+    ...spec.targetIds
   ]);
   if (skill.kind === 'support') {
     if (candidateIds.some(id => !eligibleSet.has(id))) {
@@ -966,7 +976,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       if (!expectedPairs.has(key) || seenPairs.has(key)) {
         fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INVALID',
           'Aegis target provider supplied an unknown or duplicate enemy/recipient-set combination', {
-            targetId: String(spec.targetId), recipientIds: spec.targetMetadata?.aegisRecipientIds || []
+            targetId: spec.targetId, recipientIds: spec.targetMetadata?.aegisRecipientIds || []
           });
       }
       seenPairs.add(key);
