@@ -66,7 +66,7 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     ply: 1
   });
   const accessorInput = buildSelector(accessorTarget);
-  const accessorPublic = accessorInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  const accessorPublic = accessorInput.observation.units.find(unit => unit.ref === 'opponent:1').public;
   assert.equal(getterCalls, 0,
     'all five own accessor-backed R246 mechanic fields must remain uninvoked at the actor-observation boundary');
   for (const field of typedMechanicFields) {
@@ -90,7 +90,7 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     burnActionPending: true
   });
   const inheritedInput = buildSelector(inheritedTarget);
-  const inheritedPublic = inheritedInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  const inheritedPublic = inheritedInput.observation.units.find(unit => unit.ref === 'opponent:1').public;
   for (const field of typedMechanicFields) {
     assert.equal(Object.hasOwn(inheritedPublic, field), false,
       field + ' must not be promoted from an inherited mechanic status');
@@ -112,7 +112,7 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     frostfireEffects: [{ remainingDamage: 12 }]
   };
   const validInput = buildSelector(validTarget);
-  const validPublic = validInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  const validPublic = validInput.observation.units.find(unit => unit.ref === 'opponent:1').public;
   assert.equal(validPublic.stunTurns, 2,
     'a valid own-data positive stun counter remains available to R376/R382');
   assert.equal(validPublic.burnTurns, 1);
@@ -146,7 +146,7 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     frostfireEffects: [unsafeFrostfire]
   };
   const nestedAccessorInput = buildSelector(nestedAccessorTarget);
-  const nestedAccessorPublic = nestedAccessorInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  const nestedAccessorPublic = nestedAccessorInput.observation.units.find(unit => unit.ref === 'opponent:1').public;
   assert.equal(nestedGetterCalls, 0,
     'nested effect/frostfire accessors must remain uninvoked while taking the selector snapshot');
   assert.deepEqual(nestedAccessorPublic.effects, []);
@@ -164,7 +164,7 @@ const StrategicPolicy = require('../src/strategy/strategic_policy.js');
     burnTurns: '2'
   };
   const malformedInput = buildSelector(malformedTarget);
-  const malformedPublic = malformedInput.observation.units.find(unit => unit.ref === 'enemy:1').public;
+  const malformedPublic = malformedInput.observation.units.find(unit => unit.ref === 'opponent:1').public;
   assert.equal(Object.hasOwn(malformedPublic, 'stunTurns'), false,
     'fractional mechanic counters are unknown at the actor-observation boundary');
   assert.equal(Object.hasOwn(malformedPublic, 'burnTurns'), false,
