@@ -215,7 +215,11 @@ for (const accessorField of ['effect', 'chance']) {
       decision = policy.chooseStrategicMove({
         state: { combatants: [actor, target] },
         actorId: actor.id,
-        legalActions: [action],
+        legalActions: [action, {
+          ...action,
+          actionId: 'one-ply-safe-sibling-' + field,
+          procConfig: []
+        }],
         luckSamples: 0,
         randomSeed: 81020
       });
@@ -226,15 +230,19 @@ for (const accessorField of ['effect', 'chance']) {
       'one-ply Strategic Move must abstain on accessor-backed ' + field);
     assert.equal(decision.chosenAction, null, field + ' must not produce a chosen action');
     assert.equal(decision.chosenScore, null, field + ' must not produce a policy score');
-    assert.equal(decision.rankedActions[0].rankingEligible, false,
-      field + ' must be excluded from decision ranking');
-    assert.equal(decision.rankedActions[0].decisionScore, null,
-      field + ' must not receive a candidate score');
-    assert.deepEqual(decision.rankedActions[0].inputValidation, {
+    const rejected = decision.rankedActions.find(row => row.inputValidation?.field === field);
+    const validSibling = decision.rankedActions.find(row =>
+      row.action.actionId === 'one-ply-safe-sibling-' + field);
+    assert.ok(rejected, field + ' must retain its rejected candidate diagnostics');
+    assert.equal(rejected.rankingEligible, false, field + ' must be excluded from decision ranking');
+    assert.equal(rejected.decisionScore, null, field + ' must not receive a candidate score');
+    assert.deepEqual(rejected.inputValidation, {
       status: 'rejected',
       code: 'STRATEGY_PROC_CONFIG_INVALID',
       field
     }, field + ' must retain the structured input rejection');
+    assert.ok(validSibling?.rankingEligible,
+      'the positive sibling remains diagnosable, but cannot win an incomplete candidate set');
     assert.equal(getterCalls, 0, field + ' getter must not execute in one-ply Strategic Move');
     assert.equal(policyDraws, 0, field + ' rejection must precede one-ply RNG draws');
     assert.deepEqual([actor, target], before,
