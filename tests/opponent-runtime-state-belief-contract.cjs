@@ -490,11 +490,10 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   // identity and source digest.
   const forgedOpponentSnapshot = {
     ...belief.opponents[0],
-    statusObservations: belief.opponents[0].statusObservations.map(row =>
-      row.field === 'poisonTurns'
-        ? { ...row, value: 999, knownness: 'observed_numeric_positive',
-          sourceFieldState: 'number_positive' }
-        : row),
+    publicState: {
+      ...belief.opponents[0].publicState,
+      hp: { ...belief.opponents[0].publicState.hp, value: 999 }
+    },
     directCombatStatObservations: belief.opponents[0].directCombatStatObservations.map(row =>
       row.field === 'attack_core'
         ? { ...row, value: 999 }
@@ -511,7 +510,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.throws(() => projectOpponentRuntimeStateFeatures(forgedBelief),
     error => error instanceof TypeError
       && error.message === 'belief must retain exact source-issued immutable R246 actor-world snapshot',
-    'a borrowed inventory capability must not authorize modified actor status/stat values');
+    'a borrowed inventory capability must not authorize modified public/combat-stat values');
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
