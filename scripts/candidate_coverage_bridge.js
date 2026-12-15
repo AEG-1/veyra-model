@@ -599,7 +599,13 @@ function createR173LegalActionSetFromR514({
   if (new Set(allDeclaredNames).size !== allDeclaredNames.length) {
     fail('canonical class catalog contains duplicate action names');
   }
-  const manifestNames = actorManifest.skillNames.map(name => requireText(name, 'manifest skill name'));
+  const manifestNames = actorManifest.skillNames.map(name => {
+    const identity = requireStringIdentity(name, 'manifest skill name', 'R550_SKILL_NAME_INVALID');
+    if (identity.trim() !== identity) {
+      fail('manifest skill names must use exact canonical catalog identities', 'R550_SKILL_NAME_INVALID');
+    }
+    return identity;
+  });
   const manifestNameSet = new Set(manifestNames);
   if (manifestNameSet.size !== manifestNames.length
       || manifestNames.some(name => !allDeclaredNames.includes(name))) {
