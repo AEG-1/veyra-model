@@ -970,7 +970,7 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
         expected.skillName === 'Aegis Intervention'
           ? { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' }
           : (expected.skillName === 'Heal' || expected.descriptorKind === 'heal')
-            ? { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' }
+            ? { disposition: 'excluded_incomplete', reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN' }
             : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
               ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
               : null;
