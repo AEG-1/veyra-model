@@ -5499,11 +5499,26 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
+    // Explicit synthetic mechanics are test operands, not source observations
+    // or accepted R509 evidence. They isolate safe Slash scoring while Heal
+    // outcomes remain unresolved and block global selection.
     const strategyRoster = bridge.roster.map(unit => ({
       ...unit,
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
       chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5537,15 +5552,13 @@ async function main() {
     const rankedSlash = mixedDecision.rankedActions.filter(row => row.action.skill.name === 'Slash');
     assert.equal(rankedHeal.length, 5);
     assert.equal(rankedHeal.every(row => row.decisionScore === null
-      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true);
+      && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
-    assert.equal(rankedSlash.every(row => row.decisionScore === null
-      && row.rankingEligible === false
-      && row.deterministic?.status === 'inputs_unavailable'
-      && row.decisionBasis === 'unresolved_action_outcome'), true,
-      'unknown mechanic state preserves legal Slash candidates without ranking them');
-    assert.equal(mixedDecision.selectionBlockers.length, 6,
-      'five unresolved Heal outcomes and the independent mechanic-state blocker remain visible');
+    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)
+      && row.rankingEligible === true), true,
+      'complete test-only same-response operands keep independently safe Slash diagnostics scoreable');
+    assert.equal(mixedDecision.selectionBlockers.length, 5,
+      'all five unresolved Heal outcomes remain visible as the sole global selection blockers');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,
@@ -5606,6 +5619,18 @@ async function main() {
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
       chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5664,6 +5689,18 @@ async function main() {
           shield: Number.isFinite(unit.shield) ? unit.shield : 0,
           resource: Number.isFinite(unit.resource) ? unit.resource : 0,
           chaosMarks: 0,
+          stunTurns: 0,
+          burnTurns: 0,
+          burnDamagePenaltyActive: false,
+          burnActionPending: false,
+          sourceFieldStates: {
+            ...(unit.sourceFieldStates || {}),
+            chaosMarks: 'number_zero',
+            stunTurns: 'number_zero',
+            burnTurns: 'number_zero',
+            burnDamagePenaltyActive: 'boolean_false',
+            burnActionPending: 'boolean_false'
+          },
           attackCore: 100,
           attackEquipment: 0,
           petAttackContribution: 0,
