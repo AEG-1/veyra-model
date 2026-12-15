@@ -129,4 +129,93 @@ function assertRejectedWithoutOwnerStartMutation(owner, target, expectedReason, 
   assertRejectedWithoutOwnerStartMutation(owner, target, 'invalid_value');
 }
 
+
+/*
+ * Shield-residual overlap checks are also behind the own-data preflight.
+ * A valid own Boolean remains readable through its descriptor while a
+ * caller Proxy [[Get]] trap for witchHuntEnabled must stay completely inert.
+ */
+function assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id, shieldKind, expectedCode
+}) {
+  const owner = makeOwner(id);
+  owner.class = 'Paladin';
+  const grant = shieldKind === 'support_bundle'
+    ? effects.applyRadiantGuardSacredOathBundle(owner, {
+      applierId: owner.id, connectedHit: true
+    })
+    : effects.applySacredOathShield(owner, {
+      applierId: owner.id, connectedHit: true
+    });
+  assert.ok(grant.shieldAdded > 0);
+  assert.equal(owner.witchHuntEnabled, true);
+  const target = makeTarget(id + '-target');
+  const getCalls = { count: 0 };
+  const proxyOwner = new Proxy(owner, {
+    get(targetObject, property, receiver) {
+      if (property === 'witchHuntEnabled') {
+        getCalls.count += 1;
+        throw new Error('witchHuntEnabled must be consumed from its own data descriptor');
+      }
+      return Reflect.get(targetObject, property, receiver);
+    }
+  });
+  const before = {
+    hp: owner.hp,
+    shield: owner.shield,
+    poisonTurns: owner.poisonTurns,
+    resource: owner.resource,
+    advancedResource: owner.advancedResource,
+    stunTurns: owner.stunTurns,
+    dotOwnerStartTicksApplied: owner.dotOwnerStartTicksApplied,
+    sacredOathShieldLayer: owner.sacredOathShieldLayer
+      ? { ...owner.sacredOathShieldLayer } : null,
+    radiantGuardSacredOathBundle: owner.radiantGuardSacredOathBundle
+      ? {
+        ...owner.radiantGuardSacredOathBundle,
+        components: owner.radiantGuardSacredOathBundle.components.map(row => ({ ...row }))
+      } : null,
+    targetHp: target.hp,
+    targetWitchMarks: target.witchMarks
+  };
+
+  assert.throws(() => prepare(proxyOwner, target), error => {
+    assert.equal(error.code, expectedCode);
+    assert.deepEqual(error.pendingPhases, ['witch_hunt']);
+    return true;
+  });
+  assert.equal(getCalls.count, 0,
+    'owner-start shield overlap checks must use the captured Witch Hunt Boolean');
+  assert.equal(owner.hp, before.hp);
+  assert.equal(owner.shield, before.shield);
+  assert.equal(owner.poisonTurns, before.poisonTurns,
+    'unresolved shield overlap must not tick Poison');
+  assert.equal(owner.resource, before.resource,
+    'unresolved shield overlap must not grant base resource');
+  assert.equal(owner.advancedResource, before.advancedResource,
+    'unresolved shield overlap must not grant advanced resource');
+  assert.equal(owner.stunTurns, before.stunTurns);
+  assert.equal(owner.dotOwnerStartTicksApplied, before.dotOwnerStartTicksApplied);
+  assert.deepEqual(owner.sacredOathShieldLayer, before.sacredOathShieldLayer);
+  assert.deepEqual(owner.radiantGuardSacredOathBundle, before.radiantGuardSacredOathBundle);
+  assert.equal(target.hp, before.targetHp);
+  assert.equal(target.witchMarks, before.targetWitchMarks);
+}
+
+// The composite support-bundle residual path inspects its pending phase list
+// before expiry; its Witch Hunt overlap must not execute Proxy [[Get]].
+assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id: 'witch-owner-flag-support-bundle-get-trap',
+  shieldKind: 'support_bundle',
+  expectedCode: 'NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED'
+});
+
+// The standalone Sacred Oath residual path has its own pending phase list and
+// must consume the same captured own-data Boolean without Proxy [[Get]].
+assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id: 'witch-owner-flag-sacred-oath-get-trap',
+  shieldKind: 'sacred_oath',
+  expectedCode: 'NATIVE_TURN_SACRED_OATH_EXPIRY_PHASE_UNRESOLVED'
+});
+
 console.log('Witch Hunt Native owner flag descriptor contract passed.');
