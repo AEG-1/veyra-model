@@ -617,6 +617,7 @@ async function runScenario({
             // Explicit synthetic combat-profile inputs for the positive
             // controlled fixture only; these are not R244 source claims.
             chaosMarks: 0,
+            stunTurns: 0,
             // Preserve the controlled actor's same-response R244 resource;
             // only non-viewer synthetic combatants receive a test default.
             resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
