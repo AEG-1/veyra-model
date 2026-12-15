@@ -1734,4 +1734,23 @@ for (const [field, inheritedValue] of [
   }, 'malformed status object classification must not inspect the nested value');
 }
 
+// An issued normalized snapshot cannot be paired with a different raw
+// response object. This prevents the optional fast path from becoming a
+// caller-mintable bypass around R244 source-response identity.
+{
+  const sourcePayload = battlePayload();
+  const normalized = normalize(sourcePayload);
+  const snapshot = gameClientState.readNormalizedR244StateSnapshot(normalized);
+  assert.ok(snapshot);
+  assert.equal(Object.isFrozen(snapshot), true);
+  const foreignPayload = battlePayload();
+  assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
+    payload: foreignPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    normalizedStateSnapshot: snapshot
+  }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NORMALIZED_SNAPSHOT_INVALID',
+  'the frozen R244 snapshot must remain bound to the exact raw response object that issued it');
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
