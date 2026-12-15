@@ -1168,6 +1168,20 @@ async function main() {
         });
       }
     }
+    ,
+    {
+      label: 'Runic skill co-grant',
+      className: 'Magic Knight',
+      layerField: 'coGrantShieldBundle',
+      grant(owner) {
+        return api.effects.applyRunicSkillShieldCoGrantBundle(owner, 100, {
+          skillName: 'Eclipse Sever',
+          applierId: owner.id,
+          fullRunicEnergyConsumed: true,
+          connectedHit: true
+        });
+      }
+    }
   ]) {
     for (const blockedField of ['shield', row.layerField]) {
       const owner = makeCombatant('read-only-grant-' + row.label + '-' + blockedField, {
