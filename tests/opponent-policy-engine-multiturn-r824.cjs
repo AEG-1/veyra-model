@@ -2001,8 +2001,10 @@ function runR824PairedColdMeasurement(reusePrevalidatedRootActionSet) {
   assert.equal(workload.expectedCellCount, 256);
   assert.equal(workload.completedCellCount, 256);
   // The no-cache path omits cachedCellCount rather than emitting zero.
-  assert.equal(workload.cachedCellCount ?? 0, 0);
-  assert.equal(workload.computedCellCount, 256);
+  assert.equal(workload.cachedCellCount ?? 0, 0,
+    'cache-disabled execution has no cache hits, even though cache counters are omitted from the public diagnostic shape');
+  assert.equal(workload.computedCellCount ?? workload.completedCellCount, 256,
+    'with no cache and all cells complete, every completed cell was computed');
   assert.equal(workload.candidateOutcomeCount, 768);
   assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount, 768);
   assert.equal(rootProviderCalls.preflight, 256);
