@@ -1,8 +1,6 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
-const CandidateContinuationWprModel = __require('training/wpr/candidate_continuation_wpr_model.js');
-const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -1242,6 +1240,11 @@ function createCandidateContinuationWprEvaluator({
   receiptValidator,
   id = null
 } = {}) {
+  // Lazy resolution avoids a module-initialization cycle: the R419 row factory
+  // imports this inference module for receipt validation, while the R419 model
+  // itself imports that row factory through the population gate.
+  const CandidateContinuationWprModel = __require('training/wpr/candidate_continuation_wpr_model.js');
+  const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
   const immutableModel = immutableSnapshot(model);
   const immutableCalibration = immutableSnapshot(calibration);
   CandidateContinuationWprModel.validateCandidateContinuationWprModel(immutableModel);
@@ -1321,6 +1324,8 @@ function createCandidateContinuationWprEvaluator({
       schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
       evaluatorId,
       ...prediction,
+      worldId: validated.sourceWorldIdentity.worldId,
+      knownnessSha256: validated.sourceWorldIdentity.knownnessSha256,
       candidateHandle: validated.candidateHandle,
       rootActionSha256: validated.rootActionSha256,
       verifiedRootActionSha256: validated.verifiedRootActionSha256,
