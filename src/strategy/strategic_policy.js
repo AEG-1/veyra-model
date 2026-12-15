@@ -2993,7 +2993,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
                   candidateHandle: handle,
                   worldId,
                   opponentPolicyIdentity: policy,
-                  status: 'available',
+                  status: 'calibrated_diagnostic_only_unqualified',
                   probability: forecast.probability,
                   rawProbability: forecast.rawProbability,
                   modelSha256: forecast.modelSha256,
@@ -3152,30 +3152,35 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     const continuationWprRows = candidateContinuationWprRows.filter(
       row => row.candidateHandle === `candidate:${candidateIndex}`
     );
-    const availableContinuationRows = continuationWprRows.filter(row => row.status === 'available');
-    const completeContinuationForecast = candidateContinuationWprEvaluator !== null
+    const calibratedDiagnosticRows = continuationWprRows.filter(
+      row => row.status === 'calibrated_diagnostic_only_unqualified'
+    );
+    const completeCalibratedDiagnosticGrid = candidateContinuationWprEvaluator !== null
       && continuationWprRows.length === cells.length
-      && availableContinuationRows.length === cells.length;
-    const minimumContinuationProbability = completeContinuationForecast
-      ? Math.min(...availableContinuationRows.map(row => row.probability)) : null;
+      && calibratedDiagnosticRows.length === cells.length;
     const candidateContinuationWpr = candidateContinuationWprEvaluator === null
-      ? { status: 'not_requested', evaluatedReceiptCount: 0, minimumProbabilityOverEnumeratedCells: null }
+      ? { status: 'not_requested', evaluatedReceiptCount: 0, decisionInfluenceAuthorized: false }
       : {
         status: continuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
           ? 'unvalidated_evaluator_output'
-          : (completeContinuationForecast
-            ? 'available'
-            : (availableContinuationRows.length > 0
-              ? 'partially_available'
+          : (completeCalibratedDiagnosticGrid
+            ? 'calibrated_diagnostic_only_unqualified'
+            : (calibratedDiagnosticRows.length > 0
+              ? 'partial_calibrated_diagnostic_only_unqualified'
               : (continuationWprRows.some(row => row.status === 'model_unavailable')
                 ? 'model_unavailable' : 'no_authentic_receipts_available'))),
         evaluatedReceiptCount: continuationWprRows.filter(row =>
-          row.status === 'available'
+          row.status === 'calibrated_diagnostic_only_unqualified'
           || row.status === 'model_unavailable'
           || row.status === 'unvalidated_evaluator_output').length,
         expectedReceiptCount: cells.length,
-        availableForecastCount: availableContinuationRows.length,
-        minimumProbabilityOverEnumeratedCells: minimumContinuationProbability,
+        calibratedDiagnosticCount: calibratedDiagnosticRows.length,
+        diagnosticProbabilityRange: calibratedDiagnosticRows.length
+          ? {
+            min: Math.min(...calibratedDiagnosticRows.map(row => row.probability)),
+            max: Math.max(...calibratedDiagnosticRows.map(row => row.probability))
+          } : null,
+        decisionInfluenceAuthorized: false,
         modelUnavailableCount: continuationWprRows.filter(row => row.status === 'model_unavailable').length,
         unvalidatedEvaluatorOutputCount: continuationWprRows.filter(row =>
           row.status === 'unvalidated_evaluator_output').length,
@@ -3197,27 +3202,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
     || a.worstCaseRegret - b.worstCaseRegret
     || a.rankRange.worst - b.rankRange.worst
-    // Calibrated R419 continuation WPR is a conservative tie-break only. It
-    // cannot override a strictly better rollout utility/regret/rank result,
-    // and both candidates need complete authenticated cell coverage.
-    || (a.candidateContinuationWpr.status === 'available'
-      && b.candidateContinuationWpr.status === 'available'
-      ? b.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
-        - a.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
-      : 0)
     || a.candidateIndex - b.candidateIndex);
   const first = rankedCandidates[0];
   const second = rankedCandidates[1];
-  const baseRobustMetricsTie = Boolean(second)
-    && first.worstCaseUtility === second.worstCaseUtility
-    && first.worstCaseRegret === second.worstCaseRegret
-    && first.rankRange.worst === second.rankRange.worst;
-  const continuationWprTieBreakUsed = baseRobustMetricsTie
-    && first.candidateContinuationWpr.status === 'available'
-    && second.candidateContinuationWpr.status === 'available'
-    && first.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells
-      !== second.candidateContinuationWpr.minimumProbabilityOverEnumeratedCells;
-  const uniqueLeader = !second || !baseRobustMetricsTie || continuationWprTieBreakUsed;
+  const uniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
+    || first.worstCaseRegret !== second.worstCaseRegret
+    || first.rankRange.worst !== second.rankRange.worst;
   return {
     rankedCandidates,
     chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
@@ -3234,8 +3224,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       } : null,
       chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
-      continuationWprTieBreak: 'minimum_calibrated_candidate_continuation_probability_only_after_exact_robust_rollout_ties',
-      continuationWprTieBreakUsed,
+      continuationWprUse: 'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification',
+      continuationWprDecisionInfluenceAuthorized: false,
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
       stateWorldCount: worldById.size,
@@ -3256,23 +3246,25 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
             ? 'unvalidated_evaluator_output'
             : (candidateContinuationWprRows.length === point.candidateCount * cells.length
-                && candidateContinuationWprRows.every(row => row.status === 'available')
-              ? 'complete_calibrated_forecast_grid'
-              : (candidateContinuationWprRows.some(row => row.status === 'available')
-                ? 'partially_available'
+                && candidateContinuationWprRows.every(row => row.status === 'calibrated_diagnostic_only_unqualified')
+              ? 'complete_calibrated_diagnostic_grid_unqualified'
+              : (candidateContinuationWprRows.some(row => row.status === 'calibrated_diagnostic_only_unqualified')
+                ? 'partial_calibrated_diagnostic_grid_unqualified'
                 : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
                   ? 'model_unavailable' : 'no_authentic_receipts_available')))),
         evaluatorInvoked: candidateContinuationWprEvaluator !== null,
         expectedForecastCount: point.candidateCount * cells.length,
         evaluatedReceiptCount: candidateContinuationWprRows.filter(row =>
-          row.status === 'available'
+          row.status === 'calibrated_diagnostic_only_unqualified'
           || row.status === 'model_unavailable'
           || row.status === 'unvalidated_evaluator_output').length,
-        availableForecastCount: candidateContinuationWprRows.filter(row => row.status === 'available').length,
+        calibratedDiagnosticCount: candidateContinuationWprRows.filter(row =>
+          row.status === 'calibrated_diagnostic_only_unqualified').length,
         modelUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'model_unavailable').length,
         unvalidatedEvaluatorOutputCount: candidateContinuationWprRows.filter(row =>
           row.status === 'unvalidated_evaluator_output').length,
-        receiptUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'receipt_unavailable').length
+        receiptUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'receipt_unavailable').length,
+        decisionInfluenceAuthorized: false
       },
       recommendation: {
         status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
