@@ -123,6 +123,34 @@ const r380TieInput = makeR380HealInput([
 ]);
 assert.equal(r380Descriptor.createPolicy().selectAction(r380TieInput), 'candidate:1',
   'equal HP fractions must use the deterministic lower structural slot tie-break');
+
+// Re-evaluate from the next public roster after a native Heal. The first
+// recipient starts lowest, receives the maintained Heal rate, and must lose
+// priority to the now-more-injured ally on the next Heal decision.
+const r380DynamicHealRules = global.__require('src/core/skill_rules.js');
+const r380DynamicPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-dynamic-support-triage',
+  version: 'r376-dynamic-support-triage-v1',
+  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'lowest_hp_fraction' }
+}).createPolicy();
+const r380DynamicBeforeHeal = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 48, maxHP: 100 },
+  { id: 'ally-recipient-3', slot: 3, hp: 45, maxHP: 100 }
+]);
+assert.equal(r380DynamicPolicy.selectAction(r380DynamicBeforeHeal), 'candidate:1',
+  'the initially lowest public HP fraction must receive the first Heal');
+const r380DynamicAfterHeal = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 48, maxHP: 100 },
+  {
+    id: 'ally-recipient-3',
+    slot: 3,
+    hp: 45 + Math.round(100 * r380DynamicHealRules.getSkill('Heal').healRate),
+    maxHP: 100
+  }
+]);
+assert.equal(r380DynamicPolicy.selectAction(r380DynamicAfterHeal), 'candidate:0',
+  'the next Heal decision must re-rank the updated public roster rather than persist the previous support target');
+
 const r376LegacyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-first-legal-heal-control',
   version: 'r376-native-heal-first-legal-control-v1',
@@ -630,6 +658,9 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   assert.equal(r380EnginePlanner.expectedCellCount, 4);
   assert.equal(r380EnginePlanner.stateWorldCount, 2);
   assert.equal(r380EnginePlanner.opponentPolicyCount, 2);
+  assert.equal(r380EnginePlanner.candidateSetBindingValidation.status, 'validated',
+    'Strategic Move must validate the producer-issued exact ordered own-candidate envelope');
+  assert.equal(r380EnginePlanner.candidateSetBindingValidation.envelopeCount, 1);
   assert.equal(r380EnginePlanner.worldInventoryComplete, false);
   assert.equal(r380EnginePlanner.probabilitiesAssigned, false,
     'synthetic world/policy counts must not become likelihood weights');
