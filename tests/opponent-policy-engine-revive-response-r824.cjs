@@ -136,7 +136,7 @@ function declaredNativeSkills(className) {
   return declaredNativeSkillsByClass.get(className);
 }
 
-assert.ok(declaredSkills('Cleric').includes('Judgment Seal'));
+assert.ok(declaredSkills('Cleric').includes('Power Slash'));
 assert.ok(declaredSkills('Cleric').includes('Slash'));
 assert.ok(declaredNativeSkills('Cleric').includes('Revive'));
 assert.equal(skillRules.getSkill('Revive').kind, 'revive');
@@ -200,7 +200,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
     .map(unit => makeExcludedUnit(unit, actor));
 
   const activeSkills = actor.class === 'Cleric'
-    ? ['Judgment Seal', 'Slash']
+    ? ['Power Slash', 'Slash']
     : ['Slash'];
   const declaredSkillNames = declaredSkills(actor.class);
   const activeSkillSet = new Set(activeSkills);
@@ -348,7 +348,7 @@ const legalActionProviderIdentity = {
   configSha256: runner.hashJson({
     id: 'r824-synthetic-native-revive-legal-actions',
     rootSkill: 'Slash',
-    clericSkills: ['Judgment Seal', 'Slash'],
+    clericSkills: ['Power Slash', 'Slash'],
     supportSkill: 'Revive',
     reviveCost: 10,
     reviveHpRate: 0.10,
@@ -368,7 +368,7 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
   version: 'r376-native-revive-response-v1',
   seed: 82471,
   defaultProfile: {
-    rotationSlots: ['Revive', 'Judgment Seal'],
+    rotationSlots: ['Revive', 'Power Slash'],
     targetType: 'st_low'
   }
 });
@@ -377,7 +377,7 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   version: 'r376-native-revive-response-v1',
   seed: 82472,
   defaultProfile: {
-    rotationSlots: ['Judgment Seal'],
+    rotationSlots: ['Power Slash'],
     targetType: 'st_low'
   }
 });
@@ -479,7 +479,7 @@ for (const cell of evaluation.evaluation.worldCells) {
     const clericAttack = events.find(event =>
       event.type === 'attack_action'
         && event.actorId === REVIVER_ID
-        && event.skill === 'Judgment Seal');
+        && event.skill === 'Power Slash');
 
     if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
       assert.ok(reviveEvent,
@@ -509,8 +509,14 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.ok(nextReviverTurn,
         'the enemy-side Reviver must receive its next natural turn after the frozen cycle wraps');
       assert.equal(nextReviverTurn.type, 'attack_action');
-      assert.equal(nextReviverTurn.skill, 'Judgment Seal',
+      assert.equal(nextReviverTurn.skill, 'Power Slash',
         'R376 must advance from the Revive support slot to its next declared attack slot');
+      const responseCost = skillRules.getSkill('Power Slash').cost;
+      assert.ok(responseCost > 0);
+      assert.equal(nextReviverTurn.tokenTransition.cost, responseCost,
+        'the native/attack continuation provider must retain the catalogued positive-cost token ledger');
+      assert.equal(nextReviverTurn.tokenTransition.afterCost,
+        nextReviverTurn.tokenTransition.before - responseCost);
 
       const revivedActorAction = events.find((event, index) =>
         index > events.indexOf(nextReviverTurn)
@@ -523,10 +529,10 @@ for (const cell of evaluation.evaluation.worldCells) {
     } else {
       assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
       assert.ok(clericAttack,
-        'the comparison R376 policy must select its declared Judgment Seal attack slot');
+        'the comparison R376 policy must select its declared Power Slash attack slot');
       assert.equal(clericAttack.targetId, ROOT_ID);
       assert.equal(reviveEvent, undefined,
-        'the attack-only rotation must not invoke Revive when its declared slot is Judgment Seal');
+        'the attack-only rotation must not invoke Revive when its declared slot is Power Slash');
       const fallenAfterResponse = clericAttack.stateAfterSnapshot.find(unit =>
         String(unit.id) === FALLEN_ID);
       assert.equal(fallenAfterResponse.alive, false);
