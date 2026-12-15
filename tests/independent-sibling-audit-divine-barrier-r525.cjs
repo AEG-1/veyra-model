@@ -575,7 +575,18 @@ function makeEngineUnit(id, side, className) {
 
 
 
- // Direct readiness and the direct grant primitive must use the same
+ function descriptorRosterSnapshot(units) {
+  return units.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.enumerable, descriptor.writable,
+        descriptor.configurable, structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+        descriptor.get, descriptor.set];
+  }));
+}
+
+// Direct readiness and the direct grant primitive must use the same
  // descriptor-captured snapshot. The Proxy descriptor trap returns the real
  // own data descriptors; an ordinary get of identity or shield fields throws.
 {
