@@ -3749,7 +3749,8 @@ function projectUnresolvedActionHypothesis(action) {
     throw new TypeError('action legalityEvidence.outcome must match its unresolved action metadata');
   }
   const hypothesis = outcome.hypotheses;
-  if (!hypothesis || typeof hypothesis !== 'object' || Array.isArray(hypothesis)
+  if (hypothesis == null) return null;
+  if (typeof hypothesis !== 'object' || Array.isArray(hypothesis)
       || hypothesis.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
       || typeof hypothesis.hypothesisId !== 'string' || !hypothesis.hypothesisId.trim()
       || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
