@@ -852,20 +852,26 @@ assert.equal(matrix.predictions.length, 4);
 assert.equal(matrix.perWorld.length, 2);
 assert.deepEqual(matrix.worldKnownness, worlds.map(world => ({
   worldId: world.worldId,
+  worldStateSha256: world.worldStateSha256,
   knownnessSha256: world.knownnessSha256
-})), 'the normalized WPR matrix must preserve each exact source-world knownness identity');
-assert.equal(matrix.predictions.every(row =>
-  typeof row.knownnessSha256 === 'string'
-    && row.knownnessSha256 === worlds.find(world => world.worldId === row.worldId).knownnessSha256
+})), 'the normalized WPR matrix must preserve each exact source-world state and knownness identity');
+assert.equal(matrix.predictions.every(row => {
+  const sourceWorld = worlds.find(world => world.worldId === row.worldId);
+  return typeof row.worldStateSha256 === 'string'
+    && row.worldStateSha256 === sourceWorld.worldStateSha256
+    && typeof row.knownnessSha256 === 'string'
+    && row.knownnessSha256 === sourceWorld.knownnessSha256
     && ['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
-      'cluster_cross_fitted_isotonic'].includes(row.calibrationKind)), true,
-'per-cell WPR predictions must retain world knownness and calibration kind');
+      'cluster_cross_fitted_isotonic'].includes(row.calibrationKind);
+}), true, 'per-cell WPR predictions must retain exact state/knownness identity and calibration kind');
 assert.deepEqual(matrix.perWorld.map(row => ({
   worldId: row.worldId,
+  worldStateSha256: row.worldStateSha256,
   knownnessSha256: row.knownnessSha256,
   cellCount: row.cellCount
 })), worlds.map(world => ({
   worldId: world.worldId,
+  worldStateSha256: world.worldStateSha256,
   knownnessSha256: world.knownnessSha256,
   cellCount: 2
 })));
@@ -914,6 +920,16 @@ assert.equal(aliasMatrix.worldKnownness.length, 2);
 assert.equal(aliasMatrix.perWorld.length, 2);
 assert.deepEqual(aliasMatrix.worldKnownness.map(row => row.worldId),
   [worldA.worldId, aliasWorldId]);
+assert.deepEqual(aliasMatrix.worldKnownness[0], {
+  worldId: worldA.worldId,
+  worldStateSha256: worldA.worldStateSha256,
+  knownnessSha256: worldA.knownnessSha256
+});
+assert.deepEqual(aliasMatrix.worldKnownness[1], {
+  worldId: aliasWorldId,
+  worldStateSha256: aliasWorldA.worldStateSha256,
+  knownnessSha256: aliasWorldA.knownnessSha256
+});
 assert.equal(aliasMatrix.probabilitiesAssigned, false);
 assert.equal(aliasMatrix.worldLikelihoodsAssigned, false);
 assert.equal(aliasMatrix.weightedProbability, null);

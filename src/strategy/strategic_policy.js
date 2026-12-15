@@ -3214,7 +3214,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       worldInventoryComplete: evaluation.worldInventory.complete,
       stateWorldCount: stateWorldIdentityKeys.size,
       worldIdCount: worldById.size,
-      worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
+      worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({
+        worldId, worldStateSha256: identity.worldStateSha256, knownnessSha256: identity.knownnessSha256
+      })),
       opponentPolicyCount: policies.size,
       worldPolicyDiversity: {
         minimumStateWorldCount: 2,
@@ -3429,12 +3431,16 @@ function bindStrategicStateWprEvaluation({
     }
   }
 
-  const expectedKnownness = new Map(multiWorldResult.summary.worldKnownness.map(row => {
+  const expectedWorldIdentity = new Map(multiWorldResult.summary.worldKnownness.map(row => {
     if (!row || typeof row.worldId !== 'string'
+        || typeof row.worldStateSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.worldStateSha256)
         || typeof row.knownnessSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.knownnessSha256)) {
-      throw new Error(label + ' requires source-knownness digests for every joined state world');
+      throw new Error(label + ' requires state and knownness digests for every joined source world');
     }
-    return [row.worldId, row.knownnessSha256.toLowerCase()];
+    return [row.worldId, {
+      worldStateSha256: row.worldStateSha256.toLowerCase(),
+      knownnessSha256: row.knownnessSha256.toLowerCase()
+    }];
   }));
   if (!Array.isArray(stateWprEvaluation.worldKnownness)
       || stateWprEvaluation.worldKnownness.length !== expectedKnownness.size) {
@@ -3443,14 +3449,20 @@ function bindStrategicStateWprEvaluation({
   const seenWorldKnownness = new Map();
   for (let index = 0; index < stateWprEvaluation.worldKnownness.length; index += 1) {
     const row = stateWprEvaluation.worldKnownness[index];
-    strategicExactKeys(row, ['worldId', 'knownnessSha256'], label + '.worldKnownness[' + index + ']');
+    strategicExactKeys(row, ['worldId', 'worldStateSha256', 'knownnessSha256'],
+      label + '.worldKnownness[' + index + ']');
     const worldId = strategicText(row.worldId, label + '.worldKnownness[' + index + '].worldId');
+    const worldStateSha256 = strategicDigest(row.worldStateSha256,
+      label + '.worldKnownness[' + index + '].worldStateSha256');
     const knownnessSha256 = strategicDigest(row.knownnessSha256,
       label + '.worldKnownness[' + index + '].knownnessSha256');
-    if (seenWorldKnownness.has(worldId) || expectedKnownness.get(worldId) !== knownnessSha256) {
-      throw new Error(label + ' world-knownness identity differs from the Strategic Move rollout grid');
+    const expectedIdentity = expectedWorldIdentity.get(worldId);
+    if (seenWorldKnownness.has(worldId) || !expectedIdentity
+        || expectedIdentity.worldStateSha256 !== worldStateSha256
+        || expectedIdentity.knownnessSha256 !== knownnessSha256) {
+      throw new Error(label + ' state-world identity differs from the Strategic Move rollout grid');
     }
-    seenWorldKnownness.set(worldId, knownnessSha256);
+    seenWorldKnownness.set(worldId, { worldStateSha256, knownnessSha256 });
   }
 
   const policyByKey = new Map();
@@ -3477,15 +3489,19 @@ function bindStrategicStateWprEvaluation({
   for (let index = 0; index < stateWprEvaluation.predictions.length; index += 1) {
     const row = stateWprEvaluation.predictions[index];
     strategicExactKeys(row, [
-      'worldId', 'knownnessSha256', 'opponentPolicyIdentity', 'probability',
+      'worldId', 'worldStateSha256', 'knownnessSha256', 'opponentPolicyIdentity', 'probability',
       'rawProbability', 'calibrationKind', 'modelSha256', 'calibrationSha256',
       'populationContractSha256'
     ], label + '.predictions[' + index + ']');
     const worldId = strategicText(row.worldId, label + '.predictions[' + index + '].worldId');
+    const worldStateSha256 = strategicDigest(row.worldStateSha256,
+      label + '.predictions[' + index + '].worldStateSha256');
     const knownnessSha256 = strategicDigest(row.knownnessSha256,
       label + '.predictions[' + index + '].knownnessSha256');
-    if (expectedKnownness.get(worldId) !== knownnessSha256) {
-      throw new Error(label + ' prediction knownness differs from the matching Strategic Move world');
+    const expectedIdentity = expectedWorldIdentity.get(worldId);
+    if (!expectedIdentity || expectedIdentity.worldStateSha256 !== worldStateSha256
+        || expectedIdentity.knownnessSha256 !== knownnessSha256) {
+      throw new Error(label + ' prediction state-world identity differs from the matching Strategic Move world');
     }
     const policy = strategicIdentity(row.opponentPolicyIdentity,
       ['id', 'version', 'configSha256'], label + '.predictions[' + index + '].opponentPolicyIdentity');
@@ -3513,8 +3529,12 @@ function bindStrategicStateWprEvaluation({
     const populationContractSha256 = strategicDigest(row.populationContractSha256,
       label + '.predictions[' + index + '].populationContractSha256');
     const worldSummary = probabilityByWorld.get(worldId) || {
-      knownnessSha256, probabilities: []
+      worldStateSha256, knownnessSha256, probabilities: []
     };
+    if (worldSummary.worldStateSha256 !== worldStateSha256
+        || worldSummary.knownnessSha256 !== knownnessSha256) {
+      throw new Error(label + ' prediction cells mix state identities for one source world ID');
+    }
     worldSummary.probabilities.push(probability);
     probabilityByWorld.set(worldId, worldSummary);
     calibrationKinds.add(calibrationKind);
@@ -3538,14 +3558,20 @@ function bindStrategicStateWprEvaluation({
   for (let index = 0; index < stateWprEvaluation.perWorld.length; index += 1) {
     const row = stateWprEvaluation.perWorld[index];
     strategicExactKeys(row, [
-      'worldId', 'knownnessSha256', 'minProbability', 'maxProbability', 'cellCount'
+      'worldId', 'worldStateSha256', 'knownnessSha256', 'minProbability', 'maxProbability', 'cellCount'
     ], label + '.perWorld[' + index + ']');
     const worldId = strategicText(row.worldId, label + '.perWorld[' + index + '].worldId');
+    const worldStateSha256 = strategicDigest(row.worldStateSha256,
+      label + '.perWorld[' + index + '].worldStateSha256');
     const knownnessSha256 = strategicDigest(row.knownnessSha256,
       label + '.perWorld[' + index + '].knownnessSha256');
     const summary = probabilityByWorld.get(worldId);
-    if (!summary || seenPerWorld.has(worldId)
-        || expectedKnownness.get(worldId) !== knownnessSha256
+    const expectedIdentity = expectedWorldIdentity.get(worldId);
+    if (!summary || seenPerWorld.has(worldId) || !expectedIdentity
+        || expectedIdentity.worldStateSha256 !== worldStateSha256
+        || expectedIdentity.knownnessSha256 !== knownnessSha256
+        || summary.worldStateSha256 !== worldStateSha256
+        || summary.knownnessSha256 !== knownnessSha256
         || row.cellCount !== stateWprEvaluation.opponentPolicyCount) {
       throw new Error(label + ' perWorld identity or policy coverage is inconsistent');
     }
@@ -3556,7 +3582,7 @@ function bindStrategicStateWprEvaluation({
     }
     seenPerWorld.add(worldId);
     perWorld.push(Object.freeze({
-      worldId, knownnessSha256, minProbability, maxProbability, cellCount: row.cellCount
+      worldId, worldStateSha256, knownnessSha256, minProbability, maxProbability, cellCount: row.cellCount
     }));
   }
   if (seenPerWorld.size !== expectedKnownness.size) {
@@ -3578,8 +3604,8 @@ function bindStrategicStateWprEvaluation({
     worldLikelihoodsAssigned: false,
     weightedProbability: null,
     worldInventory: Object.freeze({ ...inventory }),
-    worldKnownness: Object.freeze([...seenWorldKnownness.entries()].map(([worldId, knownnessSha256]) =>
-      Object.freeze({ worldId, knownnessSha256 }))),
+    worldKnownness: Object.freeze([...seenWorldKnownness.entries()].map(([worldId, identity]) =>
+      Object.freeze({ worldId, ...identity }))),
     perWorld: Object.freeze(perWorld),
     ownPolicyIdentity: Object.freeze(ownPolicyIdentity),
     simulatorIdentity: Object.freeze(simulatorIdentity),

@@ -1574,10 +1574,11 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     evaluation: makeEvaluation(), decisionPointIdentity: decisionPoint
   });
   assert.equal(evaluated.summary.stateWorldCount, 2);
-  assert.deepEqual(evaluated.summary.worldKnownness, [
-    { worldId: 'r558-world-a', knownnessSha256: null },
-    { worldId: 'r558-world-b', knownnessSha256: null }
-  ]);
+  assert.deepEqual(evaluated.summary.worldKnownness, makeEvaluation().worldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: null
+  })));
   assert.equal(evaluated.summary.opponentPolicyCount, 2);
   assert.equal(evaluated.summary.gridComplete, true);
   assert.equal(evaluated.summary.worldInventoryComplete, false);
@@ -1767,19 +1768,24 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   const realWorldEvaluation = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: makeEvaluation(realWorldCells), decisionPointIdentity: decisionPoint
   });
-  assert.deepEqual(realWorldEvaluation.summary.worldKnownness, [
-    { worldId: 'r558-world-a', knownnessSha256: 'd'.repeat(64) },
-    { worldId: 'r558-world-b', knownnessSha256: 'e'.repeat(64) }
-  ], 'source-backed world identities retain the exact upstream knownness digest');
+  assert.deepEqual(realWorldEvaluation.summary.worldKnownness, realWorldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256
+  })), 'source-backed world identities retain exact state and knownness digests');
 
   const makeStateWprEvaluation = (overrides = {}) => {
     const probabilities = [0.71, 0.74, 0.38, 0.42];
-    const perWorld = [
-      { worldId: 'r558-world-a', knownnessSha256: realKnownnessByWorld['r558-world-a'],
-        minProbability: 0.71, maxProbability: 0.74, cellCount: 2 },
-      { worldId: 'r558-world-b', knownnessSha256: realKnownnessByWorld['r558-world-b'],
-        minProbability: 0.38, maxProbability: 0.42, cellCount: 2 }
-    ];
+    const perWorld = realWorldCells.filter((cell, index, rows) =>
+      rows.findIndex(candidate => candidate.worldId === cell.worldId) === index
+    ).map((cell, index) => ({
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: cell.knownnessSha256,
+      minProbability: index === 0 ? 0.71 : 0.38,
+      maxProbability: index === 0 ? 0.74 : 0.42,
+      cellCount: 2
+    }));
     return {
       schema: 'veyra.wpr.conditional_world_matrix.r558.v2',
       status: 'complete_conditional_world_matrix',
@@ -1803,13 +1809,17 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       weightedProbability: null,
       aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
       probabilityRange: { min: 0.38, max: 0.74 },
-      worldKnownness: [
-        { worldId: 'r558-world-a', knownnessSha256: realKnownnessByWorld['r558-world-a'] },
-        { worldId: 'r558-world-b', knownnessSha256: realKnownnessByWorld['r558-world-b'] }
-      ],
+      worldKnownness: realWorldCells.filter((cell, index, rows) =>
+        rows.findIndex(candidate => candidate.worldId === cell.worldId) === index
+      ).map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        knownnessSha256: cell.knownnessSha256
+      })),
       perWorld,
       predictions: realWorldCells.map((cell, index) => ({
         worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
         knownnessSha256: cell.knownnessSha256,
         opponentPolicyIdentity: cell.opponentPolicyIdentity,
         probability: probabilities[index],
@@ -1868,10 +1878,13 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     'state-WPR remains a conditional range and never collapses to a world-weighted scalar');
   assert.deepEqual(integratedWorldDecision.stateWpr.probabilityRange, { min: 0.38, max: 0.74 });
   assert.equal(integratedWorldDecision.stateWpr.completedCellCount, 4);
-  assert.deepEqual(integratedWorldDecision.stateWpr.worldKnownness, [
-    { worldId: 'r558-world-a', knownnessSha256: 'd'.repeat(64) },
-    { worldId: 'r558-world-b', knownnessSha256: 'e'.repeat(64) }
-  ]);
+  assert.deepEqual(integratedWorldDecision.stateWpr.worldKnownness, realWorldCells
+    .filter((cell, index, rows) => rows.findIndex(candidate => candidate.worldId === cell.worldId) === index)
+    .map(cell => ({
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: cell.knownnessSha256
+    })));
   assert.deepEqual(integratedWorldDecision.stateWpr.calibrationKinds, ['cluster_cross_fitted_platt']);
   assert.equal(integratedWorldDecision.stateWpr.liveSubmissionAuthorized, false);
   assert.deepEqual(integratedWorldDecision.stateWpr.decisionEligibility, {
@@ -1899,11 +1912,23 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     : item);
   const aliasedStateWprEvaluation = makeStateWprEvaluation({ stateWorldCount: 1 });
   aliasedStateWprEvaluation.worldKnownness = aliasedStateWprEvaluation.worldKnownness.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+    row.worldId === 'r558-world-b' ? {
+      ...row,
+      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
+      knownnessSha256: aliasedWorldKnownness
+    } : row);
   aliasedStateWprEvaluation.perWorld = aliasedStateWprEvaluation.perWorld.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+    row.worldId === 'r558-world-b' ? {
+      ...row,
+      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
+      knownnessSha256: aliasedWorldKnownness
+    } : row);
   aliasedStateWprEvaluation.predictions = aliasedStateWprEvaluation.predictions.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, knownnessSha256: aliasedWorldKnownness } : row);
+    row.worldId === 'r558-world-b' ? {
+      ...row,
+      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
+      knownnessSha256: aliasedWorldKnownness
+    } : row);
   const aliasedIntegratedDecision = StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
@@ -1925,6 +1950,25 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(aliasedIntegratedDecision.stateWpr.liveSubmissionAuthorized, false);
   assert.equal(aliasedIntegratedDecision.chosenAction, null,
     'the WPR alias join must not restore a withheld Strategic Move action');
+
+  // Equal world IDs and knownness digests are insufficient when the WPR
+  // matrix's state materialization differs from the corresponding rollout.
+  const mismatchedStateWprEvaluation = makeStateWprEvaluation();
+  mismatchedStateWprEvaluation.worldKnownness = mismatchedStateWprEvaluation.worldKnownness.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+  mismatchedStateWprEvaluation.perWorld = mismatchedStateWprEvaluation.perWorld.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+  mismatchedStateWprEvaluation.predictions = mismatchedStateWprEvaluation.predictions.map(row =>
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: mismatchedStateWprEvaluation
+  }), /state-world identity differs from the Strategic Move rollout grid/,
+  'the planner must reject WPR predictions based on a different state with the same source ID and knownness');
 
   const decisionIneligibleProjectionDecision = StrategicPolicy.chooseStrategicMove({
     state: rootState,

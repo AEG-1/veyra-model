@@ -1880,7 +1880,12 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   let minimumProbability = Infinity;
   let maximumProbability = -Infinity;
   const perWorld = new Map(worlds.map(world => [world.worldId, {
-    worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
+    worldId: world.worldId,
+    worldStateSha256: world.worldStateSha256,
+    knownnessSha256: world.knownnessSha256,
+    minProbability: Infinity,
+    maxProbability: -Infinity,
+    cellCount: 0
   }]));
   const normalized = predictions.map((row, index) => {
     exactKeys(row, ['worldId', 'opponentPolicyIdentity', 'prediction'], 'predictions[' + index + ']');
@@ -1961,6 +1966,7 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     worldSummary.cellCount++;
     return Object.freeze({
       worldId: world.worldId,
+      worldStateSha256: world.worldStateSha256,
       knownnessSha256: world.knownnessSha256,
       opponentPolicyIdentity: opponent,
       probability,
@@ -1978,7 +1984,8 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
     return Object.freeze({
       worldId: row.worldId,
-      knownnessSha256: worlds.find(world => world.worldId === row.worldId).knownnessSha256,
+      worldStateSha256: row.worldStateSha256,
+      knownnessSha256: row.knownnessSha256,
       minProbability: row.minProbability,
       maxProbability: row.maxProbability,
       cellCount: row.cellCount
@@ -2003,6 +2010,7 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
     worldKnownness: Object.freeze(worlds.map(world => Object.freeze({
       worldId: world.worldId,
+      worldStateSha256: world.worldStateSha256,
       knownnessSha256: world.knownnessSha256
     }))),
     perWorld: Object.freeze(perWorldSummary),
