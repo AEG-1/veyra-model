@@ -190,4 +190,51 @@ function compose(enginePolicy, gameManagedPolicy) {
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID');
 }
 
+// A failing restore may mutate the public callback property before throwing.
+// Rollback must still call the captured original restore function, not the
+// replacement installed by the failing callback.
+{
+  let stateValue = 7;
+  let originalRestoreCalls = 0;
+  let replacementRestoreCalls = 0;
+  const engine = {
+    id: 'engine',
+    version: 'r377-identity-fixture-v1',
+    configSha256: digest('a'),
+    selectAction() {
+      return 'candidate:0';
+    },
+    snapshotState() {
+      return { stateValue };
+    },
+    restoreState(snapshot) {
+      originalRestoreCalls += 1;
+      if (snapshot.fail === true) {
+        this.restoreState = function injectedRestore() {
+          replacementRestoreCalls += 1;
+        };
+        throw new Error('synthetic restore failure');
+      }
+      stateValue = snapshot.stateValue;
+    }
+  };
+  const managed = makePolicy('managed');
+  const hybrid = compose(engine, managed.policy);
+  const before = hybrid.snapshotState();
+  const malformedBranch = structuredClone(before);
+  malformedBranch.components.engine.state = { stateValue: 99, fail: true };
+  assert.throws(() => hybrid.restoreState(malformedBranch),
+    error => error.message === 'synthetic restore failure');
+  assert.equal(stateValue, 7,
+    'rollback must restore the pre-attempt component state');
+  assert.equal(originalRestoreCalls, 2,
+    'the captured restore callback must perform both the failing attempt and rollback');
+  assert.equal(replacementRestoreCalls, 0,
+    'rollback must not dispatch through the component object after its callback changed');
+  assert.throws(() => hybrid.selectAction(input),
+    error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+      && error.changedCallbacks.restoreState === true,
+    'the now-mutated component must fail closed on the next operation');
+}
+
 process.stdout.write('R377 component callback identity contract passed.\n');
