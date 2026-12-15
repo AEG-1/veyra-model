@@ -2,9 +2,9 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
-const assertSimulatorCreatedContinuationReceipt = __require(
-  'src/strategy/candidate_continuation_receipt_capability.js'
-).assertSimulatorCreatedContinuationReceipt;
+const { assertSimulatorCreatedContinuationReceipt } = __require(
+  'src/strategy/candidate_continuation_receipt_verifier.js'
+);
 const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
   sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
 });
