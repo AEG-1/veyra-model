@@ -298,8 +298,25 @@ function assertCode(callback, code, label) {
     ...fixture,
     targetSpec,
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_SPEC_FIELDS_INVALID', 'target spec accessors are not source IDs');
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID', 'accessor-backed targetId is an invalid source identity');
   assert.equal(getterCalls, 0);
+}
+// The plural identity field has the same typed rejection boundary.
+{
+  let getterCalls = 0;
+  const fixture = baseRoster();
+  const targetSpec = {};
+  Object.defineProperty(targetSpec, 'targetIds', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return [fixture.enemyId]; }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID', 'accessor-backed targetIds is an invalid source identity');
+  assert.equal(getterCalls, 0, 'targetIds accessor must not execute');
 }
 {
   let getterCalls = 0;
@@ -331,8 +348,8 @@ function assertCode(callback, code, label) {
     ...fixture,
     targetSpec: { targetIds: sparse },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
-  'sparse attacker-controlled targetIds length must fail before allocation');
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'sparse attacker-controlled targetIds length must fail at the bounded graph snapshot before allocation');
 }
 
 // Every roster partition identity is validated before any String conversion:
