@@ -267,6 +267,11 @@
       "type": "js"
     },
     {
+      "id": "src/strategy/candidate_continuation_receipt_verifier.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js"
