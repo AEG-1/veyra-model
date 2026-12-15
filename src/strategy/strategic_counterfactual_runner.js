@@ -2422,7 +2422,8 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
-  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null }) {
+  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null,
+  prevalidatedRootActionSet = null, prevalidatedRootDecisionStateSha256 = null }) {
   let roster = clone(scenario.initialState);
   const branchId = branchIdOverride || `${scenario.scenarioId}:${arm}`;
   const traceEvents = [];
@@ -2446,13 +2447,31 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     if (terminal.terminal) break;
     const actorId = currentActorId;
     const actor = findUnit(roster, actorId);
-    const actions = validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
-      scenarioId: scenario.scenarioId,
-      arm,
-      ply: actionCount,
-      phase: 'simulation',
-      branchId: `${branchId}:simulation:ply:${actionCount}`
-    }));
+    // Every forced-root branch is prepared from the same scenario. If that
+    // branch reaches the exact post-owner-start state already validated by
+    // root preflight, its root legal set is identical by state identity.
+    // Reuse a detached copy instead of re-running the same provider and full
+    // action-set validator once per candidate. If any owner-start input or
+    // lifecycle result changes the prepared state, fall back to the normal
+    // branch-local provider path.
+    const canReusePrevalidatedRootActions = actionCount === 0
+      && actor.side === perspectiveSide
+      && firstPolicyActionId == null
+      && forcedRootActionKey != null
+      && String(actorId) === String(forcedRootActorId)
+      && Array.isArray(prevalidatedRootActionSet)
+      && prevalidatedRootActionSet.length > 0
+      && typeof prevalidatedRootDecisionStateSha256 === 'string'
+      && hashJson(roster) === prevalidatedRootDecisionStateSha256;
+    const actions = canReusePrevalidatedRootActions
+      ? clone(prevalidatedRootActionSet)
+      : validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
+        scenarioId: scenario.scenarioId,
+        arm,
+        ply: actionCount,
+        phase: 'simulation',
+        branchId: branchId + ':simulation:ply:' + String(actionCount)
+      }));
     let action;
     if (actor.side === perspectiveSide && firstPolicyActionId == null && forcedRootActionKey != null) {
       if (String(actorId) !== String(forcedRootActorId)) {
@@ -3001,7 +3020,9 @@ function runCounterfactualActionComparison({
           actorObservablePolicy,
           forcedRootActionKey: candidate.actionKey,
           forcedRootActorId: rootActorId,
-          branchIdOverride: branchId
+          branchIdOverride: branchId,
+          prevalidatedRootActionSet: rootActions,
+          prevalidatedRootDecisionStateSha256: rootDecisionStateHash
         });
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
