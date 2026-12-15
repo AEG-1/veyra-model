@@ -974,7 +974,7 @@ const multiSkillRotationPolicySet = Ensemble.createR378ObservedGameAiPolicyDescr
   sourceEvidenceClass: 'simulator_assumption',
   sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
   side: 'foe',
-  defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
 });
 assert.equal(multiSkillRotationPolicySet.inference.enumerationComplete, true);
 assert.equal(multiSkillRotationPolicySet.inference.rotationHypothesisCount, 1);
@@ -1001,11 +1001,13 @@ assert.equal(highMultiSkillDescriptor.version, 'r378-observed-timeout-ai-behavio
 
 const multiSkillWorlds = worlds.map((world, index) => {
   const scenario = structuredClone(world.scenario);
+  // Keep the high-target responder alive through its second rotation slot;
+  // other synthetic opponents retain the original Judgment Bash default.
   scenario.scenarioId += '-r378-multiskill';
   scenario.sourceMatchId += '-r378-multiskill';
   scenario.initialState = scenario.initialState.map(unit =>
     String(unit.id) === 'ally-paladin-1'
-      ? { ...unit, hp: 200000, maxHP: 200000, alive: true }
+      ? { ...unit, hp: 400000, maxHP: 400000, alive: true }
       : unit
   );
   return {
