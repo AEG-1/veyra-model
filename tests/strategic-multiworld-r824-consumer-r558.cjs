@@ -1715,55 +1715,24 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
 'R824 v3 page assembly rejects producer pages when their candidate binding envelopes are omitted');
 
-function bindCandidateRowsForConsumerTest(evaluation, diagnostics = result.diagnostics) {
-  // This fixture helper recomputes the public content digests only. The
-  // consumer must still validate private simulator-issued receipt capabilities
-  // and their action/world/policy/source/rollout bindings independently.
-  const sourceReceipt = resultEnvelope.receipt;
-  const receiptPayload = {
-    schema: sourceReceipt.schema,
-    evaluationSchema: sourceReceipt.evaluationSchema,
-    decisionPointSha256: sourceReceipt.decisionPointSha256,
-    candidateSetBinding: sourceReceipt.candidateSetBinding,
-    cells: evaluation.worldCells.map(cell => ({
-      worldId: cell.worldId,
-      opponentPolicyIdentity: cell.opponentPolicyIdentity,
-      cellSha256: runner.hashJson(cell),
-      candidateSetBindingSha256: sourceReceipt.candidateSetBinding.bindingSha256,
-      candidateRows: cell.candidateOutcomes.map((row, candidateIndex) => ({
-        candidateIndex,
-        candidateHandle: row.candidateHandle,
-        candidateExecutionIdentitySha256:
-          sourceReceipt.candidateSetBinding.orderedCandidateExecutionIdentitySha256s[candidateIndex],
-        candidateOutcomeSha256: runner.hashJson(row)
-      }))
-    }))
-  };
-  return {
-    schema: resultEnvelope.schema,
-    output: { evaluation, diagnostics },
-    receipt: {
-      ...receiptPayload,
-      envelopeSha256: runner.hashJson(receiptPayload)
-    }
-  };
-}
-
 function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
   rootActions = rootCandidates, expectedCodes = ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
     'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']) {
-  const candidateSetBindingEnvelope = bindCandidateRowsForConsumerTest(evaluation, diagnostics);
-  const acceptedCodes = new Set([
-    ...expectedCodes,
-    'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED'
-  ]);
+  // Reuse the authentic producer-issued sidecar. Caller mutations must never
+  // be allowed to re-seal a replacement receipt and claim producer authority.
+  // Exact same-JSON receipt clones can pass the content binding, but still fail
+  // the separate continuation-receipt WeakMap capability check downstream.
+  const candidateSetBindingEnvelope = {
+    ...resultEnvelope,
+    output: { evaluation, diagnostics }
+  };
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation,
     producerDiagnostics: diagnostics,
     decisionPointIdentity,
     verifiedRootActions: rootActions,
     candidateSetBindingEnvelopes: [candidateSetBindingEnvelope]
-  }), error => acceptedCodes.has(error.code),
+  }), error => expectedCodes.includes(error.code),
   'v3 consumer must reject copied, mismatched or incomplete producer receipts before they can affect candidate utilities');
 }
 
@@ -1784,7 +1753,7 @@ alteredTerminalRow.terminalOutcome = {
     ? 'policy_side_win' : 'opponent_side_win'
 };
 expectConsumerRejects(alteredTerminalDiagnostic, result.diagnostics, rootCandidates,
-  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+  ['R824_CANDIDATE_SET_BINDING_MISMATCH']);
 
 // The execution fingerprint intentionally excludes actionId. The exported
 // consumer must therefore verify that its caller-supplied candidate array still
@@ -1870,7 +1839,7 @@ tamperedReceipt.receiptSha256 = 'f'.repeat(64);
 tamperedCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
   .candidateOutcomes[originalReceiptEntry.outcomeIndex].continuationReceipt = tamperedReceipt;
 expectConsumerRejects(tamperedCopyEvaluation,
-  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED']);
+  result.diagnostics, rootCandidates, ['R824_CANDIDATE_SET_BINDING_MISMATCH']);
 
 // Reuse an original, genuinely issued capability for a different ordered root
 // candidate. The receipt is still authentic, but its action/candidate binding
@@ -1915,7 +1884,7 @@ if (targetWasIssued) {
   void key;
 }
 expectConsumerRejects(actionSwapEvaluation,
-  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+  result.diagnostics, rootCandidates, ['R824_CANDIDATE_SET_BINDING_MISMATCH']);
 
 // A valid receipt from one source world cannot be attached to another world's
 // otherwise identical candidate/policy row.
@@ -1973,7 +1942,7 @@ if (worldSwap) {
         === changed.continuationReceiptCoverage.expectedReceiptCount;
   }
   expectConsumerRejects(changed, result.diagnostics, rootCandidates,
-    ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+    ['R824_CANDIDATE_SET_BINDING_MISMATCH']);
 }
 
 // The expected configuration is taken from this producer result, not copied
@@ -2000,7 +1969,7 @@ const changedEvidence = copyEvaluationPreservingReceiptReferences();
 const evidenceCellIndex = originalReceiptEntry.cellIndex;
 changedEvidence.worldCells[evidenceCellIndex].evidenceRef = 'fixture://other-source-world';
 expectConsumerRejects(changedEvidence, result.diagnostics, rootCandidates,
-  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+  ['R824_CANDIDATE_SET_BINDING_MISMATCH']);
 
 const changedMaterialization = {
   ...result.diagnostics,
