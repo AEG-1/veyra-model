@@ -167,15 +167,35 @@ function assertCode(callback, code, label) {
     [Symbol.toPrimitive]() { coercions += 1; return fixture.actorId; },
     toString() { coercions += 1; return fixture.actorId; }
   };
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
   const roster = structuredClone(fixture.roster);
   roster[0].id = hostile;
   assertCode(() => makeProvider({
     ...fixture,
     roster,
     targetSpec: { targetId: fixture.enemyId },
-    coverage: coverageFor(roster, [fixture.enemyId])
+    coverage
   }), 'STRATEGY_ROSTER_ID_INVALID', 'roster IDs must be primitive identities');
   assert.equal(coercions, 0, 'roster identity coercion hooks must never run');
+}
+{
+  let getterCalls = 0;
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  const roster = structuredClone(fixture.roster);
+  delete roster[0].id;
+  Object.defineProperty(roster[0], 'id', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return fixture.actorId; }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    roster,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage
+  }), 'STRATEGY_ROSTER_ID_INVALID', 'accessor-backed roster IDs must reject before clone');
+  assert.equal(getterCalls, 0, 'roster ID getters must not execute');
 }
 {
   let coercions = 0;
