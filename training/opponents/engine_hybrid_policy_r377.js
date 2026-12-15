@@ -13,6 +13,7 @@
  */
 
 const crypto = nativeRequire('crypto');
+const utilTypes = nativeRequire('util').types;
 
 const STATE_SCHEMA = 'veyra.engine_plus_game_managed_side_policy_state_r377_v1';
 const POLICY_VERSION = 'r377-engine-plus-game-managed-side-v1';
@@ -83,33 +84,29 @@ function ownDataProperty(value, field, label, optional = false) {
   return descriptor.value;
 }
 
-function anchorPolicyReflection(value, label) {
-  let prototype;
-  try {
-    // Close the Proxy reflection boundary before trusting an absent optional
-    // hook. A Proxy cannot claim a false prototype once its target is
-    // non-extensible; if it cannot be sealed, fail closed.
-    if (Object.isExtensible(value)) Object.preventExtensions(value);
-    if (Object.isExtensible(value)) {
-      throw new TypeError('policy object remained extensible');
-    }
-    prototype = Object.getPrototypeOf(value);
-  } catch (_error) {
-    throw descriptorError(label, 'policy', 'must expose a stable non-extensible object and prototype');
-  }
-  // Component callbacks are own-data properties. Accept only ordinary object
-  // roots; custom/proxy prototype layers are not a trusted policy factory
-  // boundary and cannot be used to hide inherited state hooks.
-  if (prototype !== Object.prototype && prototype !== null) {
-    throw descriptorError(label, 'policy', 'must use Object.prototype or null; inherited policy surfaces are not accepted');
-  }
-}
-
 function policyDescriptor(policy, label) {
+  // util.types.isProxy is a native Node check; it does not execute caller
+  // traps. Reject Proxy wrappers before property/prototype reflection so an
+  // extensible target cannot lie about inherited state hooks or mutate itself
+  // while this boundary is inspected.
+  if (utilTypes.isProxy(policy)) {
+    throw descriptorError(label, 'component', 'must not be a Proxy object; proxy reflection cannot establish the component state contract');
+  }
   if (!isRecord(policy)) {
     throw new TypeError(label + ' must be an ordinary policy object');
   }
-  anchorPolicyReflection(policy, label);
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(policy);
+  } catch (_error) {
+    throw descriptorError(label, 'policy', 'prototype chain could not be inspected safely');
+  }
+  if (utilTypes.isProxy(prototype)) {
+    throw descriptorError(label, 'policy', 'prototype chain must not contain Proxy objects');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw descriptorError(label, 'policy', 'must use Object.prototype or null; inherited policy surfaces are not accepted');
+  }
   const id = ownDataProperty(policy, 'id', label);
   const version = ownDataProperty(policy, 'version', label);
   const configSha256 = ownDataProperty(policy, 'configSha256', label);
