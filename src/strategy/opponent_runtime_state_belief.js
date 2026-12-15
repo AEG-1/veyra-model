@@ -1392,6 +1392,11 @@ function makeConditionalLatestExchangeProfileAlternative({
   unitRef, side, slot, matchId, batchCursor, publicState,
   currentPrivateProfile, statusObservations, exchangeObservations
 }) {
+  // A cross-event "latest" profile selected by maximum log ID is not a
+  // defensible carry-forward alternative when this response has cursor gaps:
+  // an omitted intervening event may be newer or alter the relevant field.
+  // Keep individual source-bound exchange snapshots in their separate path.
+  if (!isRecord(batchCursor) || batchCursor.contiguous !== true) return null;
   if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
       || !Array.isArray(currentPrivateProfile.missingEngineFields)
       || currentPrivateProfile.missingEngineFields.length === 0
