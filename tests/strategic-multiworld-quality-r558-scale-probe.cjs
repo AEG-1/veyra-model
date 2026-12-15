@@ -806,12 +806,19 @@ function runTopLevelStrategicMoveScaleProbe(name, dimensions, repetitions) {
     assert.equal(result.multiWorldPlanner.gridComplete, true);
     assert.equal(result.multiWorldPlanner.candidateOutcomeCount, fixture.workload.candidateOutcomeCount);
     assert.equal(result.multiWorldPlanner.stateWorldCount, dimensions.worldCount);
+    assert.equal(result.multiWorldPlanner.worldIdCount, dimensions.worldCount);
     assert.equal(result.multiWorldPlanner.opponentPolicyCount, dimensions.policyCount);
+    assert.equal(result.multiWorldPlanner.horizonPlies, dimensions.horizonPlies);
+    assert.equal(result.multiWorldPlanner.worldInventoryComplete, false,
+      'the synthetic grid remains an enumerated subset, not a complete source-world inventory');
+    assert.equal(result.multiWorldPlanner.recommendation.status,
+      'conditional_robust_candidate_over_enumerated_cells');
     assert.equal(result.multiWorldPlanner.probabilitiesAssigned, false);
     assert.equal(result.multiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
     assert.equal(result.stateWpr.status, 'not_supplied',
       'synthetic source worlds do not manufacture the source-knownness required for a real WPR join');
     assert.equal(result.multiWorldPlanner.candidateContinuationWpr.status, 'not_requested');
+    assert.equal(result.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, false);
     const memorySample = process.memoryUsage();
     maximumObservedHeapUsed = Math.max(maximumObservedHeapUsed, memorySample.heapUsed);
     maximumObservedRssBytes = Math.max(maximumObservedRssBytes, memorySample.rss);
