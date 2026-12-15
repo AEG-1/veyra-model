@@ -35,6 +35,29 @@ assert.ok(agentInstructions.includes('link the exact comment from that body'),
 assert.ok(!agentInstructions.includes('raw player/account IDs'));
 assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
 
+const exactHeadValidationWorkflows = [
+  '.github/workflows/engine-validation.yml',
+  '.github/workflows/plan07-stage-d-training.yml',
+  '.github/workflows/repository-consumer-audit.yml',
+  '.github/workflows/shadow-userscript-artifact.yml',
+  '.github/workflows/plan07-r489-candidate-coverage-draft.yml'
+];
+for (const relativePath of exactHeadValidationWorkflows) {
+  const workflow = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8');
+  const lines = workflow.split(/\\r?\\n/);
+  const onIndex = lines.findIndex(line => /^on:\\s*$/.test(line));
+  assert.ok(onIndex >= 0, relativePath + ' must declare workflow triggers');
+  const pullRequestIndex = lines.findIndex((line, index) =>
+    index > onIndex && /^  pull_request:\\s*$/.test(line));
+  assert.ok(pullRequestIndex >= 0, relativePath + ' must validate pull requests');
+  const nextEventIndex = lines.findIndex((line, index) =>
+    index > pullRequestIndex && /^  [A-Za-z][A-Za-z0-9_-]*:\\s*$/.test(line));
+  const pullRequestBlock = lines.slice(pullRequestIndex + 1,
+    nextEventIndex < 0 ? lines.length : nextEventIndex).join('\\n');
+  assert.doesNotMatch(pullRequestBlock, /^    branches:/m,
+    relativePath + ' must validate a stacked child against its actual base, not force a main-target carrier PR');
+}
+
 const retiredActivePaths = [
   'research/capture/capture_observation_adapter_research247.js',
   'research/capture/capture_tick_reconciler_r430.js',
