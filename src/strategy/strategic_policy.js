@@ -3175,6 +3175,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           || row.status === 'unvalidated_evaluator_output').length,
         expectedReceiptCount: cells.length,
         calibratedDiagnosticCount: calibratedDiagnosticRows.length,
+        // Development-calibrated values remain diagnostics, not available
+        // decision forecasts until WPR confirmation qualification is met.
+        availableForecastCount: 0,
         diagnosticProbabilityRange: calibratedDiagnosticRows.length
           ? {
             min: Math.min(...calibratedDiagnosticRows.map(row => row.probability)),
@@ -3260,6 +3263,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           || row.status === 'unvalidated_evaluator_output').length,
         calibratedDiagnosticCount: candidateContinuationWprRows.filter(row =>
           row.status === 'calibrated_diagnostic_only_unqualified').length,
+        availableForecastCount: 0,
         modelUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'model_unavailable').length,
         unvalidatedEvaluatorOutputCount: candidateContinuationWprRows.filter(row =>
           row.status === 'unvalidated_evaluator_output').length,
