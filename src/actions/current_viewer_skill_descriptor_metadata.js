@@ -538,7 +538,9 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
         || currentViewerBinding.lastLogId !== identity.lastLogId
         || currentViewerBinding.unitKey !== identity.actorBattleKey
         || currentViewerBinding.side !== identity.viewerSide
-        || currentViewerBinding.actorId !== context.gameClientActorId
+        // The R244 actorId is a page/source identifier; context.gameClientActorId
+        // belongs to the Engine-local roster namespace. Their bridge is checked
+        // separately through gameClientActorBattleKey and actorBattleKey.
         || identity.pageUserId !== String(context.gameClientPageUserId)
         || identity.pageUserIdType !== typeof context.gameClientPageUserId) {
       throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
