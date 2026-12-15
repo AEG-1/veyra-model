@@ -441,8 +441,8 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(retaliationCriticalTriggered.sourcePath,
     'new_logs[id=4].details.formula.resolution.retaliation_critical_triggered');
   assert.equal(retaliationCriticalTriggered.subjectRole, 'target');
-  assert.equal(e1Exchange.exchange.attackerScore.sourceField, 'exchange_attacker_score');
-  assert.equal(e1Exchange.exchange.attackerScore.sourcePath,
+  assert.equal(e1Exchange.exchangeContext.attackerScore.sourceField, 'exchange_attacker_score');
+  assert.equal(e1Exchange.exchangeContext.attackerScore.sourcePath,
     'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
   assert.equal(e2Exchange.channels.attackCore.value, 170);
   assert.equal(e2Exchange.channels.attackEquipment.value, 55);
