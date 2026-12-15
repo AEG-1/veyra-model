@@ -795,12 +795,47 @@ assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUn
 // A legal candidate with unknown outcome mechanics remains in the complete
 // decision set, but it cannot cross the simulation/evaluator boundary or allow
 // a recommendation from a partial world-policy matrix.
+const conditionalRiderOutcomeEvidence = {
+  status: 'unresolved',
+  reasonCode: 'spellbreaker_cut_outcome_unresolved',
+  unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome'],
+  evidence: 'synthetic contract fixture: buff-removal outcome is unavailable',
+  hypotheses: {
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    status: 'bounded_symbolic_not_scored',
+    probabilitiesAssigned: false,
+    options: [
+      { id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' },
+      { id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5, evidenceClass: 'simulator_assumption' }
+    ],
+    unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome']
+  }
+};
 const unresolvedRootCandidate = {
   ...rootCandidates[1],
+  skill: { ...rootCandidates[1].skill, name: 'Spellbreaker Cut' },
   outcomeStatus: 'unresolved',
-  outcomeReasonCode: 'heal_multiplier_incomplete',
-  outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
-  outcomeEvidence: 'synthetic contract fixture: event-time Heal multiplier is unavailable'
+  outcomeReasonCode: conditionalRiderOutcomeEvidence.reasonCode,
+  outcomeUnresolvedInputs: conditionalRiderOutcomeEvidence.unresolvedInputs.slice(),
+  outcomeEvidence: conditionalRiderOutcomeEvidence.evidence,
+  legalityEvidence: {
+    ...(rootCandidates[1].legalityEvidence || {}),
+    outcome: conditionalRiderOutcomeEvidence
+  }
+};
+const expectedUnresolvedHypothesis = {
+  classification: 'hypothesis_only',
+  schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+  hypothesisId: 'spellbreaker_cut_buff_removal',
+  hypothesisStatus: 'bounded_symbolic_not_scored',
+  probabilitiesAssigned: false,
+  rankingInfluence: 'none',
+  unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome'],
+  options: [
+    { id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' },
+    { id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5, evidenceClass: 'simulator_assumption' }
+  ]
 };
 let unresolvedRootContextActions = null;
 const singleWorldUnresolvedDecision = StrategicPolicy.chooseStrategicMove({
@@ -822,6 +857,9 @@ assert.equal(singleWorldUnresolvedDecision.rankedActions.some(row => row.decisio
   && row._sourceCandidateIndex === 1), false);
 assert.equal(singleWorldUnresolvedDecision.rankedActions.find(row =>
   row._sourceCandidateIndex === 1).deterministic.status, 'outcome_unresolved');
+assert.deepEqual(singleWorldUnresolvedDecision.rankedActions.find(row =>
+  row._sourceCandidateIndex === 1).outcomeHypothesis, expectedUnresolvedHypothesis,
+  'conditional rider alternatives survive as explicitly hypothesis-only diagnostics without probabilities or ranking influence');
 assert.equal(singleWorldUnresolvedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
 assert.deepEqual(singleWorldUnresolvedDecision.selectionBlockers, [{
   skillName: 'Slash',
@@ -850,7 +888,35 @@ assert.equal(multiWorldUnresolvedDecision.selectionStatus, 'abstain_unresolved_a
 assert.equal(multiWorldUnresolvedDecision.chosenAction, null);
 assert.equal(multiWorldUnresolvedDecision.chosenScore, null);
 assert.equal(multiWorldUnresolvedDecision.multiWorldPlanner, null);
+assert.deepEqual(multiWorldUnresolvedDecision.rankedActions.find(row =>
+  row._sourceCandidateIndex === 1).outcomeHypothesis, expectedUnresolvedHypothesis,
+  'multi-world abstention retains the same hypothesis-only conditional rider trace');
 assert.equal(multiWorldUnresolvedDecision.stateWpr.probability, null);
+
+let malformedHypothesisContextCalls = 0;
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [
+    {
+      ...unresolvedRootCandidate,
+      legalityEvidence: {
+        outcome: {
+          ...conditionalRiderOutcomeEvidence,
+          hypotheses: { ...conditionalRiderOutcomeEvidence.hypotheses, probabilitiesAssigned: true }
+        }
+      }
+    },
+    rootCandidates[0]
+  ],
+  luckSamples: 0,
+  valueContextProvider: () => {
+    malformedHypothesisContextCalls += 1;
+    return null;
+  }
+}), /bounded, probability-free two-option contract/);
+assert.equal(malformedHypothesisContextCalls, 0,
+  'probability-bearing hypothesis diagnostics are rejected before any provider callback');
 
 let malformedOutcomeContextCalls = 0;
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
