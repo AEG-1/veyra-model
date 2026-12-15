@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const CaptureObservationAdapter = require('../research/capture/capture_observation_adapter.js');
 const CaptureTurnCycleObserver = require('../research/capture/capture_turn_cycle_observer.js');
 
-function manifestEnvelope(roster, matchId = 777001) {
+function manifestEnvelope(roster, matchId = 777001, observerContext = { mySide: 'ally', myKey: 'ally:1' }) {
   return {
     s: 'matches',
     d: {
@@ -14,8 +14,8 @@ function manifestEnvelope(roster, matchId = 777001) {
       firstSeen: 1730000000123,
       sessionId: 'synthetic-session',
       mode: 'pvp',
-      mySide: 'ally',
-      myKey: 'ally:1',
+      mySide: observerContext.mySide,
+      myKey: observerContext.myKey,
       roster
     },
     _source: { archiveMember: 'synthetic/matches.ndjson' }
@@ -161,6 +161,16 @@ assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.matchId, '777001');
 assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.manifestFirstSeenAtMs, 1730000000123);
 assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.fieldTimestampStatus,
   'no_field_specific_observation_timestamp');
+assert.deepEqual(alphaCycle.manifestLoadoutEvidence.provenance.observerContext, {
+  side: 'ally',
+  unitKey: 'ally:1',
+  perspectiveStatus: 'manifest_observer_mapping_present',
+  sideLabelsSemantics: 'manifest_mySide_identifies_observer_side_for_this_capture_context',
+  sideKeyCoherence: 'observer_side_matches_structural_key_prefix'
+});
+assert.deepEqual(betaCycle.manifestLoadoutEvidence.provenance.observerContext,
+  alphaCycle.manifestLoadoutEvidence.provenance.observerContext,
+  'all actor rows retain the same manifest observer anchor');
 assert.equal(alphaCycle.manifestLoadoutEvidence.temporalScope,
   'historical_first_seen_match_manifest_only');
 assert.equal(alphaCycle.manifestLoadoutEvidence.currentStatePromotion,
@@ -176,6 +186,25 @@ assert.deepEqual(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.
   'R430 must preserve completeness and field-state metadata');
 assert.equal(integrated.turnCycleLedger.qualification.trainingEligible, false);
 assert.equal(integrated.turnCycleLedger.qualification.realMatchQualified, false);
+
+// A missing observer mapping must remain unresolved; the ledger must not
+// invent a controlled actor or side orientation from roster labels alone.
+const unresolvedObserverBundle = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(
+  [manifestEnvelope({
+    'ally:1': {
+      side: 'ally', slot: 1, name: 'Unanchored', raw: {}, loadout: allyLoadout
+    }
+  }, 777005, { mySide: null, myKey: null })],
+  { archiveSha256: 'b'.repeat(64) }
+);
+const unresolvedEvidence = unresolvedObserverBundle.turnCycleLedger.roster[0].manifestLoadoutEvidence;
+assert.deepEqual(unresolvedEvidence.provenance.observerContext, {
+  side: null,
+  unitKey: null,
+  perspectiveStatus: 'manifest_observer_mapping_unresolved',
+  sideLabelsSemantics: 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative',
+  sideKeyCoherence: 'observer_side_or_key_unavailable'
+});
 
 // Historical manifest evidence must not cross into the live R439 roster,
 // even if a caller combines the static capture object with live roster input.
