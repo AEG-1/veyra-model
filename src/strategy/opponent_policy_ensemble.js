@@ -2101,6 +2101,7 @@ function runOpponentPolicyEnsemble({
   let cellCacheMisses = 0;
   let cellCacheStores = 0;
   let cellCacheOversizedSkips = 0;
+  let cellComputations = 0;
   let cellCacheEvictions = enableCellResultCache
     ? trimCellResultCache(cellResultCacheMaxEntries, cellResultCacheMaxBytes) : 0;
   let issuedContinuationReceiptCount = 0;
@@ -2159,6 +2160,7 @@ function runOpponentPolicyEnsemble({
       continue;
     }
     if (enableCellResultCache) cellCacheMisses += 1;
+    cellComputations += 1;
     try {
       const opponentInstance = policyInstance(descriptor,
       `policy ${descriptor.id}`);
@@ -2449,7 +2451,7 @@ function runOpponentPolicyEnsemble({
       continuationReceiptUnavailableCount: unavailableContinuationReceiptCount,
       continuationReceiptUnavailableReasonCounts: continuationReceiptUnavailableReasonCounts(worldCells),
       cachedCellCount: cellCacheHits,
-      computedCellCount: diagnostics.filter(row => row.status === 'omitted').length + cellCacheMisses,
+      computedCellCount: cellComputations,
       horizonPlies
     },
     latencyMs: {
@@ -2470,7 +2472,7 @@ function runOpponentPolicyEnsemble({
     throughput: {
       cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,
       computedCellsPerSecond: elapsedMs > 0
-        ? (diagnostics.filter(row => row.status === 'omitted').length + cellCacheMisses) * 1000 / elapsedMs : null,
+        ? cellComputations * 1000 / elapsedMs : null,
       candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
     },
     cellResultCache: {
