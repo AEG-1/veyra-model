@@ -505,9 +505,17 @@ assert.throws(() => ContinuationModel.fitSourceMatchWeightedPlatt(
 ), error => error.code === 'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT',
 'calibration requires both decisive terminal outcomes');
 assert.throws(() => ContinuationModel.createCandidateContinuationWprEvaluator({
+  model: {}, calibration: {}, featureProvider: () => ({}),
+  featureProviderIdentity: {}, featureProviderIdentitySha256: '0'.repeat(64),
   receiptValidator: () => ({})
-}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID',
-'candidate-continuation runtime refuses a caller-created validator even when it is callable');
+}), error => error.code === 'WPR_CONTINUATION_MODEL_INVALID',
+'candidate-continuation evaluator rejects caller-supplied validator injection through its exact input contract');
+assert.doesNotMatch(
+  require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../training/wpr/candidate_continuation_wpr_model.js'), 'utf8'),
+  /__require\(['"]src\/strategy\/opponent_policy_ensemble\.js['"]\)/,
+  'the continuation model evaluator no longer imports the Node-only R824 producer to validate receipts'
+);
 
 // A caller-authored source-backed-looking forecast has no public way to obtain
 // a trusted capability. The consumer must not execute injected code to inspect it.
