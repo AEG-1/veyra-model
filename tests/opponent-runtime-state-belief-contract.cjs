@@ -74,7 +74,7 @@ function payload({ changed = false, skillInventory = [
         skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2,
         critical_multiplier: 2, retaliation_critical_chance: 0.15,
         retaliation_critical_triggered: false, retaliation_critical_multiplier: 1.5,
-        exchange_attacker_score: 150
+        exchange_attacker_score: 150, exchange_winner: 'synthetic-outcome-label'
       }),
       log(5, { ...enemy2, side: 'enemy' }, { ...ally, side: 'ally' }, {
         attack_core_effective: 170, equipment_attack: 55, pet_attack_contribution: 25, pet_attack_raw_total: 29,
@@ -196,7 +196,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.32.0');
+  assert.equal(belief.provider.version, '1.33.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -445,6 +445,15 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(e1Exchange.exchangeContext.attackerScore.sourceField, 'exchange_attacker_score');
   assert.equal(e1Exchange.exchangeContext.attackerScore.sourcePath,
     'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
+  assert.deepEqual(e1Exchange.exchangeContext.winner, {
+    value: 'synthetic-outcome-label',
+    knownness: 'observed_nonempty_text',
+    temporalScope: 'this_exchange_only',
+    sourceField: 'exchange_winner',
+    sourcePath: 'new_logs[id=4].details.formula.exchange.exchange_winner'
+  });
+  assert.equal(e1Exchange.exchangeContext.winner.subjectRole, undefined,
+    'source-declared exchange outcome text must not inherit critical subject-role metadata');
 
   // Exchange operands remain historical-only and are not copied into current
   // profile values. Their digest still contributes to profile evidence
@@ -1301,7 +1310,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.32.0');
+  assert.equal(belief.provider.version, '1.33.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1759,7 +1768,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.32.0');
+  assert.equal(belief.provider.version, '1.33.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
