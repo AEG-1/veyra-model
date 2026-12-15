@@ -3650,6 +3650,7 @@ function bindStrategicStateWprEvaluation({
 function buildUnresolvedActionOutcomeDecision({
   normalizedActions,
   unresolvedOutcomeActions,
+  outcomeHypothesesByCandidateIndex,
   actorId,
   actor,
   evaluatorDescriptor
@@ -3682,6 +3683,8 @@ function buildUnresolvedActionOutcomeDecision({
       outcomeReasonCode: unresolved ? action.outcomeReasonCode : null,
       outcomeUnresolvedInputs: unresolved ? action.outcomeUnresolvedInputs.slice() : [],
       outcomeEvidence: unresolved ? action.outcomeEvidence : null,
+      outcomeHypothesis: unresolved
+        ? (outcomeHypothesesByCandidateIndex.get(candidateIndex) ?? null) : null,
       rankingEligible: false,
       decisionScore: null,
       decisionBasis: 'unresolved_action_outcome',
@@ -3727,6 +3730,73 @@ function buildUnresolvedActionOutcomeDecision({
     chosenAction: null,
     chosenScore: null,
     chosenDecisionBasis: 'unresolved_action_outcome'
+  };
+}
+
+function projectUnresolvedActionHypothesis(action) {
+  const outcome = action.legalityEvidence?.outcome;
+  if (outcome == null) return null;
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)
+      || outcome.status !== 'unresolved'
+      || outcome.reasonCode !== action.outcomeReasonCode
+      || !Array.isArray(outcome.unresolvedInputs)
+      || outcome.unresolvedInputs.length !== action.outcomeUnresolvedInputs.length
+      || outcome.unresolvedInputs.some(value => typeof value !== 'string')
+      || new Set(outcome.unresolvedInputs).size !== outcome.unresolvedInputs.length
+      || outcome.unresolvedInputs.slice().sort().join('|')
+        !== action.outcomeUnresolvedInputs.slice().sort().join('|')
+      || outcome.evidence !== action.outcomeEvidence) {
+    throw new TypeError('action legalityEvidence.outcome must match its unresolved action metadata');
+  }
+  const hypothesis = outcome.hypotheses;
+  if (!hypothesis || typeof hypothesis !== 'object' || Array.isArray(hypothesis)
+      || hypothesis.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
+      || typeof hypothesis.hypothesisId !== 'string' || !hypothesis.hypothesisId.trim()
+      || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
+        .includes(hypothesis.status)
+      || hypothesis.probabilitiesAssigned !== false
+      || !Array.isArray(hypothesis.unresolvedInputs)
+      || hypothesis.unresolvedInputs.length !== action.outcomeUnresolvedInputs.length
+      || hypothesis.unresolvedInputs.some(value => typeof value !== 'string')
+      || new Set(hypothesis.unresolvedInputs).size !== hypothesis.unresolvedInputs.length
+      || hypothesis.unresolvedInputs.slice().sort().join('|')
+        !== action.outcomeUnresolvedInputs.slice().sort().join('|')
+      || !Array.isArray(hypothesis.options) || hypothesis.options.length !== 2) {
+    throw new TypeError('unresolved action hypothesis must be a bounded, probability-free two-option contract');
+  }
+  const optionIds = new Set();
+  const options = hypothesis.options.map((option, index) => {
+    if (!option || typeof option !== 'object' || Array.isArray(option)
+        || typeof option.id !== 'string' || !option.id.trim() || optionIds.has(option.id)) {
+      throw new TypeError('unresolved action hypothesis options require unique non-empty IDs');
+    }
+    optionIds.add(option.id);
+    const projected = {};
+    for (const [key, value] of Object.entries(option)) {
+      if (/^(?:probability|probabilities|weight|likelihood|confidence)$/i.test(key)) {
+        throw new TypeError('unresolved action hypothesis options must not assign probabilities or weights');
+      }
+      if (value === null || typeof value === 'string' || typeof value === 'boolean'
+          || (typeof value === 'number' && Number.isFinite(value))
+          || (Array.isArray(value) && value.every(item => item === null
+            || typeof item === 'string' || typeof item === 'boolean'
+            || (typeof item === 'number' && Number.isFinite(item)))) {
+        projected[key] = Array.isArray(value) ? value.slice() : value;
+      } else {
+        throw new TypeError('unresolved action hypothesis option values must be scalar or flat primitive arrays');
+      }
+    }
+    return projected;
+  });
+  return {
+    classification: 'hypothesis_only',
+    schema: hypothesis.schema,
+    hypothesisId: hypothesis.hypothesisId,
+    hypothesisStatus: hypothesis.status,
+    probabilitiesAssigned: false,
+    rankingInfluence: 'none',
+    unresolvedInputs: hypothesis.unresolvedInputs.slice(),
+    options
   };
 }
 
@@ -3786,6 +3856,12 @@ function chooseStrategicMove({
   }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
+  const unresolvedOutcomeHypotheses = new Map();
+  normalizedActions.forEach((action, index) => {
+    if (action.outcomeStatus === 'unresolved') {
+      unresolvedOutcomeHypotheses.set(index, projectUnresolvedActionHypothesis(action));
+    }
+  });
   const unresolvedOutcomeActions = normalizedActions
     .filter(action => action.outcomeStatus === 'unresolved');
   const scoreableCandidateIndices = [];
@@ -3817,6 +3893,7 @@ function chooseStrategicMove({
     return buildUnresolvedActionOutcomeDecision({
       normalizedActions,
       unresolvedOutcomeActions,
+      outcomeHypothesesByCandidateIndex: unresolvedOutcomeHypotheses,
       actorId,
       actor,
       evaluatorDescriptor
@@ -3931,6 +4008,7 @@ function chooseStrategicMove({
         outcomeReasonCode: action.outcomeReasonCode,
         outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
         outcomeEvidence: action.outcomeEvidence,
+        outcomeHypothesis: unresolvedOutcomeHypotheses.get(candidateIndex) ?? null,
         _afterState: undefined
       };
     } else {
