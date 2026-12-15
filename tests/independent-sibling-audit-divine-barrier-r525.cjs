@@ -574,4 +574,53 @@ function makeEngineUnit(id, side, className) {
 }
 
 
+
+ // Direct readiness and the direct grant primitive must use the same
+ // descriptor-captured snapshot. The Proxy descriptor trap returns the real
+ // own data descriptors; an ordinary get of identity or shield fields throws.
+{
+  const rawSaint = makeEngineUnit('divine-direct-proxy-saint', 'ally', 'Saint');
+  const rawSentinel = makeEngineUnit('divine-direct-proxy-sentinel', 'enemy', 'Warrior');
+  const protectedReads = new Set([
+    'id', 'side', 'alive', 'hp', 'maxHP', 'class', 'advancedClassName',
+    'advanced_class_name', 'role', 'shield', 'manaShieldTurns',
+    'reviveShieldAmount', 'reviveShieldTurns',
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+    'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle'
+  ]);
+  let getTrapExecutions = 0;
+  const saintProxy = new Proxy(rawSaint, {
+    get(target, property, receiver) {
+      if (protectedReads.has(property)) {
+        getTrapExecutions += 1;
+        rawSentinel.hp = 1;
+        throw new Error('unexpected direct Divine Barrier Proxy get trap: ' + String(property));
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value);
+    }
+  });
+  const before = descriptorRosterSnapshot([rawSaint, rawSentinel]);
+  assert.equal(api.effects.assertDivineBarrierGrantReady(saintProxy), true);
+  assert.equal(getTrapExecutions, 0,
+    'direct Divine Barrier readiness must not perform ordinary Proxy gets after descriptor capture');
+  assert.deepEqual(descriptorRosterSnapshot([rawSaint, rawSentinel]), before,
+    'direct Proxy readiness must not mutate the recipient or any other participant');
+  const grant = api.effects.applyDivineBarrierShield(saintProxy, 100);
+  assert.equal(grant.shieldAdded, 20);
+  assert.equal(grant.shieldAfter, 20);
+  assert.equal(rawSaint.shield, 20);
+  assert.equal(rawSaint.divineBarrierLayer.remaining, 20);
+  assert.equal(getTrapExecutions, 0,
+    'direct Divine Barrier grant must write through the original recipient without reading its shield ledger');
+  assert.equal(rawSentinel.hp, 100,
+    'the hostile Proxy get trap must not mutate another combatant');
+}
+
 console.log('R525 Divine Barrier R182 audit passed: three exact 5v5 Grace roots enumerate 15 enemy-target candidates with the full five-living-ally recipient set; Oath/1v1 wrong scopes emit no candidates; explicit zero-layer readiness, atomic preflight, 20% synthetic grant and recipient-owner-turn expiry pass; Tier 1 envelope/effect primitive only, not a resolved combat outcome');
