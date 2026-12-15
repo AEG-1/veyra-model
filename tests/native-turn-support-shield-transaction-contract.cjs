@@ -216,67 +216,116 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'aggregate destination failure must not clear the source-owned layer');
 }
 
-// A later nested descriptor trap mutates a previously inspected residual
-// and its matching aggregate while preserving both outer object references.
-// The complete second revalidation pass must observe the changed values before
-// any Engine expiry helper can run against the live actor.
+// A caller Proxy waits until the final own-descriptor inspection of the
+// actor graph, after the nested shield residual and aggregate have already
+// been examined by the ordinary lifecycle validators. The native clone
+// boundary must then reject the Proxy before detached expiry or any Engine
+// write, so no finite number of revalidation passes is needed.
 {
-  const actor = makeActor('r526-rg-reentrant-nested-snapshot');
+  const actor = makeActor('r526-rg-final-descriptor-proxy');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   const sourceLayer = actor.radiantGuardShieldLayer;
   const initialRemaining = sourceLayer.remaining;
   const initialShield = actor.shield;
   const initialHp = actor.hp;
   const initialDotMarker = actor.dotOwnerStartTicksApplied;
-  let expiryClockDescriptorReads = 0;
+  const finalDescriptorKey = 'zFinalShieldPreflightDescriptor';
+  Object.defineProperty(actor, finalDescriptorKey, {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: 'last'
+  });
+
+  let finalDescriptorReads = 0;
   let reentrantMutationCount = 0;
-  const reentrantLayer = new Proxy(sourceLayer, {
+  const proxyActor = new Proxy(actor, {
     getOwnPropertyDescriptor(target, property) {
-      if (property === 'expiryClock') {
-        expiryClockDescriptorReads += 1;
-        // First read snapshots the source. The second occurs late in the first
-        // full revalidation pass, after 'remaining' and actor.shield were
-        // already checked in that pass.
-        if (expiryClockDescriptorReads === 2) {
-          const remainingDescriptor = Reflect.getOwnPropertyDescriptor(target, 'remaining');
-          assert.ok(remainingDescriptor && Object.prototype.hasOwnProperty.call(remainingDescriptor, 'value'));
-          Reflect.defineProperty(target, 'remaining', {
-            ...remainingDescriptor,
-            value: initialRemaining - 1
-          });
-          actor.shield = initialShield - 1;
-          reentrantMutationCount += 1;
-        }
+      if (property === finalDescriptorKey) {
+        finalDescriptorReads += 1;
+        const remainingDescriptor = Reflect.getOwnPropertyDescriptor(sourceLayer, 'remaining');
+        assert.ok(remainingDescriptor && Object.prototype.hasOwnProperty.call(remainingDescriptor, 'value'));
+        Reflect.defineProperty(sourceLayer, 'remaining', {
+          ...remainingDescriptor,
+          value: initialRemaining - 1
+        });
+        target.shield = initialShield - 1;
+        reentrantMutationCount += 1;
       }
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
-  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
-    ...Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'),
-    value: reentrantLayer
-  });
 
-  assert.throws(() => prepare(actor), error => {
+  assert.throws(() => prepare(proxyActor), error => {
     assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
-    assert.equal(error.field, 'shield');
-    assert.equal(error.reason, 'destination_changed_after_capture');
+    assert.equal(error.field, 'actor');
+    assert.equal(error.reason, 'proxy_target_rejected');
     return true;
   });
 
+  assert.equal(finalDescriptorReads, 1,
+    'the adversary must re-enter on the final own-descriptor read of the actor graph');
   assert.equal(reentrantMutationCount, 1,
-    'the fixture must mutate once during the late nested descriptor lookup');
-  assert.ok(expiryClockDescriptorReads >= 2,
-    'the late descriptor lookup must occur after the earlier source snapshot');
-  assert.equal(actor.radiantGuardShieldLayer, reentrantLayer,
-    'rejection must not clear or replace the source-owned layer');
+    'the final descriptor trap must mutate the nested residual and aggregate exactly once');
+  assert.equal(proxyActor.radiantGuardShieldLayer, sourceLayer,
+    'Proxy rejection must preserve the source layer identity');
   assert.equal(sourceLayer.remaining, initialRemaining - 1,
-    'the adversarial fixture mutation must remain observable, not be overwritten by expiry');
+    'the caller mutation must remain visible; the Engine must not overwrite the nested residual');
   assert.equal(actor.shield, initialShield - 1,
-    'the adversarial fixture aggregate mutation must remain observable, not be expired again');
+    'the caller mutation must remain visible; the Engine must not overwrite the aggregate');
   assert.equal(actor.hp, initialHp,
-    're-entrant preflight rejection must not apply owner-start HP damage');
+    'Proxy rejection must not apply owner-start HP damage');
   assert.equal(actor.dotOwnerStartTicksApplied, initialDotMarker,
-    're-entrant preflight rejection must not consume the owner-start phase');
+    'Proxy rejection must not consume the owner-start phase');
+}
+
+// A Proxy that would mutate the ledger from a commit-time defineProperty trap
+// is rejected by the same pre-transaction trust boundary. Its commit trap must
+// never execute, and the source ledger/aggregate remain untouched.
+{
+  const actor = makeActor('r526-rg-commit-time-proxy');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const sourceLayer = actor.radiantGuardShieldLayer;
+  const initialRemaining = sourceLayer.remaining;
+  const initialShield = actor.shield;
+  const initialHp = actor.hp;
+  const initialDotMarker = actor.dotOwnerStartTicksApplied;
+  let commitTrapCalls = 0;
+  const proxyActor = new Proxy(actor, {
+    defineProperty(target, property, descriptor) {
+      commitTrapCalls += 1;
+      if (property === 'shield' || property === 'radiantGuardShieldLayer') {
+        const remainingDescriptor = Reflect.getOwnPropertyDescriptor(sourceLayer, 'remaining');
+        if (remainingDescriptor && Object.prototype.hasOwnProperty.call(remainingDescriptor, 'value')) {
+          Reflect.defineProperty(sourceLayer, 'remaining', {
+            ...remainingDescriptor,
+            value: initialRemaining - 1
+          });
+        }
+        target.shield = initialShield - 1;
+      }
+      return Reflect.defineProperty(target, property, descriptor);
+    }
+  });
+
+  assert.throws(() => prepare(proxyActor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'actor');
+    assert.equal(error.reason, 'proxy_target_rejected');
+    return true;
+  });
+
+  assert.equal(commitTrapCalls, 0,
+    'a commit-time defineProperty trap must be rejected before any transaction write is attempted');
+  assert.equal(actor.radiantGuardShieldLayer, sourceLayer);
+  assert.equal(sourceLayer.remaining, initialRemaining,
+    'a rejected commit target must preserve the complete nested source residual');
+  assert.equal(actor.shield, initialShield,
+    'a rejected commit target must preserve the aggregate shield');
+  assert.equal(actor.hp, initialHp,
+    'commit-target rejection must not apply owner-start HP damage');
+  assert.equal(actor.dotOwnerStartTicksApplied, initialDotMarker,
+    'commit-target rejection must not consume the owner-start phase');
 }
 
 console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');
