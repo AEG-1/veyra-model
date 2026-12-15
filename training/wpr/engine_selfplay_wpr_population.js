@@ -2246,13 +2246,29 @@
     }
 
     function prepareCandidateContinuationWprTrainingCohort(input = {}) {
-      const rows = createCandidateContinuationTrainingRows(input);
-      const cohort = validateCandidateContinuationTrainingRows(rows, input.populationContract);
+      continuationExactFields(input, [
+        'developmentReceiptEntries', 'receiptValidator', 'populationContract', 'splitManifest',
+        'featureProvider', 'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames'
+      ], 'candidateContinuationDevelopmentCohortInput');
+      const rows = createCandidateContinuationTrainingRows({
+        receiptEntries: input.developmentReceiptEntries,
+        receiptValidator: input.receiptValidator,
+        populationContract: input.populationContract,
+        featureProvider: input.featureProvider,
+        featureProviderIdentity: input.featureProviderIdentity,
+        featureProviderIdentitySha256: input.featureProviderIdentitySha256,
+        featureNames: input.featureNames
+      });
+      const cohort = validateCandidateContinuationTrainingRows(rows, input.populationContract, {
+        splitManifest: input.splitManifest
+      });
       return Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_training_cohort.r419.v1',
+        schema: 'veyra.wpr.candidate_continuation_training_cohort.r419.v2',
         target: CANDIDATE_CONTINUATION_TARGET,
-        status: 'authenticated_continuation_training_cohort_validated',
+        status: 'authenticated_development_continuation_cohort_validated',
         rows,
+        splitManifest: cohort.splitManifest,
+        splitManifestSha256: cohort.splitManifestSha256,
         cohort,
         trainingEligible: cohort.trainingEligible,
         modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
@@ -2261,7 +2277,7 @@
       });
     }
 
-    function validateCandidateContinuationTrainingRows(rows, populationContract, {
+    function validateCandidateContinuationDevelopmentRowsCore(rows, populationContract, {
       allowSyntheticFixtures = false
     } = {}) {
       const domain = validateCandidateContinuationPopulationContract(populationContract);
@@ -2534,6 +2550,61 @@
     }
 
 
+    // The ordinary development path is intentionally supplied only rows from
+    // training, model-selection and calibration. Final-test data is held behind
+    // the separate owner-authorized #496 confirmation boundary. The manifest
+    // may carry final-test cluster IDs, but these APIs never receive final rows.
+    function validateCandidateContinuationTrainingRows(developmentRows, populationContract, {
+      splitManifest,
+      allowSyntheticFixtures = false
+    } = {}) {
+      const manifestClusterIds = [
+        ...(splitManifest?.trainingClusters || []),
+        ...(splitManifest?.modelSelectionClusters || []),
+        ...(splitManifest?.calibrationClusters || []),
+        ...(splitManifest?.finalTestClusters || [])
+      ];
+      const split = validateCandidateContinuationSplitManifest(
+        splitManifest, manifestClusterIds, populationContract
+      );
+      if (!Array.isArray(developmentRows) || developmentRows.length === 0) {
+        fail('R419 development rows (training/model-selection/calibration only) are required',
+          'WPR_CONTINUATION_DEVELOPMENT_ROWS_REQUIRED');
+      }
+      const expectedDevelopmentClusters = sortedUnique([
+        ...split.trainingClusters,
+        ...split.modelSelectionClusters,
+        ...split.calibrationClusters
+      ]);
+      // Read only the source-match cluster metadata at this boundary. A row
+      // assigned to final-test is rejected before outcome, observation or
+      // feature properties can be accessed by the development validator.
+      const observedDevelopmentClusters = sortedUnique(developmentRows.map((row, index) => {
+        if (!isRecord(row)) {
+          fail('R419 development row ' + index + ' must be a plain record',
+            'WPR_CONTINUATION_ROW_INVALID');
+        }
+        return sha(row.sourceMatchClusterId,
+          'R419 development row ' + index + '.sourceMatchClusterId');
+      }));
+      if (!sameArray(observedDevelopmentClusters, expectedDevelopmentClusters)) {
+        fail('R419 development rows must cover exactly the training, model-selection and calibration clusters; final-test rows are not accepted',
+          'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
+      }
+      const cohort = validateCandidateContinuationDevelopmentRowsCore(
+        developmentRows, populationContract, { allowSyntheticFixtures }
+      );
+      if (!sameArray(cohort.sourceMatchClusterIds, expectedDevelopmentClusters)) {
+        fail('validated R419 development rows differ from the frozen development cluster assignments',
+          'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
+      }
+      return Object.freeze({
+        ...cohort,
+        splitManifest: split,
+        splitManifestSha256: split.sha256
+      });
+    }
+
     // Continuation-WPR split assignment is grouped by the source match cluster,
     // not by candidate, root decision point, world or opponent-policy cell. The
     // manifest is an explicit locked assignment: this helper never chooses a
@@ -2619,29 +2690,38 @@
       return Object.freeze({ ...core, sha256: expectedSha });
     }
 
-    function partitionCandidateContinuationTrainingRows({
-      rows,
-      populationContract,
-      splitManifest,
-      allowSyntheticFixtures = false
-    } = {}) {
-      const cohort = validateCandidateContinuationTrainingRows(rows, populationContract, { allowSyntheticFixtures });
-      const split = validateCandidateContinuationSplitManifest(
-        splitManifest, cohort.sourceMatchClusterIds, populationContract
+    function partitionCandidateContinuationTrainingRows(input = {}) {
+      const allowedKeys = ['developmentRows', 'populationContract', 'splitManifest', 'allowSyntheticFixtures'];
+      if (!isRecord(input) || Object.keys(input).some(key => !allowedKeys.includes(key))) {
+        fail('R419 development partition accepts only developmentRows, populationContract, splitManifest and allowSyntheticFixtures',
+          'WPR_CONTINUATION_DEVELOPMENT_INPUT_INVALID');
+      }
+      const {
+        developmentRows,
+        populationContract,
+        splitManifest,
+        allowSyntheticFixtures = false
+      } = input;
+      const cohort = validateCandidateContinuationTrainingRows(
+        developmentRows, populationContract, { splitManifest, allowSyntheticFixtures }
       );
+      const split = cohort.splitManifest;
       const roleByCluster = new Map();
-      const roles = [
+      const developmentRoles = [
         ['training', 'trainingClusters'],
         ['modelSelection', 'modelSelectionClusters'],
-        ['calibration', 'calibrationClusters'],
-        ['finalTest', 'finalTestClusters']
+        ['calibration', 'calibrationClusters']
       ];
-      for (const [role, field] of roles) {
+      for (const [role, field] of developmentRoles) {
         for (const clusterId of split[field]) roleByCluster.set(clusterId, role);
       }
+      // Keep only the frozen role assignment for confirmation clusters. No
+      // held-out row, feature, outcome, count or reference is created here.
+      for (const clusterId of split.finalTestClusters) roleByCluster.set(clusterId, 'finalTest');
+
       const splits = {};
-      for (const [role] of roles) {
-        const roleRows = rows.filter(row => roleByCluster.get(row.sourceMatchClusterId) === role);
+      for (const [role] of developmentRoles) {
+        const roleRows = developmentRows.filter(row => roleByCluster.get(row.sourceMatchClusterId) === role);
         const clusterIds = split[role + 'Clusters'];
         splits[role] = Object.freeze({
           sourceMatchClusterIds: clusterIds,
@@ -2689,19 +2769,21 @@
         reasonCodes: Object.freeze(trainingSupportReasons)
       });
       return Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_split_assignment.r419.v2',
-        status: 'source_match_cluster_partition_validated',
+        schema: 'veyra.wpr.candidate_continuation_development_split_assignment.r419.v3',
+        status: 'development_source_match_cluster_partition_validated',
         target: CANDIDATE_CONTINUATION_TARGET,
         groupKey: 'sourceMatchClusterId',
         populationContractSha256: cohort.populationContractSha256,
-        trainingRowsSha256: cohort.trainingRowsSha256,
+        developmentRowsSha256: cohort.trainingRowsSha256,
         splitManifest: split,
         splitManifestSha256: split.sha256,
-        sourceMatchClusterCount: cohort.sourceMatchClusterCount,
+        developmentSourceMatchClusterCount: cohort.sourceMatchClusterCount,
         clusterRoleById: Object.freeze(Object.fromEntries([...roleByCluster.entries()].sort(([a], [b]) =>
           a < b ? -1 : a > b ? 1 : 0
         ))),
         splits: Object.freeze(splits),
+        finalTestClusterIds: split.finalTestClusters,
+        finalTestRowsAvailable: false,
         cohortTrainingEligible: cohort.trainingEligible,
         trainingSplitSupport,
         trainingEligible: cohort.trainingEligible && trainingSplitSupportEligible,
