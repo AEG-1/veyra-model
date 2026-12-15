@@ -78,6 +78,7 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 }
 
 const STATUS_PROC_INVALID_FIELDS = new WeakMap();
+const STATUS_PROC_CONFIG_SNAPSHOTS = new WeakSet();
 const STATUS_PROC_HEADER_FIELDS = Object.freeze(['effect', 'name', 'chance', 'recipient']);
 
 // These proc families have a documented amount/formula but no observed trigger
@@ -189,6 +190,7 @@ function collectProcResolutionUncertainty(procResults) {
 }
 
 function snapshotStatusProcConfig(procConfig) {
+  if (Array.isArray(procConfig) && STATUS_PROC_CONFIG_SNAPSHOTS.has(procConfig)) return procConfig;
   if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
     const error = new TypeError('procConfig must be a plain array of observed proc records');
     error.code = 'STRATEGY_PROC_CONFIG_INVALID';
@@ -406,7 +408,9 @@ function snapshotStatusProcConfig(procConfig) {
     }
     snapshots.push(Object.freeze(snapshot));
   }
-  return Object.freeze(snapshots);
+  const result = Object.freeze(snapshots);
+  STATUS_PROC_CONFIG_SNAPSHOTS.add(result);
+  return result;
 }
 
 const SKILL_RIDER_FIELD_TYPES = Object.freeze({
@@ -2473,5 +2477,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig };
 
