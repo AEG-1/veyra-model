@@ -9,6 +9,9 @@ const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
+const CurrentBeliefProvider = global.__require('src/strategy/opponent_runtime_state_belief.js');
+assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.9.0',
+  'WPR inference contract must track the exact maintained R246 belief producer schema');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
@@ -540,7 +543,7 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
@@ -741,6 +744,43 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
 
+// The current R246 producer is v1.9.0, but its real projection still has no
+// authenticated exclusive decision cursor and therefore remains WPR-unready.
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: {
+    ...beliefProjection,
+    schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+    decisionPointReady: false,
+    wprReady: false,
+    decisionPointIdentity: null,
+    worldObservations: []
+  },
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+
+// Version admission stays exact: retired v1.4 and not-yet-integrated future
+// projections cannot borrow the current v1.9 decision-time contract.
+for (const unsupportedSchema of [
+  'veyra.opponent_runtime_state_features.v1.4.0',
+  'veyra.opponent_runtime_state_features.v1.10.0',
+  'veyra.opponent_runtime_state_features.v1.11.0',
+  'veyra.opponent_runtime_state_features.v1.12.0'
+]) {
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: { ...beliefProjection, schema: unsupportedSchema },
+    modelBundles: [
+      { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+  'unsupported WPR feature schema must remain rejected: ' + unsupportedSchema);
+}
+
 const tamperedKnownness = structuredClone(beliefProjection);
 tamperedKnownness.worldObservations[0].knownnessMap.extraLatentField = 'unknown';
 assert.throws(() => inference.evaluateWprBeliefProjection({
@@ -880,7 +920,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,

@@ -23,6 +23,8 @@ on:
       - 'tests/browser-shadow-host-smoke.cjs'
       - 'tests/ui-panel-smoke.cjs'
       - 'tests/userscript-shadow-build-smoke.cjs'
+      - 'tests/browser-unattended-matchmaking-controller-contract.cjs'
+      - 'tests/browser-shadow-host-matchmaking-integration.cjs'
       - 'ui/**'
       - 'runtime/**'
   push:
