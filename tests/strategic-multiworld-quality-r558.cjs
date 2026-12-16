@@ -96,7 +96,62 @@ function referenceNdcgAtKOracle(predictedValues, referenceValues, requestedK) {
   return { ndcg: idcg === 0 ? 1 : dcg / idcg, effectiveK };
 }
 
-function makeFixtures(values = plannerUtilities) {
+function rankingAgreementOracle(predictedValues, referenceValues) {
+  const predictedTopScore = Math.max(...predictedValues);
+  const referenceTopScore = Math.max(...referenceValues);
+  const predictedTop = predictedValues
+    .map((value, index) => value === predictedTopScore ? index : -1)
+    .filter(index => index >= 0);
+  const referenceTop = referenceValues
+    .map((value, index) => value === referenceTopScore ? index : -1)
+    .filter(index => index >= 0);
+  const intersectionCount = predictedTop.filter(index => referenceTop.includes(index)).length;
+  const unionCount = predictedTop.length + referenceTop.length - intersectionCount;
+
+  let comparable = 0;
+  let concordant = 0;
+  let predictionTies = 0;
+  let discordant = 0;
+  let referenceTies = 0;
+  for (let left = 0; left < predictedValues.length; left += 1) {
+    for (let right = left + 1; right < predictedValues.length; right += 1) {
+      const referenceDifference = referenceValues[left] - referenceValues[right];
+      if (referenceDifference === 0) {
+        referenceTies += 1;
+        continue;
+      }
+      comparable += 1;
+      const predictedDifference = predictedValues[left] - predictedValues[right];
+      if (predictedDifference === 0) predictionTies += 1;
+      else if (Math.sign(predictedDifference) === Math.sign(referenceDifference)) concordant += 1;
+      else discordant += 1;
+    }
+  }
+
+  return {
+    topChoiceAgreement: referenceTop.length === referenceValues.length
+      ? null : intersectionCount / unionCount,
+    predictedTopCandidateCount: predictedTop.length,
+    referenceTopCandidateCount: referenceTop.length,
+    topChoiceIntersectionCount: intersectionCount,
+    topChoiceUnionCount: unionCount,
+    pairwiseAgreement: comparable === 0 ? null : (concordant + 0.5 * predictionTies) / comparable,
+    pairwiseComparablePairCount: comparable,
+    pairwiseConcordantPairCount: concordant,
+    pairwisePredictionTiePairCount: predictionTies,
+    pairwiseDiscordantPairCount: discordant,
+    pairwiseReferenceTiePairCount: referenceTies
+  };
+}
+
+function makeFixtures(values = plannerUtilities, referenceValues = referenceUtilities,
+  candidateCount = decisionPoint.candidateCount) {
+  const candidateHandles = Array.from({ length: candidateCount }, (_, index) => 'candidate:' + index);
+  const fixtureDecisionPoint = {
+    ...decisionPoint,
+    candidateSetSha256: sha(candidateHandles),
+    candidateCount
+  };
   const plannerCells = [];
   const referenceCells = [];
   for (let worldIndex = 0; worldIndex < worldIds.length; worldIndex += 1) {
@@ -107,11 +162,11 @@ function makeFixtures(values = plannerUtilities) {
       const evidenceRef = 'fixture://r558-quality/' + worldId;
       const worldStateSha256 = sha({ worldId, state: 'synthetic-world-state' });
       const evidenceSha256 = sha({ evidenceRef });
-      const decisionCursor = { ...decisionPoint.decisionCursor };
+      const decisionCursor = { ...fixtureDecisionPoint.decisionCursor };
       const candidateOutcomes = [];
       const candidateReferences = [];
-      for (let candidateIndex = 0; candidateIndex < decisionPoint.candidateCount; candidateIndex += 1) {
-        const candidateHandle = 'candidate:' + candidateIndex;
+      for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+        const candidateHandle = candidateHandles[candidateIndex];
         const finalStateSha256 = sha({ worldId, policy: policy.id, candidateIndex, state: 'terminal' });
         const trajectorySha256 = sha({ worldId, policy: policy.id, candidateIndex, trajectory: 'fixture' });
         candidateOutcomes.push({
@@ -125,10 +180,10 @@ function makeFixtures(values = plannerUtilities) {
         });
         candidateReferences.push({
           candidateHandle,
-          utility: referenceUtilities[cellIndex][candidateIndex],
+          utility: referenceValues[cellIndex][candidateIndex],
           finalStateSha256,
           trajectorySha256,
-          tacticalRiskScore: riskScores[cellIndex] + candidateIndex * 0.01,
+          tacticalRiskScore: Math.min(1, riskScores[cellIndex] + candidateIndex * 0.01),
           criticalFailure: cellIndex === 0 && candidateIndex === 0
         });
       }
@@ -161,7 +216,7 @@ function makeFixtures(values = plannerUtilities) {
   const cellRanks = plannerCells.map(cell => {
     const ordered = cell.candidateOutcomes.slice().sort((a, b) => b.utility - a.utility
       || Number(a.candidateHandle.slice(10)) - Number(b.candidateHandle.slice(10)));
-    const ranks = new Array(decisionPoint.candidateCount);
+    const ranks = new Array(candidateCount);
     let ahead = 0;
     let previous = null;
     let rank = 1;
@@ -174,11 +229,11 @@ function makeFixtures(values = plannerUtilities) {
     }
     return { cell, ranks };
   });
-  const aggregates = Array.from({ length: decisionPoint.candidateCount }, (_, candidateIndex) => {
+  const aggregates = Array.from({ length: candidateCount }, (_, candidateIndex) => {
     const utilities = cellRanks.map(({ cell }) => cell.candidateOutcomes[candidateIndex].utility);
     const ranks = cellRanks.map(({ ranks }) => ranks[candidateIndex]);
     return {
-      candidateHandle: 'candidate:' + candidateIndex,
+      candidateHandle: candidateHandles[candidateIndex],
       candidateIndex,
       worstCaseUtility: Math.min(...utilities),
       bestCaseUtility: Math.max(...utilities),
@@ -206,7 +261,7 @@ function makeFixtures(values = plannerUtilities) {
     opponentPolicyCount: policies.length,
     completedCellCount: plannerCells.length,
     expectedCellCount: plannerCells.length,
-    candidateOutcomeCount: plannerCells.length * decisionPoint.candidateCount,
+    candidateOutcomeCount: plannerCells.length * candidateCount,
     gridComplete: true,
     missingCellKeys: [],
     horizonPlies: 3,
@@ -221,9 +276,9 @@ function makeFixtures(values = plannerUtilities) {
     }
   };
   const plannerResult = {
-    decisionPointIdentity: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    decisionPointIdentity: { ...fixtureDecisionPoint, decisionCursor: { ...fixtureDecisionPoint.decisionCursor } },
     multiWorldPlanner: plannerSummary,
-    reports: Array.from({ length: decisionPoint.candidateCount }, (_, candidateIndex) => {
+    reports: Array.from({ length: candidateCount }, (_, candidateIndex) => {
       const aggregate = aggregates.find(row => row.candidateIndex === candidateIndex);
       return {
         action: actionFor(candidateIndex),
@@ -231,11 +286,12 @@ function makeFixtures(values = plannerUtilities) {
         multiWorld: aggregate
       };
     }),
-    chosenAction: chosenCandidateHandle === null ? null : actionFor(Number(chosenCandidateHandle.slice('candidate:'.length)))
+    chosenAction: chosenCandidateHandle === null
+      ? null : actionFor(Number(chosenCandidateHandle.slice('candidate:'.length)))
   };
   const multiWorldEvaluation = {
     schema: Quality.PLANNER_SCHEMA,
-    decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    decisionPoint: { ...fixtureDecisionPoint, decisionCursor: { ...fixtureDecisionPoint.decisionCursor } },
     worldInventory: { complete: false },
     coverage: {
       expectedCellCount: plannerCells.length,
@@ -247,7 +303,7 @@ function makeFixtures(values = plannerUtilities) {
   };
   const referenceEvaluation = {
     schema: Quality.REFERENCE_SCHEMA,
-    decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    decisionPoint: { ...fixtureDecisionPoint, decisionCursor: { ...fixtureDecisionPoint.decisionCursor } },
     coverage: {
       expectedCellCount: referenceCells.length,
       completedCellCount: referenceCells.length,
@@ -273,7 +329,7 @@ function makeFixtures(values = plannerUtilities) {
       evaluatorIdentity: baselineEvaluatorIdentity,
       ablationOf: null,
       removedFeatureGroups: [],
-      decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+      decisionPoint: { ...fixtureDecisionPoint, decisionCursor: { ...fixtureDecisionPoint.decisionCursor } },
       worldCells: plannerCells.map((cell, cellIndex) => ({
         worldId: cell.worldId,
         worldStateSha256: cell.worldStateSha256,
@@ -286,11 +342,10 @@ function makeFixtures(values = plannerUtilities) {
         opponentPolicyIdentity: cell.opponentPolicyIdentity,
         simulatorIdentity: cell.simulatorIdentity,
         horizonPlies: 1,
-        candidateScores: [
-          { candidateHandle: 'candidate:0', score: 4 + cellIndex * 0.01 },
-          { candidateHandle: 'candidate:1', score: 3 },
-          { candidateHandle: 'candidate:2', score: 2 }
-        ]
+        candidateScores: candidateHandles.map((candidateHandle, candidateIndex) => ({
+          candidateHandle,
+          score: candidateCount - candidateIndex + cellIndex * 0.01
+        }))
       }))
     },
     {
@@ -300,7 +355,7 @@ function makeFixtures(values = plannerUtilities) {
       evaluatorIdentity: ablationEvaluatorIdentity,
       ablationOf: plannerUtilityEvaluatorIdentity,
       removedFeatureGroups: ['opponent_policy_features'],
-      decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+      decisionPoint: { ...fixtureDecisionPoint, decisionCursor: { ...fixtureDecisionPoint.decisionCursor } },
       worldCells: plannerCells.map(cell => ({
         worldId: cell.worldId,
         worldStateSha256: cell.worldStateSha256,
@@ -324,7 +379,6 @@ function makeFixtures(values = plannerUtilities) {
   ];
   return { plannerResult, multiWorldEvaluation, referenceEvaluation, comparisonEvaluations };
 }
-
 const fixtures = makeFixtures();
 const result = Quality.evaluateStrategicMultiWorldQuality({ ...fixtures, k: 2 });
 
@@ -340,12 +394,20 @@ for (let cellIndex = 0; cellIndex < fixtures.multiWorldEvaluation.worldCells.len
     ndcg: result.ranking.perCell[cellIndex].ndcgAtK,
     effectiveK: result.ranking.perCell[cellIndex].effectiveK
   }, expectedPlannerNdcg);
+  const expectedPlannerAgreement = rankingAgreementOracle(plannerValues, referenceValues);
+  assert.deepEqual(Object.fromEntries(Object.keys(expectedPlannerAgreement).map(key => [
+    key, result.ranking.perCell[cellIndex][key]
+  ])), expectedPlannerAgreement);
   for (let comparisonIndex = 0; comparisonIndex < fixtures.comparisonEvaluations.length; comparisonIndex += 1) {
     const scores = fixtures.comparisonEvaluations[comparisonIndex].worldCells[cellIndex].candidateScores
       .map(row => row.score);
     const expected = referenceNdcgAtKOracle(scores, referenceValues, 2);
     const actual = result.comparisonEvaluations.evaluators[comparisonIndex].ranking.perCell[cellIndex];
     assert.deepEqual({ ndcg: actual.ndcgAtK, effectiveK: 2 }, expected);
+    const expectedAgreement = rankingAgreementOracle(scores, referenceValues);
+    assert.deepEqual(Object.fromEntries(Object.keys(expectedAgreement).map(key => [
+      key, actual[key]
+    ])), expectedAgreement);
   }
 }
 assert.equal(result.schema, Quality.RESULT_SCHEMA);
@@ -360,6 +422,17 @@ assert.equal(result.grid.enumeratedGridComplete, true);
 assert.equal(result.grid.fullWorldInventoryComplete, false);
 assert.equal(result.ranking.metric, 'NDCG@k');
 assert.equal(result.ranking.effectiveK, 2);
+assert.equal(result.ranking.topChoiceAgreement.metric, 'tie_aware_top_candidate_jaccard');
+assert.equal(result.ranking.topChoiceAgreement.summary.count, 3);
+assert.equal(result.ranking.topChoiceAgreement.informativeCellCount, 3);
+assert.equal(result.ranking.topChoiceAgreement.uninformativeCellCount, 1);
+assert.equal(result.ranking.pairwiseAgreement.metric,
+  'pairwise_accuracy_half_credit_for_prediction_ties');
+assert.equal(result.ranking.pairwiseAgreement.comparableCandidatePairCount, 8);
+assert.equal(result.ranking.pairwiseAgreement.referenceTieCandidatePairCount, 4);
+assert.equal(result.ranking.pairwiseAgreement.macroSummary.count, 3);
+assert.equal(result.ranking.pairwiseAgreement.informativeCellCount, 3);
+assert.equal(result.ranking.pairwiseAgreement.uninformativeCellCount, 1);
 assert.equal(result.comparisonEvaluations.baselineCount, 1);
 assert.equal(result.comparisonEvaluations.ablationCount, 1);
 assert.equal(result.comparisonEvaluations.evaluators.length, 2);
@@ -477,6 +550,101 @@ comparisonEvaluatorReuse.comparisonEvaluations[0].id = plannerUtilityEvaluatorId
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(comparisonEvaluatorReuse),
   /distinct from the planner and independent reference evaluators/);
 
+const uninformativeReferenceCell = result.ranking.perCell[2];
+assert.equal(uninformativeReferenceCell.topChoiceAgreement, null,
+  'an all-tied reference has no top-choice preference');
+assert.equal(uninformativeReferenceCell.pairwiseAgreement, null,
+  'an all-tied reference has no orderable candidate pairs');
+assert.equal(uninformativeReferenceCell.pairwiseComparablePairCount, 0);
+assert.equal(result.ranking.perCell[3].topChoiceAgreement, 0.5,
+  'a two-way reference top tie receives partial Jaccard agreement when only one is predicted');
+
+const predictedTieValues = plannerUtilities.map(values => values.slice());
+predictedTieValues[0] = [10, 10, 5];
+const predictedTieResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(predictedTieValues),
+  k: 2
+});
+const predictedTieCell = predictedTieResult.ranking.perCell[0];
+assert.equal(predictedTieCell.topChoiceAgreement, 0.5,
+  'a two-candidate predicted top tie has half Jaccard overlap with a single reference winner');
+assert.equal(predictedTieCell.predictedTopCandidateCount, 2);
+assert.equal(predictedTieCell.pairwiseComparablePairCount, 3);
+assert.equal(predictedTieCell.pairwiseConcordantPairCount, 1);
+assert.equal(predictedTieCell.pairwisePredictionTiePairCount, 1);
+assert.equal(predictedTieCell.pairwiseDiscordantPairCount, 1);
+assert.equal(predictedTieCell.pairwiseAgreement, 0.5,
+  'a predicted pairwise tie receives half credit, with inversions still penalized');
+
+const pairwisePlannerValues = plannerUtilities.map(values => values.slice());
+pairwisePlannerValues[0] = [10, 9, 5];
+pairwisePlannerValues[1] = [10, 9, 5];
+const pairwiseReferenceValues = referenceUtilities.map(values => values.slice());
+pairwiseReferenceValues[0] = [1, 1, 2]; // two comparable pairs; both predictions are inverted.
+pairwiseReferenceValues[1] = [3, 2, 1]; // three comparable pairs; all predictions are concordant.
+pairwiseReferenceValues[2] = [0, 0, 0]; // no preference; excluded from the macro denominator.
+const pairwiseAggregationResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(pairwisePlannerValues, pairwiseReferenceValues),
+  k: 2
+});
+const pairwiseAggregation = pairwiseAggregationResult.ranking.pairwiseAgreement;
+assert.equal(pairwiseAggregation.macroSummary.count, 3);
+assert.equal(pairwiseAggregation.informativeCellCount, 3);
+assert.equal(pairwiseAggregation.uninformativeCellCount, 1);
+assert.equal(pairwiseAggregation.totalCellCount, 4);
+assert.equal(pairwiseAggregation.comparableCandidatePairCount, 7);
+assert.equal(pairwiseAggregation.concordantCandidatePairCount, 5);
+assert.equal(pairwiseAggregation.agreement, 5 / 7);
+assert.equal(pairwiseAggregation.macroSummary.mean, (0 + 1 + 1) / 3);
+assert.notEqual(pairwiseAggregation.agreement, pairwiseAggregation.macroSummary.mean,
+  'pooled pair accuracy and unweighted per-cell macro accuracy must remain distinct');
+assert.equal(pairwiseAggregationResult.ranking.perCell[0].pairwiseComparablePairCount, 2);
+assert.equal(pairwiseAggregationResult.ranking.perCell[0].pairwiseAgreement, 0);
+assert.equal(pairwiseAggregationResult.ranking.perCell[1].pairwiseComparablePairCount, 3);
+assert.equal(pairwiseAggregationResult.ranking.perCell[1].pairwiseAgreement, 1);
+assert.equal(pairwiseAggregationResult.ranking.perCell[2].pairwiseComparablePairCount, 0);
+assert.equal(pairwiseAggregationResult.ranking.perCell[2].pairwiseAgreement, null);
+
+// Differentially verify the optimized pairwise path against the independent
+// O(C^2) test oracle, including the schema maximum of 512 candidates. Integer
+// utilities deliberately create repeated reference and prediction values.
+let differentialSeed = 0x5eed1234;
+function differentialInteger(minimum, maximum) {
+  differentialSeed = (Math.imul(differentialSeed, 1664525) + 1013904223) >>> 0;
+  return minimum + (differentialSeed % (maximum - minimum + 1));
+}
+for (const candidateCount of [2, 3, 8, 32, 128, 512]) {
+  const predicted = Array.from({ length: worldIds.length * policies.length }, () =>
+    Array.from({ length: candidateCount }, () => differentialInteger(-12, 12)));
+  const reference = Array.from({ length: worldIds.length * policies.length }, () =>
+    Array.from({ length: candidateCount }, () => differentialInteger(-8, 8)));
+  const differentialFixtures = makeFixtures(predicted, reference, candidateCount);
+  const differentialResult = Quality.evaluateStrategicMultiWorldQuality({
+    ...differentialFixtures,
+    k: Math.min(10, candidateCount)
+  });
+  for (let cellIndex = 0; cellIndex < differentialFixtures.multiWorldEvaluation.worldCells.length; cellIndex += 1) {
+    const predictedValues = differentialFixtures.multiWorldEvaluation.worldCells[cellIndex].candidateOutcomes
+      .map(row => row.utility);
+    const referenceValues = differentialFixtures.referenceEvaluation.worldCells[cellIndex].candidateReferences
+      .map(row => row.utility);
+    const expected = rankingAgreementOracle(predictedValues, referenceValues);
+    const actual = differentialResult.ranking.perCell[cellIndex];
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, actual[key]])), expected,
+      `optimized pairwise metrics must match the independent oracle at ${candidateCount} candidates`);
+    for (let comparisonIndex = 0; comparisonIndex < differentialFixtures.comparisonEvaluations.length; comparisonIndex += 1) {
+      const comparisonValues = differentialFixtures.comparisonEvaluations[comparisonIndex].worldCells[cellIndex]
+        .candidateScores.map(row => row.score);
+      const comparisonExpected = rankingAgreementOracle(comparisonValues, referenceValues);
+      const comparisonActual = differentialResult.comparisonEvaluations.evaluators[comparisonIndex]
+        .ranking.perCell[cellIndex];
+      assert.deepEqual(Object.fromEntries(Object.keys(comparisonExpected).map(key =>
+        [key, comparisonActual[key]])), comparisonExpected,
+      `comparison ranking metrics must match the independent oracle at ${candidateCount} candidates`);
+    }
+  }
+}
+
 const tieValues = Array.from({ length: 4 }, () => [1, 1, 1]);
 const tieFixtures = makeFixtures(tieValues);
 const tieResult = Quality.evaluateStrategicMultiWorldQuality(tieFixtures);
@@ -485,5 +653,3 @@ assert.equal(tieResult.selectedCandidate.candidateHandle, null);
 assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
 assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
 assert.equal(tieFixtures.plannerResult.chosenAction, null);
-
-console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');
