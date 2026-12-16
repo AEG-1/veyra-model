@@ -829,6 +829,42 @@ const judgmentSealEvidence = {
     { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
+const tauntObservation = {
+  ...poisonObservation,
+  logId: 47,
+  kind: 'passive',
+  effect: 'Taunt',
+  durationFullTurns: null,
+  durationFullTurnsSource: {
+    status: 'absent', field: null, fieldState: null,
+    fieldStates: { duration_full_turns: 'absent', duration_turns: 'absent' }
+  }
+};
+const tauntEvidence = {
+  ...eventEvidence,
+  cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+  logRows: [{ logId: 47, kind: 'passive', hasDetails: true, hasFormula: true }],
+  supportObservations: [],
+  effectObservations: [tauntObservation]
+};
+const tauntOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: tauntEvidence });
+assert.equal(tauntOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(tauntOnly.coverage.generatedScenarioCount, 1);
+assert.equal(tauntOnly.coverage.mechanicCoverageComplete, false);
+assert.equal(tauntOnly.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.sourceActorId, row.recipientId, row.disposition,
+  row.eventLogIds, row.evidenceRefs
+]), [[
+  'Taunt', 'rogue-1', 'warrior-2', 'application_and_taunt_lifecycle_unresolved',
+  [47], ['live-response:7001:log:47']
+]], 'Taunt remains an actor/logged-target/cursor-bound unresolved effect, not a proven aura or state transition');
+assert.equal(tauntOnly.scenarios[0].hypothesisTrace.length, 0,
+  'Taunt evidence must not emit a finite lifecycle patch or action recommendation');
+assert.equal(Object.hasOwn(tauntOnly.scenarios[0].initialState.find(unit => unit.id === 'warrior-2'),
+  'tauntTurnsRemaining'), false,
+  'the logged target must not be assigned an inferred Taunt aura or remaining clock');
+
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 1);
 assert.equal(poisonOnly.coverage.generatedScenarioCount, 2);
