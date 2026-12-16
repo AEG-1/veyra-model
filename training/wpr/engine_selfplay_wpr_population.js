@@ -2117,8 +2117,8 @@
     }
   
 
-    const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v3';
-    const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v3';
+    const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v4';
+    const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v4';
     const CANDIDATE_CONTINUATION_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
     const CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA = 'veyra.wpr.candidate_continuation_split_manifest.r419.v1';
     const CANDIDATE_CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
@@ -2177,11 +2177,12 @@
         fail('candidate-continuation featureNames must be unique nonempty names',
           'WPR_CONTINUATION_FEATURE_SCHEMA_INVALID');
       }
-      continuationExactFields(contract.utilityEvaluatorIdentity, ['id', 'version', 'configSha256'],
-        'utilityEvaluatorIdentity');
+      continuationExactFields(contract.utilityEvaluatorIdentity,
+        ['id', 'version', 'configSha256', 'sourceSha256'], 'utilityEvaluatorIdentity');
       nonempty(contract.utilityEvaluatorIdentity.id, 'utilityEvaluatorIdentity.id');
       nonempty(contract.utilityEvaluatorIdentity.version, 'utilityEvaluatorIdentity.version');
       sha(contract.utilityEvaluatorIdentity.configSha256, 'utilityEvaluatorIdentity.configSha256');
+      sha(contract.utilityEvaluatorIdentity.sourceSha256, 'utilityEvaluatorIdentity.sourceSha256');
       sha(contract.rolloutConfigurationSha256, 'rolloutConfigurationSha256');
       if (!Number.isSafeInteger(contract.minimumIndependentMatchClusters)
           || contract.minimumIndependentMatchClusters < 5) {
@@ -2360,11 +2361,16 @@
       const outcomes = { policySideWin: 0, opponentSideWin: 0, draw: 0 };
       const decisiveClusters = new Set();
       let syntheticFixtureCount = 0;
-      const identity = (value, label) => {
-        continuationExactFields(value, ['id', 'version', 'configSha256'], label);
-        return { id: nonempty(value.id, label + '.id'),
+      const identity = (value, label, sourceBound = false) => {
+        continuationExactFields(value, sourceBound
+          ? ['id', 'version', 'configSha256', 'sourceSha256']
+          : ['id', 'version', 'configSha256'], label);
+        return {
+          id: nonempty(value.id, label + '.id'),
           version: nonempty(value.version, label + '.version'),
-          configSha256: sha(value.configSha256, label + '.configSha256') };
+          configSha256: sha(value.configSha256, label + '.configSha256'),
+          ...(sourceBound ? { sourceSha256: sha(value.sourceSha256, label + '.sourceSha256') } : {})
+        };
       };
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i], label = 'candidateContinuationRows[' + i + ']';
@@ -2442,7 +2448,7 @@
         catch (_) { fail(label + ' has an invalid full R173 identity', 'WPR_CONTINUATION_SIMULATOR_IDENTITY_INVALID'); }
         if (!EngineSimulatorIdentity.sameSimulatorIdentity(simulator, base.contract.simulatorIdentity)
             || sha(row.rolloutConfigurationSha256, label + '.rolloutConfigurationSha256') !== contract.rolloutConfigurationSha256
-            || canonicalSha(identity(row.utilityEvaluatorIdentity, label + '.utilityEvaluatorIdentity'))
+            || canonicalSha(identity(row.utilityEvaluatorIdentity, label + '.utilityEvaluatorIdentity', true))
               !== canonicalSha(contract.utilityEvaluatorIdentity)) {
           fail(label + ' changes simulator, rollout or utility identity', 'WPR_CONTINUATION_ROLLOUT_IDENTITY_MISMATCH');
         }
