@@ -2196,11 +2196,6 @@ async function runGameClientEngineTurn({
         status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED',
         stage: hypothesisAnalysisStage,
-        // Temporary test diagnostic; remove after the first concrete failure
-        // is identified. No request payload or credentials are included.
-        diagnosticMessage: typeof error?.message === 'string'
-          ? error.message.replace(/(?:user|actor|match|battle)(?:Id|Key)?\s*[:=]\s*[^\s,]+/gi, '$1=[redacted]').slice(0, 220)
-          : null
       };
       if (worldCandidateAnalysisEnabled) {
         chosen = null;
@@ -2222,13 +2217,13 @@ async function runGameClientEngineTurn({
   }
   if (hypothesisAnalysisProvider != null && !worldCandidateAnalysisEnabled
       && liveHypothesisAnalysisStatus.status === 'no_actionable_hypothesis_worlds') {
-    if (!baselineCandidateSetComplete) {
-      fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
-        'the baseline action set is incomplete and no actionable mechanics-world candidate enumeration repaired it');
-    }
     if (legalActions.length === 0) {
       fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
         'the current viewer has no legal candidates and no actionable mechanics world proposes a candidate');
+    }
+    if (!baselineCandidateSetComplete) {
+      fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'the nonempty baseline action set is incomplete and no actionable mechanics-world candidate enumeration repaired it');
     }
   }
   if (chosen == null) {
