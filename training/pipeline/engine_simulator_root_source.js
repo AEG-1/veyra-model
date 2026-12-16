@@ -348,8 +348,8 @@ function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_
       'R557_SEED_MANIFEST_INVALID');
   }
   // R557.4 fixes the training partition as the first 20 entries. This API
-  // deliberately projects only that prefix; later partition rows are not
-  // enumerated or returned by the preselection path.
+  // returns only that prefix; the complete manifest is consulted solely for
+  // its opaque source digest, and no later partition row reaches the caller.
   const seeds = validateV4SeedRows(
     pinned.seeds.slice(0, trainingCount), 'training',
     'R557.4 training-only seed inventory', trainingCount
