@@ -901,21 +901,74 @@ function evaluateTerminalUtilityFromFinalRoster(finalRoster, perspectiveSide) {
   };
 }
 
+function validatePrimaryActionTerminalTrace(row, trace, actionKey = 'candidate') {
+  const reject = message => {
+    const error = new Error(message);
+    error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+    throw error;
+  };
+  if (!row || typeof row.branchId !== 'string' || !row.branchId.trim()
+      || !trace || typeof trace.branchId !== 'string'
+      || trace.branchId !== row.branchId || !Array.isArray(trace.events)
+      || trace.events.length === 0) {
+    reject('terminal trace is missing, malformed, or not bound to the candidate branch');
+  }
+  const terminalEvent = trace.events[trace.events.length - 1];
+  const expectedTerminalEventId = trace.branchId + ':terminal';
+  if (!terminalEvent || terminalEvent.type !== 'terminal'
+      || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)
+      || terminalEvent.eventId !== expectedTerminalEventId
+      || row.terminalEventId !== expectedTerminalEventId) {
+    reject('last branch event is missing, non-terminal, or not the registered terminal event for this exact branch');
+  }
+  const terminalFinalStateSha256 = getCounterfactual().hashJson(trace.finalState);
+  if (!/^[a-f0-9]{64}$/i.test(row.finalStateHash || '')
+      || !terminalEvent.finalStateHash
+      || terminalEvent.finalStateHash !== row.finalStateHash
+      || terminalFinalStateSha256 !== row.finalStateHash) {
+    reject('terminal event does not bind to the actual branch final state for action ' + actionKey);
+  }
+  return terminalEvent;
+}
+
 function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
   const reject = (message, code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH') => {
     const error = new Error(message);
     error.code = code;
     throw error;
   };
-  if (rankedAction?.outcomeKnown === false || terminalEvent?.outcomeKnown === false) {
-    reject('primary action terminal outcome is explicitly unresolved',
+  // The terminal trace shape is validated before outcome knownness is
+  // interpreted. An ordinary/missing last event cannot be downgraded into
+  // an excluded "unknown outcome" candidate.
+  if (!terminalEvent || terminalEvent.type !== 'terminal') {
+    reject('the last branch event must be a structurally valid terminal event');
+  }
+  if (terminalEvent.outcomeKnown === false) {
+    const completeUnknownEvent = Object.prototype.hasOwnProperty.call(terminalEvent, 'winnerSide')
+      && terminalEvent.winnerSide === null
+      && Object.prototype.hasOwnProperty.call(terminalEvent, 'draw')
+      && terminalEvent.draw === null;
+    const completeUnknownSummary = rankedAction
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'winnerSide')
+      && rankedAction.winnerSide === null
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'draw')
+      && rankedAction.draw === null
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'outcomeKnown')
+      && rankedAction.outcomeKnown === false;
+    if (!completeUnknownEvent || !completeUnknownSummary) {
+      reject('unknown terminal event/summary must carry the exact winnerSide:null/draw:null/outcomeKnown:false tuple');
+    }
+    reject('primary terminal trace event explicitly marks its outcome unresolved',
       'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
   }
-  if (!terminalEvent || terminalEvent.type !== 'terminal' || terminalEvent.outcomeKnown !== true
+  if (terminalEvent.outcomeKnown !== true
       || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
       || typeof terminalEvent.draw !== 'boolean'
       || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')) {
-    reject('primary terminal trace event does not carry a complete known winnerSide/draw/outcomeKnown tuple');
+    reject('primary terminal trace event does not carry a complete winnerSide/draw/outcomeKnown tuple');
+  }
+  if (rankedAction?.outcomeKnown === false) {
+    reject('ranked action marks outcome unknown while its bound terminal event is complete');
   }
   if (!rankedAction || !['ally', 'enemy', 'draw'].includes(rankedAction.winnerSide)
       || rankedAction.winnerSide !== terminalEvent.winnerSide) {
@@ -1067,8 +1120,22 @@ function generateActionValueRows({
       if (!Array.isArray(comparison.traces)) {
         throw new Error('independent terminal utility audit requires the complete branch trace set');
       }
+      const enumeratedCandidateIdentities = firstDecision.rankedActions.map(ranked => {
+        const candidate = selectorInput.candidates[ranked.candidateIndex];
+        if (!candidate) throw new Error('enumerated candidate identity is missing from the root selector projection');
+        const skillName = typeof candidate.skill === 'string' && candidate.skill.trim()
+          ? candidate.skill
+          : (typeof candidate.skill?.name === 'string' && candidate.skill.name.trim()
+            ? candidate.skill.name : null);
+        return { actionId: ranked.actionKey, skillName };
+      });
+      if (new Set(enumeratedCandidateIdentities.map(row => row.actionId)).size
+          !== enumeratedCandidateIdentities.length) {
+        throw new Error('enumerated candidate identity manifest contains duplicate action IDs');
+      }
       const actions = [];
       const terminalUtilityAudits = [];
+      const excludedCandidateOutcomes = [];
       for (const ranked of firstDecision.rankedActions) {
         const index = ranked.candidateIndex;
         const candidate = selectorInput.candidates[index];
@@ -1079,12 +1146,14 @@ function generateActionValueRows({
           perspective: 'self'
         }), 'actionFeatureProvider');
         const scenarioUtilities = [];
+        const unresolvedScenarioIds = [];
         for (const decision of reference) {
           rootTerminalAudit.comparisonsAttempted++;
           terminalUtilityRunAudit.comparisonsAttempted++;
           let row = null;
           let trace = null;
           let terminalEvent = null;
+          let fullBranchRow = null;
           try {
             row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
             if (!row || row.branchTraceComplete !== true
@@ -1095,26 +1164,23 @@ function generateActionValueRows({
               throw error;
             }
             trace = comparison.traces[row.traceIndex];
+            const fullBranchRows = Array.isArray(comparison.rows)
+              ? comparison.rows.filter(branchRow => branchRow?.branchId === row.branchId) : [];
+            fullBranchRow = fullBranchRows.length === 1 ? fullBranchRows[0] : null;
+            const expectedTerminalEventId = `${row.branchId}:terminal`;
             if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
-                || !Array.isArray(trace.events) || trace.events.length === 0) {
-              const error = new Error(`terminal trace identity/final state missing for action ${ranked.actionKey}`);
+                || !Array.isArray(trace.events) || trace.events.length === 0
+                || !fullBranchRow
+                || fullBranchRow.terminalEventId !== expectedTerminalEventId
+                || fullBranchRow.finalStateHash !== row.finalStateHash) {
+              const error = new Error(`terminal trace/full branch receipt identity missing or mismatched for action ${ranked.actionKey}`);
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
               throw error;
             }
-            terminalEvent = trace.events[trace.events.length - 1];
-            // Preserve the terminal contract's unresolved outcome as unresolved
-            // before attempting to interpret a numeric utility. In particular,
-            // a null winner with draw:null is not a draw/0.5 observation.
-            if (row.outcomeKnown === false || terminalEvent?.outcomeKnown === false
-                || (terminalEvent?.winnerSide == null && terminalEvent?.draw !== true)) {
-              const error = new Error(`terminal outcome is unresolved for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
-              error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
-              throw error;
-            }
-            // R173's rankedActions is a ranking summary; the complete primary
-            // outcome tuple is retained on its bound terminal trace event.
-            // Validate that event and cross-check the ranked summary rather than
-            // requiring duplicated draw/outcomeKnown fields on the summary row.
+            terminalEvent = validatePrimaryActionTerminalTrace(fullBranchRow, trace, ranked.actionKey);
+            // Only after the final event is proven to be the terminal event
+            // bound to this branch and final state may explicit unknownness be
+            // classified as a candidate-level exclusion.
             const primaryOutcome = projectPrimaryActionTerminalOutcome(row, terminalEvent);
             if (!Number.isFinite(row.terminalUtility)) {
               const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
@@ -1157,6 +1223,7 @@ function generateActionValueRows({
               scenarioId: String(decision.scenarioId),
               actionId: ranked.actionKey,
               branchId: row.branchId,
+              terminalEventId: terminalEvent.eventId,
               finalStateSha256,
               primaryWinnerSide,
               primaryDraw: primaryOutcome.draw,
@@ -1170,15 +1237,32 @@ function generateActionValueRows({
             terminalUtilityRunAudit.matchedCount++;
             scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: primaryUtility });
           } catch (error) {
-            const unresolved = error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
-              || terminalEvent?.outcomeKnown === false;
+            const unresolved = error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
             if (unresolved) {
               rootTerminalAudit.unresolvedCount++;
               terminalUtilityRunAudit.unresolvedCount++;
-            } else {
-              rootTerminalAudit.rejectedCount++;
-              terminalUtilityRunAudit.rejectedCount++;
+              unresolvedScenarioIds.push({
+                scenarioId: String(decision.scenarioId),
+                reasonCode: typeof error.code === 'string'
+                  ? error.code : 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+                // Persist the exact terminal branch identity that justified
+                // candidate-local exclusion. The trainer can then revalidate
+                // event/branch/final-state provenance without inventing utility.
+                branchId: fullBranchRow.branchId,
+                terminalEventId: terminalEvent.eventId,
+                finalStateSha256: fullBranchRow.finalStateHash,
+                terminalEventType: terminalEvent.type,
+                outcomeKnown: terminalEvent.outcomeKnown,
+                winnerSide: terminalEvent.winnerSide,
+                draw: terminalEvent.draw
+              });
+              // A single unknown candidate outcome does not invalidate the
+              // independently terminal-verified siblings at this root. Keep
+              // the candidate excluded from fitting; do not invent a utility.
+              continue;
             }
+            rootTerminalAudit.rejectedCount++;
+            terminalUtilityRunAudit.rejectedCount++;
             error.terminalUtilityAudit = {
               comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
               matchedCount: rootTerminalAudit.matchedCount,
@@ -1188,6 +1272,23 @@ function generateActionValueRows({
             throw error;
           }
         }
+        if (unresolvedScenarioIds.length > 0) {
+          excludedCandidateOutcomes.push({
+            actionId: ranked.actionKey,
+            skillName: typeof candidate.skill === 'string'
+              ? candidate.skill
+              : (typeof candidate.skill?.name === 'string' ? candidate.skill.name : null),
+            status: 'excluded_unresolved_terminal_outcome',
+            reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+            unresolvedScenarioIds
+          });
+          continue;
+        }
+        if (scenarioUtilities.length !== reference.length) {
+          const error = new Error('scoreable action does not have one verified terminal outcome for every paired scenario');
+          error.code = 'ACTION_ORACLE_CANDIDATE_OUTCOME_COVERAGE_INCOMPLETE';
+          throw error;
+        }
         actions.push({
           actionId: ranked.actionKey,
           features,
@@ -1195,6 +1296,28 @@ function generateActionValueRows({
           meanUtility: scenarioUtilities.reduce((sum, row) => sum + row.utility, 0) / scenarioUtilities.length,
           scenarioUtilities
         });
+      }
+      if (actions.length === 0) {
+        const everyEnumeratedCandidateExcludedForUnknownOutcome =
+          firstDecision.rankedActions.length > 0
+          && excludedCandidateOutcomes.length === firstDecision.rankedActions.length
+          && rootTerminalAudit.rejectedCount === 0
+          && rootTerminalAudit.unresolvedCount > 0;
+        const error = new Error(everyEnumeratedCandidateExcludedForUnknownOutcome
+          ? 'every enumerated action has an unresolved terminal outcome; no candidate label can be emitted'
+          : 'no action has complete, independently verified terminal outcomes across every paired scenario');
+        error.code = everyEnumeratedCandidateExcludedForUnknownOutcome
+          ? 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+          : 'ACTION_ORACLE_NO_SCOREABLE_CANDIDATES';
+        throw error;
+      }
+      const candidateOutcomesComplete = actions.every(action =>
+        action.pairedScenarioCount === reference.length
+        && action.scenarioUtilities.length === reference.length);
+      if (!candidateOutcomesComplete) {
+        const error = new Error('an emitted action row is missing a verified terminal outcome for a paired scenario');
+        error.code = 'ACTION_ORACLE_CANDIDATE_OUTCOME_COVERAGE_INCOMPLETE';
+        throw error;
       }
       for (const decision of reference) {
         const keys = new Set(decision.rankedActions.map(row => row.actionKey));
@@ -1209,7 +1332,27 @@ function generateActionValueRows({
         terminal: true,
         candidateSetComplete: candidateSet.candidateSetComplete,
         candidateSetScope: candidateSet.candidateSetScope,
-        globalOptimalActionLabelEligible: candidateSet.candidateSetComplete,
+        globalOptimalActionLabelEligible: candidateSet.candidateSetComplete
+          && excludedCandidateOutcomes.length === 0,
+        // This boolean covers only candidates emitted in this row. The full
+        // enumerated set can still be partial and unresolved outcomes remain
+        // separately counted/excluded below.
+        candidateOutcomesComplete: true,
+        candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+        enumeratedCandidateIdentities,
+        candidateOutcomeCoverage: {
+          schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+          enumeratedCandidateCount: firstDecision.rankedActions.length,
+          scoredCandidateCount: actions.length,
+          excludedUnresolvedCandidateCount: excludedCandidateOutcomes.length,
+          pairedScenarioCount: reference.length,
+          emittedCandidateOutcomesComplete: true,
+          allEnumeratedCandidateOutcomesComplete: excludedCandidateOutcomes.length === 0,
+          globalOptimalActionLabelEligible: candidateSet.candidateSetComplete
+            && excludedCandidateOutcomes.length === 0,
+          qualificationEligible: false
+        },
+        excludedCandidateOutcomes,
         decisionBaselineSelections,
         stateHash: preparedDecisionStateHash,
         sourceInitialStateSha256: getCounterfactual().hashJson(group.scenarios[0].initialState),
@@ -1236,7 +1379,9 @@ function generateActionValueRows({
           allBranchesAgree: rootTerminalAudit.comparisonsAttempted === firstDecision.rankedActions.length * reference.length
             && rootTerminalAudit.matchedCount === firstDecision.rankedActions.length * reference.length
             && rootTerminalAudit.rejectedCount === 0 && rootTerminalAudit.unresolvedCount === 0,
-          disposition: 'all_candidate_seed_branches_matched',
+          disposition: excludedCandidateOutcomes.length > 0
+            ? 'scoreable_candidate_subset_only_unresolved_candidates_excluded'
+            : 'all_candidate_seed_branches_matched',
           branchAudits: terminalUtilityAudits
         },
         sourceScenarioProvenance: group.scenarios.map(scenario => ({
@@ -1449,6 +1594,7 @@ module.exports = {
   runRoundRobinSelfPlayTournament,
   generateActionValueRows,
   projectPrimaryActionTerminalOutcome,
+  validatePrimaryActionTerminalTrace,
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
