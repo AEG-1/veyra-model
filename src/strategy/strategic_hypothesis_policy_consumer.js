@@ -7,6 +7,7 @@
 // submission authorization.
 const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
+const PolicyRuntime = __require("src/strategy/policy_runtime.js");
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -93,14 +94,14 @@ function normalizePolicyOptions(policyOptions) {
 }
 
 function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers, weights }) {
-  const decision = StrategicPolicy.chooseStrategicMove({
+  const decision = PolicyRuntime.chooseMechanicsMove({
     state: { combatants: initialState },
     actorId,
     legalActions,
     actionResolvers,
     weights,
-    // World comparison uses deterministic policy value only. Luck sampling,
-    // response order and WPR/action-value models require separate qualification.
+    // The runtime owns the mechanic-state knownness gate and preserves the
+    // original source candidate after deterministic scoring.
     luckSamples: 0,
     randomSeed: FIXED_RANDOM_SEED
   });
@@ -108,14 +109,27 @@ function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers
       || !Array.isArray(decision.rankedActions)
       || decision.rankedActions.length !== legalActions.length) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
-      'StrategicPolicy did not return one row for every current-world candidate');
+      'PolicyRuntime did not return one row for every current-world candidate');
   }
-  if (decision.evaluatorQualification !== POLICY_QUALIFICATION) {
+  const hasQualifiedHeuristic = decision.evaluatorQualification === POLICY_QUALIFICATION;
+  const isExplicitAbstention = decision.evaluatorQualification == null
+    && typeof decision.selectionStatus === 'string'
+    && decision.selectionStatus.startsWith('abstain_');
+  if (!hasQualifiedHeuristic && !isExplicitAbstention) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_EVALUATOR_UNQUALIFIED',
-      'mechanics-world adapter only accepts the maintained reference heuristic, not an injected probability/value model');
+      'mechanics-world adapter accepts only the maintained reference heuristic or an explicit typed input abstention');
   }
 
-  const seenIndexes = new Set();
+  const actionByExecutionKey = new Map();
+  for (const action of legalActions) {
+    const executionKey = LiveHypothesis.candidateExecutionIdentity(action);
+    if (actionByExecutionKey.has(executionKey)) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
+        'the world candidate set contains duplicate execution identities');
+    }
+    actionByExecutionKey.set(executionKey, action);
+  }
+  const seenExecutionKeys = new Set();
   const rankedActions = [];
   const candidateScores = [];
   let nextEligibleRank = 1;
@@ -123,28 +137,32 @@ function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers
     if (!row || typeof row !== 'object' || Array.isArray(row)
         || (row.rankingEligible !== true && row.rankingEligible !== false)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_ROW_INVALID',
-        'StrategicPolicy returned a malformed ranked action row');
+        'PolicyRuntime returned a malformed ranked action row');
     }
-    const sourceIndex = Object.getOwnPropertyDescriptor(row, '_sourceCandidateIndex');
-    if (!sourceIndex || !Object.prototype.hasOwnProperty.call(sourceIndex, 'value')
-        || sourceIndex.enumerable !== false || sourceIndex.writable !== false
-        || !Number.isSafeInteger(sourceIndex.value)
-        || sourceIndex.value < 0 || sourceIndex.value >= legalActions.length
-        || seenIndexes.has(sourceIndex.value)) {
+    const action = row.action;
+    const executionKey = action && LiveHypothesis.candidateExecutionIdentity(action);
+    const originalAction = executionKey == null ? null : actionByExecutionKey.get(executionKey);
+    if (!originalAction || action !== originalAction
+        || LiveHypothesis.candidateContractIdentity(action)
+          !== LiveHypothesis.candidateContractIdentity(originalAction)
+        || seenExecutionKeys.has(executionKey)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
-        'StrategicPolicy row did not preserve a unique original candidate index');
+        'PolicyRuntime did not preserve a unique exact source candidate object');
     }
-    const index = sourceIndex.value;
-    seenIndexes.add(index);
-    const originalAction = legalActions[index];
+    seenExecutionKeys.add(executionKey);
     const decisionScore = row.decisionScore;
-    if (row.rankingEligible && (typeof decisionScore !== 'number' || !Number.isFinite(decisionScore))) {
+    if (hasQualifiedHeuristic && row.rankingEligible
+        && (typeof decisionScore !== 'number' || !Number.isFinite(decisionScore))) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_VALUE_INVALID',
         'a rankable StrategicPolicy candidate must have a finite deterministic score');
     }
-    if (!row.rankingEligible && decisionScore != null) {
+    if ((!hasQualifiedHeuristic || !row.rankingEligible) && decisionScore != null) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_VALUE_INVALID',
-        'an unrankable StrategicPolicy candidate must not retain a decision score');
+        'an abstained or unrankable candidate must not retain a decision score');
+    }
+    if (isExplicitAbstention && row.rankingEligible) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_ABSTENTION_INVALID',
+        'a policy input abstention must preserve every candidate without assigning a score');
     }
     const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
       ? row.decisionBasis : null;
@@ -156,7 +174,15 @@ function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers
       ? {
         status: typeof row.inputValidation.status === 'string' ? row.inputValidation.status : null,
         code: typeof row.inputValidation.code === 'string' ? row.inputValidation.code : null,
-        field: typeof row.inputValidation.field === 'string' ? row.inputValidation.field : null
+        field: typeof row.inputValidation.field === 'string' ? row.inputValidation.field : null,
+        fields: Array.isArray(row.inputValidation.fields)
+          ? row.inputValidation.fields.filter(value => typeof value === 'string') : [],
+        reasons: Array.isArray(row.inputValidation.reasons)
+          ? row.inputValidation.reasons.filter(value => value && typeof value === 'object').map(value => ({
+            field: typeof value.field === 'string' ? value.field : null,
+            code: typeof value.code === 'string' ? value.code : null,
+            reason: typeof value.reason === 'string' ? value.reason : null
+          })) : []
       } : null;
     const deterministic = row.deterministic && typeof row.deterministic === 'object'
       && !Array.isArray(row.deterministic)
@@ -164,14 +190,13 @@ function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers
         reasonCode: typeof row.deterministic.reasonCode === 'string'
           ? row.deterministic.reasonCode : null,
         unresolvedInputs: Array.isArray(row.deterministic.unresolvedInputs)
-          ? row.deterministic.unresolvedInputs.filter(value => typeof value === 'string' && value.trim())
+          ? row.deterministic.unresolvedInputs.map(value => typeof value === 'string'
+            ? value : value && typeof value.field === 'string' ? value.field : null)
+            .filter(value => typeof value === 'string' && value.trim())
           : []
       } : null;
 
     rankedActions.push({
-      // Return the exact candidate supplied to this world, not the policy's
-      // normalized/action-line projection. LiveHypothesis validates its
-      // contract identity and execution identity against this original row.
       action: originalAction,
       rankingEligible: row.rankingEligible,
       decisionScore: row.rankingEligible ? decisionScore : null,
@@ -181,16 +206,16 @@ function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers
       ...(deterministic ? { deterministic } : {})
     });
     candidateScores.push({
-      executionKey: LiveHypothesis.candidateExecutionIdentity(originalAction),
+      executionKey,
       rankingEligible: row.rankingEligible,
       decisionScore: row.rankingEligible ? decisionScore : null,
       decisionBasis,
       rank: row.rankingEligible ? nextEligibleRank++ : null
     });
   }
-  if (seenIndexes.size !== legalActions.length) {
+  if (seenExecutionKeys.size !== legalActions.length) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
-      'StrategicPolicy omitted one or more source candidate rows');
+      'PolicyRuntime omitted or duplicated one or more source candidate rows');
   }
   return {
     rankedActions,
