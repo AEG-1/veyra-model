@@ -1593,7 +1593,7 @@ try {
   assert.equal(providerIdentity.version, '1.0.0');
   assert.equal(providerIdentity.configSha256,
     Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
-  assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(providerIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
 
   // Exercise the existing R273 feature-provider adapter with a synthetic
   // match/decision record. This calls the pure row builder only: no simulator
@@ -2682,8 +2682,8 @@ try {
   });
   assert.equal(r369ProviderBinding.sourceAttested, true);
   assert.strictEqual(r369ProviderBinding.provider, registeredPublicStateFeatureProvider.provider);
-  assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
-  assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
+  assert.equal(r369ProviderBinding.identity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
+  assert.equal(r369ProviderBinding.binding.implementationSha256, registeredPublicStateFeatureProvider.sourceSha256);
   assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
   assert.deepEqual(r369ProviderBinding.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
 
@@ -2726,7 +2726,7 @@ try {
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0].features, publicFeatures);
     assert.equal(rows[0].rolloutFeatureProviderIdentitySha256, r369ProviderBinding.identitySha256);
-    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   }
 
   assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
@@ -2758,7 +2758,7 @@ try {
     providerConfigSha256: 'd'.repeat(64)
   });
   assert.equal(genericResearchBinding.sourceAttested, false);
-  assert.notEqual(genericResearchBinding.identity.sourceSha256, providerEntry.sha256);
+  assert.notEqual(genericResearchBinding.identity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   const genericTrainingCallback =
     EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
   const genericEvaluationCallback =
@@ -2780,7 +2780,7 @@ try {
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.version, providerIdentity.version);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.configSha256, providerIdentity.configSha256);
-  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentitySha256, R273.sha256(providerIdentity));
   assert.equal(rolloutRows[0].stateFeaturesSha256, Learning.digest(publicFeatures));
   assert.equal(rolloutRows[0].decisionPly, 7);
