@@ -384,8 +384,13 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       evaluator: firstQualifiedWorld?.evaluator || null,
       evaluatorQualification: firstQualifiedWorld?.evaluatorQualification || null,
       requiredEvaluatorQualification: POLICY_QUALIFICATION,
+      // A reference evaluator may have produced partial sibling scores,
+      // but a world with any unresolved legal outcome is not a qualified
+      // world-level decision. Keep evaluatorQualification for diagnostics;
+      // count only fully scored worlds here.
       qualifiedWorldCount: worldPolicyEvaluations.filter(row =>
-        row.evaluatorQualification === POLICY_QUALIFICATION).length,
+        row.status === 'scored'
+          && row.evaluatorQualification === POLICY_QUALIFICATION).length,
       abstainedWorldCount: worldPolicyEvaluations.filter(row =>
         row.status.startsWith('abstained_')).length,
       actionResolverCount: Object.keys(normalized.actionResolvers).length,
