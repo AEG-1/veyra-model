@@ -233,6 +233,21 @@ assert.equal(rootCandidates.length, 1);
 assert.equal(rootCandidates[0].skill, 'Judgment Bash');
 assert.equal(rootCandidates[0].targetId, ENEMY_ID);
 assert.equal(rootCandidates[0].tokenTransition.cost, 5);
+const pairedRootProvided = legalActionsProvider(
+  structuredClone(scenarios[1].initialState),
+  ROOT_ID,
+  { scenarioId: scenarios[1].scenarioId, phase: 'r824_jb_paired_root_preflight' }
+);
+const pairedRootCandidates = Runner.validateActionSet(
+  scenarios[1].initialState,
+  ROOT_ID,
+  pairedRootProvided
+);
+assert.deepEqual(
+  pairedRootCandidates.map(action => Runner.counterfactualActionExecutionKey(action)),
+  rootCandidates.map(action => Runner.counterfactualActionExecutionKey(action)),
+  'both opponent-state worlds must preserve the exact same verified owner Judgment Bash candidate set'
+);
 
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -369,6 +384,10 @@ for (const captured of capturedComparisons) {
     'the controlled actor must receive a later decision after the opponent response');
   assert.equal(actions[laterRootIndex].skill, 'Judgment Bash');
   assert.equal(actions[laterRootIndex].targetId, ENEMY_ID);
+  const secondTargetAfter = actions[laterRootIndex].stateAfterSnapshot.find(unit =>
+    String(unit.id) === ENEMY_ID);
+  assert.ok(secondTargetAfter && secondTargetAfter.alive === false && secondTargetAfter.hp <= 0,
+    'the later same-actor Judgment Bash must defeat the target before the terminal outcome');
 
   const firstTargetAfter = firstRootAction.stateAfterSnapshot.find(unit =>
     String(unit.id) === ENEMY_ID);
