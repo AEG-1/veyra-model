@@ -258,7 +258,7 @@ assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),tr
   'the panel shows reconciliation status');
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
-  'Controlled actor: verified for turn 4.',
+  'Actor mapping: verified for turn 4.',
   'Engine candidates: 2 returned; candidate-set completeness unverified.',
   'Preview selection: skill action to 1 target.',
   'Selection basis: conditional choice across modeled worlds.',
@@ -430,6 +430,33 @@ assert.equal(renderedUnresolvedOutcome.lastResult.requestOutcome.requestSent,fal
 assert.match(decisionPreviewText.textContent, /Engine abstained: action outcomes remain unresolved\./,
   'an unresolved outcome is presented as an abstention, not a failed or selected action');
 assert.match(decisionPreviewText.textContent, /No hypothesis recommendation: modeled action outcomes are unresolved\./);
+assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
+status={...status,lastResult:{
+  ...status.lastResult,
+  selectedAction:{
+    status:'not_selected',
+    actionType:'not_observed',
+    candidateHandle:null,
+    selectionBasis:'not_observed',
+    targetCount:0
+  },
+  hypothesisAnalysis:{
+    ...status.lastResult.hypothesisAnalysis,
+    recommendation:{
+      status:'not_observed',
+      candidateHandle:null,
+      liveSubmissionAuthorized:false
+    }
+  },
+  multiWorldAnalysis:{
+    ...status.lastResult.multiWorldAnalysis,
+    recommendationStatus:'withheld_robust_tie'
+  }
+}};
+panel.refresh();
+assert.match(decisionPreviewText.textContent,
+  /Engine abstained: robust multi-world comparison was tied\./,
+  'a robust tie is presented as an abstention rather than an arbitrary choice');
 assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
 
 assert.deepEqual(renderedStatus.turnCycleObservation,turnCycleSummary,
