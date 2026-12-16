@@ -1875,16 +1875,24 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  if (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
-      && hypothesisAnalysisProvider == null) {
-    if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
+  const explicitNoSelectionStatuses = [
+    'abstained_unresolved_proc_outcomes',
+    'abstain_unresolved_action_outcomes',
+    'abstain_incomplete_mechanic_state',
+    'abstain_incomplete_engine_input'
+  ];
+  const explicitDecisionAbstention = decision.chosenAction === null
+    && explicitNoSelectionStatuses.includes(decision.selectionStatus);
+  if (explicitDecisionAbstention && hypothesisAnalysisProvider == null) {
+    if (decision.chosenAction !== null || !Array.isArray(decision.selectionBlockers)
         || decision.selectionBlockers.length === 0) {
-      fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
-        'a Heal outcome abstention requires a null choice and explicit unresolved action blockers');
+      fail('GAME_CLIENT_ENGINE_DECISION_ABSTENTION_INVALID',
+        'an explicit policy abstention requires a null choice and at least one typed blocker');
     }
-    // The current-viewer candidate set is complete, but the effect outcome is
-    // not. Preserve that receipt and return before hypothesis analysis,
-    // fingerprinting or any transport submission path.
+    // Keep every verified current-viewer candidate and its policy blocker in
+    // the read-only result. Incomplete mechanics are not converted into an
+    // arbitrary choice or a transport error; a configured hypothesis consumer
+    // may still evaluate additional bounded worlds above this boundary.
     return {
       status: 'shadow_only',
       matchId: matchIdentity.matchIdString,
@@ -1896,6 +1904,7 @@ async function runGameClientEngineTurn({
       candidateSetCoverage,
       legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
       selectionStatus: decision.selectionStatus,
+      selectionBlockers: decision.selectionBlockers,
       chosenAction: null,
       submission: {
         status: 'disabled',
@@ -1906,8 +1915,6 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  const explicitDecisionAbstention = decision.chosenAction == null
-    && ['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus);
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let chosenFromWorldCandidateSet = false;
