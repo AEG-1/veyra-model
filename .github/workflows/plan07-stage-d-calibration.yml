@@ -158,17 +158,23 @@ jobs:
             exit 1
           fi
           TRAINING_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$TRAINING_WORKFLOW_ID/runs?branch=main&per_page=100")"
-          TRAINING_RUN="$(jq -c --arg sha "$TRAINING_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | max_by(.run_number) // empty' <<<"$TRAINING_RUNS")"
-          if [[ -z "$TRAINING_RUN" || "$TRAINING_RUN" == "null" ]]; then
-            echo "No main R557 training run exists for the exact source commit bound by R494." >&2
+          LATEST_TRAINING="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$TRAINING_RUNS")"
+          if [[ -z "$LATEST_TRAINING" || "$LATEST_TRAINING" == "null" ]]; then
+            echo "No main R557 training workflow run is available." >&2
             exit 1
           fi
+          LATEST_TRAINING_SHA="$(jq -r '.head_sha // empty' <<<"$LATEST_TRAINING")"
+          LATEST_TRAINING_STATUS="$(jq -r '.status' <<<"$LATEST_TRAINING")"
+          LATEST_TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$LATEST_TRAINING")"
+          if [[ "$LATEST_TRAINING_SHA" != "$TRAINING_SHA" || "$LATEST_TRAINING_STATUS" != "completed" || "$LATEST_TRAINING_CONCLUSION" != "success" ]]; then
+            echo "The latest main R557 training run is not the successful exact source used by R494; refusing a stale selection receipt." >&2
+            exit 1
+          fi
+          TRAINING_RUN="$LATEST_TRAINING"
           TRAINING_RUN_ID="$(jq -r '.id' <<<"$TRAINING_RUN")"
           TRAINING_SHA_CHECK="$(jq -r '.head_sha' <<<"$TRAINING_RUN")"
-          TRAINING_STATUS="$(jq -r '.status' <<<"$TRAINING_RUN")"
-          TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$TRAINING_RUN")"
-          if [[ "$TRAINING_SHA_CHECK" != "$TRAINING_SHA" || "$TRAINING_STATUS" != "completed" || "$TRAINING_CONCLUSION" != "success" ]]; then
-            echo "The latest training run for the exact R557 source commit is not successful; refusing to fall back to an older run." >&2
+          if [[ "$TRAINING_SHA_CHECK" != "$TRAINING_SHA" ]]; then
+            echo "The latest R557 training source does not match the R494 plan." >&2
             exit 1
           fi
           TRAINING_META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID")"
