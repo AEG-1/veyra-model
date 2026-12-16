@@ -1130,6 +1130,45 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
     'a throwing Revive recipient descriptor must not advance policy state');
 }
 
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  const inheritedPublicState = Object.create({ maxHP: 1000000 });
+  inheritedPublicState.alive = false;
+  inheritedPublicState.hp = 0;
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: inheritedPublicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-inherited-max-hp',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'an inherited maxHP value must remain unknown and cannot rank a Revive recipient'
+  );
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  input.observation.units.find(unit => unit.ref === 'self:5').public.maxHP = '1000000';
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-coercible-max-hp',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'a numeric string must not be coerced into observed Revive recipient maxHP'
+  );
+}
+
 console.log(
   'R824 native Revive response integration passed: the Engine executes highest-maxHP Revive against two legal fallen recipients; direct selector coverage proves first-legal baseline, order-invariant choice, stable tie-breaking, malformed-knownness rejection and transactional state rollback; all Engine cells retain complete candidate-specific receipts; synthetic-only.'
 );
