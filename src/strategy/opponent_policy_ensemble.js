@@ -735,6 +735,86 @@ function snapshotR376DescriptorOptions(options) {
   return snapshot;
 }
 
+function snapshotR824PolicyDescriptorValue(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 20000 || depth > 16) throw new TypeError(label + ' exceeds the bounded policy configuration snapshot');
+  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError(label + ' must be finite');
+    return value;
+  }
+  if (typeof value !== 'object') throw new TypeError(label + ' must be plain data');
+  let prototype, keys;
+  try { prototype = Object.getPrototypeOf(value); keys = Reflect.ownKeys(value); }
+  catch (_error) { throw new TypeError(label + ' could not be safely inspected'); }
+  if (Array.isArray(value)) {
+    if (prototype !== Array.prototype) throw new TypeError(label + ' must be an ordinary array');
+    let descriptors;
+    try { descriptors = Object.getOwnPropertyDescriptors(value); }
+    catch (_error) { throw new TypeError(label + ' could not be safely inspected'); }
+    const lengthDescriptor = descriptors.length;
+    if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || lengthDescriptor.value > 10000 || keys.length !== lengthDescriptor.value + 1
+        || keys.some(key => key !== 'length' && (typeof key !== 'string'
+          || !/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= lengthDescriptor.value))) {
+      throw new TypeError(label + ' must be a dense ordinary array');
+    }
+    const result = [];
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+        throw new TypeError(label + '[' + index + '] must be an enumerable own-data item');
+      }
+      result.push(snapshotR824PolicyDescriptorValue(descriptor.value, label + '[' + index + ']', state, depth + 1));
+    }
+    return result;
+  }
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError(label + ' must be a plain own-data record');
+  let descriptors;
+  try { descriptors = Object.getOwnPropertyDescriptors(value); }
+  catch (_error) { throw new TypeError(label + ' could not be safely inspected'); }
+  const result = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      throw new TypeError(label + ' contains an unsupported property key');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    result[key] = snapshotR824PolicyDescriptorValue(descriptor.value, label + '.' + key, state, depth + 1);
+  }
+  return result;
+}
+
+function snapshotR824ResponsePolicyDescriptorOptions(options, allowedKeys, label) {
+  const fail = message => {
+    const error = new TypeError(label + ' descriptor options are invalid: ' + message);
+    error.code = 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID';
+    throw error;
+  };
+  try {
+    if (!isRecord(options)) fail('expected an ordinary object');
+    const snapshot = {};
+    for (const key of Reflect.ownKeys(options)) {
+      if (typeof key !== 'string' || !allowedKeys.has(key)) fail('unsupported option ' + String(key));
+      const descriptor = Object.getOwnPropertyDescriptor(options, key);
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+        fail(key + ' must be an enumerable own-data property');
+      }
+      if (key === 'profiles') snapshot.profiles = snapshotR376ActorProfiles(descriptor.value, label + '.profiles');
+      else if (key === 'defaultProfile') snapshot.defaultProfile = snapshotR376ActorProfile(descriptor.value, label + '.defaultProfile');
+      else if (key === 'configuration') snapshot.configuration = snapshotR824PolicyDescriptorValue(descriptor.value, label + '.configuration');
+      else snapshot[key] = snapshotR824PolicyDescriptorValue(descriptor.value, label + '.' + key);
+    }
+    return snapshot;
+  } catch (error) {
+    if (error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID') throw error;
+    fail(String(error?.message || 'could not be safely inspected'));
+  }
+}
+
 function createR376OpponentPolicyDescriptor(options = {}) {
   const frozenOptions = snapshotR376DescriptorOptions(options);
   const first = GameAI.createGameAiBehaviorPolicy(frozenOptions);
@@ -764,27 +844,27 @@ function normalizeR380SupportProfile(profile, label) {
 }
 
 function createR380SupportTriagePolicyDescriptor(options = {}) {
-  if (!isRecord(options)) throw new TypeError('R380 descriptor options must be an object');
-  const id = requiredText(options.id, 'R380 descriptor id');
-  const profiles = options.profiles ?? {};
-  const defaultProfile = options.defaultProfile ?? {};
-  const configuration = options.configuration ?? {};
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'profiles', 'defaultProfile', 'configuration', 'seed']), 'R380');
+  const id = requiredText(supplied.id, 'R380 descriptor id');
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {};
+  const configuration = supplied.configuration ?? {};
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('R380 profiles, defaultProfile and configuration must be objects');
   }
   const normalizedProfiles = {};
-  const profileSnapshot = snapshotR376ActorProfiles(profiles, 'R380 profiles');
-  for (const [actorRef, profile] of Object.entries(profileSnapshot)) {
+  for (const [actorRef, profile] of Object.entries(profiles)) {
     normalizedProfiles[actorRef] = normalizeR380SupportProfile(
       profile, 'profiles.' + actorRef);
   }
   const frozenOptions = {
     id,
     version: R380_SUPPORT_TRIAGE_POLICY_VERSION,
-    seed: options.seed ?? 38001,
+    seed: supplied.seed ?? 38001,
     profiles: normalizedProfiles,
     defaultProfile: normalizeR380SupportProfile(defaultProfile, 'defaultProfile'),
-    configuration: clone(configuration)
+    configuration
   };
   const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
   const createPolicy = () => {
@@ -837,12 +917,8 @@ const R381_TOKEN_CONSERVATION_POLICY_VERSION = 'r381-token-conservation-v1';
  * treats an absent/invalid cost as zero and never creates a candidate.
  */
 function createR381TokenConservationPolicyDescriptor(options = {}) {
-  if (!isRecord(options)) throw new TypeError('R381 descriptor options must be an object');
-  const optionKeys = Object.keys(options);
-  if (optionKeys.some(key => key !== 'id')) {
-    throw new TypeError('R381 descriptor accepts only its stable id');
-  }
-  const id = requiredText(options.id, 'R381 descriptor id');
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options, new Set(['id']), 'R381');
+  const id = requiredText(supplied.id, 'R381 descriptor id');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
     throw new TypeError('R381 descriptor id must be a short stable identifier');
   }
@@ -966,21 +1042,18 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
 const R382_STUN_FOCUS_POLICY_VERSION = 'r382-stun-focus-v1';
 
 function createR382StunFocusPolicyDescriptor(options = {}) {
-  if (!isRecord(options)) throw new TypeError('R382 descriptor options must be an object');
-  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
-  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
-    throw new TypeError('R382 descriptor contains unsupported options');
-  }
-  const id = requiredText(options.id, 'R382 descriptor id');
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(
+    options, new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R382');
+  const id = requiredText(supplied.id, 'R382 descriptor id');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
     throw new TypeError('R382 descriptor id must be a short stable identifier');
   }
-  const profiles = options.profiles ?? {};
-  const defaultProfile = options.defaultProfile ?? {
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
     rotationSlots: ['Slash'],
     targetType: 'st_low'
   };
-  const configuration = options.configuration ?? {};
+  const configuration = supplied.configuration ?? {};
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('R382 profiles, defaultProfile and configuration must be objects');
   }
@@ -993,7 +1066,7 @@ function createR382StunFocusPolicyDescriptor(options = {}) {
   const frozenOptions = {
     id,
     version: R382_STUN_FOCUS_POLICY_VERSION,
-    seed: options.seed ?? 38201,
+    seed: supplied.seed ?? 38201,
     profiles: snapshotR376ActorProfiles(profiles, 'R382 profiles'),
     defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R382 defaultProfile'),
     configuration: {
@@ -1037,21 +1110,18 @@ function createR382StunFocusPolicyDescriptor(options = {}) {
 const R383_STUN_AVOIDANCE_POLICY_VERSION = 'r383-stun-avoidance-v1';
 
 function createR383StunAvoidancePolicyDescriptor(options = {}) {
-  if (!isRecord(options)) throw new TypeError('R383 descriptor options must be an object');
-  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
-  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
-    throw new TypeError('R383 descriptor contains unsupported options');
-  }
-  const id = requiredText(options.id, 'R383 descriptor id');
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(
+    options, new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R383');
+  const id = requiredText(supplied.id, 'R383 descriptor id');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
     throw new TypeError('R383 descriptor id must be a short stable identifier');
   }
-  const profiles = options.profiles ?? {};
-  const defaultProfile = options.defaultProfile ?? {
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
     rotationSlots: ['Slash'],
     targetType: 'st_low'
   };
-  const configuration = options.configuration ?? {};
+  const configuration = supplied.configuration ?? {};
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('R383 profiles, defaultProfile and configuration must be objects');
   }
@@ -1069,7 +1139,7 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
   const frozenOptions = {
     id,
     version: R383_STUN_AVOIDANCE_POLICY_VERSION,
-    seed: options.seed ?? 38301,
+    seed: supplied.seed ?? 38301,
     profiles: snapshotR376ActorProfiles(profiles, 'R383 profiles'),
     defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R383 defaultProfile'),
     configuration: {
