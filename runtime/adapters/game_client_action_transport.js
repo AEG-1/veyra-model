@@ -1883,9 +1883,15 @@ async function runGameClientEngineTurn({
   ];
   const explicitDecisionAbstention = decision.chosenAction === null
     && explicitNoSelectionStatuses.includes(decision.selectionStatus);
-  if (explicitDecisionAbstention && hypothesisAnalysisProvider == null) {
-    if (decision.chosenAction !== null || !Array.isArray(decision.selectionBlockers)
-        || decision.selectionBlockers.length === 0) {
+  const noProviderReturnStatuses = [
+    'abstain_unresolved_action_outcomes',
+    'abstain_incomplete_mechanic_state',
+    'abstain_incomplete_engine_input'
+  ];
+  if (decision.chosenAction === null
+      && noProviderReturnStatuses.includes(decision.selectionStatus)
+      && hypothesisAnalysisProvider == null) {
+    if (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
       fail('GAME_CLIENT_ENGINE_DECISION_ABSTENTION_INVALID',
         'an explicit policy abstention requires a null choice and at least one typed blocker');
     }
@@ -2244,11 +2250,18 @@ async function runGameClientEngineTurn({
     }
   }
   if (chosen == null) {
-    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
-        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
+    const allowedNoChoiceStatuses = [
+      'abstained_unresolved_proc_outcomes',
+      'abstain_unresolved_action_outcomes',
+      'abstain_incomplete_mechanic_state',
+      'abstain_incomplete_engine_input'
+    ];
+    const requiresTypedBlocker = decision.selectionStatus !== 'abstained_unresolved_proc_outcomes';
+    if (!allowedNoChoiceStatuses.includes(decision.selectionStatus)
+        || (requiresTypedBlocker
           && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
-        'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
+        'the Strategic Move policy omitted a chosen action without an explicit typed abstention');
     }
     if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
       // Shadow remains the product's read-only browser state surface even
@@ -2264,6 +2277,8 @@ async function runGameClientEngineTurn({
         legalActionCount: legalActions.length,
         candidateSetCoverage,
         legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+        selectionStatus: decision.selectionStatus,
+        selectionBlockers: Array.isArray(decision.selectionBlockers) ? decision.selectionBlockers : [],
         chosenAction: null,
         submission: {
           status: 'disabled',
