@@ -8802,15 +8802,15 @@ async function main() {
       }
     });
     assert.equal(chooseCalls, 1);
-    assert.equal(result.status, 'decision_abstained');
+    assert.equal(result.status, 'shadow_only',
+      'the closed release lock preserves a read-only Shadow result for unresolved policy outcomes');
     assert.equal(result.chosenAction, null);
     assert.equal(result.decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
-    assert.equal(result.submission.status, 'not_attempted');
-    assert.equal(result.submission.code, 'STRATEGY_UNRESOLVED_MECHANICS');
+    assert.equal(result.submission.status, 'disabled');
     assert.equal(result.submission.requestSent, false);
     assert.equal(submitCalls, 0);
-    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("result.status === 'decision_abstained'"),
-      'the polling shell must block repeated evaluation of an abstained current turn');
+    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("|| result.status === 'shadow_only'"),
+      'the polling shell must block repeated evaluation of a read-only Shadow turn');
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
