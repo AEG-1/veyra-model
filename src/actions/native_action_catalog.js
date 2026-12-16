@@ -3175,9 +3175,25 @@ function createNativeCatalogStochasticSearchRuntime({
     requireDecisionBindingEcho, unresolvedAvailabilityPolicy
   });
   const effectiveActionResolvers = legalActionsProvider.resolveActionResolvers();
+  // Diagnostic callers may retain mapped siblings beside unknown exact
+  // inventory entries, but a multi-turn search must never rank that partial
+  // action set as though it were exhaustive. Keep this completeness boundary
+  // at the Native search adapter, not in the generic turn scheduler.
+  const searchLegalActionsProvider = (roster, actorId, context, resolverOverride) => {
+    const actions = legalActionsProvider(roster, actorId, context, resolverOverride);
+    const inventory = actions?._nativeDecisionMetadata?.runtimeInventory;
+    const unrecognizedSkillNames = Array.isArray(inventory?.unrecognizedSkillNames)
+      ? inventory.unrecognizedSkillNames.slice() : [];
+    if (unrecognizedSkillNames.length) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
+        `multi-turn search cannot rank an incomplete actor skill inventory: ${unrecognizedSkillNames.join(', ')}`,
+        { unrecognizedSkillNames });
+    }
+    return actions;
+  };
   return createNativeStochasticSearchRuntime({
     ...runtimeOptions,
-    legalActionsProvider,
+    legalActionsProvider: searchLegalActionsProvider,
     actionResolvers: effectiveActionResolvers
   });
 }
