@@ -63,6 +63,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Pin exact calibration workflow source commit
+        run: |
+          set -euo pipefail
+          CALIBRATION_SHA="$(git rev-parse HEAD)"
+          [[ "$CALIBRATION_SHA" =~ ^[a-f0-9]{40}$ ]]
+          echo "VEYRA_CALIBRATION_WORKFLOW_SHA=$CALIBRATION_SHA" >> "$GITHUB_ENV"
       - name: Verify the completed upstream R494 workflow identity
         id: selection
         env:
@@ -106,12 +112,12 @@ jobs:
         run: |
           set -euo pipefail
           RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/447957755/runs?branch=main&per_page=100")"
-          LATEST="$(jq -c '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | max_by(.run_number) // empty' <<<"$RUNS")"
+          LATEST="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$RUNS")"
           [[ -n "$LATEST" && "$LATEST" != "null" ]]
+          [[ "$(jq -r '.status' <<<"$LATEST")" == "completed" ]]
+          [[ "$(jq -r '.conclusion' <<<"$LATEST")" == "success" ]]
           [[ "$(jq -r '.head_sha' <<<"$LATEST")" == "$TRAINING_SHA" ]]
-          MATCH="$(jq -c --arg sha "$TRAINING_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success")] | max_by(.run_number) // empty' <<<"$RUNS")"
-          [[ -n "$MATCH" && "$MATCH" != "null" ]]
-          TRAINING_RUN_ID="$(jq -r '.id' <<<"$MATCH")"
+          TRAINING_RUN_ID="$(jq -r '.id' <<<"$LATEST")"
           TRAINING_META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID")"
           [[ "$(jq -r '.head_branch' <<<"$TRAINING_META")" == "main" ]]
           [[ "$(jq -r '.workflow_id' <<<"$TRAINING_META")" == "447957755" ]]
@@ -193,7 +199,7 @@ jobs:
           set -euo pipefail
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/veyra-plan07-r557-v4-model-calibration-r495-once" \
-            -f sha="$GITHUB_SHA"
+            -f sha="$VEYRA_CALIBRATION_WORKFLOW_SHA"
       - name: Execute only the frozen calibration partition
         run: |
           set -euo pipefail

@@ -5,6 +5,14 @@ const Runner = require('../scripts/run_stage_d_calibration_r557_v4.js');
 
 process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
 const Stack = Runner.loadModules();
+const evaluatorIdentity = Runner.buildCalibrationEvaluatorIdentity(Stack);
+assert.equal(evaluatorIdentity.schema, 'veyra.plan07.stage_d.calibration_evaluator_identity.r557_v4.v1');
+assert.equal(evaluatorIdentity.protocolVersion, 'r557.4');
+assert.equal(evaluatorIdentity.calibrationRunnerPath, 'scripts/run_stage_d_calibration_r557_v4.js');
+assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.calibrationRunnerSha256));
+assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.implementationSha256));
+assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.identitySha256));
+assert.ok(evaluatorIdentity.dependencyFiles.length >= 15);
 const manifest = Stack.RootSource.getSeedManifest('r557.4');
 const partition = name => manifest.seeds.filter(row => row.splitPartition === name);
 const trainingSeeds = partition('training');

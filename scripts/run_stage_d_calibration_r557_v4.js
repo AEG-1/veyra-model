@@ -581,7 +581,7 @@ function buildCalibrationEvaluatorIdentity(Stack=loadModules()) {
   const core={schema:'veyra.plan07.stage_d.calibration_evaluator_identity.r557_v4.v1',protocolVersion:ROOT_GENERATOR_VERSION,
     calibrationRunnerPath:'scripts/run_stage_d_calibration_r557_v4.js',
     calibrationRunnerSha256:crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
-    calibrationWorkflowCommit:process.env.GITHUB_SHA||null,trainingSourceCommit:process.env.VEYRA_CALIBRATION_TRAINING_SOURCE_COMMIT||null,
+    calibrationWorkflowCommit:process.env.VEYRA_CALIBRATION_WORKFLOW_SHA||process.env.GITHUB_SHA||null,trainingSourceCommit:process.env.VEYRA_CALIBRATION_TRAINING_SOURCE_COMMIT||null,
     dependencyFiles,implementationSha256:Stack.Learning.digest(implementation),
     learnerCalibrationDependencyIdentity:Stack.Learning.getWprCalibrationDependencyImplementationIdentity()};
   return Object.freeze({...core,identitySha256:Stack.Learning.digest(core)});
@@ -619,7 +619,7 @@ function buildCalibrationPlan(training,lock,selectionPlan,selectionReceipt,Stack
     trainingReceiptSha256:training.receiptSha256,trainingLockSha256:lock.lockSha256,trainingLockIdentitySha256:lock.identitySha256,
     trainingSourceCommit:frozen.trainingSourceCommit,trainingSourceSha256:clone(training.runnerSourceSha256||{}),
     selectionPlanSha256:frozen.planSha256,selectionReceiptSha256:selectionReceipt.receiptSha256,
-    selectionRunnerCommit:selectionReceipt.selectionRunnerCommit,calibrationRunnerCommit:process.env.GITHUB_SHA||null,
+    selectionRunnerCommit:selectionReceipt.selectionRunnerCommit,calibrationRunnerCommit:process.env.VEYRA_CALIBRATION_WORKFLOW_SHA||process.env.GITHUB_SHA||null,
     candidateManifestSha256:selection.shortlist.candidateManifestSha256,providerIdentity,rootGeneratorVersion:ROOT_GENERATOR_VERSION,
     rootGeneratorConfigSha256:Stack.RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION),
     seedManifestSha256:Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION),trainingRootInventoryCount:20,
