@@ -1230,7 +1230,17 @@ function generateActionValueRows({
               unresolvedScenarioIds.push({
                 scenarioId: String(decision.scenarioId),
                 reasonCode: typeof error.code === 'string'
-                  ? error.code : 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+                  ? error.code : 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+                // Persist the exact terminal branch identity that justified
+                // candidate-local exclusion. The trainer can then revalidate
+                // event/branch/final-state provenance without inventing utility.
+                branchId: fullBranchRow.branchId,
+                terminalEventId: terminalEvent.eventId,
+                finalStateSha256: fullBranchRow.finalStateHash,
+                terminalEventType: terminalEvent.type,
+                outcomeKnown: terminalEvent.outcomeKnown,
+                winnerSide: terminalEvent.winnerSide,
+                draw: terminalEvent.draw
               });
               // A single unknown candidate outcome does not invalidate the
               // independently terminal-verified siblings at this root. Keep
