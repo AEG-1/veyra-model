@@ -341,9 +341,10 @@ function unitMap(roster) {
 const ULTIMATE_RESOURCE_KEYS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
 const ULTIMATE_RESOURCE_MAX_KEYS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
 const ULTIMATE_READINESS_EVIDENCE = 'research/ultimate_resource_readiness_research169_parts18-20.json';
+// Fixed-cost affordability is grounded in the tracked named-skill cohort.
+// Token-proc/refund lifecycle semantics are a separate unresolved mechanic.
 const TOKEN_AFFORDABILITY_EVIDENCE = Object.freeze([
-  'data/skill_cost_reference_2026-11-06.json',
-  'research/token_proc_semantics_research171_parts18-20.json'
+  'data/skill_cost_reference_2026-11-06.json'
 ]);
 
 const STUN_OWNER_START_EVIDENCE = Object.freeze([
