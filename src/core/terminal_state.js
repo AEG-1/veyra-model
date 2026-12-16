@@ -58,7 +58,12 @@ function snapshotTerminalCombatants(combatants) {
       'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
     );
   }
-  if (!isArray) return null;
+  if (!isArray) {
+    throw terminalInputError(
+      'combatants must be a nonempty array when matchEnded is false',
+      'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+    );
+  }
 
   let length;
   try {
@@ -179,9 +184,6 @@ function evaluateTerminalState(input = {}) {
   }
 
   const combatants = snapshotTerminalCombatants(captured.combatants);
-  if (!Array.isArray(combatants) || combatants.length === 0) {
-    throw new TypeError('combatants must be a nonempty array when matchEnded is false');
-  }
 
   const aliveBySide = { ally: 0, enemy: 0 };
   const representedSides = new Set();

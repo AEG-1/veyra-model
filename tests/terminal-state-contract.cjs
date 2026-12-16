@@ -458,8 +458,18 @@ assert.equal(evaluateTerminalState({
 // Captured terminal outcomes remain independently authoritative.
 assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
 
-assert.throws(() => evaluateTerminalState({ combatants: [] }), /nonempty array/);
-assert.throws(() => evaluateTerminalState({ combatants: null }), /nonempty array/);
+assert.throws(() => evaluateTerminalState({ combatants: [] }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({ combatants: null }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({ combatants: {} }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({}),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+// A confirmed captured match remains authoritative and does not require a roster.
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: 'enemy', explicitDraw: false
+}).winnerSide, 'enemy');
 assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'spectator', alive: true, hp: 1 }] }), /side ally\|enemy/);
 assert.throws(() => evaluateTerminalState({ combatants: [null] }), /side ally\|enemy/);
 assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: 1, hp: 1 }] }), /boolean alive and finite nonnegative hp/);
