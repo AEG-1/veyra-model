@@ -8,6 +8,7 @@ global.__nativeRequire = require;
 const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
@@ -1406,7 +1407,7 @@ teammateV19BeliefProjection.worldObservations[0].features.push(
     temporalScope: 'this_exchange_only'
   }
 );
-const evaluateTeammateV19Projection = featureProjection => inference.evaluateWprBeliefProjection({
+const evaluateTeammateV19Projection = featureProjection => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection,
   modelBundles: [
     {
@@ -1490,7 +1491,7 @@ assert.equal(teammateV19ProjectedMatrix.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
 
 // v1.9 does not bypass the source-authenticated decision-time readiness gates.
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: { ...teammateV19BeliefProjection, wprReady: false },
   modelBundles: [
     { id: 'not-ready-v1.9-a', boundModel: boundA.boundModel, featureProvider,
@@ -1579,7 +1580,7 @@ const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvide
 const v110NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
 const v110EventScopeRowsBefore = rawEventTemporalScopeRowsDeliveredToProvider;
 const v110EventFeatureRowsBefore = rawEventFeatureRowsDeliveredToProvider;
-const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
+const v110ProjectedMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110PrivateDimensionProjection,
   modelBundles: [
     { id: 'private-dimension-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1612,7 +1613,7 @@ v110ForgedRawEventEligibility.worldObservations[0].features.push({
   decisionEligible: true
 });
 const v110RawEventForgedProviderCallsBefore = featureProviderInvocationCount;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110ForgedRawEventEligibility,
   modelBundles: [
     { id: 'forged-raw-event-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1628,7 +1629,7 @@ assert.equal(featureProviderInvocationCount, v110RawEventForgedProviderCallsBefo
 
 const v110DecisionNotReady = structuredClone(v110PrivateDimensionProjection);
 v110DecisionNotReady.decisionPointReady = false;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110DecisionNotReady,
   modelBundles: [
     { id: 'not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1642,7 +1643,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 
 const v110WprNotReady = structuredClone(v110PrivateDimensionProjection);
 v110WprNotReady.wprReady = false;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110WprNotReady,
   modelBundles: [
     { id: 'wpr-not-ready-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1664,7 +1665,7 @@ v110ForgedPrivateEligibility.worldObservations[0].features.push({
   temporalScope: 'current_decision_state',
   decisionEligible: true
 });
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110ForgedPrivateEligibility,
   modelBundles: [
     { id: 'forged-private-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1689,7 +1690,7 @@ v110ForgedActorSkillEligibility.worldObservations[0].features.push({
   evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
   serverActionAcceptance: 'not_established_by_skill_descriptor'
 });
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v110ForgedActorSkillEligibility,
   modelBundles: [
     { id: 'forged-actor-skill-v1.10-a', boundModel: boundA.boundModel, featureProvider,
@@ -1732,7 +1733,7 @@ const v111CurrentStatusRows = [
 v111CurrentStatusProjection.worldObservations[0].features.push(...v111CurrentStatusRows);
 const v111IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
 const v111NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
-const v111ProjectedMatrix = inference.evaluateWprBeliefProjection({
+const v111ProjectedMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v111CurrentStatusProjection,
   modelBundles: [
     { id: 'current-status-v1.11-a', boundModel: boundA.boundModel, featureProvider,
@@ -1755,7 +1756,7 @@ const forgedCurrentStatusRow = v111ForgedCurrentStatusEligibility.worldObservati
   .find(row => row.field === 'current_status.poisonTurns');
 assert.ok(forgedCurrentStatusRow, 'the v1.11 fixture must contain its source-bound current status row');
 forgedCurrentStatusRow.decisionEligible = true;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v111ForgedCurrentStatusEligibility,
   modelBundles: [
     { id: 'forged-current-status-v1.11-a', boundModel: boundA.boundModel, featureProvider,
@@ -1777,7 +1778,7 @@ for (const [label, mutate] of [
   assert.ok(row, label + ': expected the v1.11 status row');
   row.decisionEligible = true;
   mutate(row);
-  assert.throws(() => inference.evaluateWprBeliefProjection({
+  assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
     featureProjection: forged,
     modelBundles: [
       { id: 'forged-current-status-scope-v1.11-a', boundModel: boundA.boundModel, featureProvider,
@@ -1792,7 +1793,7 @@ for (const [label, mutate] of [
 
 const v111DecisionNotReady = structuredClone(v111CurrentStatusProjection);
 v111DecisionNotReady.decisionPointReady = false;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v111DecisionNotReady,
   modelBundles: [
     { id: 'decision-not-ready-v1.11-a', boundModel: boundA.boundModel, featureProvider,
@@ -1806,7 +1807,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 
 const v111WprNotReady = structuredClone(v111CurrentStatusProjection);
 v111WprNotReady.wprReady = false;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: v111WprNotReady,
   modelBundles: [
     { id: 'wpr-not-ready-v1.11-a', boundModel: boundA.boundModel, featureProvider,
@@ -1823,7 +1824,7 @@ const unsupportedBeliefProjection = {
   ...beliefProjection,
   schema: 'veyra.opponent_runtime_state_features.v1.8.0'
 };
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: unsupportedBeliefProjection,
   modelBundles: [
     { id: 'unsupported-v1.8-a', boundModel: boundA.boundModel, featureProvider,
@@ -1841,7 +1842,7 @@ const legacyBeliefProjection = {
   ...beliefProjection,
   schema: 'veyra.opponent_runtime_state_features.v1.5.0'
 };
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: legacyBeliefProjection,
   modelBundles: [
     {
@@ -1863,7 +1864,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
 'WPR inference rejects the retired #823 v1.5 projection schema');
 
-const projectedMatrix = inference.evaluateWprBeliefProjection({
+const projectedMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     {
@@ -1917,7 +1918,7 @@ aliasedBeliefProjection.worldObservations[1] = {
   ...structuredClone(aliasedSourceObservation),
   worldIdentity: projectedAliasWorldIdentity
 };
-const aliasedProjectedMatrix = inference.evaluateWprBeliefProjection({
+const aliasedProjectedMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: aliasedBeliefProjection,
   modelBundles: [
     {
@@ -1970,7 +1971,7 @@ assert.equal(aliasedProjectedMatrix.liveSubmissionAuthorized, false);
 // Full-grid R419 v2 inference is separately trained and calibrated under the
 // exact R173 semantic simulator identity. Every opponent-policy model must use
 // the same training-identity version and exact runtime simulator descriptor.
-const projectedV7Matrix = inference.evaluateWprBeliefProjection({
+const projectedV7Matrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     {
@@ -1998,7 +1999,7 @@ assert.equal(projectedV7Matrix.simulatorTrainingBinding.trainingBoundField,
   'full_r173_semantic_identity_v1');
 assert.equal(projectedV7Matrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
 
-assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+assert.throws(() => inference.createDiagnosticWprBeliefProjectionEvaluator({
   modelBundles: [
     {
       id: 'mixed-v6-opponent-a',
@@ -2019,7 +2020,7 @@ assert.throws(() => inference.createWprBeliefProjectionEvaluator({
 }), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED',
 'one WPR world-policy grid cannot mix version-only and full-simulator-identity training contracts');
 
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     {
@@ -2062,7 +2063,7 @@ const mutationAttemptingProvider = (observation, context) => {
   return featureProvider(observation, context);
 };
 const originalFeatureRowCount = beliefProjection.worldObservations[0].features.length;
-const sharedProviderMatrix = inference.evaluateWprBeliefProjection({
+const sharedProviderMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     {
@@ -2091,7 +2092,7 @@ assert.equal(beliefProjection.worldObservations[0].features.length, originalFeat
   'provider mutation attempts must not alter the caller-owned feature projection');
 
 const distinctProviderImplementation = (observation, context) => featureProvider(observation, context);
-assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+assert.throws(() => inference.createDiagnosticWprBeliefProjectionEvaluator({
   modelBundles: [
     {
       id: 'distinct-provider-opponent-a',
@@ -2117,7 +2118,7 @@ assert.throws(() => inference.createWprBeliefProjectionEvaluator({
 // bundles once, then reuses those verified evaluators across decision frames.
 // It still validates the entire incoming belief projection on every call.
 const mutableSessionBoundModel = structuredClone(boundA.boundModel);
-const projectionSession = inference.createWprBeliefProjectionEvaluator({
+const projectionSession = inference.createDiagnosticWprBeliefProjectionEvaluator({
   modelBundles: [
     {
       id: 'session-opponent-a',
@@ -2152,7 +2153,7 @@ assert.equal(sessionPredictionAfterMutation.probabilityRange.min,
 assert.equal(sessionPredictionAfterMutation.probabilityRange.max,
   sessionPredictionBeforeMutation.probabilityRange.max);
 
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: { ...beliefProjection, decisionPointReady: false },
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2163,7 +2164,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 
 const tamperedKnownness = structuredClone(beliefProjection);
 tamperedKnownness.worldObservations[0].knownnessMap.extraLatentField = 'unknown';
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: tamperedKnownness,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2180,7 +2181,7 @@ exchangeLeak.worldObservations[0].features.push({
   evidenceClass: 'observed_context',
   temporalScope: 'this_exchange_only'
 });
-const exchangeLeakResult = inference.evaluateWprBeliefProjection({
+const exchangeLeakResult = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: exchangeLeak,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2204,7 +2205,7 @@ prefixOnlyExchangeLeak.worldObservations[0].features.push({
   evidenceClass: 'observed_context'
 });
 const exchangeProviderRowsBeforePrefixOnlyLeak = exchangeFeatureRowsDeliveredToProvider;
-const prefixOnlyExchangeLeakResult = inference.evaluateWprBeliefProjection({
+const prefixOnlyExchangeLeakResult = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: prefixOnlyExchangeLeak,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2238,7 +2239,7 @@ const conditionalProfileLeak = structuredClone(beliefProjection);
 conditionalProfileLeak.worldObservations[0].features.push({
   ...conditionalLatestExchangeProfileRow
 });
-const conditionalProfileResult = inference.evaluateWprBeliefProjection({
+const conditionalProfileResult = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: conditionalProfileLeak,
   modelBundles: [
     { id: 'conditional-profile-a', boundModel: boundA.boundModel, featureProvider,
@@ -2288,7 +2289,7 @@ for (const variant of malformedConditionalProfileVariants) {
   malformed.worldObservations[0].features.push(
     variant.alter(conditionalLatestExchangeProfileRow)
   );
-  assert.throws(() => inference.evaluateWprBeliefProjection({
+  assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
     featureProjection: malformed,
     modelBundles: [
       { id: 'malformed-conditional-a', boundModel: boundA.boundModel, featureProvider,
@@ -2307,7 +2308,7 @@ malformedDecisionEligibility.worldObservations[0].features.push({
   value: 1,
   decisionEligible: 'false'
 });
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: malformedDecisionEligibility,
   modelBundles: [
     { id: 'malformed-eligibility-a', boundModel: boundA.boundModel, featureProvider,
@@ -2391,7 +2392,7 @@ const nonPublicAndConditionalRows = [
 ];
 nonPublicAndConditionalLeak.worldObservations[0].features.push(...nonPublicAndConditionalRows);
 const nonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
-const nonPublicLeakMatrix = inference.evaluateWprBeliefProjection({
+const nonPublicLeakMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: nonPublicAndConditionalLeak,
   modelBundles: [
     { id: 'public-boundary-a', boundModel: boundA.boundModel, featureProvider,
@@ -2425,7 +2426,7 @@ forgedPrivateEligibility.worldObservations[0].features.push({
   temporalScope: 'current_decision_state',
   decisionEligible: true
 });
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: forgedPrivateEligibility,
   modelBundles: [
     { id: 'forged-private-a', boundModel: boundA.boundModel, featureProvider,
@@ -2447,7 +2448,7 @@ const malformedSingleExchangeProfiles = [
 for (const variant of malformedSingleExchangeProfiles) {
   const malformed = structuredClone(beliefProjection);
   malformed.worldObservations[0].features.push(variant.alter(singleExchangeProfileRow));
-  assert.throws(() => inference.evaluateWprBeliefProjection({
+  assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
     featureProjection: malformed,
     modelBundles: [
       { id: 'single-exchange-invalid-a', boundModel: boundA.boundModel, featureProvider,
@@ -2468,7 +2469,7 @@ partialWorldInventory.coverage = {
   worldEnumerationStatus: 'incomplete_product_not_enumerated',
   worldsOmitted: 1
 };
-const partialMatrix = inference.evaluateWprBeliefProjection({
+const partialMatrix = inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: partialWorldInventory,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2481,7 +2482,7 @@ assert.equal(partialMatrix.worldInventory.complete, false,
   'a complete policy grid over enumerated worlds must not imply complete state-world enumeration');
 const inconsistentWorldInventory = structuredClone(partialWorldInventory);
 inconsistentWorldInventory.coverage.worldsOmitted = 0;
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: inconsistentWorldInventory,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2491,7 +2492,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID',
 'world inventory omission count must reconcile to the theoretical and emitted world counts');
 
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2500,7 +2501,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_POLICY_DUPLICATE');
 
-assert.throws(() => inference.evaluateWprBeliefProjection({
+assert.throws(() => inference.evaluateDiagnosticWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
@@ -2601,20 +2602,20 @@ const scaleWorkload = {
   simulatorIdentity
 };
 const sessionPreparationStart = process.hrtime.bigint();
-const scaleSession = inference.createWprBeliefProjectionEvaluator({
+const scaleSession = inference.createDiagnosticWprBeliefProjectionEvaluator({
   modelBundles: scaleWorkload.modelBundles,
   simulatorIdentity,
   maxWorldPolicyCells: 256
 });
 const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparationStart) / 1e6;
-assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession(scaleSession), true,
-  'only the exact maintained evaluator session receives its same-realm trust capability');
+assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession(scaleSession), false,
+  'caller-callback diagnostic evaluator sessions never receive a same-realm trust capability');
 assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession({ ...scaleSession }), false,
   'a copied evaluator-shaped object does not inherit the private session capability');
 assert.throws(() => inference.assertTrustedWprBeliefProjectionEvaluatorSession({ ...scaleSession }),
   error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATOR_SESSION_REQUIRED');
 const coldCallStart = process.hrtime.bigint();
-const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
+const coldCallResult = inference.evaluateDiagnosticWprBeliefProjection(scaleWorkload);
 const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
 const sessionProviderCallsBefore = featureProviderInvocationCount;
 const sessionParityResult = scaleSession.evaluate(scaleProjection);
@@ -2622,8 +2623,8 @@ assert.equal(featureProviderInvocationCount - sessionProviderCallsBefore, scaleW
   'the prepared session extracts and vectorizes one feature projection per world, not once per policy cell');
 assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
   'prepared-session predictions must exactly match one-shot population-bound evaluation');
-assert.equal(inference.isTrustedWprBeliefProjectionResult(sessionParityResult), true,
-  'a projection result is trusted only when emitted by the maintained model-bound session');
+assert.equal(inference.isTrustedWprBeliefProjectionResult(sessionParityResult), false,
+  'caller-callback diagnostic projection results never receive a trust capability');
 assert.equal(Object.isFrozen(sessionParityResult), true);
 assert.equal(Object.isFrozen(sessionParityResult.decisionPointIdentity), true);
 assert.equal(Object.isFrozen(sessionParityResult.decisionPointIdentity.decisionCursor), true);
@@ -2642,8 +2643,8 @@ assert.throws(() => {
 assert.throws(() => {
   sessionParityResult.predictions.push(sessionParityResult.predictions[0]);
 }, TypeError, 'the trusted matrix cannot have cells appended after evaluation');
-assert.equal(inference.isTrustedWprBeliefProjectionResult(coldCallResult), true,
-  'the one-shot maintained entrypoint delegates through the same trusted session path');
+assert.equal(inference.isTrustedWprBeliefProjectionResult(coldCallResult), false,
+  'one-shot callback-backed diagnostic evaluation remains untrusted');
 assert.equal(inference.isTrustedWprBeliefProjectionResult({ ...sessionParityResult }), false,
   'a spread/JSON-style copy of the prediction grid cannot retain its private trust capability');
 assert.throws(() => inference.assertTrustedWprBeliefProjectionResult({ ...sessionParityResult }),
