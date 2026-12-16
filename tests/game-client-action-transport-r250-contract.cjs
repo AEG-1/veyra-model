@@ -5935,11 +5935,9 @@ async function main() {
       'the complete 5v5 shadow decision must never call the transport submit seam');
 
     // Use the same 5v5 current-viewer frame with an Aegis support log and
-    // one Poison application/refresh in the same response. The explicit source
-    // absence permits expired/active-at-event-duration sensitivity alternatives,
-    // crossed with the three Aegis clock worlds. Neither group closes the
-    // unresolved refresh/owner-turn mechanics, so ranking remains conditional
-    // and no live submission is authorized.
+    // an ambiguous Poison application/refresh in one response. Aegis worlds
+    // remain comparable; Poison stays explicitly unmodeled. The ranker may
+    // select only a clearly conditional candidate from the same legal set.
     payload.last_log_id = 14;
     payload.new_logs = [{
       id: 13,
@@ -6029,19 +6027,7 @@ async function main() {
       }))
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 6,
-      'three Aegis clock alternatives cross with the two bounded Poison duration sensitivities');
-    const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
-      .scenarioCoverage.optionCoverageByGroup;
-    assert.equal(Object.keys(liveScenarioGroups).length, 2,
-      'the complete response hypothesis set must retain both the Aegis and Poison groups');
-    const poisonGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
-      groupId.startsWith('poison-recipient-game-client:ally:2-log-14'));
-    assert.ok(poisonGroup, 'the Poison event must produce its own source-linked sensitivity group');
-    assert.deepEqual(poisonGroup[1], [
-      'expired-before-decision-cursor',
-      'active-at-applied-duration'
-    ], 'the full Cartesian world set must cover both Poison alternatives');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
@@ -6282,10 +6268,9 @@ async function main() {
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
-    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 0);
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 1,
-      'a status-only application/refresh retains only the unchanged baseline diagnostic');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2);
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
@@ -6294,14 +6279,14 @@ async function main() {
     ]), [[
       'Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]
     ]]);
-    assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
-      unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
-      'the unchanged baseline world must not synthesize a remaining Poison counter');
+    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'game-client:ally:2')?.poisonTurns), [0, 3],
+    'the same-response event creates explicit expired and active-at-event-duration sensitivity worlds');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -6311,13 +6296,14 @@ async function main() {
     assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+      'conditional_candidate_with_unmodeled_mechanics');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, 'candidate:1');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.conditionalModeledScore, 0.2);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null],
-      'a status-only refresh reaches the scorer only as the unchanged baseline diagnostic');
+    assert.deepEqual(poisonHypothesisWorldTurns, [0, 3],
+      'the real scorer must see both the expired and active-at-event-duration Poison sensitivity worlds');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
