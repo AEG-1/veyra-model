@@ -9,7 +9,6 @@ const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
-const ContinuationReceiptCapability = global.__require('src/strategy/candidate_continuation_receipt_capability.js');
 const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
@@ -1504,19 +1503,25 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     'any conditional robust recommendation must be one of the verified root candidates');
   }
 
-assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
-  ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
-  'R824 and browser WPR must share the same producer-only capability registry');
+assert.equal(typeof Ensemble.isSimulatorCreatedContinuationReceipt, 'function',
+  'the maintained R824 module exposes only the public receipt-authenticity verifier');
+assert.equal(typeof Ensemble.validateSimulatorCreatedContinuationReceipt, 'function',
+  'receipt integrity is validated by the same module that privately issues continuation receipts');
 assert.equal(typeof StrategicPolicy.createCandidateContinuationReceiptIssuer, 'undefined');
 assert.equal(typeof StrategicPolicy.assertSimulatorCreatedContinuationReceipt, 'undefined');
 const WprInference = global.__require('src/strategy/wpr_model_inference.js');
 assert.equal(typeof WprInference.createCandidateContinuationReceiptIssuer, 'undefined');
-assert.throws(() => ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer(),
-  error => error.code === 'R824_CONTINUATION_RECEIPT_ISSUER_ALREADY_CLAIMED',
-  'the R824 receipt issuer can be claimed only once by the rollout producer');
-assert.throws(() => ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer(),
-  error => error.code === 'R824_CANDIDATE_SET_BINDING_RECEIPT_ISSUER_ALREADY_CLAIMED',
-  'the R824 candidate-set receipt issuer can be claimed only once by the rollout producer');
+const forgedContinuationReceipt = {
+  schema: Ensemble.CONTINUATION_RECEIPT_SCHEMA,
+  receiptSha256: 'a'.repeat(64)
+};
+assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt(forgedContinuationReceipt), false,
+  'a structurally plausible receipt cannot forge the module-private simulator receipt capability');
+assert.throws(
+  () => Ensemble.validateSimulatorCreatedContinuationReceipt(forgedContinuationReceipt),
+  error => error?.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+  'the maintained R824 verifier must reject receipt-shaped objects not issued by its private producer'
+);
 const DIGEST = value => String(value).repeat(64);
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
