@@ -1043,6 +1043,7 @@ assert.equal(roster[1].bleedStacks, undefined,
   }
 }
 
+{
   // The 2×4 provider cross-product exercises simultaneous recipient-owned
   // Poison and Bleed in the Engine's declared order, not as isolated counters.
   const combinedStatusSet = buildLiveMechanicsHypothesisSet({
