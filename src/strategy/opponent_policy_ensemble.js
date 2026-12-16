@@ -5,7 +5,9 @@ const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
+const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
 const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
+const PER_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v4';
 const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
@@ -130,6 +132,186 @@ function createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys) {
   return deepFreeze({ ...payload, bindingSha256: R173.hashJson(payload) });
 }
 
+function normalizePerWorldRootCandidateSets({
+  suppliedSets,
+  worlds,
+  decisionPoint,
+  verifiedRootActions,
+  baselineWorldId
+}) {
+  if (!Array.isArray(suppliedSets) || suppliedSets.length !== worlds.length) {
+    throw candidateSetBindingError('per-world root candidate sets must provide exactly one set for every mechanics world');
+  }
+  const byWorld = new Map();
+  for (let index = 0; index < suppliedSets.length; index += 1) {
+    const value = suppliedSets[index];
+    exactKeys(value, ['worldId', 'legalActions', 'candidateSetSha256', 'hypothesisTrace'],
+      'verifiedRootCandidateSetsByWorld[' + index + ']');
+    const worldId = requiredText(value.worldId, 'verifiedRootCandidateSetsByWorld[' + index + '].worldId');
+    if (byWorld.has(worldId)) {
+      throw candidateSetBindingError('per-world root candidate sets contain a duplicate world identity');
+    }
+    if (!Array.isArray(value.legalActions) || value.legalActions.length < 1
+        || value.legalActions.length > 256) {
+      throw candidateSetBindingError('each per-world root candidate set must contain between one and 256 verified actions');
+    }
+    const legalActions = value.legalActions.map((action, actionIndex) => {
+      const snapshot = clone(action);
+      if (!isRecord(snapshot)) {
+        throw new TypeError('verifiedRootCandidateSetsByWorld[' + index
+          + '].legalActions[' + actionIndex + '] must be a structured action object');
+      }
+      return deepFreeze(snapshot);
+    });
+    const candidateSetSha256 = requiredDigest(value.candidateSetSha256,
+      'verifiedRootCandidateSetsByWorld[' + index + '].candidateSetSha256');
+    if (R173.hashJson(legalActions) !== candidateSetSha256) {
+      throw candidateSetBindingError('per-world candidate-set digest does not match its exact ordered verified action payloads');
+    }
+    const executionKeys = legalActions.map(action => R173.counterfactualActionExecutionKey(action));
+    if (new Set(executionKeys).size !== executionKeys.length) {
+      throw candidateSetBindingError('per-world candidate set contains duplicate execution-equivalent actions');
+    }
+    if (!Array.isArray(value.hypothesisTrace)) {
+      throw candidateSetBindingError('each per-world candidate set requires an explicit hypothesisTrace array');
+    }
+    const hypothesisTrace = value.hypothesisTrace.map((row, traceIndex) => {
+      exactKeys(row, ['groupId', 'optionId', 'assumption', 'evidenceClass', 'evidenceRefs'],
+        'verifiedRootCandidateSetsByWorld[' + index + '].hypothesisTrace[' + traceIndex + ']');
+      const evidenceClass = requiredText(row.evidenceClass,
+        'verifiedRootCandidateSetsByWorld[' + index + '].hypothesisTrace[' + traceIndex + '].evidenceClass');
+      if (!EVIDENCE_CLASSES.has(evidenceClass)) {
+        throw candidateSetBindingError('hypothesis candidate evidence class is unsupported');
+      }
+      if (!Array.isArray(row.evidenceRefs)
+          || row.evidenceRefs.some(ref => typeof ref !== 'string' || !ref.trim())) {
+        throw candidateSetBindingError('hypothesis candidate evidenceRefs must be an explicit string array');
+      }
+      return {
+        groupId: requiredText(row.groupId, 'hypothesisTrace.groupId'),
+        optionId: requiredText(row.optionId, 'hypothesisTrace.optionId'),
+        assumption: requiredText(row.assumption, 'hypothesisTrace.assumption'),
+        evidenceClass,
+        evidenceRefs: [...new Set(row.evidenceRefs.map(ref => ref.trim()))].sort()
+      };
+    });
+    byWorld.set(worldId, {
+      worldId, legalActions, candidateSetSha256,
+      candidateCount: legalActions.length,
+      executionKeys,
+      contractIdentities: legalActions.map(action => LiveHypothesis.candidateContractIdentity(action)),
+      hypothesisTrace,
+      hypothesisTraceSha256: R173.hashJson(hypothesisTrace)
+    });
+  }
+  const worldIds = worlds.map(world => world.worldId);
+  if (byWorld.size !== worldIds.length || worldIds.some(worldId => !byWorld.has(worldId))) {
+    throw candidateSetBindingError('per-world root candidate sets do not match the exact normalized mechanics-world inventory');
+  }
+  const baselineId = baselineWorldId == null
+    ? worldIds[0] : requiredText(baselineWorldId, 'baselineWorldId');
+  if (!worldIds.includes(baselineId)) {
+    throw candidateSetBindingError('baselineWorldId is not present in the mechanics-world inventory');
+  }
+  const baseline = byWorld.get(baselineId);
+  if (R173.hashJson(baseline.legalActions) !== decisionPoint.candidateSetSha256
+      || baseline.candidateCount !== decisionPoint.candidateCount
+      || R173.hashJson(baseline.legalActions) !== R173.hashJson(verifiedRootActions)) {
+    throw candidateSetBindingError('baseline world candidate set must exactly match the shared authenticated decision-point candidate set');
+  }
+  if (baseline.hypothesisTrace.length !== 0) {
+    throw candidateSetBindingError('baseline current-response candidate set cannot carry a hypothesis assumption trace');
+  }
+  const baselineByExecution = new Map(baseline.legalActions.map((action, index) => [
+    baseline.executionKeys[index], baseline.contractIdentities[index]
+  ]));
+  const output = worlds.map(world => {
+    const row = byWorld.get(world.worldId);
+    const candidateOrigins = row.legalActions.map((_action, index) => {
+      const previousContract = baselineByExecution.get(row.executionKeys[index]);
+      const origin = previousContract == null
+        ? 'hypothesis_generated_candidate'
+        : previousContract !== row.contractIdentities[index]
+          ? 'hypothesis_modified_candidate'
+          : 'baseline_current_viewer_candidate';
+      if (world.worldId !== baselineId && origin !== 'baseline_current_viewer_candidate'
+          && row.hypothesisTrace.length === 0) {
+        throw candidateSetBindingError('hypothesis-generated or modified candidates require an explicit evidence-classified trace');
+      }
+      return {
+        candidateIndex: index,
+        candidateOrigin: origin,
+        candidateDerivedFromHypothesis: origin !== 'baseline_current_viewer_candidate',
+        executionKey: row.executionKeys[index],
+        contractIdentity: row.contractIdentities[index],
+        hypothesisEvidenceClasses: [...new Set(row.hypothesisTrace.map(item => item.evidenceClass))].sort()
+      };
+    });
+    const core = {
+      schema: 'veyra.r824.per_world_root_candidate_set_binding.v1',
+      baselineWorldId: baselineId,
+      baselineDecisionPointSha256: R173.hashJson(decisionPoint),
+      worldId: world.worldId,
+      worldStateSha256: world.worldStateSha256,
+      scenarioSha256: R173.hashJson(world.scenario),
+      candidateSetSha256: row.candidateSetSha256,
+      candidateCount: row.candidateCount,
+      orderedCandidateExecutionKeys: row.executionKeys,
+      orderedCandidateContractIdentities: row.contractIdentities,
+      candidateOrigins,
+      hypothesisTrace: row.hypothesisTrace,
+      hypothesisTraceSha256: row.hypothesisTraceSha256
+    };
+    return deepFreeze({
+      ...row,
+      candidateOrigins,
+      binding: deepFreeze({ ...core, bindingSha256: R173.hashJson(core) })
+    });
+  });
+  return {
+    baselineWorldId: baselineId,
+    worlds: output,
+    byWorldId: new Map(output.map(row => [row.worldId, row]))
+  };
+}
+function buildPerWorldCandidateUnion(normalizedWorlds, perWorldSets) {
+  const union = new Map();
+  for (let worldIndex = 0; worldIndex < perWorldSets.worlds.length; worldIndex += 1) {
+    const set = perWorldSets.worlds[worldIndex];
+    for (const origin of set.candidateOrigins) {
+      const unionKey = JSON.stringify([origin.executionKey, origin.contractIdentity]);
+      let row = union.get(unionKey);
+      if (!row) {
+        row = {
+          unionHandle: 'candidate-union:' + String(union.size),
+          executionKey: origin.executionKey,
+          contractIdentity: origin.contractIdentity,
+          baselinePresent: false,
+          worldAvailability: normalizedWorlds.map(world => ({
+            worldId: world.worldId,
+            status: 'not_present_in_world_candidate_set',
+            candidateHandle: null,
+            candidateIndex: null,
+            candidateSetBindingSha256: perWorldSets.byWorldId.get(world.worldId).binding.bindingSha256,
+            candidateOrigin: null,
+            candidateDerivedFromHypothesis: null,
+            hypothesisEvidenceClasses: []
+          }))
+        };
+        union.set(unionKey, row);
+      }
+      const availability = row.worldAvailability[worldIndex];
+      availability.status = 'available_in_world';
+      availability.candidateHandle = 'candidate:' + String(origin.candidateIndex);
+      availability.candidateIndex = origin.candidateIndex;
+      availability.candidateOrigin = origin.candidateOrigin;
+      availability.candidateDerivedFromHypothesis = origin.candidateDerivedFromHypothesis;
+      availability.hypothesisEvidenceClasses = origin.hypothesisEvidenceClasses.slice();
+      if (origin.candidateOrigin === 'baseline_current_viewer_candidate') row.baselinePresent = true;
+    }
+  }
+  return [...union.values()].map(row => deepFreeze(row));
+}
 function validateWorldCellCandidateRows(cell, candidateCount) {
   if (!isRecord(cell) || !Array.isArray(cell.candidateOutcomes)
       || cell.candidateOutcomes.length !== candidateCount) {
@@ -1711,6 +1893,7 @@ function createCandidateContinuationReceipt({
   decisionPoint,
   rootAction,
   verifiedRootAction,
+  rootCandidateSetProvenance = null,
   candidateIndex,
   rankedRow,
   trace,
@@ -1897,7 +2080,10 @@ function createCandidateContinuationReceipt({
     rootDecisionPointIdentity: clone(decisionPoint),
     rootCandidateSetIdentity: {
       candidateSetSha256: decisionPoint.candidateSetSha256,
-      candidateCount: decisionPoint.candidateCount
+      candidateCount: decisionPoint.candidateCount,
+      ...(rootCandidateSetProvenance != null ? {
+        perWorldProvenance: clone(rootCandidateSetProvenance)
+      } : {})
     },
     rootCandidate: {
       candidateHandle: 'candidate:' + candidateIndex,
@@ -2096,6 +2282,8 @@ function runOpponentPolicyEnsemble({
   legalActionsProvider,
   verifiedRootLegalActions,
   verifiedRootCandidateSetSha256,
+  verifiedRootCandidateSetsByWorld = null,
+  baselineWorldId = null,
   legalActionProviderIdentity,
   beliefProviderIdentity,
   decisionPointIdentity,
@@ -2215,10 +2403,13 @@ function runOpponentPolicyEnsemble({
       throw new RangeError('cellResultCacheMaxBytes must be in [65536,67108864]');
     }
   }
-  if (maxTotalBranches < point.candidateCount) {
-    const error = new RangeError('maxTotalBranches must cover one complete world/policy cell and its fixed own-candidate set');
+  const minimumCellCandidateCount = perWorldCandidateSetMode
+    ? Math.min(...perWorldCandidateSets.worlds.map(row => row.candidateCount))
+    : point.candidateCount;
+  if (maxTotalBranches < minimumCellCandidateCount) {
+    const error = new RangeError('maxTotalBranches must cover at least one complete world/policy cell and its own-candidate set');
     error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
-    error.requiredBranches = point.candidateCount;
+    error.requiredBranches = minimumCellCandidateCount;
     error.maxTotalBranches = maxTotalBranches;
     throw error;
   }
@@ -2239,6 +2430,16 @@ function runOpponentPolicyEnsemble({
   index,
   belief,
   point));
+  const perWorldCandidateSetMode = verifiedRootCandidateSetsByWorld != null;
+  const perWorldCandidateSets = perWorldCandidateSetMode
+    ? normalizePerWorldRootCandidateSets({
+      suppliedSets: verifiedRootCandidateSetsByWorld,
+      worlds: normalizedWorlds,
+      decisionPoint: point,
+      verifiedRootActions,
+      baselineWorldId
+    })
+    : null;
   const normalizedPolicies = opponentPolicies.map(policyDescriptor);
   const worldIds = normalizedWorlds.map(world => world.worldId);
   if (new Set(worldIds).size !== worldIds.length)throw new TypeError('worldIds must be unique');
@@ -2304,6 +2505,9 @@ function runOpponentPolicyEnsemble({
     schema: SCHEDULE_CURSOR_SCHEMA,
     decisionPointIdentity: point,
     verifiedRootCandidateKeys: verifiedCandidateKeys,
+    ...(perWorldCandidateSetMode ? {
+      perWorldRootCandidateSetBindings: perWorldCandidateSets.worlds.map(row => row.binding)
+    } : {}),
     legalActionProviderIdentity: legalProvider,
     beliefProviderIdentity: belief,
     worldInventory: inventory,
@@ -2343,12 +2547,23 @@ function runOpponentPolicyEnsemble({
   const nextIndex = Math.min(schedulePairs.length, cursorState.nextIndex + newCellCapacity);
   const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
   const selectedPairs = retryPairs.concat(newPairs);
-  // maxTotalBranches is an aggregate budget for this entire ensemble page,
-  // not a fresh allowance for every world/policy cell. A cell is indivisible:
-  // it must evaluate the exact fixed root candidate set or remain pending.
-  const maxRunnableCellCount = Math.floor(maxTotalBranches / point.candidateCount);
-  const executionPairs = selectedPairs.slice(0, maxRunnableCellCount);
-  const branchBudgetDeferredPairs = selectedPairs.slice(executionPairs.length);
+  // maxTotalBranches is an aggregate page budget. Each world/policy cell
+  // is indivisible, but candidate counts may differ by mechanics world.
+  // Stable greedy packing keeps affordable cells moving and defers only the
+  // cells whose exact per-world root candidate sets do not fit this page.
+  const executionPairs = [];
+  const branchBudgetDeferredPairs = [];
+  let selectedBranchCost = 0;
+  for (const pair of selectedPairs) {
+    const candidateCount = perWorldCandidateSetMode
+      ? perWorldCandidateSets.worlds[pair.worldIndex].candidateCount : point.candidateCount;
+    if (selectedBranchCost + candidateCount <= maxTotalBranches) {
+      executionPairs.push(pair);
+      selectedBranchCost += candidateCount;
+    } else {
+      branchBudgetDeferredPairs.push(pair);
+    }
+  }
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
@@ -2357,6 +2572,7 @@ function runOpponentPolicyEnsemble({
   const worldCells = [];
   const diagnostics = [];
   const candidateActionKeysByIndex = new Map();
+  const candidateActionKeysByWorld = new Map();
   const attemptedCellLatenciesMs = [];
   const completedCellLatenciesMs = [];
   let cellCacheHits = 0;
@@ -2375,13 +2591,22 @@ function runOpponentPolicyEnsemble({
   const runtimeBefore = safeRuntimeSnapshot();
   for (const pair of executionPairs) {
     const remainingBranchBudget = maxTotalBranches - usedTotalBranches;
-    if (remainingBranchBudget < point.candidateCount) {
+    const world = normalizedWorlds[pair.worldIndex];
+    const worldCandidateSet = perWorldCandidateSetMode
+      ? perWorldCandidateSets.worlds[pair.worldIndex] : null;
+    const cellPoint = perWorldCandidateSetMode ? {
+      ...point,
+      candidateSetSha256: worldCandidateSet.candidateSetSha256,
+      candidateCount: worldCandidateSet.candidateCount
+    } : point;
+    const worldVerifiedRootActions = worldCandidateSet?.legalActions || verifiedRootActions;
+    const worldVerifiedCandidateKeys = worldCandidateSet?.executionKeys || verifiedCandidateKeys;
+    const cellCandidateCount = worldCandidateSet?.candidateCount || point.candidateCount;
+    if (remainingBranchBudget < cellCandidateCount) {
       throw new Error('R824 aggregate branch budget accounting invariant was violated');
     }
-    // Reserve the full cell before execution. A failing cell is still charged
-    // against this call's compute budget and is retried on a later page.
-    usedTotalBranches += point.candidateCount;
-    const world = normalizedWorlds[pair.worldIndex];
+    // Reserve this exact world's complete candidate set before execution.
+    usedTotalBranches += cellCandidateCount;
     const descriptor = normalizedPolicies[pair.policyIndex];
     const key = cellKey(world.worldId,
     descriptor);
@@ -2391,11 +2616,12 @@ function runOpponentPolicyEnsemble({
       : null;
     const cachedCell = cellResultCacheKey ? getCachedCellResult(cellResultCacheKey) : null;
     if (cachedCell) {
-      validateWorldCellCandidateRows(cachedCell, point.candidateCount);
+      validateWorldCellCandidateRows(cachedCell, cellCandidateCount);
       cellCacheHits += 1;
-      if (candidateActionKeysByIndex.size === 0) {
+      if (!perWorldCandidateSetMode && candidateActionKeysByIndex.size === 0) {
         verifiedCandidateKeys.forEach((actionKey, index) => candidateActionKeysByIndex.set(index, actionKey));
       }
+      candidateActionKeysByWorld.set(world.worldId, worldVerifiedCandidateKeys.slice());
       worldCells.push(cachedCell);
       totalCandidateOutcomes += cachedCell.candidateOutcomes.length;
       for (let index = 0; index < cachedCell.candidateOutcomes.length; index += 1) {
@@ -2463,38 +2689,41 @@ function runOpponentPolicyEnsemble({
       }
       const decision = result.decisions[0];
       const rootActions = decision.rootLegalActions;
-      if (! Array.isArray(rootActions) || rootActions.length !== point.candidateCount) {
-        const error = new Error('world/policy cell root candidate count differs from the decision-point identity');
+      if (!Array.isArray(rootActions) || rootActions.length !== cellCandidateCount) {
+        const error = new Error('world/policy cell root candidate count differs from its independently verified world candidate set');
         error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
         throw error;
       }
       const orderedActionKeys = rootActions.map(action => R173.counterfactualActionExecutionKey(action));
       const orderedKeyDigest = R173.hashJson(orderedActionKeys);
-      if (JSON.stringify(orderedActionKeys) !== JSON.stringify(verifiedCandidateKeys)) {
-        const error = new Error('world-policy root candidates do not match the independently verified current-viewer candidate set');
+      const orderedContractIdentities = rootActions.map(action =>
+        LiveHypothesis.candidateContractIdentity(action));
+      if (JSON.stringify(orderedActionKeys) !== JSON.stringify(worldVerifiedCandidateKeys)
+          || (perWorldCandidateSetMode && JSON.stringify(orderedContractIdentities)
+            !== JSON.stringify(worldCandidateSet.contractIdentities))) {
+        const error = new Error('world-policy root candidates do not match this world’s exact independently verified candidate set and action contracts');
         error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
-        error.expectedCandidateKeySha256 = R173.hashJson(verifiedCandidateKeys);
+        error.expectedCandidateKeySha256 = R173.hashJson(worldVerifiedCandidateKeys);
         error.actualCandidateKeySha256 = orderedKeyDigest;
         throw error;
       }
-      if (candidateActionKeysByIndex.size === 0) {
-        orderedActionKeys.forEach((actionKey,
-        index) => candidateActionKeysByIndex.set(index,
-        actionKey));
-      } else {
+      if (!perWorldCandidateSetMode) {
         const expected = Array.from({
           length: candidateActionKeysByIndex.size
-        },
-        (_,
-        index) => candidateActionKeysByIndex.get(index));
-        if (JSON.stringify(orderedActionKeys) !== JSON.stringify(expected)) {
+        }, (_, index) => candidateActionKeysByIndex.get(index));
+        if (candidateActionKeysByIndex.size > 0
+            && JSON.stringify(orderedActionKeys) !== JSON.stringify(expected)) {
           const error = new Error('state-world/policy changed the ordered controlled-actor candidate set');
           error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
           error.expectedCandidateKeySha256 = R173.hashJson(expected);
           error.actualCandidateKeySha256 = orderedKeyDigest;
           throw error;
         }
+        if (candidateActionKeysByIndex.size === 0) {
+          orderedActionKeys.forEach((actionKey, index) => candidateActionKeysByIndex.set(index, actionKey));
+        }
       }
+      candidateActionKeysByWorld.set(world.worldId, orderedActionKeys.slice());
       const rowsByIndex = new Map();
       if (!Array.isArray(decision.rankedActions)) {
         const error = new Error('R173 decision did not return its ordered ranked candidate rows');
@@ -2524,7 +2753,7 @@ function runOpponentPolicyEnsemble({
       const usedTraceIndexes = new Set();
       for (let index = 0; index < rootActions.length; index += 1) {
         const row = rowsByIndex.get(index);
-        const expectedActionKey = verifiedCandidateKeys[index];
+        const expectedActionKey = worldVerifiedCandidateKeys[index];
         const rootActionBindingPresent = Object.prototype.hasOwnProperty.call(row, 'rootAction');
         const rootActionBindingValid = !rootActionBindingPresent
           || (isRecord(row.rootAction) && row.rootAction.actionKey === expectedActionKey);
@@ -2573,9 +2802,15 @@ function runOpponentPolicyEnsemble({
         const continuationResult = createCandidateContinuationReceipt({
           world,
           policy: descriptor,
-          decisionPoint: point,
+          decisionPoint: cellPoint,
           rootAction: rootActions[index],
-          verifiedRootAction: verifiedRootActions[index],
+          verifiedRootAction: worldVerifiedRootActions[index],
+          ...(perWorldCandidateSetMode ? {
+            rootCandidateSetProvenance: {
+              binding: worldCandidateSet.binding,
+              candidateOrigin: worldCandidateSet.candidateOrigins[index]
+            }
+          } : {}),
           candidateIndex: index,
           rankedRow: row,
           trace,
@@ -2607,12 +2842,26 @@ function runOpponentPolicyEnsemble({
           terminalOutcome,
           continuationReceipt: continuationResult.receipt,
           continuationReceiptStatus: continuationResult.receipt ? 'issued' : 'unavailable',
-          continuationReceiptUnavailableReason: continuationResult.unavailableReason
+          continuationReceiptUnavailableReason: continuationResult.unavailableReason,
+          ...(perWorldCandidateSetMode ? {
+            candidateExecutionKey: worldCandidateSet.candidateOrigins[index].executionKey,
+            candidateContractIdentity: worldCandidateSet.candidateOrigins[index].contractIdentity,
+            candidateOrigin: worldCandidateSet.candidateOrigins[index].candidateOrigin,
+            candidateDerivedFromHypothesis: worldCandidateSet.candidateOrigins[index].candidateDerivedFromHypothesis,
+            candidateSetBindingSha256: worldCandidateSet.binding.bindingSha256,
+            hypothesisEvidenceClasses: worldCandidateSet.candidateOrigins[index].hypothesisEvidenceClasses
+          } : {})
         });
       }
       const cell = {
         worldId: world.worldId,
         worldStateSha256: world.worldStateSha256,
+        ...(perWorldCandidateSetMode ? {
+          decisionPointIdentity: clone(cellPoint),
+          rootCandidateSetBindingSha256: worldCandidateSet.binding.bindingSha256,
+          rootCandidateSetSha256: worldCandidateSet.candidateSetSha256,
+          rootCandidateCount: worldCandidateSet.candidateCount
+        } : {}),
         knownnessSha256: world.provenance.knownnessSha256,
         evidenceClass: world.evidenceClass,
         evidenceRef: world.evidenceRef,
@@ -2629,7 +2878,7 @@ function runOpponentPolicyEnsemble({
         horizonPlies,
         candidateOutcomes
       };
-      validateWorldCellCandidateRows(cell, point.candidateCount);
+      validateWorldCellCandidateRows(cell, cellCandidateCount);
       let cellCacheStatus = 'disabled';
       if (enableCellResultCache) {
         const cacheWrite = cacheCellResult(
@@ -2715,16 +2964,30 @@ function runOpponentPolicyEnsemble({
     .map(row => row.durationMs).sort((a, b) => a - b);
   const runtimeAfter = safeRuntimeSnapshot();
   missingContinuationReceiptKeys.sort();
+  const candidateCountForPair = pair => perWorldCandidateSetMode
+    ? perWorldCandidateSets.worlds[pair.worldIndex].candidateCount : point.candidateCount;
+  const expectedReceiptCount = schedulePairs.reduce((total, pair) =>
+    total + candidateCountForPair(pair), 0);
+  const scheduledReceiptCount = selectedPairs.reduce((total, pair) =>
+    total + candidateCountForPair(pair), 0);
+  const completedCellReceiptCount = worldCells.reduce((total, cell) =>
+    total + cell.candidateOutcomes.length, 0);
+  const omittedCellReceiptCount = diagnostics.filter(row => row.status === 'omitted')
+    .reduce((total, row) => {
+      const pair = executionPairs.find(item =>
+        schedulePairKey(item, normalizedWorlds, normalizedPolicies) === row.cellKey);
+      return total + (pair ? candidateCountForPair(pair) : 0);
+    }, 0);
   const continuationReceiptCoverage = {
-    expectedReceiptCount: expectedCellCount * point.candidateCount,
-    scheduledReceiptCount: selectedPairs.length * point.candidateCount,
-    completedCellReceiptCount: worldCells.length * point.candidateCount,
+    expectedReceiptCount,
+    scheduledReceiptCount,
+    completedCellReceiptCount,
     issuedReceiptCount: issuedContinuationReceiptCount,
     unavailableReceiptCount: unavailableContinuationReceiptCount,
-    omittedCellReceiptCount: diagnostics.filter(row => row.status === 'omitted').length * point.candidateCount,
-    notScheduledReceiptCount: (expectedCellCount - selectedPairs.length) * point.candidateCount,
+    omittedCellReceiptCount,
+    notScheduledReceiptCount: expectedReceiptCount - scheduledReceiptCount,
     missingReceiptKeys: missingContinuationReceiptKeys,
-    complete: issuedContinuationReceiptCount === expectedCellCount * point.candidateCount
+    complete: issuedContinuationReceiptCount === expectedReceiptCount
   };
   const scheduleDiagnostics = {
     schema: SCHEDULE_CURSOR_SCHEMA,
@@ -2756,7 +3019,15 @@ function runOpponentPolicyEnsemble({
       branchBudgetUsed: usedTotalBranches,
       branchBudgetDeferredCellCount: branchBudgetDeferredPairs.length,
       omittedCellCount: diagnostics.filter(row => row.status === 'omitted').length,
-      candidateCount: candidateActionKeysByIndex.size || null,
+      candidateCount: perWorldCandidateSetMode ? null : (candidateActionKeysByIndex.size || null),
+      candidateCountByWorld: Object.fromEntries(normalizedWorlds.map(world => [
+        world.worldId,
+        perWorldCandidateSetMode
+          ? perWorldCandidateSets.byWorldId.get(world.worldId).candidateCount
+          : (candidateActionKeysByWorld.get(world.worldId)?.length || point.candidateCount)
+      ])),
+      candidateSetCountsVary: perWorldCandidateSetMode
+        && new Set(perWorldCandidateSets.worlds.map(row => row.candidateCount)).size > 1,
       candidateOutcomeCount: totalCandidateOutcomes,
       continuationReceiptCount: issuedContinuationReceiptCount,
       continuationReceiptUnavailableCount: unavailableContinuationReceiptCount,
@@ -2807,8 +3078,10 @@ function runOpponentPolicyEnsemble({
         ? cellCacheHits / (cellCacheHits + cellCacheMisses) : null
     };
   }
+  const candidateUnion = perWorldCandidateSetMode
+    ? buildPerWorldCandidateUnion(normalizedWorlds, perWorldCandidateSets) : null;
   const evaluation = {
-    schema: EVALUATION_SCHEMA,
+    schema: perWorldCandidateSetMode ? PER_WORLD_EVALUATION_SCHEMA : EVALUATION_SCHEMA,
     decisionPoint: point,
     worldInventory: inventory,
     coverage: {
@@ -2818,7 +3091,27 @@ function runOpponentPolicyEnsemble({
       gridComplete: missingCellKeys.length === 0
     },
     continuationReceiptCoverage,
-    worldCells
+    worldCells,
+    ...(perWorldCandidateSetMode ? {
+      candidateSetCoverage: {
+        schema: 'veyra.r824.per_world_candidate_set_coverage.v1',
+        baselineWorldId: perWorldCandidateSets.baselineWorldId,
+        worldSets: perWorldCandidateSets.worlds.map(row => ({
+          worldId: row.worldId,
+          candidateSetSha256: row.candidateSetSha256,
+          candidateCount: row.candidateCount,
+          bindingSha256: row.binding.bindingSha256,
+          hypothesisTraceSha256: row.hypothesisTraceSha256,
+          generatedCandidateCount: row.candidateOrigins.filter(item =>
+            item.candidateOrigin === 'hypothesis_generated_candidate').length,
+          modifiedCandidateCount: row.candidateOrigins.filter(item =>
+            item.candidateOrigin === 'hypothesis_modified_candidate').length
+        })),
+        candidateUnionSha256: R173.hashJson(candidateUnion),
+        candidateUnionCount: candidateUnion.length
+      },
+      candidateUnion
+    } : {})
   };
   return {
     evaluation,
@@ -2837,6 +3130,7 @@ function runOpponentPolicyEnsemble({
 }
 module.exports = Object.freeze({
   EVALUATION_SCHEMA,
+  PER_WORLD_EVALUATION_SCHEMA,
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
