@@ -966,6 +966,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       downstreamProviderCalls += 1;
       throw new Error('unaffordable Fireball must be excluded before availability');
     },
+    targetProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before target enumeration');
+    },
     actionEnvelopeProvider() {
       downstreamProviderCalls += 1;
       throw new Error('unaffordable Fireball must be excluded before action-envelope resolution');
