@@ -225,8 +225,17 @@ function normalizePerWorldRootCandidateSets({
   const baselineByExecution = new Map(baseline.legalActions.map((action, index) => [
     baseline.executionKeys[index], baseline.contractIdentities[index]
   ]));
+  const baselineCandidateIdentities = new Set(baseline.legalActions.map((_action, index) =>
+    JSON.stringify([baseline.executionKeys[index], baseline.contractIdentities[index]])));
   const output = worlds.map(world => {
     const row = byWorld.get(world.worldId);
+    const currentCandidateIdentities = new Set(row.legalActions.map((_action, index) =>
+      JSON.stringify([row.executionKeys[index], row.contractIdentities[index]])));
+    const candidateInventoryChanged = currentCandidateIdentities.size !== baselineCandidateIdentities.size
+      || [...baselineCandidateIdentities].some(key => !currentCandidateIdentities.has(key));
+    if (world.worldId !== baselineId && candidateInventoryChanged && row.hypothesisTrace.length === 0) {
+      throw candidateSetBindingError('per-world candidate additions, removals or action-contract changes require an explicit evidence-classified hypothesis trace');
+    }
     const candidateOrigins = row.legalActions.map((_action, index) => {
       const previousContract = baselineByExecution.get(row.executionKeys[index]);
       const origin = previousContract == null
@@ -292,6 +301,7 @@ function buildPerWorldCandidateUnion(normalizedWorlds, perWorldSets) {
             status: 'not_present_in_world_candidate_set',
             candidateHandle: null,
             candidateIndex: null,
+            action: null,
             candidateSetBindingSha256: perWorldSets.byWorldId.get(world.worldId).binding.bindingSha256,
             candidateOrigin: null,
             candidateDerivedFromHypothesis: null,
@@ -304,6 +314,7 @@ function buildPerWorldCandidateUnion(normalizedWorlds, perWorldSets) {
       availability.status = 'available_in_world';
       availability.candidateHandle = 'candidate:' + String(origin.candidateIndex);
       availability.candidateIndex = origin.candidateIndex;
+      availability.action = clone(set.legalActions[origin.candidateIndex]);
       availability.candidateOrigin = origin.candidateOrigin;
       availability.candidateDerivedFromHypothesis = origin.candidateDerivedFromHypothesis;
       availability.hypothesisEvidenceClasses = origin.hypothesisEvidenceClasses.slice();
@@ -2403,13 +2414,13 @@ function runOpponentPolicyEnsemble({
       throw new RangeError('cellResultCacheMaxBytes must be in [65536,67108864]');
     }
   }
-  const minimumCellCandidateCount = perWorldCandidateSetMode
-    ? Math.min(...perWorldCandidateSets.worlds.map(row => row.candidateCount))
+  const requiredCellCandidateCount = perWorldCandidateSetMode
+    ? Math.max(...perWorldCandidateSets.worlds.map(row => row.candidateCount))
     : point.candidateCount;
-  if (maxTotalBranches < minimumCellCandidateCount) {
-    const error = new RangeError('maxTotalBranches must cover at least one complete world/policy cell and its own-candidate set');
+  if (maxTotalBranches < requiredCellCandidateCount) {
+    const error = new RangeError('maxTotalBranches must cover the largest complete world/policy cell and its own-candidate set');
     error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
-    error.requiredBranches = minimumCellCandidateCount;
+    error.requiredBranches = requiredCellCandidateCount;
     error.maxTotalBranches = maxTotalBranches;
     throw error;
   }
@@ -3101,6 +3112,8 @@ function runOpponentPolicyEnsemble({
           candidateSetSha256: row.candidateSetSha256,
           candidateCount: row.candidateCount,
           bindingSha256: row.binding.bindingSha256,
+          binding: row.binding,
+          hypothesisTrace: row.hypothesisTrace,
           hypothesisTraceSha256: row.hypothesisTraceSha256,
           generatedCandidateCount: row.candidateOrigins.filter(item =>
             item.candidateOrigin === 'hypothesis_generated_candidate').length,

@@ -2357,6 +2357,27 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
   assert.ok(generatedKey, 'one hypothesis-generated candidate must exist only in the alternate world');
   assert.ok(rootSets[2].legalActions.length > rootSets[0].legalActions.length,
     'the third world must have a larger candidate set so page budgeting is variable-cost');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: perWorldRows.map((row, index) => ({
+      worldId: row.worldId,
+      scenario: row.scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/per-world/untraced/' + index,
+      evidenceSha256: DIGEST(['a', 'b', 'c'][index])
+    })),
+    opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: rootSets.map(row => ({ ...row, hypothesisTrace: [] })),
+    baselineWorldId: perWorldRows[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxTotalBranches: 8
+  }), error => /require an explicit evidence-classified hypothesis trace/.test(error.message),
+  'removing a baseline candidate is itself a hypothesis-dependent inventory change and requires trace');
+
   const perWorldScenarios = perWorldRows.map((row, index) => ({
     worldId: row.worldId,
     scenario: row.scenario,
@@ -2419,6 +2440,8 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
     row.worldId === perWorldRows[1].worldId);
   assert.equal(generatedAvailability.status, 'available_in_world');
   assert.equal(generatedAvailability.candidateOrigin, 'hypothesis_generated_candidate');
+  assert.ok(generatedAvailability.action,
+    'the union must preserve the actual per-world Native action payload, not only an opaque key');
   assert.ok(union.every(row => row.worldAvailability.length === 3));
   assert.equal(page.evaluation.candidateSetCoverage.candidateUnionCount, union.length);
   assert.equal(page.evaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
