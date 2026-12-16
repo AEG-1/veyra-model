@@ -185,7 +185,16 @@ function runActionInClonedWorld(hypothesis, action, applicationPhase) {
       source: counter.source,
       tag: counter.tag,
       input: counter.input,
-      dealt: counter.dealt
+      blocked: counter.blocked,
+      postShieldDamage: counter.postShieldDamage,
+      dealt: counter.dealt,
+      hpBefore: counter.hpBefore,
+      hpAfter: counter.hpAfter,
+      hpDelta: counter.hpDelta,
+      killed: counter.killed,
+      revived: counter.revived,
+      revivedHP: counter.revivedHP,
+      ignored: counter.ignored
     } : null,
     uncertainty: result.uncertainty,
     outcome: {
@@ -326,6 +335,95 @@ assertMirrorAegisPolicyRejected('mixed-outcomes', validPolicy, { radiantGuardRed
 assertMirrorAegisPolicyRejected('unknown-probability-field', {
   ...validPolicy, triggerProbability: 0.5
 });
+
+// An after-primary counter may kill its attacker before the defender's
+// retaliation is committed. Preserve the complete damage receipt and pin the
+// subsequent retaliation's ignored disposition.
+{
+  const actor = structuredClone(initialState.actor);
+  actor.hp = 50;
+  actor.alive = true;
+  const mirror = structuredClone(initialState.mirror);
+  const policy = {
+    ...validPolicy,
+    hypothesisId: 'after-primary-lethal-counter',
+    assumption: 'test-only after-primary counter kills a low-HP attacker',
+    applicationPhase: 'after_primary_hit',
+    counterOwnerId: mirror.id,
+    counterRecipientId: actor.id
+  };
+  const result = api.engine.resolveAttack({
+    attacker: actor,
+    defender: mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-after-primary-lethal-counter',
+    procConfig: [],
+    combatants: [actor, mirror],
+    resourceTransition: null,
+    riderOutcomes: { mirrorAegisCounter: policy }
+  });
+  const event = result.riderEvents.find(row => row.effect === 'mirror_aegis_counter_hypothesis');
+  assert.ok(event);
+  assert.equal(event.triggered, true);
+  assert.equal(event.applicationPhase, 'after_primary_hit');
+  assert.equal(event.counter.input, 125);
+  assert.equal(event.counter.dealt, 50);
+  assert.equal(event.counter.hpBefore, 50);
+  assert.equal(event.counter.hpAfter, 0);
+  assert.equal(event.counter.hpDelta, -50);
+  assert.equal(event.counter.killed, true);
+  assert.equal(event.counter.revived, false);
+  assert.equal(event.counter.revivedHP, 0);
+  assert.equal(event.counter.ignored, false);
+  assert.equal(actor.alive, false);
+  assert.equal(result.damage.retaliation.ignored, true,
+    'the defender retaliation must be recorded as ignored after the counter kills its recipient');
+  assert.equal(result.damage.retaliation.dealt, 0);
+}
+
+// The same receipt must preserve a Saint's Miracle Thread revival rather than
+// flattening it into an ordinary lethal counter.
+{
+  const saint = structuredClone(initialState.actor);
+  saint.class = 'Saint';
+  saint.hp = 50;
+  saint.alive = true;
+  const mirror = structuredClone(initialState.mirror);
+  const policy = {
+    ...validPolicy,
+    hypothesisId: 'after-primary-miracle-thread-revival',
+    assumption: 'test-only after-primary counter exercises the Saint revival boundary',
+    applicationPhase: 'after_primary_hit',
+    counterOwnerId: mirror.id,
+    counterRecipientId: saint.id
+  };
+  const result = api.engine.resolveAttack({
+    attacker: saint,
+    defender: mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-after-primary-miracle-thread-revival',
+    procConfig: [],
+    combatants: [saint, mirror],
+    resourceTransition: null,
+    riderOutcomes: { mirrorAegisCounter: policy }
+  });
+  const event = result.riderEvents.find(row => row.effect === 'mirror_aegis_counter_hypothesis');
+  assert.ok(event);
+  assert.equal(event.triggered, true);
+  assert.equal(event.counter.hpBefore, 50);
+  assert.equal(event.counter.revived, true);
+  assert.equal(event.counter.revivedHP, Math.round(saint.maxHP * 0.20));
+  assert.equal(event.counter.hpAfter, event.counter.revivedHP);
+  assert.equal(event.counter.killed, false);
+  assert.equal(event.counter.ignored, false);
+  assert.equal(saint.alive, true);
+  assert.equal(result.damage.retaliation.ignored, false,
+    'the defender retaliation proceeds against the revived attacker');
+}
 
 const report = {
   schema: 'veyra.mirror_aegis.trigger_hypothesis_sensitivity.v2',

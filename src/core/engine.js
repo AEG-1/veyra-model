@@ -2492,7 +2492,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         targetId: applied.targetId,
         input: applied.input,
         blocked: applied.blocked,
+        postShieldDamage: applied.postShieldDamage,
         dealt: applied.dealt,
+        hpBefore: applied.hpBefore,
+        hpAfter: applied.hpAfter,
+        hpDelta: applied.hpDelta,
+        killed: applied.killed,
+        revived: applied.revived,
+        revivedHP: applied.revivedHP,
+        ignored: applied.ignored === true,
         formula: applied.formula
       };
     }
