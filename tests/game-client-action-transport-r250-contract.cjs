@@ -8661,7 +8661,7 @@ async function main() {
       lastLogId: 12,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider({ normalizedState }) {
+      engineInputProvider({ normalizedState, pageUserId, myBattleSide }) {
         counters.engineInputProvider += 1;
         observedNormalizedState = normalizedState;
         // Mutate the raw source after transport has captured/frozen R244 but
