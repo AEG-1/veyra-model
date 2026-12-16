@@ -544,6 +544,171 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
 }
 
+  // Bleed pair hypotheses use the same source-bound descriptor discipline as
+  // Burn/Frostfire. Missing remains unknown; a present ledger must explicitly
+  // establish both paired fields as absent before a conditional completion.
+  function buildBleedPairProbe(probeBaseline, {
+    path = ['bleedStacks', 'bleedTurns'],
+    value = { bleedStacks: 2, bleedTurns: 1 },
+    suffix = 'pair'
+  } = {}) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-bleed-pair-preclone-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'bleed-pair-provenance',
+        rationale: 'Bleed stacks and owner-turn duration form one atomic state pair; unknown source state remains unobserved.',
+        evidenceRefs: ['src/core/effects.js#addBleed', 'src/core/effects.js#advanceOwnerTurn',
+          'tests/bleed-counter-own-data-contract.cjs'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the baseline without asserting an explicit Bleed absence.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'conditional-bleed-pair',
+            assumption: 'Simulator-only alternative: add the supplied coherent Bleed pair.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{ unitId: 'ally-2', path, op: 'set', value }]
+          }
+        ]
+      }]
+    });
+  }
+
+  for (const field of ['bleedStacks', 'bleedTurns', 'sourceFieldStates']) {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    target.extensionState = {};
+    let getterCalls = 0;
+    const getterValue = field === 'sourceFieldStates'
+      ? { bleedStacks: 'absent', bleedTurns: 'absent' } : (field === 'bleedStacks' ? 2 : 1);
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return getterValue; }
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, field);
+    const beforeKeys = Reflect.ownKeys(target);
+    const extensionStateBefore = target.extensionState;
+    assert.throws(
+      () => buildBleedPairProbe(probe, {
+        path: ['extensionState', field === 'sourceFieldStates' ? 'bleedStacks' : field],
+        suffix: 'hostile-' + field
+      }),
+      field === 'sourceFieldStates'
+        ? /cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance for Bleed/
+        : /cannot inspect accessor-backed or non-enumerable Bleed state/
+    );
+    assert.equal(getterCalls, 0, field + ' getter must not execute during Bleed preflight');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), beforeDescriptor,
+      field + ' source descriptor remains unchanged after rejection');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      field + ' source descriptor surface remains unchanged after rejection');
+    assert.strictEqual(target.extensionState, extensionStateBefore,
+      'preclone Bleed rejection must not replace the nested extension object');
+    assert.deepEqual(target.extensionState, {},
+      'preclone Bleed rejection must leave nested extension state unchanged');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    target.extensionState = {};
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'bleedTurns', {
+      configurable: true,
+      get() { getterCalls += 1; return 1; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(
+      () => buildBleedPairProbe(probe, {
+        path: ['extensionState', 'bleedTurns'],
+        suffix: 'inherited-clock-getter'
+      }),
+      /cannot trust inherited Bleed state bleedTurns/
+    );
+    assert.equal(getterCalls, 0, 'inherited Bleed getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, 'bleedStacks', {
+      configurable: true, enumerable: false, writable: true, value: 0
+    });
+    assert.throws(
+      () => buildBleedPairProbe(probe, { suffix: 'non-enumerable-own-state' }),
+      /cannot inspect accessor-backed or non-enumerable Bleed state bleedStacks/
+    );
+  }
+
+  // A source ledger, when present, must explicitly mark both paired fields
+  // absent. A missing ledger still means unknown and can be explored.
+  {
+    const explicitAbsent = structuredClone(baseline);
+    explicitAbsent.initialState.find(unit => unit.id === 'ally-2').sourceFieldStates = {
+      bleedStacks: 'absent',
+      bleedTurns: 'absent'
+    };
+    const worlds = buildBleedPairProbe(explicitAbsent, { suffix: 'explicit-absent-ledger' });
+    assert.equal(worlds.scenarios.length, 2);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 0);
+    assert.equal(worlds.coverage.probabilitiesAssigned, false);
+  }
+
+  for (const [suffix, ledger] of [
+    ['missing-clock-tag', { bleedStacks: 'absent' }],
+    ['source-present-stack', { bleedStacks: 'number_zero', bleedTurns: 'absent' }]
+  ]) {
+    const probe = structuredClone(baseline);
+    probe.initialState.find(unit => unit.id === 'ally-2').sourceFieldStates = ledger;
+    const worlds = buildBleedPairProbe(probe, { suffix });
+    assert.equal(worlds.scenarios.length, 1,
+      suffix + ' cannot generate a paired completion when absence is not established');
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own-data absent Bleed provenance|cannot overwrite source-present Bleed provenance/);
+  }
+
+  // Caller-supplied pair records are read through own enumerable data
+  // descriptors. A getter or a non-enumerable value is never accepted.
+  {
+    const probe = structuredClone(baseline);
+    let getterCalls = 0;
+    const pair = {};
+    Object.defineProperty(pair, 'bleedStacks', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 2; }
+    });
+    Object.defineProperty(pair, 'bleedTurns', {
+      configurable: true, enumerable: true, writable: true, value: 1
+    });
+    const worlds = buildBleedPairProbe(probe, { value: pair, suffix: 'accessor-pair-value' });
+    assert.equal(worlds.scenarios.length, 1);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.equal(getterCalls, 0, 'Bleed pair accessors must not execute');
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own enumerable data for Bleed field bleedStacks/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const pair = { bleedStacks: 2 };
+    Object.defineProperty(pair, 'bleedTurns', {
+      configurable: true, enumerable: false, writable: true, value: 1
+    });
+    const worlds = buildBleedPairProbe(probe, { value: pair, suffix: 'non-enumerable-pair-value' });
+    assert.equal(worlds.scenarios.length, 1);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own enumerable data for Bleed field bleedTurns/);
+  }
+}
+
 
 /*
  * Burn's clock and two penalty latches are one atomic Engine state. These
@@ -1206,7 +1371,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
       field + ' nested-path candidate must be rejected');
     assert.equal(nestedPathResult.coverage.rejectedCombinations.length, 1);
     assert.match(nestedPathResult.coverage.rejectedCombinations[0].reason,
-      /may only set the Burn clock and both penalty latches together/);
+      /may only patch the exact atomic top-level Burn state tuple/);
     assert.deepEqual(nestedBaseline.initialState, before,
       field + ' nested Burn path must not mutate the caller baseline');
     assert.deepEqual(nestedTarget.extensionState, {},
@@ -1475,7 +1640,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
 }
 
 
-// Burn tuple and Frostfire effect keys are special state and may never be
+// Burn tuple, Bleed pair and Frostfire effect keys are special state and may never be
 // reached through a nested generic extension path. Reject before cloning or
 // mutating any world, and preserve the caller's entire baseline.
 function assertNestedSpecialStatePathRejected(field, path, value, expectedMessage) {
@@ -1515,10 +1680,16 @@ function assertNestedSpecialStatePathRejected(field, path, value, expectedMessag
 assertNestedSpecialStatePathRejected(
   'frostfire', ['extensionState', 'frostfireEffects'],
   [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }],
-  'may only set the complete top-level Frostfire effect record');
+  'may only patch the exact atomic top-level Frostfire effect record');
 assertNestedSpecialStatePathRejected(
   'burn', ['extensionState', 'burnTurns'], 1,
-  'may only set the Burn clock and both penalty latches together');
+  'may only patch the exact atomic top-level Burn state tuple');
+assertNestedSpecialStatePathRejected(
+  'bleed-stack', ['extensionState', 'bleedStacks'], 1,
+  'may only patch the exact atomic top-level Bleed state pair');
+assertNestedSpecialStatePathRejected(
+  'bleed-clock', ['extensionState', 'bleedTurns'], 1,
+  'may only patch the exact atomic top-level Bleed state pair');
 
 /* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
 {
