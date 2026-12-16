@@ -160,6 +160,44 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   }
   const reference=[...scenarios].sort();
   if(reference.length<2) fail('at least two common random scenarios are required');
+  const excludedOutcomes = row.excludedCandidateOutcomes;
+  if (!Array.isArray(excludedOutcomes)
+      || excludedOutcomes.length !== outcomeCoverage.excludedUnresolvedCandidateCount) {
+    fail('excluded candidate outcome records do not match the coverage receipt count',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
+  const scoredActionIds = new Set(row.actions.map(action => action.actionId));
+  const excludedActionIds = new Set();
+  for (const excluded of excludedOutcomes) {
+    if (!excluded || typeof excluded.actionId !== 'string' || !excluded.actionId.trim()
+        || typeof excluded.skillName !== 'string' || !excluded.skillName.trim()
+        || excluded.status !== 'excluded_unresolved_terminal_outcome'
+        || excluded.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+        || scoredActionIds.has(excluded.actionId) || excludedActionIds.has(excluded.actionId)
+        || !Array.isArray(excluded.unresolvedScenarioIds) || excluded.unresolvedScenarioIds.length === 0) {
+      fail('excluded candidate outcome record is malformed, duplicated, or overlaps a scored action',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    excludedActionIds.add(excluded.actionId);
+    const unresolvedIds = new Set();
+    for (const entry of excluded.unresolvedScenarioIds) {
+      if (!entry || typeof entry.scenarioId !== 'string' || !reference.includes(entry.scenarioId)
+          || entry.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+          || unresolvedIds.has(entry.scenarioId)) {
+        fail('excluded candidate outcome references a non-paired, duplicate, or incorrectly classified scenario',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      unresolvedIds.add(entry.scenarioId);
+    }
+  }
+  if (excludedOutcomes.length > 0
+      && (row.globalOptimalActionLabelEligible !== false
+        || outcomeCoverage.globalOptimalActionLabelEligible !== false
+        || outcomeCoverage.allEnumeratedCandidateOutcomesComplete !== false
+        || outcomeCoverage.qualificationEligible !== false)) {
+    fail('rows with excluded candidate outcomes cannot carry global-optimal or qualification eligibility',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
   if(!Array.isArray(row.sourceScenarioProvenance)||row.sourceScenarioProvenance.length!==reference.length) fail('source scenario provenance must cover every paired scenario');
   const provenanceIds=new Set();
   for(const source of row.sourceScenarioProvenance){
