@@ -1089,7 +1089,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   assert.equal(availableHeal.status, 'available');
   assert.equal(availableHeal.candidateDisposition.skillStatus, 'available');
   assert.equal(availableHeal.candidateDisposition.targetDisposition.status, 'eligible',
-    'Heal target disposition must use living same-side native coverage, not attack target coverage');
+    'Heal target disposition must derive from the validated emitted native candidate, not attack target coverage');
   assert.equal(availableHeal.candidateDisposition.legalityStatus,
     'engine_projected_mechanics_hypothesis_not_server_authenticated');
   assert.equal(excludedHeal.status, 'not_available');
