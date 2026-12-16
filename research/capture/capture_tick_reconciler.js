@@ -498,6 +498,37 @@ function observedActionTokenCost(row) {
   };
 }
 
+function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expectedActorSide) {
+  if (row.actorKey == null) {
+    return { status: 'actor_identity_key_missing', beforeSide: null, afterSide: null };
+  }
+  const unitKey = row.actorKey;
+  if (beforeIndex.ambiguous.has(unitKey) || afterIndex.ambiguous.has(unitKey)) {
+    return { status: 'actor_identity_ambiguous_in_snapshot_pair', beforeSide: null, afterSide: null };
+  }
+  const beforeEntry = beforeIndex.unique.get(unitKey);
+  const afterEntry = afterIndex.unique.get(unitKey);
+  if (!beforeEntry || !afterEntry) {
+    return { status: 'actor_identity_not_unique_in_snapshot_pair', beforeSide: null, afterSide: null };
+  }
+  const beforeSide = beforeEntry.unit?.side == null ? null : String(beforeEntry.unit.side);
+  const afterSide = afterEntry.unit?.side == null ? null : String(afterEntry.unit.side);
+  const sideMismatch = (beforeSide != null && afterSide != null && beforeSide !== afterSide)
+    || (row.actorSide != null
+      && ((beforeSide != null && beforeSide !== row.actorSide)
+        || (afterSide != null && afterSide !== row.actorSide)))
+    || (unitKey === row.reconciliationActorKey && expectedActorSide != null
+      && ((beforeSide != null && beforeSide !== expectedActorSide)
+        || (afterSide != null && afterSide !== expectedActorSide)));
+  return {
+    status: sideMismatch ? 'actor_side_identity_mismatch' : 'resolved_unique_snapshot_actor',
+    beforeSide,
+    afterSide,
+    beforeUnitIndex: beforeEntry.unitIndex,
+    afterUnitIndex: afterEntry.unitIndex
+  };
+}
+
 function actionIntervalForTokenTransition(bundle, before, after, actorKey, actorSide) {
   const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
   const conflicts = new Set((bundle.conflicts || []).map(item => Number(item.logId))
@@ -548,11 +579,22 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
       intervalReason = 'strict_capture_timestamp_window_unavailable';
     }
   }
-  const actionRows = intervalRows.filter(actionLikeTokenLog).map(observedActionTokenCost);
-  const unresolvedActorRows = actionRows.filter(row => row.actorKey == null);
-  const actorRows = actionRows.filter(row => row.actorKey === actorKey);
-  const actorSideMismatches = actorSide == null ? []
-    : actorRows.filter(row => row.actorSide != null && row.actorSide !== actorSide);
+  const beforeActorIndex = indexSnapshotUnitsByKey(before.units);
+  const afterActorIndex = indexSnapshotUnitsByKey(after.units);
+  const actionRows = intervalRows.filter(actionLikeTokenLog).map(observedActionTokenCost)
+    .map(row => {
+      const resolution = resolveIntervalActionActorIdentity({
+        ...row,
+        reconciliationActorKey: actorKey
+      }, beforeActorIndex, afterActorIndex, actorSide);
+      return { ...row, actorIdentityStatus: resolution.status, actorIdentity: resolution };
+    });
+  const unresolvedActorRows = actionRows.filter(row =>
+    row.actorIdentityStatus !== 'resolved_unique_snapshot_actor');
+  const actorRows = actionRows.filter(row =>
+    row.actorIdentityStatus === 'resolved_unique_snapshot_actor' && row.actorKey === actorKey);
+  const actorSideMismatches = actionRows.filter(row =>
+    row.actorKey === actorKey && row.actorIdentityStatus === 'actor_side_identity_mismatch');
   const actorSideIdentityMatches = actorSideMismatches.length === 0;
   const allActionActorsResolved = unresolvedActorRows.length === 0;
   const allActionCostsObserved = actionRows.every(row =>
