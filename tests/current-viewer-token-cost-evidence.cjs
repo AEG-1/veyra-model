@@ -827,11 +827,6 @@ for (const fixture of [
   );
 }
 
-console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
-
-// Production-path trust contract: the maintained transport calls native
-// Response.json(), and that parser-produced response object is passed directly
-
 {
   // The inventory observed after a page adapter callback must remain the
   // complete set captured by the pre-callback R420 descriptor binding.
@@ -914,6 +909,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'offline or non-R244 callers without a descriptor binding retain the generic Engine path'
   );
 }
+
+console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
+
+// Production-path trust contract: the maintained transport calls native
+// Response.json(), and that parser-produced response object is passed directly
 
 // into the same R244 adapter that invokes the R420 descriptor snapshot.
 (async () => {
