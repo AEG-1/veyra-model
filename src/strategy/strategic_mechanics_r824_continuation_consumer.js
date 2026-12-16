@@ -350,7 +350,7 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
         || keys.length !== length + 1
         || keys.some(key => typeof key !== 'string'
           || (key !== 'length'
-            && (!/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= length)))) {
+            && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
       throw new TypeError(label + ' must be a dense ordinary array');
     }
     const output = [];
