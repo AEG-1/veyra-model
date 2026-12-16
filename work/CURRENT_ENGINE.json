@@ -25,7 +25,15 @@
     "autonomy": "autonomous_own_turn_action_selection_and_submission_after_explicit_user_start",
     "winProbabilityPrediction": "essential_core_capability",
     "qualityObjective": "improve_decision_and_match_outcomes_against_strong_reproducible_baselines",
-    "releaseActivationAuthorized": false
+    "modelAcceptance": {
+      "decision": "PENDING",
+      "decidedBy": null,
+      "modelIdentitySha256": null,
+      "qualificationDossierSha256": null,
+      "releasePackageIdentitySha256": null,
+      "evidenceUrl": null,
+      "decidedAt": null
+    }
   },
   "engine": {
     "forwardArchitecture": "maintained_modular_browser_engine",
@@ -316,12 +324,10 @@
     "exclusiveAssignments": false
   },
   "release": {
-    "productionSubmissionEnabled": false,
-    "productionActivationEnabled": false,
     "releaseRequiresExactPackageValidation": true,
-    "ownerReleaseAuthorizationRequired": true,
     "killSwitchRequired": true,
-    "rollbackArtifactRequired": true
+    "rollbackArtifactRequired": true,
+    "finalModelAcceptanceRequired": true
   },
   "completion": {
     "state": "in_progress",
