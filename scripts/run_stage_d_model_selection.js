@@ -1055,6 +1055,17 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
     fail('R557.4 preselection gate requires the exact 20-root training-only manifest',
       'R494_PRESELECTION_GATE_TRAINING_MANIFEST_INVALID');
   }
+  const trainingRunnerSourceSha256 = requireSha(
+    training.runnerSourceSha256, 'training.runnerSourceSha256'
+  );
+  const lockedTrainingRunnerSourceSha256 = requireSha(
+    lock.sourceSha256?.['scripts/run_stage_d_training.js'],
+    'lock.sourceSha256.scripts/run_stage_d_training.js'
+  );
+  if (trainingRunnerSourceSha256 !== lockedTrainingRunnerSourceSha256) {
+    fail('R557.4 training receipt runner source differs from the exact preregistered build',
+      'R494_PRESELECTION_GATE_TRAINING_RUNNER_SOURCE_MISMATCH');
+  }
   const providerIdentity = providerIdentityFromLock(lock);
   if (!same(shortlist.providerIdentity, providerIdentity)) {
     fail('preselection shortlist provider identity differs from the exact preregistration',
@@ -1313,9 +1324,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
       ? training.sourceCommit.toLowerCase()
       : fail('R557.4 training receipt must be bound to an exact source commit SHA',
         'R494_PRESELECTION_GATE_SOURCE_COMMIT_INVALID'),
-    trainingRunnerSourceSha256: requireSha(
-      training.runnerSourceSha256, 'training.runnerSourceSha256'
-    ),
+    trainingRunnerSourceSha256,
     trainingLockSha256: requireSha(lock.lockSha256, 'training.lockSha256'),
     trainingLockIdentitySha256: requireSha(lock.identitySha256, 'training.identitySha256'),
     trainingSourceInventorySha256: Stack.Learning.digest(lock.sourceSha256),
