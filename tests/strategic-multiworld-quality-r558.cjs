@@ -85,15 +85,23 @@ function referenceNdcgAtKOracle(predictedValues, referenceValues, requestedK) {
   const candidateCount = predictedValues.length;
   const relevance = reference.ranks.map(value => candidateCount === 1
     ? 1 : (candidateCount - value) / (candidateCount - 1));
-  const gain = index => Math.pow(2, relevance[index]) - 1;
-  const discount = position => Math.log2(position + 2);
   const effectiveK = Math.min(requestedK, candidateCount);
-  let dcg = 0;
-  let idcg = 0;
-  for (let position = 0; position < effectiveK; position += 1) {
-    dcg += gain(predicted.ordered[position]) / discount(position);
-    idcg += gain(reference.ordered[position]) / discount(position);
+  function expectedDcg(ordered, scores) {
+    let total = 0;
+    for (let start = 0; start < ordered.length && start < effectiveK;) {
+      let end = start + 1;
+      while (end < ordered.length && scores[ordered[end]] === scores[ordered[start]]) end += 1;
+      const blockGain = ordered.slice(start, end)
+        .reduce((sum, index) => sum + Math.pow(2, relevance[index]) - 1, 0) / (end - start);
+      for (let position = start; position < Math.min(end, effectiveK); position += 1) {
+        total += blockGain / Math.log2(position + 2);
+      }
+      start = end;
+    }
+    return total;
   }
+  const dcg = expectedDcg(predicted.ordered, predictedValues);
+  const idcg = expectedDcg(reference.ordered, referenceValues);
   return { ndcg: idcg === 0 ? 1 : dcg / idcg, effectiveK };
 }
 
@@ -808,6 +816,20 @@ assert.equal(predictedTieCell.pairwisePredictionTiePairCount, 1);
 assert.equal(predictedTieCell.pairwiseDiscordantPairCount, 1);
 assert.equal(predictedTieCell.pairwiseAgreement, 0.5,
   'a predicted pairwise tie receives half credit, with inversions still penalized');
+
+// Swapping the identities of two equally scored candidates must not change
+// NDCG. Their reference gains are different, so this detects any hidden
+// candidate-index tie-break in the predicted ranking.
+const permutedTiePlannerValues = plannerUtilities.map(values => values.slice());
+permutedTiePlannerValues[0] = [10, 10, 5];
+const permutedTieReferenceValues = referenceUtilities.map(values => values.slice());
+permutedTieReferenceValues[0] = [3, 1, 2];
+const permutedTieResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(permutedTiePlannerValues, permutedTieReferenceValues),
+  k: 2
+});
+assert.equal(permutedTieCell.ndcgAtK, permutedTieResult.ranking.perCell[0].ndcgAtK,
+  'NDCG must be invariant when candidate enumeration swaps members of an equal-score predicted tie');
 
 const pairwisePlannerValues = plannerUtilities.map(values => values.slice());
 pairwisePlannerValues[0] = [10, 9, 5];

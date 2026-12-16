@@ -360,18 +360,40 @@ function withholdPlannerRobustChoiceForLegacyIdentity() {
   };
 }
 
+// NDCG treats equal predicted scores as a tie, not as an implicit
+// candidate-index ordering. Expected DCG over a uniform permutation of each
+// tied score block is its mean gain multiplied by the discounts for the
+// occupied positions. This is invariant to candidate enumeration and remains
+// well-defined when a tied block straddles the @k cutoff.
+function expectedDiscountedGainAtK(ordered, scoreValues, relevance, effectiveK) {
+  let discountedGain = 0;
+  for (let start = 0; start < ordered.length && start < effectiveK;) {
+    let end = start + 1;
+    while (end < ordered.length
+        && scoreValues[ordered[end]] === scoreValues[ordered[start]]) {
+      end += 1;
+    }
+    let meanGain = 0;
+    for (let index = start; index < end; index += 1) {
+      meanGain += Math.pow(2, relevance[ordered[index]]) - 1;
+    }
+    meanGain /= end - start;
+    for (let position = start; position < Math.min(end, effectiveK); position += 1) {
+      discountedGain += meanGain / Math.log2(position + 2);
+    }
+    start = end;
+  }
+  return discountedGain;
+}
+
 function prepareReferenceRanking(referenceValues, requestedK) {
   const candidateCount = referenceValues.length;
   const effectiveK = Math.min(requestedK, candidateCount);
   const reference = rankUtilities(referenceValues);
   const relevance = reference.ranks.map(rank => candidateCount === 1
     ? 1 : (candidateCount - rank) / (candidateCount - 1));
-  const gain = index => (Math.pow(2, relevance[index]) - 1);
-  const discount = position => Math.log2(position + 2);
-  let idealDiscountedGain = 0;
-  for (let position = 0; position < effectiveK; position += 1) {
-    idealDiscountedGain += gain(reference.ordered[position]) / discount(position);
-  }
+  const idealDiscountedGain = expectedDiscountedGainAtK(
+    reference.ordered, referenceValues, relevance, effectiveK);
   return { ordered: reference.ordered, relevance, idealDiscountedGain, effectiveK };
 }
 
@@ -383,12 +405,8 @@ function ndcgAtK(predictedValues, referenceRanking, requestedK) {
     fail('precomputed independent reference ranking must match the exact candidate set and NDCG cutoff');
   }
   const predicted = rankUtilities(predictedValues);
-  const gain = index => (Math.pow(2, referenceRanking.relevance[index]) - 1);
-  const discount = position => Math.log2(position + 2);
-  let dcg = 0;
-  for (let position = 0; position < effectiveK; position += 1) {
-    dcg += gain(predicted.ordered[position]) / discount(position);
-  }
+  const dcg = expectedDiscountedGainAtK(
+    predicted.ordered, predictedValues, referenceRanking.relevance, effectiveK);
   return {
     ndcg: referenceRanking.idealDiscountedGain === 0
       ? 1 : dcg / referenceRanking.idealDiscountedGain,
