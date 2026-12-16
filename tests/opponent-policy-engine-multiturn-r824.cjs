@@ -2837,12 +2837,11 @@ assert.ok(r381StrategicConsumerResult.worldPolicyEvaluations.every(world =>
         && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
   'the maintained Strategic Move consumer must score only complete R381 candidate × state × policy receipt grids');
 
-// R382/R383 are exercised through the full multi-turn producer with
-// explicit test-only active public stun counters. This validates that the
-// actor-observation projection carries known status into the real response
-// selector; it does not claim source-authenticated Stun application or timing.
-// Direct selector contracts separately cover absent, malformed,
-// accessor-backed, inherited, non-enumerable and explicit own-data inputs.
+// R382/R383 are exercised through the full multi-turn producer with one
+// paired state world carrying explicit test-only active stun counters and
+// one retaining known-zero counters. This validates status-aware selection
+// and the no-active-status fallback without claiming source-authenticated
+// Stun application or timing. Direct contracts cover malformed/unknown forms.
 const r382Worlds = r381Worlds.map(world => ({
   ...world,
   scenario: {
@@ -2850,7 +2849,8 @@ const r382Worlds = r381Worlds.map(world => ({
     initialState: structuredClone(world.scenario.initialState)
   }
 }));
-for (const world of r382Worlds) {
+for (let worldIndex = 0; worldIndex < r382Worlds.length; worldIndex += 1) {
+  const world = r382Worlds[worldIndex];
   const rootActor = world.scenario.initialState.find(unit => String(unit.id) === actorId);
   rootActor.hp = 900000;
   rootActor.maxHP = 1000000;
@@ -2859,12 +2859,16 @@ for (const world of r382Worlds) {
   lowHealthAlly.maxHP = 1000000;
   lowHealthAlly.stunTurns = 0;
 
-  const firstStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
-  firstStunnedAlly.hp = 220000;
-  firstStunnedAlly.stunTurns = 2;
-  const lowerHealthStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-4');
-  lowerHealthStunnedAlly.hp = 180000;
-  lowerHealthStunnedAlly.stunTurns = 3;
+  // The first state world carries two distinct known-active stun counters;
+  // the paired world retains only Engine-initialized known-zero counters.
+  if (worldIndex === 0) {
+    const firstStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
+    firstStunnedAlly.hp = 220000;
+    firstStunnedAlly.stunTurns = 2;
+    const lowerHealthStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-4');
+    lowerHealthStunnedAlly.hp = 180000;
+    lowerHealthStunnedAlly.stunTurns = 3;
+  }
 }
 const r382ProviderIdentity = r381ProviderIdentity;
 const r382RootPreflight = runner.runCounterfactualActionComparison({
@@ -2985,15 +2989,18 @@ assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
       && row.completedPlies >= 2 && row.continuationReceipt)),
   'R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
 assert.equal(r382CapturedRuns.length, 6);
-const r382ExpectedFirstTargets = new Map([
-  [r382TargetControl.id, 'ally-paladin-2'],
-  [r382StatusFocus.id, 'ally-paladin-4'],
-  [r383StatusAvoidance.id, 'ally-paladin-2']
-]);
+const activeStunWorldId = r382Worlds[0].worldId;
 for (const cell of r382EngineComparison.evaluation.worldCells) {
-  const expectedTargetId = r382ExpectedFirstTargets.get(cell.opponentPolicyIdentity.id);
-  assert.ok(expectedTargetId,
-    'R382/R383 consumer must retain the paired R376 and status-policy identities');
+  const hasActiveStuns = cell.worldId === activeStunWorldId;
+  const isStunFocus = cell.opponentPolicyIdentity.id === r382StatusFocus.id;
+  const expectedTargetId = hasActiveStuns && isStunFocus
+    ? 'ally-paladin-4' : 'ally-paladin-2';
+  assert.ok([
+    r382TargetControl.id,
+    r382StatusFocus.id,
+    r383StatusAvoidance.id
+  ].includes(cell.opponentPolicyIdentity.id),
+  'R382/R383 consumer must retain the paired R376 and status-policy identities');
 
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
   const run = r382CapturedRuns.find(row =>
@@ -3022,17 +3029,17 @@ for (const cell of r382EngineComparison.evaluation.worldCells) {
       String(unit.id) === 'ally-paladin-4');
     const lowHealthUnstunnedBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
       String(unit.id) === 'ally-paladin-2');
-    assert.equal(firstStunnedBefore?.stunTurns, 2);
-    assert.equal(lowerHealthStunnedBefore?.stunTurns, 3);
+    assert.equal(firstStunnedBefore?.stunTurns, hasActiveStuns ? 2 : 0);
+    assert.equal(lowerHealthStunnedBefore?.stunTurns, hasActiveStuns ? 3 : 0);
     assert.equal(lowHealthUnstunnedBefore?.stunTurns, 0,
       'the R376 low-HP alternative must remain explicitly known as unstunned');
 
-    if (cell.opponentPolicyIdentity.id === r382StatusFocus.id) {
+    if (hasActiveStuns && isStunFocus) {
       assert.equal(targetBefore.stunTurns, 3,
         'R382 must first restrict to known-active stunned legal targets, then apply st_low within that subset');
     } else {
       assert.equal(targetBefore.stunTurns, 0,
-        cell.opponentPolicyIdentity.id + ' must select the lowest-HP legal target after excluding known-active stuns');
+        cell.opponentPolicyIdentity.id + ' must use the lowest-HP unstunned target when status allows it');
     }
   }
 }
