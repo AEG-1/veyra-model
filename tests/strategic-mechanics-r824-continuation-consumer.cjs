@@ -168,7 +168,7 @@ function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTarg
         excludedNativeActions,
         unresolvedNativeActions: [],
         nativeActionTargetCoverage: [],
-        actionSetCompleteness: 'complete_supported_synthetic_fixture_subset',
+        actionSetCompleteness: 'complete',
         trainingEligible: false,
         winProbabilityEligible: false,
         fixtureQualification: 'synthetic_test_only'
