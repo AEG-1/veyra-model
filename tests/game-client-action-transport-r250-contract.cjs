@@ -8633,6 +8633,17 @@ async function main() {
   // across the complete Native roster, including both value and knownness.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    // Keep one verified legal candidate beside the unresolved Revive row so
+    // the transport reaches the complete-inventory abstention gate.
+    payload.me.skills.push({
+      id: 'live-slash-snapshot-regression',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    });
     const actorRow = payload.teams.ally.players_by_num['1'];
     const enemyRow = payload.teams.enemy.players_by_num['1'];
     actorRow.poisonTurns = '2'; // malformed source type at the original GET
@@ -8752,7 +8763,7 @@ async function main() {
           message: error?.message,
           details: error?.details
         }));
-      return error.runtimeSkillCount === 1
+      return error.runtimeSkillCount === 2
         && Array.isArray(error.unresolvedSkillNames)
         && error.unresolvedSkillNames.includes('Revive')
         && error.emptySetHasExplicitExclusions === false;
