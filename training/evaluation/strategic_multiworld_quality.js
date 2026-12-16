@@ -4,7 +4,7 @@ const PLANNER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.
 // R824 emits this concrete world-cell envelope. The Strategic Move consumer
 // also accepts its native producer schema so source identities are validated
 // on the real maintained output rather than a fixture-rewritten copy.
-const R824_PRODUCER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
+const R824_PRODUCER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v4';
 const REFERENCE_SCHEMA = 'veyra.strategic_move.independent_multi_world_reference.r558.v1';
 const COMPARISON_SCHEMA = 'veyra.strategic_move.multi_world_comparison_evaluation.r558.v1';
 const RESULT_SCHEMA = 'veyra.strategic_move.multi_world_quality_report.r558.v3';
