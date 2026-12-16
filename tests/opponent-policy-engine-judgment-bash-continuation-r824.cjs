@@ -142,7 +142,12 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
     }));
 
   const isRootActor = String(currentActorId) === ROOT_ID;
-  const activeSkills = isRootActor ? ['Judgment Bash'] : ['Slash'];
+  const initialCandidateExpansionWorld = isRootActor
+    && String(context.scenarioId || '') === scenarios[1].scenarioId
+    && Number(context.ply ?? 0) === 0;
+  const activeSkills = isRootActor
+    ? (initialCandidateExpansionWorld ? ['Judgment Bash', 'Slash'] : ['Judgment Bash'])
+    : ['Slash'];
   const activeSkillSet = new Set(activeSkills);
   const excludedSkills = declaredSkillNames
     .filter(skillName => !activeSkillSet.has(skillName))
@@ -150,7 +155,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
       skillName,
       status: 'excluded',
       reasonCode: 'r824_jb_fixture_inventory_exclusion',
-      reason: 'The synthetic actor exposes only its declared single attack slot.',
+      reason: 'The synthetic actor exposes only the attack slots declared for this scenario and decision cursor.',
       evidence: FIXTURE_EVIDENCE
     }));
 
@@ -243,11 +248,41 @@ const pairedRootCandidates = Runner.validateActionSet(
   ROOT_ID,
   pairedRootProvided
 );
-assert.deepEqual(
-  pairedRootCandidates.map(action => Runner.counterfactualActionExecutionKey(action)),
-  rootCandidates.map(action => Runner.counterfactualActionExecutionKey(action)),
-  'both opponent-state worlds must preserve the exact same verified owner Judgment Bash candidate set'
+assert.equal(pairedRootCandidates.length, 2);
+assert.equal(pairedRootCandidates[0].skill, 'Judgment Bash');
+assert.equal(pairedRootCandidates[1].skill, 'Slash');
+assert.equal(
+  Runner.counterfactualActionExecutionKey(pairedRootCandidates[0]),
+  Runner.counterfactualActionExecutionKey(rootCandidates[0]),
+  'the alternate world must preserve the exact baseline Judgment Bash execution identity'
 );
+
+const WORLD_IDS = Object.freeze([
+  'r824-jb-opponent-state-standard',
+  'r824-jb-opponent-state-higher-attack'
+]);
+const verifiedRootCandidateSetsByWorld = [
+  {
+    worldId: WORLD_IDS[0],
+    legalActions: rootCandidates,
+    candidateSetSha256: Runner.hashJson(rootCandidates),
+    hypothesisTrace: []
+  },
+  {
+    worldId: WORLD_IDS[1],
+    legalActions: pairedRootCandidates,
+    candidateSetSha256: Runner.hashJson(pairedRootCandidates),
+    hypothesisTrace: [{
+      groupId: 'r824-jb-root-candidate-availability',
+      optionId: 'r824-jb-slash-available',
+      assumption: 'The alternate synthetic world adds a Slash candidate at the initial controlled-actor decision; this is a simulator-only candidate-availability hypothesis.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: [
+        'fixture://r824/judgment-bash-root-continuation/world-2/candidate-set-expansion'
+      ]
+    }]
+  }
+];
 
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -306,9 +341,7 @@ try {
   };
   evaluation = Ensemble.runOpponentPolicyEnsemble({
     worlds: scenarios.map((scenario, index) => ({
-      worldId: index === 0
-        ? 'r824-jb-opponent-state-standard'
-        : 'r824-jb-opponent-state-higher-attack',
+      worldId: WORLD_IDS[index],
       scenario,
       evidenceClass: 'simulator_assumption',
       evidenceRef: 'fixture://r824/judgment-bash-root-continuation/world-' + String(index + 1),
@@ -318,17 +351,19 @@ try {
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld,
+    baselineWorldId: WORLD_IDS[0],
     legalActionProviderIdentity,
     beliefProviderIdentity,
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 8,
+    horizonPlies: 32,
     searchPlies: 2,
     nodeBudget: 1,
-    maxCandidates: 1,
+    maxCandidates: 2,
     maxCells: 4,
-    maxTotalBranches: 4
+    maxTotalBranches: 6
   });
 } finally {
   Runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
@@ -340,21 +375,65 @@ assert.deepEqual(evaluation.evaluation.coverage, {
   missingCellKeys: [],
   gridComplete: true
 }, 'R824 Judgment Bash root candidate cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+assert.equal(evaluation.evaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.deepEqual(evaluation.evaluation.worldCells.map(cell =>
-  cell.candidateOutcomes.length), [1, 1, 1, 1]);
+  cell.candidateOutcomes.length), [1, 1, 2, 2]);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes[0].candidateHandle === 'candidate:0'
-    && cell.candidateOutcomes[0].complete === true
-    && cell.candidateOutcomes[0].terminal === true
-    && cell.candidateOutcomes[0].continuationReceiptStatus === 'issued'
-    && Ensemble.isSimulatorCreatedContinuationReceipt(cell.candidateOutcomes[0].continuationReceipt)
-), 'every world-policy cell must issue a real same-actor Judgment Bash continuation receipt');
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  cell.candidateOutcomes.every((outcome, index) =>
+    outcome.candidateHandle === 'candidate:' + String(index)
+      && outcome.complete === true
+      && outcome.terminal === true
+      && outcome.continuationReceiptStatus === 'issued'
+      && Ensemble.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)
+  )
+), 'every candidate row in every world-policy cell must issue a simulator-created continuation receipt');
+
+assert.equal(evaluation.evaluation.candidateSetCoverage.baselineWorldId, WORLD_IDS[0]);
+assert.deepEqual(evaluation.evaluation.candidateSetCoverage.worldSets.map(row => ({
+  worldId: row.worldId,
+  candidateCount: row.candidateCount,
+  generatedCandidateCount: row.generatedCandidateCount
+})), [
+  { worldId: WORLD_IDS[0], candidateCount: 1, generatedCandidateCount: 0 },
+  { worldId: WORLD_IDS[1], candidateCount: 2, generatedCandidateCount: 1 }
+]);
+assert.equal(evaluation.evaluation.candidateUnion.length, 2);
+const bashUnion = evaluation.evaluation.candidateUnion.find(row =>
+  row.worldAvailability.some(availability => availability.action?.skill === 'Judgment Bash'));
+const slashUnion = evaluation.evaluation.candidateUnion.find(row =>
+  row.worldAvailability.some(availability => availability.action?.skill === 'Slash'));
+assert.ok(bashUnion && slashUnion, 'the per-world candidate union must retain both exact action contracts');
+assert.equal(bashUnion.baselinePresent, true);
+assert.ok(bashUnion.worldAvailability.every(availability =>
+  availability.status === 'available_in_world'
+    && availability.candidateOrigin === 'baseline_current_viewer_candidate'
+    && availability.candidateDerivedFromHypothesis === false
+));
+assert.equal(slashUnion.baselinePresent, false);
+assert.deepEqual(slashUnion.worldAvailability.map(availability => availability.status), [
+  'not_present_in_world_candidate_set',
+  'available_in_world'
+]);
+assert.equal(slashUnion.worldAvailability[1].candidateOrigin, 'hypothesis_generated_candidate');
+assert.equal(slashUnion.worldAvailability[1].candidateDerivedFromHypothesis, true);
+assert.deepEqual(slashUnion.worldAvailability[1].hypothesisEvidenceClasses, ['simulator_assumption']);
+
+assert.equal(evaluation.diagnostics.performance.workload.candidateSetCountsVary, true);
+assert.deepEqual(evaluation.diagnostics.performance.workload.candidateCountByWorld, {
+  [WORLD_IDS[0]]: 1,
+  [WORLD_IDS[1]]: 2
+});
+assert.equal(evaluation.diagnostics.performance.workload.candidateOutcomeCount, 6);
+
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 6);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.scheduledReceiptCount, 6);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.completedCellReceiptCount, 6);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 6);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.notScheduledReceiptCount, 0);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 assert.equal(capturedComparisons.length, 4);
 
 const expectedCellIdentities = [
@@ -376,45 +455,52 @@ for (const captured of capturedComparisons) {
   );
   capturedPolicyCounts.set(captured.policyId, (capturedPolicyCounts.get(captured.policyId) || 0) + 1);
   assert.equal(captured.comparison.metadata.syntheticOnly, true);
-  assert.equal(captured.comparison.traces.length, 1);
-  const trace = captured.comparison.traces[0];
-  const actions = trace.events.filter(event =>
-    event.type === 'attack_action' || event.type === 'native_action');
-  assert.ok(actions.length >= 3, 'the receipt path must contain root, opponent, and later root actions');
+  const expectedRootSkills = captured.scenarioId === scenarios[0].scenarioId
+    ? ['Judgment Bash']
+    : ['Judgment Bash', 'Slash'];
+  assert.equal(captured.comparison.traces.length, expectedRootSkills.length,
+    'each world/policy comparison must execute exactly that world’s ordered root candidate set');
 
-  const firstRootActionIndex = actions.findIndex(event =>
-    String(event.actorId) === ROOT_ID);
-  assert.equal(firstRootActionIndex, 0,
-    'the verified Judgment Bash candidate must be the first Engine action');
-  const firstRootAction = actions[firstRootActionIndex];
-  assert.equal(firstRootAction.skill, 'Judgment Bash');
-  assert.equal(firstRootAction.targetId, ENEMY_ID);
-  const enemyResponseIndex = actions.findIndex((event, index) =>
-    index > firstRootActionIndex && String(event.actorId) === ENEMY_ID);
-  assert.ok(enemyResponseIndex > firstRootActionIndex,
-    'the opponent must receive a real Engine action after the forced root candidate');
-  assert.equal(actions[enemyResponseIndex].skill, 'Slash');
+  for (const [candidateIndex, trace] of captured.comparison.traces.entries()) {
+    const actions = trace.events.filter(event =>
+      event.type === 'attack_action' || event.type === 'native_action');
+    assert.ok(actions.length >= 3,
+      'each candidate receipt path must contain root, opponent, and later root actions');
 
-  const laterRootIndex = actions.findIndex((event, index) =>
-    index > enemyResponseIndex && String(event.actorId) === ROOT_ID);
-  assert.ok(laterRootIndex > enemyResponseIndex,
-    'the controlled actor must receive a later decision after the opponent response');
-  assert.equal(actions[laterRootIndex].skill, 'Judgment Bash');
-  assert.equal(actions[laterRootIndex].targetId, ENEMY_ID);
-  const secondTargetAfter = actions[laterRootIndex].stateAfterSnapshot.find(unit =>
-    String(unit.id) === ENEMY_ID);
-  assert.ok(secondTargetAfter && secondTargetAfter.alive === false && secondTargetAfter.hp <= 0,
-    'the later same-actor Judgment Bash must defeat the target before the terminal outcome');
+    const firstRootActionIndex = actions.findIndex(event =>
+      String(event.actorId) === ROOT_ID);
+    assert.equal(firstRootActionIndex, 0,
+      'each independently verified world candidate must be the first Engine action in its branch');
+    const firstRootAction = actions[firstRootActionIndex];
+    assert.equal(firstRootAction.skill, expectedRootSkills[candidateIndex]);
+    assert.equal(firstRootAction.targetId, ENEMY_ID);
+    const enemyResponseIndex = actions.findIndex((event, index) =>
+      index > firstRootActionIndex && String(event.actorId) === ENEMY_ID);
+    assert.ok(enemyResponseIndex > firstRootActionIndex,
+      'the opponent must receive a real Engine action after each forced root candidate');
+    assert.equal(actions[enemyResponseIndex].skill, 'Slash');
 
-  const firstTargetAfter = firstRootAction.stateAfterSnapshot.find(unit =>
-    String(unit.id) === ENEMY_ID);
-  assert.ok(firstTargetAfter && firstTargetAfter.alive === true && firstTargetAfter.hp > 0,
-    'the first Judgment Bash must leave the target alive so the opponent can respond and the root actor can continue');
-  const terminalIndex = trace.events.findIndex(event => event.type === 'terminal');
-  assert.ok(terminalIndex > trace.events.indexOf(actions[laterRootIndex]),
-    'the terminal outcome must occur after the later same-actor continuation action');
-  const terminal = trace.events[terminalIndex];
-  assert.equal(terminal.winnerSide, 'ally');
+    const laterRootIndex = actions.findIndex((event, index) =>
+      index > enemyResponseIndex && String(event.actorId) === ROOT_ID);
+    assert.ok(laterRootIndex > enemyResponseIndex,
+      'the controlled actor must receive a later decision after the opponent response');
+    assert.equal(actions[laterRootIndex].skill, 'Judgment Bash');
+    assert.equal(actions[laterRootIndex].targetId, ENEMY_ID);
+    const secondTargetAfter = actions[laterRootIndex].stateAfterSnapshot.find(unit =>
+      String(unit.id) === ENEMY_ID);
+    assert.ok(secondTargetAfter && secondTargetAfter.alive === false && secondTargetAfter.hp <= 0,
+      'the later same-actor Judgment Bash must defeat the target before the terminal outcome');
+
+    const firstTargetAfter = firstRootAction.stateAfterSnapshot.find(unit =>
+      String(unit.id) === ENEMY_ID);
+    assert.ok(firstTargetAfter && firstTargetAfter.alive === true && firstTargetAfter.hp > 0,
+      'each first candidate must leave the target alive so the opponent can respond and the root actor can continue');
+    const terminalIndex = trace.events.findIndex(event => event.type === 'terminal');
+    assert.ok(terminalIndex > trace.events.indexOf(actions[laterRootIndex]),
+      'the terminal outcome must occur after the later same-actor continuation action');
+    const terminal = trace.events[terminalIndex];
+    assert.equal(terminal.winnerSide, 'ally');
+  }
 
 
 }
@@ -423,30 +509,50 @@ assert.equal(capturedPolicyCounts.get(lowTargetPolicy.id), 2);
 assert.equal(capturedPolicyCounts.get(highTargetPolicy.id), 2);
 
 for (const cell of evaluation.evaluation.worldCells) {
-  const receipt = cell.candidateOutcomes[0].continuationReceipt;
-  assert.equal(receipt.rootCandidate.action.skill, 'Judgment Bash');
-  assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
-  assert.equal(receipt.sourceWorldIdentity.worldId, cell.worldId);
-  assert.equal(receipt.continuation.cursor.actorId, ROOT_ID);
-  assert.equal(receipt.continuation.cursor.sameActorDecisionIndex, 1);
-  assert.ok(receipt.continuation.prefixEventCount >= 2,
-    'the receipt pre-action prefix must include the root action and intervening opponent response');
-  assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
-    rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
-    sourceWorldIdentity: receipt.sourceWorldIdentity,
-    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
-    simulatorIdentity: receipt.simulatorIdentity,
-    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-    trajectorySha256: receipt.trajectorySha256,
-    terminalStateSha256: receipt.terminalStateSha256,
-    continuationStateSha256: receipt.continuation.stateSha256,
-    continuationObservationSha256: receipt.continuation.observationSha256,
-    continuationCursor: receipt.continuation.cursor,
-    featureCutoff: 'pre_action_exclusive',
-    postDecisionOutcomeIncluded: false
-  }), receipt);
+  const expectedSkills = cell.worldId === WORLD_IDS[0]
+    ? ['Judgment Bash']
+    : ['Judgment Bash', 'Slash'];
+  assert.equal(cell.candidateOutcomes.length, expectedSkills.length);
+  for (const [candidateIndex, outcome] of cell.candidateOutcomes.entries()) {
+    const receipt = outcome.continuationReceipt;
+    const expectedOrigin = candidateIndex === 0
+      ? 'baseline_current_viewer_candidate'
+      : 'hypothesis_generated_candidate';
+    assert.equal(outcome.candidateOrigin, expectedOrigin);
+    assert.equal(outcome.candidateDerivedFromHypothesis, candidateIndex > 0);
+    assert.equal(receipt.rootCandidate.action.skill, expectedSkills[candidateIndex]);
+    assert.equal(receipt.rootCandidateSetIdentity.candidateCount, expectedSkills.length);
+    assert.equal(
+      receipt.rootCandidateSetIdentity.perWorldProvenance.candidateOrigin.candidateOrigin,
+      expectedOrigin
+    );
+    assert.equal(
+      receipt.rootCandidateSetIdentity.perWorldProvenance.candidateOrigin.candidateDerivedFromHypothesis,
+      candidateIndex > 0
+    );
+    assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+    assert.equal(receipt.sourceWorldIdentity.worldId, cell.worldId);
+    assert.equal(receipt.continuation.cursor.actorId, ROOT_ID);
+    assert.equal(receipt.continuation.cursor.sameActorDecisionIndex, 1);
+    assert.ok(receipt.continuation.prefixEventCount >= 2,
+      'the receipt pre-action prefix must include the root action and intervening opponent response');
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+      rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      trajectorySha256: receipt.trajectorySha256,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationCursor: receipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), receipt);
+  }
 }
 
 console.log(
-  'R824 Judgment Bash root continuation passed: the exact verified root candidate produces an Engine response sequence of Judgment Bash → opponent Slash → later Judgment Bash in two opponent-state worlds × two response policies; all four candidate-specific continuation receipts are simulator-issued and terminally bound; synthetic-only.'
+  'R824 per-world candidate continuation passed: the baseline world preserves Judgment Bash, the alternate synthetic world adds a labelled hypothesis-only Slash candidate, and both branches produce same-actor terminal continuation receipts across two response policies; all six receipts are simulator-issued and bound to their exact world candidate sets; synthetic-only.'
 );
