@@ -6026,7 +6026,8 @@ async function main() {
         availability: row.availability, contractStable: row.contractStable
       }))
     }));
-    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
+      JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
