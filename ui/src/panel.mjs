@@ -32,7 +32,7 @@ export function mountVeyraStatusPanel({
   // cleared as soon as Start succeeds; the fresh same-response Engine checks
   // remain authoritative and reject any mismatch.
   const pinControls = doc.createElement('div');
-  pinControls.setAttribute('aria-label', 'Session identity pin');
+  pinControls.setAttribute('aria-label', 'Session setup and decision preview');
   const accountLabel = doc.createElement('label');
   accountLabel.textContent = 'Your game account ID';
   const accountInput = doc.createElement('input');
@@ -60,7 +60,196 @@ export function mountVeyraStatusPanel({
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
   readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change or page navigation stops polling; select Start shadow again when you return. Unattended matchmaking stays disabled without a supported target-page adapter.';
-  pinControls.append(accountLabel, sideLabel, readOnlyNote);
+  const decisionPreview = doc.createElement('section');
+  decisionPreview.setAttribute('aria-label', 'Latest decision preview');
+  const decisionPreviewTitle = doc.createElement('strong');
+  decisionPreviewTitle.textContent = 'Latest decision preview';
+  const decisionPreviewText = doc.createElement('pre');
+  decisionPreviewText.setAttribute('aria-live', 'polite');
+  const decisionPreviewNote = doc.createElement('p');
+  decisionPreviewNote.textContent = 'The returned candidate count does not prove a complete action set. Model qualification and permission to submit actions are separate.';
+  decisionPreview.append(decisionPreviewTitle, decisionPreviewText, decisionPreviewNote);
+  pinControls.append(accountLabel, sideLabel, readOnlyNote, decisionPreview);
+
+  function ownDataValue(record, key) {
+    if (!record || typeof record !== 'object') return undefined;
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record, key);
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? descriptor.value : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  function boundedDisplayInteger(value, min = 0, max = 1000000) {
+    return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+  }
+
+  function isDisplayRecord(value) {
+    if (!value || typeof value !== 'object') return false;
+    try {
+      return !Array.isArray(value);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const SELECTION_BASIS_LABELS = Object.freeze({
+    configured_policy: 'configured policy',
+    live_hypothesis_robust_min_score: 'robust choice across modeled worlds',
+    live_hypothesis_conditional_modeled_world_min_score: 'conditional choice across modeled worlds',
+    live_hypothesis_world_union_robust_min_score: 'robust choice across candidate-union worlds',
+    live_hypothesis_conditional_world_union_min_score: 'conditional choice across candidate-union worlds'
+  });
+
+  function renderDecisionPreview(snapshot) {
+    const result = ownDataValue(snapshot, 'lastResult');
+    if (!isDisplayRecord(result)) {
+      decisionPreviewText.textContent = 'No decision preview yet. Start Shadow to inspect a current response.';
+      return;
+    }
+
+    const lines = [];
+    const actorTurnStatus = ownDataValue(result, 'actorTurnStatus');
+    const turnNo = boundedDisplayInteger(ownDataValue(result, 'turnNo'));
+    if (actorTurnStatus === 'current_viewer_actor_verified') {
+      lines.push(turnNo === null
+        ? 'Actor mapping: verified for this response.'
+        : 'Actor mapping: verified for turn ' + String(turnNo) + '.');
+    } else if (actorTurnStatus === 'not_eligible') {
+      lines.push('Actor and turn: not eligible to act on this response.');
+    } else {
+      lines.push('Actor mapping and turn binding: not established.');
+    }
+
+    const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
+    if (candidateCount !== null) {
+      const coverageStatus = ownDataValue(result, 'candidateSetStatus');
+      const coverage = coverageStatus === 'complete_for_current_viewer_inventory'
+        ? 'same-response inventory coverage verified'
+        : 'candidate-set completeness unverified';
+      lines.push('Engine candidates: ' + String(candidateCount) + ' returned; ' + coverage + '.');
+    } else {
+      lines.push('Engine candidates: count not observed.');
+    }
+
+    const hypothesis = ownDataValue(result, 'hypothesisAnalysis');
+    const hypothesisRecommendation = ownDataValue(hypothesis, 'recommendation');
+    const hypothesisRecommendationStatus = ownDataValue(hypothesisRecommendation, 'status');
+    const multiWorld = ownDataValue(result, 'multiWorldAnalysis');
+    const plannerRecommendationStatus = ownDataValue(multiWorld, 'recommendationStatus');
+    const selectedAction = ownDataValue(result, 'selectedAction');
+    const selectedStatus = ownDataValue(selectedAction, 'status');
+    if (selectedStatus === 'selected') {
+      const actionType = ownDataValue(selectedAction, 'actionType');
+      const actionLabel = actionType === 'skill' ? 'skill action'
+        : actionType === 'other' ? 'other action' : 'action type not observed';
+      const targetCount = boundedDisplayInteger(ownDataValue(selectedAction, 'targetCount'), 0, 512);
+      const targetLabel = targetCount === null ? ''
+        : targetCount === 1 ? ' to 1 target'
+          : targetCount > 1 ? ' to ' + String(targetCount) + ' targets' : ' with no target';
+      lines.push('Preview selection: ' + actionLabel + targetLabel + '.');
+      const selectionBasis = ownDataValue(selectedAction, 'selectionBasis');
+      const basisLabel = Object.prototype.hasOwnProperty.call(SELECTION_BASIS_LABELS, selectionBasis)
+        ? SELECTION_BASIS_LABELS[selectionBasis] : null;
+      lines.push('Selection basis: ' + (basisLabel || 'not established') + '.');
+    } else if (selectedStatus === 'withheld_unresolved_outcome'
+        || hypothesisRecommendationStatus === 'withheld_unresolved_action_outcomes') {
+      lines.push('Engine abstained: action outcomes remain unresolved.');
+    } else if (plannerRecommendationStatus === 'withheld_robust_tie') {
+      lines.push('Engine abstained: robust multi-world comparison was tied.');
+    } else {
+      lines.push('Engine did not select an action for this response.');
+    }
+    if (hypothesis && typeof hypothesis === 'object') {
+      const hypothesisWorldCount = boundedDisplayInteger(ownDataValue(hypothesis, 'worldCount'), 1, 256);
+      if (hypothesisWorldCount !== null) {
+        const hypothesisSetComplete = ownDataValue(hypothesis, 'hypothesisSetComplete');
+        const setStatus = hypothesisSetComplete === true ? 'set marked complete'
+          : hypothesisSetComplete === false ? 'set incomplete' : 'set completeness unknown';
+        const probabilitiesAssigned = ownDataValue(hypothesis, 'probabilitiesAssigned');
+        const probabilityStatus = probabilitiesAssigned === false ? 'no probabilities assigned'
+          : probabilitiesAssigned === true ? 'probabilities assigned' : 'probability status unknown';
+        lines.push('Mechanics hypotheses: ' + String(hypothesisWorldCount) + ' worlds; '
+          + setStatus + '; ' + probabilityStatus + '.');
+      }
+      if (hypothesisRecommendationStatus === 'conditional_live_candidate_in_incomplete_hypothesis_set') {
+        lines.push('Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.');
+      } else if (hypothesisRecommendationStatus === 'withheld_unresolved_action_outcomes') {
+        lines.push('No hypothesis recommendation: modeled action outcomes are unresolved.');
+      }
+
+      const rankedCandidates = ownDataValue(hypothesis, 'rankedCandidates');
+      let firstRankedCandidate;
+      try {
+        if (Array.isArray(rankedCandidates)) firstRankedCandidate = ownDataValue(rankedCandidates, '0');
+      } catch (_) {
+        firstRankedCandidate = undefined;
+      }
+      const rankRange = ownDataValue(firstRankedCandidate, 'rankRange');
+      const bestRank = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
+      const worstRank = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
+      if (bestRank !== null && worstRank !== null && bestRank <= worstRank) {
+        lines.push('Top modeled rank range: ' + String(bestRank) + '–' + String(worstRank) + '.');
+      }
+    }
+
+    if (multiWorld && typeof multiWorld === 'object') {
+      const stateWorldCount = boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 1, 256);
+      const opponentPolicyCount = boundedDisplayInteger(ownDataValue(multiWorld, 'opponentPolicyCount'), 1, 256);
+      const completedCellCount = boundedDisplayInteger(ownDataValue(multiWorld, 'completedCellCount'), 0, 256);
+      const expectedCellCount = boundedDisplayInteger(ownDataValue(multiWorld, 'expectedCellCount'), 1, 256);
+      const missingCellCount = boundedDisplayInteger(ownDataValue(multiWorld, 'missingCellCount'), 0, 256);
+      const gridComplete = ownDataValue(multiWorld, 'gridComplete') === true
+        && completedCellCount !== null && expectedCellCount !== null
+        && completedCellCount === expectedCellCount && missingCellCount === 0;
+      if (stateWorldCount !== null && opponentPolicyCount !== null
+          && completedCellCount !== null && expectedCellCount !== null) {
+        let gridStatus = String(completedCellCount) + '/' + String(expectedCellCount) + ' cells completed';
+        if (gridComplete) {
+          gridStatus += ' (complete)';
+        } else if (missingCellCount !== null && missingCellCount > 0) {
+          gridStatus += '; ' + String(missingCellCount) + ' cell(s) missing';
+        } else {
+          gridStatus += '; grid completeness not established';
+        }
+        const candidateOutcomeCount = boundedDisplayInteger(ownDataValue(multiWorld, 'candidateOutcomeCount'), 0, 131072);
+        const gridDetails = candidateOutcomeCount === null ? ''
+          : '; ' + String(candidateOutcomeCount) + ' candidate outcomes';
+        lines.push('Continuation grid: ' + String(stateWorldCount) + ' state worlds × '
+          + String(opponentPolicyCount) + ' opponent policies; ' + gridStatus + gridDetails + '.');
+      }
+      const horizonPlies = boundedDisplayInteger(ownDataValue(multiWorld, 'horizonPlies'), 1, 160);
+      if (horizonPlies !== null) lines.push('Continuation horizon: ' + String(horizonPlies) + ' plies.');
+      if (ownDataValue(multiWorld, 'aggregation') === 'maximin_over_enumerated_cells') {
+        lines.push('Cross-world comparison: maximin over enumerated cells.');
+      }
+      if (ownDataValue(multiWorld, 'probabilitiesAssigned') === false) {
+        lines.push('Continuation scenarios are unweighted; no probabilities are assigned.');
+      }
+      if (ownDataValue(multiWorld, 'qualification') === 'research_only_unqualified') {
+        lines.push('Planner status: research-only and unqualified.');
+      }
+    }
+
+    const stateAge = boundedDisplayInteger(ownDataValue(snapshot, 'localStateReadAgeMs'), 0, 86400000);
+    if (stateAge !== null) lines.push('Last decoded state response: ' + String(stateAge) + ' ms ago (local elapsed time).');
+
+    const requestOutcome = ownDataValue(result, 'requestOutcome');
+    const requestSent = ownDataValue(requestOutcome, 'requestSent');
+    if (requestSent === false) {
+      lines.push('Gameplay action request: not sent.');
+    } else if (requestSent === true) {
+      lines.push('Gameplay action request: sent; acknowledgement and reconciliation must be checked separately.');
+    } else {
+      lines.push('Gameplay action request: disposition not established.');
+    }
+
+    decisionPreviewText.textContent = lines.length
+      ? lines.join('\n')
+      : 'Decision details are not available for this response.';
+  }
 
   const buttons = {};
   function readStatusSnapshot() {
@@ -176,9 +365,10 @@ export function mountVeyraStatusPanel({
     controls.appendChild(button);
   }
   const style = doc.createElement('style');
-  style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}label{display:block;margin:6px 4px}input,select{display:block;box-sizing:border-box;max-width:100%;padding:6px;margin-top:3px}p{margin:6px 4px;color:#444}button{margin:4px;padding:6px 10px}';
+  style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}section[aria-label="Latest decision preview"]{margin-top:8px;background:#f7f8fa}section[aria-label="Latest decision preview"] pre{margin:6px 4px}label{display:block;margin:6px 4px}input,select{display:block;box-sizing:border-box;max-width:100%;padding:6px;margin-top:3px}p{margin:6px 4px;color:#444}button{margin:4px;padding:6px 10px}';
   shadow.append(style, title, pinControls, status, controls);
   function renderStatusUnavailable() {
+    decisionPreviewText.textContent = 'Decision preview unavailable because current status could not be read.';
     buttons.start.disabled = true;
     buttons.tick.disabled = true;
     buttons.shadowStart.disabled = true;
@@ -210,6 +400,7 @@ export function mountVeyraStatusPanel({
     } catch (_) {
       // Policy metadata is informational and must not break the status panel.
     }
+    renderDecisionPreview(current);
     const productionAuthorized = current.productionSubmissionEnabled === true
       && current.modelAccepted === true;
     const shadowAvailable = current.shadowAvailable === true
