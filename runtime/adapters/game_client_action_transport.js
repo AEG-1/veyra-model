@@ -2215,15 +2215,17 @@ async function runGameClientEngineTurn({
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
-  if (hypothesisAnalysisProvider != null && !worldCandidateAnalysisEnabled
-      && liveHypothesisAnalysisStatus.status === 'no_actionable_hypothesis_worlds') {
+  if (hypothesisAnalysisProvider != null && !worldCandidateAnalysisEnabled) {
+    // Hypothesis support is additive, not a bypass around incomplete Native
+    // inventory. Only an actually enumerated and validated candidate set for
+    // every mechanics world may repair an incomplete root candidate list.
     if (legalActions.length === 0) {
       fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
-        'the current viewer has no legal candidates and no actionable mechanics world proposes a candidate');
+        'the current viewer has no legal candidates and no validated mechanics-world enumeration supplied one');
     }
     if (!baselineCandidateSetComplete) {
       fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
-        'the nonempty baseline action set is incomplete and no actionable mechanics-world candidate enumeration repaired it');
+        'the nonempty baseline action set is incomplete and no validated mechanics-world candidate enumeration repaired it');
     }
   }
   if (chosen == null) {
