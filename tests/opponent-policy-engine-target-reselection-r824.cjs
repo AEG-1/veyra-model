@@ -467,6 +467,12 @@ console.log(
     error => error.code === 'R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH',
     'R378 must reject a decision-time candidate list whose digest does not match its normalized content');
 
+  const defeatedTargetTrace = structuredClone(syntheticTargetTrace);
+  defeatedTargetTrace[0].targetObservation.candidates[1].hp = 0;
+  assert.throws(() => createTargetPolicySet(defeatedTargetTrace, 'defeated-target'),
+    error => error.code === 'R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+    'R378 target evidence must not include a defeated zero-HP target in the decision-time legal candidate set');
+
   const wrongTargetBindingTrace = structuredClone(syntheticTargetTrace);
   wrongTargetBindingTrace[0].targetObservation.targetKey = FRONT_ID;
   assert.throws(() => createTargetPolicySet(wrongTargetBindingTrace, 'wrong-target'),
