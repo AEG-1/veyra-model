@@ -750,8 +750,8 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
   assertCode(() => makeProvider({
     ...fixture, targetSpec: { targetId: fixture.enemyId },
     coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
-  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
-  'nested metadata accessors must fail at the provider snapshot boundary');
+  }), 'STRATEGY_TARGET_METADATA_INVALID',
+  'nested metadata accessors must fail at the provider metadata snapshot boundary');
   assert.equal(getterReads, 0,
     'nested non-Aegis metadata accessors must not execute during target-metadata cloning');
 }
@@ -1334,8 +1334,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       metadata: { aegisRecipientIds: recipients }
     },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
-  'the provider-result boundary must reject a Proxy-backed Aegis metadata graph before candidate creation');
+  }), 'STRATEGY_TARGET_METADATA_INVALID',
+  'the provider metadata boundary must reject a Proxy-backed Aegis metadata graph before candidate creation');
   assert.equal(ownKeysCalls, 1, 'the recipient own-key inventory must be captured once');
   assert.equal(lengthDescriptorReads, 1, 'the recipient length descriptor must be captured once');
   assert.equal(recipientDescriptorReads, 1, 'the recipient identity descriptor must be captured once');
