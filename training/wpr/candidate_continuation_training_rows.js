@@ -33,9 +33,9 @@ function validateCandidateContinuationTrainingContract({
   ].sort();
   if (!isRecord(populationContract)
       || Object.keys(populationContract).sort().join('|') !== contractFields.join('|')
-      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v2'
+      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v3'
       || populationContract.target !== 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
-      || populationContract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+      || populationContract.labelSource !== 'r824_same_process_simulator_terminal_state_outcome'
       || populationContract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
       || populationContract.targetPolicySemantics !== 'controlled_actor_continuation_policy_after_root_action'
       || populationContract.policyIdentitySource !== 'r824_rollout_configuration.continuationPolicyIdentity'
@@ -131,7 +131,7 @@ function createCandidateContinuationTrainingRow({
   if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
       || validated.terminalOutcomeSide !== validated.rootDecisionPointIdentity.side) {
-    fail('R824 receipt does not yet carry an authenticated terminal outcome label for continuation-WPR training',
+    fail('R824 receipt does not yet carry a same-process simulator terminal outcome label for continuation-WPR development',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE');
   }
   const trainingContract = validateCandidateContinuationTrainingContract({
@@ -216,7 +216,7 @@ function createCandidateContinuationTrainingRow({
     sourceMatchIdSha256
   }));
   const row = WprInference.immutableSnapshot({
-    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v2',
+    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v3',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
     receiptSchema: validated.receiptSchema,
     rootActionSemantics: populationContract.rootActionSemantics,

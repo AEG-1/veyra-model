@@ -25,6 +25,29 @@ if (typeof global.__require !== 'function') {
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 const ContinuationFeatures = require('../src/strategy/candidate_continuation_feature_provider.js');
+const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
+
+// Training-row admission relies on a statically registered, exact-source
+// feature provider. Exercise the production resolver (not a test-injected
+// callback) so the row builder cannot retain a dangling runner API.
+const registeredContinuationProvider =
+  SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider();
+assert.equal(registeredContinuationProvider.id, ContinuationFeatures.FEATURE_PROVIDER_ID);
+assert.equal(registeredContinuationProvider.provider,
+  ContinuationFeatures.buildCandidateContinuationFeatures);
+assert.equal(registeredContinuationProvider.version, ContinuationFeatures.FEATURE_PROVIDER_VERSION);
+assert.equal(registeredContinuationProvider.schema, ContinuationFeatures.FEATURE_SCHEMA);
+assert.equal(registeredContinuationProvider.sourceSha256,
+  'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b');
+assert.deepEqual(registeredContinuationProvider.featureNames, ContinuationFeatures.FEATURE_NAMES);
+const registeredContinuationIdentity =
+  ContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
+    sourceSha256: registeredContinuationProvider.sourceSha256
+  });
+assert.equal(registeredContinuationIdentity.configSha256, registeredContinuationProvider.configSha256,
+  'registered config digest must match provider-authored identity');
+assert.equal(SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider('not-registered'), null);
+
 
 const featureNames = ['signal'];
 
