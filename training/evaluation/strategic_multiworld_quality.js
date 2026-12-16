@@ -376,7 +376,9 @@ function summarizeRankingAgreement(perCell) {
       predictionTieCandidatePairCount: pairwisePredictionTiePairCount,
       discordantCandidatePairCount: pairwiseDiscordantPairCount,
       referenceTieCandidatePairCount: pairwiseReferenceTiePairCount,
-      cellsWithComparablePairs: comparablePairCells.length,
+      macroSummary: summarizeAgreement(comparablePairCells.map(row => row.pairwiseAgreement)),
+      informativeCellCount: comparablePairCells.length,
+      uninformativeCellCount: perCell.length - comparablePairCells.length,
       totalCellCount: perCell.length
     }
   };
