@@ -367,17 +367,31 @@ function validateActionValueTrainerOptions(value) {
 
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
+  // Retain inference compatibility for historical ActionValue model
+  // artifacts created before candidate-outcome subset accounting was added.
+  // New trained models always carry both counters; partial presence is invalid.
+  const hasOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) && Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const hasPartialOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) !== Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const incompleteCandidateOutcomeRowCount = hasOutcomeCoverageCounts
+    ? model.incompleteCandidateOutcomeRowCount : 0;
+  const excludedCandidateOutcomeCount = hasOutcomeCoverageCounts
+    ? model.excludedCandidateOutcomeCount : 0;
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
       || !model.candidateSetScopeCounts || typeof model.candidateSetScopeCounts !== 'object'
       || !Number.isInteger(model.incompleteCandidateSetRowCount) || model.incompleteCandidateSetRowCount < 0
-      || !Number.isInteger(model.incompleteCandidateOutcomeRowCount) || model.incompleteCandidateOutcomeRowCount < 0
-      || !Number.isInteger(model.excludedCandidateOutcomeCount) || model.excludedCandidateOutcomeCount < 0
+      || hasPartialOutcomeCoverageCounts
+      || !Number.isInteger(incompleteCandidateOutcomeRowCount) || incompleteCandidateOutcomeRowCount < 0
+      || !Number.isInteger(excludedCandidateOutcomeCount) || excludedCandidateOutcomeCount < 0
       || typeof model.globalOptimalActionLabels !== 'boolean'
       || typeof model.candidateSetQualificationEligible !== 'boolean'
       || model.globalOptimalActionLabels !== (
         model.incompleteCandidateSetRowCount === 0
-        && model.incompleteCandidateOutcomeRowCount === 0
-        && model.excludedCandidateOutcomeCount === 0
+        && incompleteCandidateOutcomeRowCount === 0
+        && excludedCandidateOutcomeCount === 0
       )
       || model.candidateSetQualificationEligible !== (
         model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels
