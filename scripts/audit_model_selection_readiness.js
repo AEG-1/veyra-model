@@ -147,6 +147,24 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     'function executeSelection(', 'function prepareAndWritePlan(', 'R494 one-shot selection execution');
   const selectionAttempt = section(modelSelectionRunner,
     'function reserveSelectionAttempt(', 'function validateAttemptMarker(', 'R494 one-shot attempt reservation');
+  // R557 v3 remains the default/legacy 12-training-root protocol; v4 is
+  // an explicitly selected, separately digested 20-training-root protocol.
+  // Keep the source-only audit aligned with both branches of this versioned
+  // guard instead of hard-coding only the original v3 literal.
+  const wprSelectionSupportsR557V3Compatibility = modelSelectionRunner.includes(
+    "const REQUESTED_PROTOCOL_VERSION = process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION || 'r557.3';"
+  )
+    && modelSelectionRunner.includes("!['r557.3', 'r557.4'].includes(REQUESTED_PROTOCOL_VERSION)")
+    && modelSelectionRunner.includes('const IS_R557_V4 = ROOT_GENERATOR_VERSION === \'r557.4\';')
+    && modelSelectionRunner.includes('const TRAINING_ROOT_COUNT = IS_R557_V4 ? 20 : 12;')
+    && modelSelectionRunner.includes('training.length !== TRAINING_ROOT_COUNT');
+  const wprSelectionSupportsR557V4DistinctSplit = wprSelectionSupportsR557V3Compatibility
+    && modelSelectionRunner.includes('const MANIFEST_SEED_COUNT = IS_R557_V4 ? 56 : 48;')
+    && modelSelectionRunner.includes('seeds.length !== MANIFEST_SEED_COUNT')
+    && modelSelectionRunner.includes('selection.length !== 12')
+    && modelSelectionRunner.includes('calibration.length !== 12')
+    && modelSelectionRunner.includes('finalTest.length !== 12')
+    && modelSelectionRunner.includes('selectionRunnerCommit: process.env.GITHUB_SHA || null');
   const wprModelSelectionRunnerImplemented = [
     modelSelectionRunner.includes("const CANDIDATE_LAMBDAS = Object.freeze([0.003, 0.01, 0.03]);"),
     modelSelectionRunner.includes('function buildCandidateShortlist('),
@@ -154,8 +172,8 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     modelSelectionRunner.includes('function validateSelectionSeedInventory('),
     modelSelectionRunner.includes('function validateCurrentMainSourceAgainstTrainingLock('),
     selectionPlan.includes('validateCurrentMainSourceAgainstTrainingLock(lock)'),
-    modelSelectionRunner.includes('training.length !== 12'),
-    modelSelectionRunner.includes('selection.length !== 12'),
+    wprSelectionSupportsR557V3Compatibility,
+    wprSelectionSupportsR557V4DistinctSplit,
     modelSelectionRunner.includes("splitPartitionScope: 'model_selection'"),
     selectionPlan.includes("status: 'frozen_pre_read'"),
     selectionPlan.includes('noCrossPolicyRanking: true'),
@@ -219,6 +237,8 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       && candidateWprModule.includes('no held-out evaluator was run on the same roots'),
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     wprModelSelectionRunnerImplemented,
+    wprSelectionSupportsR557V3Compatibility,
+    wprSelectionSupportsR557V4DistinctSplit,
     wprSelectionPlanFrozenBeforeRootGeneration: selectionPlan.includes("status: 'frozen_pre_read'")
       && selectionExecution.indexOf('validateSelectionPlan(') < selectionExecution.indexOf('buildModelSelectionRootBundle('),
     wprSelectionUsesPolicyMatchedRollouts: selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
