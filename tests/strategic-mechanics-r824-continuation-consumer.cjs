@@ -80,21 +80,6 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
-// Preserve one durable, damaging opposing responder across all root-target
-// branches. The other two living target slots remain selectable but cannot
-// eliminate the controlled actor before its next turn. These values are a
-// synthetic continuation fixture, not a claim about observed combat stats.
-const designatedResponder = baseScenario.initialState.find(unit =>
-  String(unit.id) === 'enemy-paladin-1');
-assert.ok(designatedResponder);
-designatedResponder.hp = 1000000000;
-designatedResponder.maxHP = 1000000000;
-designatedResponder.alive = true;
-for (const opponent of baseScenario.initialState.filter(unit =>
-  unit.side === 'enemy' && String(unit.id) !== 'enemy-paladin-1' && unit.alive === true)) {
-  opponent.attackCore = 0;
-  opponent.attackEquipment = 0;
-}
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
