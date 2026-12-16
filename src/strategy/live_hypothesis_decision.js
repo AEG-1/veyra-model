@@ -671,24 +671,24 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldIndex
     });
     if (result && typeof result.then === 'function') {
-      throw new TypeError('live hypothesis scoreScenario must be synchronous');
+      fail('LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED', 'live hypothesis scoreScenario must be synchronous');
     }
     if (!result || !Array.isArray(result.rankedActions)
         || result.rankedActions.length !== scoreableRows.length) {
-      throw new TypeError('live hypothesis world did not score its complete outcome-resolvable candidate set');
+      fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
     const scoredRows = [];
     const seen = new Set();
     for (const row of result.rankedActions) {
       if (!row || !row.action) {
-        throw new TypeError('live hypothesis world returned a malformed candidate score row');
+        fail('LIVE_HYPOTHESIS_SCORE_ROW_MALFORMED', 'live hypothesis world returned a malformed candidate score row');
       }
       const contractKey = candidateContractIdentity(row.action);
       const executionKey = candidateExecutionIdentity(row.action);
       const expected = scoreableRows.find(candidate => candidate.executionKey === executionKey);
       if (!expected || !scoreableKeys.has(contractKey) || expected.contractKey !== contractKey
           || seen.has(executionKey)) {
-        throw new TypeError('live hypothesis world changed the outcome-resolvable world candidate set');
+        fail('LIVE_HYPOTHESIS_SCORE_CONTRACT_MISMATCH', 'live hypothesis world changed the outcome-resolvable world candidate set');
       }
       seen.add(executionKey);
       if (row.rankingEligible === false) {
@@ -717,12 +717,12 @@ function scoreLiveCandidatesAcrossHypotheses({
         continue;
       }
       if (!Number.isFinite(row.decisionScore)) {
-        throw new TypeError('live hypothesis world returned an invalid candidate score');
+        fail('LIVE_HYPOTHESIS_SCORE_VALUE_INVALID', 'live hypothesis world returned an invalid candidate score');
       }
       scoredRows.push({ executionKey, score: row.decisionScore });
     }
     if (seen.size !== scoreableRows.length) {
-      throw new TypeError('live hypothesis world omitted or duplicated an outcome-resolvable candidate');
+      fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world omitted or duplicated an outcome-resolvable candidate');
     }
     scoredRows.sort((left, right) =>
       right.score - left.score || left.executionKey.localeCompare(right.executionKey));
