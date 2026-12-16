@@ -110,6 +110,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/offline-scheduler-bound-root-r511.cjs',
     'tests/offline-synthetic-root-cluster-r512.cjs',
     'tests/offline-candidate-bridge-r550.cjs',
+    'tests/supported-subset-1v1-wpr-integration.cjs',
     'tests/feature-boundary-canaries-r513.cjs',
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
