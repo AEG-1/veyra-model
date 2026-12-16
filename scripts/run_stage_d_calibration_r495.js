@@ -517,10 +517,30 @@ function selectedGroupRecords(training, lock, selectionPlan, selectionReceipt, S
   }
   return { shortlist, records, cells: summaries };
 }
+function validateFrozenSelectionPlan(training, lock, selectionPlan, Stack) {
+  const trainingSourceCommit = requireText(training?.sourceCommit, 'training.sourceCommit');
+  if (!/^[a-f0-9]{40}$/i.test(trainingSourceCommit)
+      || selectionPlan?.selectionRunnerCommit !== trainingSourceCommit) {
+    fail('R494 selection runner commit does not match the exact frozen R557 training source',
+      'R495_SELECTION_RUNNER_SOURCE_MISMATCH');
+  }
+  // The R494 selector reconstructs planSha256 using process.env.GITHUB_SHA.
+  // R495 executes later on main, but its deterministic reconstruction must
+  // retain the original R494 runner identity, not stamp the current calibration
+  // workflow commit into the already-frozen selection plan.
+  const previousGithubSha = process.env.GITHUB_SHA;
+  try {
+    process.env.GITHUB_SHA = trainingSourceCommit;
+    return Stack.Selector.validateSelectionPlan(selectionPlan, training, lock, Stack);
+  } finally {
+    if (previousGithubSha === undefined) delete process.env.GITHUB_SHA;
+    else process.env.GITHUB_SHA = previousGithubSha;
+  }
+}
 function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, Stack = loadModules()) {
   Stack.Selector.validatePrerequisites(training, lock, Stack);
   Stack.Selector.validateCurrentMainSourceAgainstTrainingLock(lock, ROOT);
-  const frozenSelectionPlan = Stack.Selector.validateSelectionPlan(selectionPlan, training, lock, Stack);
+  const frozenSelectionPlan = validateFrozenSelectionPlan(training, lock, selectionPlan, Stack);
   if (!isRecord(selectionReceipt) || selectionReceipt.schema !== Stack.Selector.RECEIPT_SCHEMA) {
     fail('R495 requires the exact immutable R494 selection receipt', 'R495_SELECTION_RECEIPT_INVALID');
   }
