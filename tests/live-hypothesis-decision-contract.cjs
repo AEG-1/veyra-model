@@ -821,8 +821,11 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.complete, false);
   assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,
     'current_actor_loadout_not_authenticated');
-  assert.equal(frostfireRanking.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
-  assert.equal(frostfireRanking.recommendation.mechanicCoverageComplete, false);
+  assert.equal(frostfireRanking.recommendation.status,
+    'withheld_conditional_maximin_tie_with_unmodeled_mechanics');
+  assert.equal(frostfireRanking.recommendation.candidateHandle, null,
+    'opposite world leaders with equal worst-case scores must not yield an arbitrary action');
+  assert.equal(frostfireRanking.recommendation.liveSubmissionAuthorized, false);
   assert.equal(Object.hasOwn(frostfireRanking.recommendation, 'worstCaseScore'), false);
   assert.equal(frostfireRanking.rankedCandidates.every(row => row.worstCaseScore === null), true);
   assert.equal(frostfireRanking.recommendation.liveSubmissionAuthorized, false);
