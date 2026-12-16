@@ -1069,6 +1069,7 @@ function generateActionValueRows({
       }
       const actions = [];
       const terminalUtilityAudits = [];
+      const excludedCandidateOutcomes = [];
       for (const ranked of firstDecision.rankedActions) {
         const index = ranked.candidateIndex;
         const candidate = selectorInput.candidates[index];
@@ -1079,6 +1080,7 @@ function generateActionValueRows({
           perspective: 'self'
         }), 'actionFeatureProvider');
         const scenarioUtilities = [];
+        const unresolvedScenarioIds = [];
         for (const decision of reference) {
           rootTerminalAudit.comparisonsAttempted++;
           terminalUtilityRunAudit.comparisonsAttempted++;
@@ -1175,10 +1177,18 @@ function generateActionValueRows({
             if (unresolved) {
               rootTerminalAudit.unresolvedCount++;
               terminalUtilityRunAudit.unresolvedCount++;
-            } else {
-              rootTerminalAudit.rejectedCount++;
-              terminalUtilityRunAudit.rejectedCount++;
+              unresolvedScenarioIds.push({
+                scenarioId: String(decision.scenarioId),
+                reasonCode: typeof error.code === 'string'
+                  ? error.code : 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+              });
+              // A single unknown candidate outcome does not invalidate the
+              // independently terminal-verified siblings at this root. Keep
+              // the candidate excluded from fitting; do not invent a utility.
+              continue;
             }
+            rootTerminalAudit.rejectedCount++;
+            terminalUtilityRunAudit.rejectedCount++;
             error.terminalUtilityAudit = {
               comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
               matchedCount: rootTerminalAudit.matchedCount,
@@ -1188,6 +1198,20 @@ function generateActionValueRows({
             throw error;
           }
         }
+        if (unresolvedScenarioIds.length > 0) {
+          excludedCandidateOutcomes.push({
+            actionId: ranked.actionKey,
+            status: 'excluded_unresolved_terminal_outcome',
+            reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+            unresolvedScenarioIds
+          });
+          continue;
+        }
+        if (scenarioUtilities.length !== reference.length) {
+          const error = new Error('scoreable action does not have one verified terminal outcome for every paired scenario');
+          error.code = 'ACTION_ORACLE_CANDIDATE_OUTCOME_COVERAGE_INCOMPLETE';
+          throw error;
+        }
         actions.push({
           actionId: ranked.actionKey,
           features,
@@ -1195,6 +1219,19 @@ function generateActionValueRows({
           meanUtility: scenarioUtilities.reduce((sum, row) => sum + row.utility, 0) / scenarioUtilities.length,
           scenarioUtilities
         });
+      }
+      if (actions.length === 0) {
+        const error = new Error('no action has complete, independently verified terminal outcomes across every paired scenario');
+        error.code = 'ACTION_ORACLE_NO_SCOREABLE_CANDIDATES';
+        throw error;
+      }
+      const candidateOutcomesComplete = actions.every(action =>
+        action.pairedScenarioCount === reference.length
+        && action.scenarioUtilities.length === reference.length);
+      if (!candidateOutcomesComplete) {
+        const error = new Error('an emitted action row is missing a verified terminal outcome for a paired scenario');
+        error.code = 'ACTION_ORACLE_CANDIDATE_OUTCOME_COVERAGE_INCOMPLETE';
+        throw error;
       }
       for (const decision of reference) {
         const keys = new Set(decision.rankedActions.map(row => row.actionKey));
@@ -1210,6 +1247,24 @@ function generateActionValueRows({
         candidateSetComplete: candidateSet.candidateSetComplete,
         candidateSetScope: candidateSet.candidateSetScope,
         globalOptimalActionLabelEligible: candidateSet.candidateSetComplete,
+        // This boolean covers only candidates emitted in this row. The full
+        // enumerated set can still be partial and unresolved outcomes remain
+        // separately counted/excluded below.
+        candidateOutcomesComplete: true,
+        candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+        candidateOutcomeCoverage: {
+          schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+          enumeratedCandidateCount: firstDecision.rankedActions.length,
+          scoredCandidateCount: actions.length,
+          excludedUnresolvedCandidateCount: excludedCandidateOutcomes.length,
+          pairedScenarioCount: reference.length,
+          emittedCandidateOutcomesComplete: true,
+          allEnumeratedCandidateOutcomesComplete: excludedCandidateOutcomes.length === 0,
+          globalOptimalActionLabelEligible: candidateSet.candidateSetComplete
+            && excludedCandidateOutcomes.length === 0,
+          qualificationEligible: false
+        },
+        excludedCandidateOutcomes,
         decisionBaselineSelections,
         stateHash: preparedDecisionStateHash,
         sourceInitialStateSha256: getCounterfactual().hashJson(group.scenarios[0].initialState),
@@ -1236,7 +1291,9 @@ function generateActionValueRows({
           allBranchesAgree: rootTerminalAudit.comparisonsAttempted === firstDecision.rankedActions.length * reference.length
             && rootTerminalAudit.matchedCount === firstDecision.rankedActions.length * reference.length
             && rootTerminalAudit.rejectedCount === 0 && rootTerminalAudit.unresolvedCount === 0,
-          disposition: 'all_candidate_seed_branches_matched',
+          disposition: excludedCandidateOutcomes.length > 0
+            ? 'scoreable_candidate_subset_only_unresolved_candidates_excluded'
+            : 'all_candidate_seed_branches_matched',
           branchAudits: terminalUtilityAudits
         },
         sourceScenarioProvenance: group.scenarios.map(scenario => ({
