@@ -64,6 +64,19 @@ jobs:
         run: |
           node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='locked_execution_baseline') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
 
+      - name: Run the R558 robust-choice quality contract when its source or test changes
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
+          if [[ "$changed" == *"training/evaluation/strategic_multiworld_quality.js"* || "$changed" == *"tests/strategic-multiworld-quality-r558.cjs"* ]]; then
+            node tests/strategic-multiworld-quality-r558.cjs
+          else
+            echo "R558 quality source/test unchanged; targeted contract not applicable."
+          fi
+
       - name: Detect whether modular or legacy Engine inputs changed
         id: changed
         shell: bash

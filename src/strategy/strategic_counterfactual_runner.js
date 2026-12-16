@@ -104,6 +104,14 @@ function stableValue(value) {
 
 function stableJson(value) { return JSON.stringify(stableValue(value)); }
 function hashJson(value) { return crypto.createHash('sha256').update(stableJson(value)).digest('hex'); }
+
+// Shared terminal utility semantics for R824 policy evaluation. The source
+// identity below also binds the terminal predicate and strict outcome resolver.
+const TERMINAL_UTILITY_SCALE = Object.freeze({
+  loss: 0,
+  confirmedDraw: 0.5,
+  win: 1
+});
 function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);
   return value.trim();
@@ -2718,6 +2726,27 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   };
 }
 
+function mapKnownTerminalOutcomeToUtility(row, perspectiveSide) {
+  if (!row || typeof row !== 'object' || typeof row.outcomeKnown !== 'boolean') {
+    throw new TypeError('terminal utility requires an explicit known/unknown outcome tuple');
+  }
+  if (row.outcomeKnown === false) return null;
+  if (row.draw === true && row.winnerSide === 'draw') return TERMINAL_UTILITY_SCALE.confirmedDraw;
+  if (row.draw === false && ['ally', 'enemy'].includes(row.winnerSide)
+      && ['ally', 'enemy'].includes(perspectiveSide)) {
+    return row.winnerSide === perspectiveSide ? TERMINAL_UTILITY_SCALE.win : TERMINAL_UTILITY_SCALE.loss;
+  }
+  throw new TypeError('terminal utility requires a consistent known win/loss/draw tuple');
+}
+
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256 = hashJson({
+  schema: 'veyra.r173.terminal_utility_source.v1',
+  terminalPredicateEvaluatorSource: evaluateTerminalState.toString(),
+  knownOutcomeResolverSource: resolveKnownTerminalOutcome.toString(),
+  unresolvedOutcomeResolverSource: resolveActionComparisonTerminalOutcome.toString(),
+  outcomeToUtilityMapperSource: mapKnownTerminalOutcomeToUtility.toString()
+});
+
 function resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   if (terminal && terminal.terminal === true && terminal.outcomeKnown === false
       && Object.prototype.hasOwnProperty.call(terminal, 'winnerSide') && terminal.winnerSide === null
@@ -2745,7 +2774,7 @@ function rankActionComparisonCandidates(candidates) {
     if (candidate.outcomeKnown === true
         && ['ally', 'enemy', 'draw'].includes(candidate.winnerSide)
         && Number.isFinite(candidate.terminalUtility)
-        && [0, 0.5, 1].includes(candidate.terminalUtility)) {
+        && Object.values(TERMINAL_UTILITY_SCALE).includes(candidate.terminalUtility)) {
       scoreable.push(candidate);
       continue;
     }
@@ -3651,9 +3680,7 @@ function runCounterfactualActionComparison({
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
-      const terminalUtility = branch.row.outcomeKnown === false ? null
-        : branch.row.winnerSide === 'draw' ? 0.5
-          : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
+      const terminalUtility = mapKnownTerminalOutcomeToUtility(branch.row, perspectiveSide);
       const candidateRow = {
         candidateIndex,
         ...actionSummary,
@@ -3959,6 +3986,9 @@ function runPairedCounterfactualSimulations({
 }
 
 module.exports = {
+  TERMINAL_UTILITY_SCALE,
+  terminalUtilityEvaluatorSourceSha256: TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256,
+  mapKnownTerminalOutcomeToUtility,
   SIMULATION_VERSION,
   ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
   runPairedCounterfactualSimulations,
