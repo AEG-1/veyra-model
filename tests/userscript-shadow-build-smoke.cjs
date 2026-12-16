@@ -167,7 +167,7 @@ for (const marker of [
   'Start shadow',
   'data-veyra-account-pin',
   'data-veyra-side-pin',
-  'Read-only shadow mode',
+  'Shadow mode is read-only for gameplay actions',
   '__VEYRA_SHADOW_CONTROLLER_R508__',
   'matchmakingAdapter: null'
 ]) {
@@ -734,6 +734,17 @@ async function runScenario({
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
   assert.equal(installed.getStatus().shadowAvailable, true);
+  assert.deepEqual(installed.getStatus().matchmaking, {
+    status: 'adapter_unavailable',
+    adapterAvailable: false,
+    enabled: false,
+    queueState: 'not_observed',
+    pendingOperation: null,
+    requestOutcome: 'not_sent',
+    lastErrorCode: null
+  }, 'the shipped userscript keeps matchmaking disabled without an approved page adapter');
+  assert.equal(installed.startUnattendedMatchmaking(), false,
+    'the real page entry cannot start matchmaking without an approved adapter');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   assert.equal(fetchCalls.length, 0, 'no network request occurs before the explicit Start shadow action');
