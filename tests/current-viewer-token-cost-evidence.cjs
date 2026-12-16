@@ -827,10 +827,94 @@ for (const fixture of [
   );
 }
 
+{
+  // The inventory observed after a page adapter callback must remain the
+  // complete set captured by the pre-callback R420 descriptor binding.
+  const payload = battlePayload('Slash', 0);
+  payload.me.skills.push({
+    id: 'live-skill-2',
+    name: 'Fireball',
+    target: 'enemy',
+    cost: 6,
+    resource_cost: 0,
+    requires_full_resource: 0
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: payload.me.skills.map((skill, index) => ({
+      id: skill.id,
+      name: skill.name,
+      targetType: skill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
+  const context = {
+    rootConstruction: {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: descriptorBinding,
+    gameClientState: payload,
+    gameClientActorId: bridge.actorId,
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorUserId: 'u-1',
+    gameClientBattleSide: 'ally',
+    gameClientPageUserId: 'u-1'
+  };
+  const completeNames = descriptorBinding.skills.map(row => row.name);
+  assert.equal(
+    R420.assertCurrentViewerSkillInventoryBinding(context, bridge.actorId, completeNames),
+    true,
+    'the full same-response descriptor inventory remains admitted'
+  );
+  assert.throws(
+    () => R420.assertCurrentViewerSkillInventoryBinding(context, bridge.actorId, ['Slash']),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'inventory.skillNames'
+      && error.expected === 2
+      && error.actual === 1,
+    'a post-callback inventory that silently loses one captured skill must be rejected'
+  );
+
+  payload.me.skills[1].id = 'changed-after-binding';
+  assert.throws(
+    () => R420.assertCurrentViewerSkillInventoryBinding(context, bridge.actorId, completeNames),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'state.skillDescriptorId',
+    'all captured descriptors, including non-enumerated skills, must retain their bound IDs'
+  );
+  assert.equal(
+    R420.assertCurrentViewerSkillInventoryBinding({}, bridge.actorId, []),
+    null,
+    'offline or non-R244 callers without a descriptor binding retain the generic Engine path'
+  );
+}
+
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
 
 // Production-path trust contract: the maintained transport calls native
 // Response.json(), and that parser-produced response object is passed directly
+
 // into the same R244 adapter that invokes the R420 descriptor snapshot.
 (async () => {
   const livePayload = battlePayload('Slash', 5);
