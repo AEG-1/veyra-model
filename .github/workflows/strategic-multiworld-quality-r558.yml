@@ -1,0 +1,27 @@
+name: Veyra R558 independent robust-choice quality
+
+on:
+  pull_request:
+    paths:
+      - training/evaluation/strategic_multiworld_quality.js
+      - tests/strategic-multiworld-quality-r558.cjs
+      - scripts/test-groups.js
+      - .github/workflows/strategic-multiworld-quality-r558.yml
+
+permissions:
+  contents: read
+
+jobs:
+  r558-quality-contract:
+    name: R558 robust multi-world choice contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify independent-reference robust-choice contract
+        run: node tests/strategic-multiworld-quality-r558.cjs
