@@ -221,6 +221,11 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   if(typeof policyVersion!=='string'||!policyVersion) fail('frozen continuation policyVersion is required');
   if(typeof continuationPolicyId!=='string'||!continuationPolicyId.trim()) fail('continuationPolicyId is required');
   if(!/^[a-f0-9]{64}$/i.test(continuationPolicyConfigSha256||'')) fail('continuationPolicyConfigSha256 must be SHA-256');
+  // Run the aggregate n*(n-1)/2 budget preflight before row-level receipt
+  // validation and before X/Y, gradient buffers or pairwise-comparison objects
+  // are allocated. This keeps the hard compute ceiling authoritative even when
+  // an oversized caller also supplies malformed or incomplete rows.
+  const rankingPairBudget = preflightActionValueRankingBudget(rows, rankingTrainerOptions);
   const simulatorVersions = new Set();
   for(const row of rows){
     validateActionState(row,featureNames,candidateSetMode);
@@ -229,9 +234,6 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
     if(row.continuationPolicyConfigSha256!==continuationPolicyConfigSha256) fail('action rows mix continuation policy configs');
     simulatorVersions.add(row.simulatorVersion);
   }
-  // The conservative n*(n-1)/2 preflight happens before X/Y, gradient
-  // buffers or the pairwise-comparison objects are allocated.
-  const rankingPairBudget = preflightActionValueRankingBudget(rows, rankingTrainerOptions);
   if(simulatorVersions.size!==1) fail('action rows mix simulator versions');
   const trainingInitialStateClusters=[...new Set(rows.map(row=>row.initialStateCluster))].sort();
   if(trainingInitialStateClusters.length<5) fail('action-value training requires at least five independent initial-state clusters');
@@ -289,10 +291,18 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   const trainingRowsSha256=digest(rows);
   const candidateSetScopeCounts = Object.fromEntries([...rows.reduce((map,row) => map.set(row.candidateSetScope,(map.get(row.candidateSetScope)||0)+1),new Map()).entries()].sort((a,b)=>a[0].localeCompare(b[0])));
   const incompleteCandidateSetRowCount = rows.filter(row => row.candidateSetComplete !== true).length;
-  const globalOptimalActionLabels = incompleteCandidateSetRowCount === 0;
-  const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only' && globalOptimalActionLabels;
+  const incompleteCandidateOutcomeRowCount = rows.filter(row =>
+    row.candidateOutcomeCoverage?.allEnumeratedCandidateOutcomesComplete !== true).length;
+  const excludedCandidateOutcomeCount = rows.reduce((sum, row) =>
+    sum + row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount, 0);
+  const globalOptimalActionLabels = rows.every(row => row.globalOptimalActionLabelEligible === true);
+  const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only'
+    && incompleteCandidateSetRowCount === 0 && incompleteCandidateOutcomeRowCount === 0
+    && excludedCandidateOutcomeCount === 0 && globalOptimalActionLabels;
   const modelCore={policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames,coefficients,rankingCoefficients,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,
+    incompleteCandidateOutcomeRowCount,excludedCandidateOutcomeCount,
+    globalOptimalActionLabels,candidateSetQualificationEligible,
     trainerOptions: { lambda: trainerOptions.lambda },
     rankingObjective: ACTION_VALUE_RANKING_OBJECTIVE,
     trainingPairComparisonCount: comparisons.length,
