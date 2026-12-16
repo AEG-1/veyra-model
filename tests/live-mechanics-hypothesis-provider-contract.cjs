@@ -716,6 +716,74 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     ], 'an action before this Aegis event must not consume its duration clock');
   }
 
+  // Two recognized Aegis casts can share a batch with an unattributed
+  // attack between them. The first recipient's source-present empty ledger
+  // supersedes its lifecycle clock; the pre-second-cast attack is outside the
+  // later recipient's interval and must not suppress that later relation.
+  {
+    const twoCastRoster = structuredClone(roster);
+    twoCastRoster[1].aegisProtections = [];
+    twoCastRoster.push({
+      id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true
+    });
+    const twoCastMapping = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3'
+    };
+    let twoCastBuilderCalls = 0;
+    let twoCastOptions = null;
+    const twoCastSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          twoCastBuilderCalls += 1;
+          twoCastOptions = options;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    const firstCast = {
+      ...eventEvidence.supportObservations[0],
+      logId: 41
+    };
+    const secondCast = {
+      ...eventEvidence.supportObservations[0],
+      logId: 43,
+      target: { key: 'ally:3', side: 'ally' }
+    };
+    const twoCastEvidence = {
+      ...eventEvidence,
+      cursor: {
+        sinceLogId: 40, lastLogId: 43,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [
+        { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+        { logId: 42, kind: 'attack', hasDetails: true, hasFormula: false },
+        { logId: 43, kind: 'support', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [],
+      supportObservations: [firstCast, secondCast]
+    };
+    const twoCastSet = twoCastSession({
+      ...input,
+      currentRoster: twoCastRoster,
+      nativeIdToBattleKey: twoCastMapping,
+      eventEvidence: twoCastEvidence
+    });
+    assert.equal(twoCastBuilderCalls, 1);
+    assert.equal(twoCastSet.coverage.hypothesisGroupCount, 2);
+    assert.equal(twoCastSet.coverage.generatedScenarioCount, 6,
+      'the pre-second-cast unattributed attack must not suppress the later recipient interval');
+    const groupIds = twoCastOptions.hypothesisGroups.map(group => group.id);
+    assert.ok(groupIds.includes('aegis-recipient-warrior-3-43'),
+      'the second cast creates the later recipient relation');
+    assert.equal(groupIds.includes('aegis-recipient-warrior-2-41'), false,
+      'the first cast is superseded by its source-present empty protection ledger');
+    assert.equal(twoCastSet.scenarios.every(scenario =>
+      scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections.length === 0), true,
+    'an explicit empty ledger stays empty and does not create an active relation');
+  }
+
   const conflictingBatch = structuredClone(otherActorBatch);
   conflictingBatch.attackObservations = [{
     logId: 42, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
