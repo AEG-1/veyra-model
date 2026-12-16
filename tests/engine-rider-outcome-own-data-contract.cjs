@@ -388,7 +388,8 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       && error.reason === expectedReason,
     label + ': Native must reject unsafe action outcome bindings before attack resolution');
     assert.equal(getterCount(), 0, label + ': Native must inspect descriptors without invoking getters');
-    assert.deepEqual(roster, before, label + ': rejected action outcome bindings must not mutate the caller roster');
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
+      label + ': rejected action outcome bindings must not mutate the caller roster');
   }
 
   function makeStatusTags(unit) {
@@ -409,7 +410,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       && error.field === expectedField && error.reason === expectedReason,
     label + ': Native must reject unknown or incoherent mechanic state before cloning');
     assert.equal(getterCount(), 0, label + ': invalid mechanic descriptors must not execute accessors');
-    assert.deepEqual(roster, before,
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
       label + ': mechanic-state rejection must precede any participant mutation');
   }
 
