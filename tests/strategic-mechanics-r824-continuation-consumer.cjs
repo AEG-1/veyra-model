@@ -331,8 +331,8 @@ function createRolloutContextProvider({
         horizonPlies: 32,
         maxCandidates: 16,
         maxCells: stateWorldCount * opponentPolicies.length,
-        // The largest 8×8 policy/state grid with 15 root candidates reserves
-        // 960 branches, below the maintained 1,024 branch-page ceiling.
+        // The largest 8×8 policy/state grid with 10 root candidates reserves
+        // 640 branches, below the maintained 1,024 branch-page ceiling.
         maxTotalBranches: 1024
       }
     };
