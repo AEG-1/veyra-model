@@ -364,11 +364,11 @@ function combatant(id, side) {
   });
   const recipient = effects.makeCombatant({
     id: 'r553-native-support-recipient', side: 'ally', class: 'Paladin',
-    maxHP: 1000, hp: 1000
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
   });
   const enemy = effects.makeCombatant({
     id: 'r553-native-support-enemy', side: 'enemy', class: 'Warrior',
-    maxHP: 1000, hp: 1000
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
   });
   effects.applyTimedModifier(
     recipient, 'damage_taken', 1.32, 1, 'pre-existing source modifier', applier.id
