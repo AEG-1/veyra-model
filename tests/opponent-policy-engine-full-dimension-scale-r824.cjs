@@ -721,6 +721,24 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
     && row.continuationReceiptStatus === 'issued'
     && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)),
   'the complete resumed schedule must preserve every candidate-specific continuation receipt');
+  for (const row of resumedReceiptRows) {
+    const receipt = row.continuationReceipt;
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+      rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      trajectorySha256: receipt.trajectorySha256,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationCursor: receipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), receipt,
+    'every candidate across all resumed pages must pass the producer-owned receipt validator');
+  }
 }
 
 // R824 prepared-root reuse remains explicit and default-off in v4 per-world
