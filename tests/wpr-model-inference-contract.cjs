@@ -1371,6 +1371,219 @@ const beliefProjection = {
   })
 };
 
+
+// Trusted integration path: train on the maintained R273 public-state provider,
+// then let R558 resolve that exact provider from its pinned source identity. No
+// callback or feature-provider descriptor is supplied by the runtime caller.
+function buildPublicStateTrainingObservation(selfHp, opponentHp) {
+  return {
+    schema: 'veyra_public_state_value_observation_v3',
+    perspectiveSide: 'self',
+    units: [
+      { side: 'self', ref: 'self:1', hp: selfHp, maxHP: 100, alive: selfHp > 0 },
+      { side: 'opponent', ref: 'opponent:1', hp: opponentHp, maxHP: 100, alive: opponentHp > 0 }
+    ]
+  };
+}
+function makeTrustedPublicStateBoundModel(opponentId, configChar) {
+  const domain = makeDomain(opponentId, configChar, true);
+  const verifiedDomain = R419.validatePopulationDomain(domain);
+  const featureProviderIdentity = inference.PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY;
+  const featureProviderIdentitySha256 = inference.PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256;
+  const featureNames = PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES;
+  const trainingRollouts = [];
+  for (let index = 0; index < 20; index++) {
+    const cluster = 'r558-public-state-root-cluster-' + String(index).padStart(2, '0');
+    const snapshot = {
+      schema: 'r558.synthetic.public-state-training-root.v1',
+      cluster,
+      fixtureVersion: 1
+    };
+    const initialStateSha256 = digest(snapshot);
+    for (const outcome of ['ally', 'enemy']) {
+      const observation = outcome === 'ally'
+        ? buildPublicStateTrainingObservation(90, 20)
+        : buildPublicStateTrainingObservation(20, 90);
+      const features = PublicStateWinFeatures.buildPublicStateWinFeatures(observation);
+      trainingRollouts.push({
+        provenance: {
+          kind: 'engine_self_play',
+          historicalWinnerLabel: false,
+          humanActionLabels: false
+        },
+        complete: true,
+        terminal: true,
+        outcome,
+        policyId: ownPolicy.id,
+        policyVersion: ownPolicy.version,
+        policyConfigSha256: ownPolicy.configSha256,
+        simulatorVersion: simulatorIdentity.version,
+        simulatorIdentity,
+        simulatorIdentitySha256: digest(simulatorIdentity),
+        deterministicNoLuck: true,
+        initialStateCluster: cluster,
+        initialStateSha256,
+        initialStateSnapshot: snapshot,
+        stateFeaturesSha256: digest(features),
+        features,
+        rolloutFeatureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256,
+        populationContractSha256: verifiedDomain.sha256,
+        populationId: domain.populationId,
+        matchMode: domain.matchMode,
+        controllerCounts,
+        startingAliveCounts
+      });
+    }
+  }
+  const model = Learning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames,
+    policyId: ownPolicy.id,
+    policyVersion: ownPolicy.version,
+    policyConfigSha256: ownPolicy.configSha256,
+    epochs: 120,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  const calibration = R419.fitWprPopulationCalibration({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    method: 'platt',
+    trainingOptions: { epochs: 120, learningRate: 0.05, lambda: 0.01 }
+  });
+  const boundModel = R419.bindWprModelToPopulation({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    calibration
+  });
+  return { domain, trainingRollouts, model, calibration, boundModel };
+}
+const trustedBoundA = makeTrustedPublicStateBoundModel(opponentA.id, '6');
+const trustedBoundB = makeTrustedPublicStateBoundModel(opponentB.id, '7');
+assert.deepEqual(trustedBoundA.model.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
+assert.equal(trustedBoundA.model.rolloutFeatureProviderIdentitySha256,
+  inference.PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256);
+
+function publicStateFeatureRow(actorRef, actorRole, field, value, knownness, sourceField) {
+  const [side, slot] = actorRef.split(':');
+  return {
+    actorRef,
+    actorRole,
+    field: 'public.' + field,
+    value,
+    knownness,
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: 'teams.' + side + '.players_by_num.' + slot + '.' + sourceField
+  };
+}
+const trustedKnownnessMap = {
+  knownFields: ['public.alive', 'public.hp', 'public.maxHP']
+};
+const trustedKnownnessSha256 = digest(trustedKnownnessMap);
+const trustedWorldObservations = worlds.map((world, index) => {
+  const selfHp = index === 0 ? 90 : 20;
+  const opponentHp = index === 0 ? 20 : 90;
+  const worldIdentity = {
+    ...world,
+    worldStateSha256: digest({ worldId: world.worldId, selfHp, opponentHp }),
+    evidenceRef: beliefProjectionSourceResponseRef,
+    evidenceSha256: beliefProjectionSourceResponseSha256,
+    knownnessSha256: trustedKnownnessSha256
+  };
+  const features = [
+    publicStateFeatureRow('ally:1', 'controlled_actor', 'hp', selfHp,
+      'observed_numeric_positive', 'hp'),
+    publicStateFeatureRow('ally:1', 'controlled_actor', 'maxHP', 100,
+      'observed_numeric_positive', 'hp_max'),
+    publicStateFeatureRow('ally:1', 'controlled_actor', 'alive', true,
+      'observed_boolean_true', 'alive'),
+    publicStateFeatureRow('enemy:1', 'opponent', 'hp', opponentHp,
+      'observed_numeric_positive', 'hp'),
+    publicStateFeatureRow('enemy:1', 'opponent', 'maxHP', 100,
+      'observed_numeric_positive', 'hp_max'),
+    publicStateFeatureRow('enemy:1', 'opponent', 'alive', true,
+      'observed_boolean_true', 'alive')
+  ];
+  return {
+    schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+    worldIdentity,
+    decisionPointIdentity,
+    observationCursor: decisionPointIdentity.decisionCursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    knownnessMap: trustedKnownnessMap,
+    knownnessSha256: trustedKnownnessSha256,
+    features
+  };
+});
+const trustedBeliefProjection = {
+  ...beliefProjection,
+  worldObservations: trustedWorldObservations
+};
+const trustedModelBundles = [
+  { id: 'trusted-r273-public-state-opponent-a', boundModel: trustedBoundA.boundModel },
+  { id: 'trusted-r273-public-state-opponent-b', boundModel: trustedBoundB.boundModel }
+];
+const trustedProjectionSession = inference.createWprBeliefProjectionEvaluator({
+  modelBundles: trustedModelBundles,
+  simulatorIdentity
+});
+assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession(trustedProjectionSession), true);
+const trustedProjectionResult = trustedProjectionSession.evaluate(trustedBeliefProjection);
+assert.equal(trustedProjectionResult.completedCellCount, 4);
+assert.equal(trustedProjectionResult.expectedCellCount, 4);
+assert.equal(trustedProjectionResult.predictions.length, 4);
+assert.equal(inference.isTrustedWprBeliefProjectionResult(trustedProjectionResult), true);
+assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession({ ...trustedProjectionSession }), false);
+assert.equal(inference.isTrustedWprBeliefProjectionResult({ ...trustedProjectionResult }), false);
+assert.throws(
+  () => inference.assertTrustedWprBeliefProjectionEvaluatorSession({ ...trustedProjectionSession }),
+  error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATOR_SESSION_REQUIRED'
+);
+assert.throws(
+  () => inference.assertTrustedWprBeliefProjectionResult({ ...trustedProjectionResult }),
+  error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED'
+);
+assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    { ...trustedModelBundles[0], featureProvider: observation => observation.features },
+    trustedModelBundles[1]
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID',
+'trusted evaluator bundles reject caller-supplied feature providers even with a valid trained model');
+
+const unregisteredProviderModel = structuredClone(trustedBoundA.boundModel);
+unregisteredProviderModel.model.rolloutFeatureProviderIdentity.id = 'caller-defined-feature-provider';
+const unregisteredProviderModelCore = {
+  policyId: unregisteredProviderModel.model.policyId,
+  policyVersion: unregisteredProviderModel.model.policyVersion,
+  policyConfigSha256: unregisteredProviderModel.model.policyConfigSha256,
+  simulatorVersion: unregisteredProviderModel.model.simulatorVersion,
+  simulatorIdentity: unregisteredProviderModel.model.simulatorIdentity,
+  simulatorIdentitySha256: unregisteredProviderModel.model.simulatorIdentitySha256,
+  rolloutFeatureProviderIdentity: unregisteredProviderModel.model.rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: digest(unregisteredProviderModel.model.rolloutFeatureProviderIdentity),
+  featureNames: unregisteredProviderModel.model.featureNames,
+  coefficients: unregisteredProviderModel.model.coefficients,
+  outcomeTarget: unregisteredProviderModel.model.outcomeTarget,
+  drawTreatment: unregisteredProviderModel.model.drawTreatment,
+  trainingOutcomeCounts: unregisteredProviderModel.model.trainingOutcomeCounts,
+  trainingDecisiveInitialStateClusterCount: unregisteredProviderModel.model.trainingDecisiveInitialStateClusterCount,
+  trainingDecisiveInitialStateClustersSha256: unregisteredProviderModel.model.trainingDecisiveInitialStateClustersSha256,
+  trainingDrawOnlyInitialStateClusterCount: unregisteredProviderModel.model.trainingDrawOnlyInitialStateClusterCount,
+  trainingRowsSha256: unregisteredProviderModel.model.trainingRowsSha256,
+  trainingInitialStateClusters: unregisteredProviderModel.model.trainingInitialStateClusters,
+  trainingInitialStateHashes: unregisteredProviderModel.model.trainingInitialStateHashes,
+  trainingRootIdentities: unregisteredProviderModel.model.trainingRootIdentities,
+  trainerOptions: unregisteredProviderModel.model.trainerOptions
+};
+unregisteredProviderModel.model.modelSha256 = digest(unregisteredProviderModelCore);
+
 // The v1.9 teammate projection schema is accepted only when the complete
 // R558 decision-point and world-observation contract is also present. This is
 // a synthetic adapter-boundary test, not evidence that the live producer has
