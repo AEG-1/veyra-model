@@ -28,6 +28,66 @@ const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]
 const sha256 = value => crypto.createHash('sha256').update(typeof value === 'string' ? value : stable(value)).digest('hex');
 const sides = Object.freeze({ ally: 'enemy', enemy: 'ally' });
 
+function readOwnDataProperty(record, key) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { present: false };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { present: false };
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: false };
+  }
+  return { present: true, value: descriptor.value };
+}
+
+// Preserve the existing unknown terminal disposition and only the diagnostic
+// facts emitted by the terminal resolver. A blocked match is never promoted to
+// a draw or winner, and caller-controlled accessors are not evaluated while
+// projecting the error into a durable training receipt.
+function buildSelfPlayBlockerFailure(error) {
+  const code = readOwnDataProperty(error, 'code');
+  const message = readOwnDataProperty(error, 'message');
+  return {
+    code: code.present && typeof code.value === 'string' && /^[A-Z0-9_]{1,100}$/.test(code.value)
+      ? code.value : 'ENGINE_SELF_PLAY_BLOCKED',
+    message: message.present && typeof message.value === 'string' && message.value.length > 0
+      ? message.value.slice(0, 1000) : 'self-play match blocked; error message unavailable'
+  };
+}
+
+function buildTerminalBlockerDiagnostic(error) {
+  const code = readOwnDataProperty(error, 'code');
+  if (!code.present || code.value !== 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN') return null;
+
+  const diagnostic = {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false }
+  };
+  const reason = readOwnDataProperty(error, 'terminalReason');
+  if (reason.present && typeof reason.value === 'string'
+      && reason.value.length > 0 && reason.value.length <= 128) {
+    diagnostic.terminalReason = reason.value;
+  }
+  const actionCount = readOwnDataProperty(error, 'actionCount');
+  if (actionCount.present && Number.isSafeInteger(actionCount.value) && actionCount.value >= 0) {
+    diagnostic.actionCount = actionCount.value;
+  }
+  const aliveEntry = readOwnDataProperty(error, 'aliveBySide');
+  if (aliveEntry.present) {
+    const ally = readOwnDataProperty(aliveEntry.value, 'ally');
+    const enemy = readOwnDataProperty(aliveEntry.value, 'enemy');
+    if (ally.present && enemy.present
+        && Number.isSafeInteger(ally.value) && ally.value >= 0
+        && Number.isSafeInteger(enemy.value) && enemy.value >= 0) {
+      diagnostic.aliveBySide = { ally: ally.value, enemy: enemy.value };
+    }
+  }
+  return diagnostic;
+}
+
 function getCounterfactual() {
   if (counterfactualModule) return counterfactualModule;
   const loaded = __require("src/strategy/strategic_counterfactual_runner.js");
@@ -717,11 +777,13 @@ function runSelfPlayTournament({
         rolloutsByPolicy[key].push(rollout);
       }
     } catch (error) {
+      const terminalDiagnostic = buildTerminalBlockerDiagnostic(error);
+      const failure = buildSelfPlayBlockerFailure(error);
       blockedMatches.push({
         scenarioId: String(scenario?.scenarioId ?? '(unknown)'),
         initialStateCluster: String(scenario?.initialStateCluster ?? scenario?.scenarioId ?? '(unknown)'),
-        code: error.code || 'ENGINE_SELF_PLAY_BLOCKED',
-        message: String(error.message || error)
+        ...failure,
+        ...(terminalDiagnostic ? { terminalDiagnostic } : {})
       });
     }
   }
@@ -805,12 +867,14 @@ function runRoundRobinSelfPlayTournament({
         rolloutsByPolicy[key].push(rollout);
       }
     } catch (error) {
+      const terminalDiagnostic = buildTerminalBlockerDiagnostic(error);
+      const failure = buildSelfPlayBlockerFailure(error);
       blockedMatches.push({
         scenarioId: String(scenario?.scenarioId ?? '(unknown)'),
         initialStateCluster: String(scenario?.initialStateCluster ?? scenario?.scenarioId ?? '(unknown)'),
         policyA: policyKey(policyA), policyB: policyKey(policyB),
-        code: error.code || 'ENGINE_SELF_PLAY_BLOCKED',
-        message: String(error.message || error)
+        ...failure,
+        ...(terminalDiagnostic ? { terminalDiagnostic } : {})
       });
     }
   }
@@ -1592,6 +1656,8 @@ module.exports = {
   runSeatSwappedSelfPlayPair,
   runSelfPlayTournament,
   runRoundRobinSelfPlayTournament,
+  buildTerminalBlockerDiagnostic,
+  buildSelfPlayBlockerFailure,
   generateActionValueRows,
   projectPrimaryActionTerminalOutcome,
   validatePrimaryActionTerminalTrace,

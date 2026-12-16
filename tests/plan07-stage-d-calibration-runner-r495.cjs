@@ -302,19 +302,56 @@ const blockedDiagnostics = Runner.summarizeBlockedMatches([
   {
     scenarioId: 'scenario-b',
     initialStateCluster: 'root-b',
-    code: 'ENGINE_SELF_PLAY_BLOCKED',
-    message: 'terminal outcome is not established'
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'terminal outcome is not established',
+    terminalDiagnostic: {
+      schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+      disposition: 'unknown_terminal_outcome_not_scored',
+      outcome: { winnerSide: null, draw: null, outcomeKnown: false },
+      terminalReason: 'simultaneous_elimination',
+      actionCount: 17,
+      aliveBySide: { ally: 0, enemy: 0 }
+    }
   }
 ]);
 assert.equal(blockedDiagnostics.count, 3);
 assert.deepEqual(blockedDiagnostics.reasonCounts, {
-  ENGINE_SELF_PLAY_BLOCKED: 2,
+  COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN: 1,
+  ENGINE_SELF_PLAY_BLOCKED: 1,
   SHIELD_PREEXISTING_STATE_UNRESOLVED: 1
 });
 assert.deepEqual(blockedDiagnostics.entries.map(row => row.scenarioId),
   ['scenario-b', 'scenario-z', 'scenario-a']);
 assert.equal(blockedDiagnostics.entries[1].message,
   'Judgment Seal owner-expiry remains unresolved');
+assert.deepEqual(blockedDiagnostics.entries[0].terminalDiagnostic, {
+  schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+  disposition: 'unknown_terminal_outcome_not_scored',
+  outcome: { winnerSide: null, draw: null, outcomeKnown: false },
+  terminalReason: 'simultaneous_elimination',
+  actionCount: 17,
+  aliveBySide: { ally: 0, enemy: 0 }
+});
+assert.throws(() => Runner.summarizeBlockedMatches([{
+  scenarioId: 'accessor-diagnostic',
+  initialStateCluster: 'root-accessor',
+  code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+  message: 'unknown terminal',
+  get terminalDiagnostic() {
+    throw new Error('diagnostic accessor must not execute');
+  }
+}]), error => error.code === 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+assert.throws(() => Runner.summarizeBlockedMatches([{
+  scenarioId: 'promoted-diagnostic',
+  initialStateCluster: 'root-promoted',
+  code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+  message: 'unknown terminal',
+  terminalDiagnostic: {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: 'ally', draw: false, outcomeKnown: true }
+  }
+}]), error => error.code === 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
 assert.throws(() => Runner.summarizeBlockedMatches([{ scenarioId: 'missing-fields' }]),
   error => error.code === 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
 

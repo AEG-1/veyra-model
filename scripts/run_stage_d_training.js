@@ -71,6 +71,76 @@ function safeCode(error, fallback = 'STAGE_D_TRAINING_ERROR') {
   return typeof error?.code === 'string' && /^[A-Z0-9_]{1,100}$/.test(error.code)
     ? error.code : fallback;
 }
+
+function readOwnReceiptDataField(record, key) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { present: false };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { present: false };
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: false };
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function projectTerminalBlockerDiagnostic(value) {
+  const schema = readOwnReceiptDataField(value, 'schema');
+  const disposition = readOwnReceiptDataField(value, 'disposition');
+  const outcomeEntry = readOwnReceiptDataField(value, 'outcome');
+  if (!schema.present || schema.value !== 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1'
+      || !disposition.present || disposition.value !== 'unknown_terminal_outcome_not_scored'
+      || !outcomeEntry.present) return null;
+  const winnerSide = readOwnReceiptDataField(outcomeEntry.value, 'winnerSide');
+  const draw = readOwnReceiptDataField(outcomeEntry.value, 'draw');
+  const outcomeKnown = readOwnReceiptDataField(outcomeEntry.value, 'outcomeKnown');
+  if (!winnerSide.present || winnerSide.value !== null
+      || !draw.present || draw.value !== null
+      || !outcomeKnown.present || outcomeKnown.value !== false) return null;
+
+  const projected = {
+    schema: schema.value,
+    disposition: disposition.value,
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false }
+  };
+  const reason = readOwnReceiptDataField(value, 'terminalReason');
+  if (reason.present && typeof reason.value === 'string'
+      && reason.value.length > 0 && reason.value.length <= 128) {
+    projected.terminalReason = reason.value;
+  }
+  const actionCount = readOwnReceiptDataField(value, 'actionCount');
+  if (actionCount.present && Number.isSafeInteger(actionCount.value) && actionCount.value >= 0) {
+    projected.actionCount = actionCount.value;
+  }
+  const aliveEntry = readOwnReceiptDataField(value, 'aliveBySide');
+  if (aliveEntry.present) {
+    const ally = readOwnReceiptDataField(aliveEntry.value, 'ally');
+    const enemy = readOwnReceiptDataField(aliveEntry.value, 'enemy');
+    if (ally.present && enemy.present
+        && Number.isSafeInteger(ally.value) && ally.value >= 0
+        && Number.isSafeInteger(enemy.value) && enemy.value >= 0) {
+      projected.aliveBySide = { ally: ally.value, enemy: enemy.value };
+    }
+  }
+  return projected;
+}
+
+function projectSelfPlayBlockedMatch(row) {
+  const projected = {
+    scenarioId: row.scenarioId,
+    initialStateCluster: row.initialStateCluster,
+    code: safeCode(row, 'SELFPLAY_BLOCKED'),
+    message: String(row.message || '').slice(0, 400)
+  };
+  const diagnosticEntry = readOwnReceiptDataField(row, 'terminalDiagnostic');
+  if (diagnosticEntry.present) {
+    const diagnostic = projectTerminalBlockerDiagnostic(diagnosticEntry.value);
+    if (diagnostic) projected.terminalDiagnostic = diagnostic;
+  }
+  return projected;
+}
 function policyIdentity(policy) {
   return {
     id: policy.id,
@@ -2342,12 +2412,7 @@ function runPreparedCell(api, cell, options) {
       completedPairCount: pairResults.length,
       blockedPairCount: tournament.blockedMatches.length,
       pairResults,
-      blockedMatches: tournament.blockedMatches.map(row => ({
-        scenarioId: row.scenarioId,
-        initialStateCluster: row.initialStateCluster,
-        code: safeCode(row, 'SELFPLAY_BLOCKED'),
-        message: String(row.message || '').slice(0, 400)
-      })),
+      blockedMatches: tournament.blockedMatches.map(projectSelfPlayBlockedMatch),
       terminalOutcomeCounts: pairResults.reduce((counts, row) => {
         for (const result of row.results || []) {
           if (result.winner === 'A') counts.policyAWins += 1;
@@ -2629,6 +2694,8 @@ module.exports = Object.freeze({
   loadCandidateCoverageForDevelopment,
   digest,
   sealTrainingReceipt,
+  projectTerminalBlockerDiagnostic,
+  projectSelfPlayBlockedMatch,
   validatePrimaryActionTerminalTrace,
   projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
