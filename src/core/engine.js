@@ -123,7 +123,10 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   mirror_aegis_counter: 'trigger_eligibility_unknown',
   varkhoryn_crit_curse: 'trigger_eligibility_unknown',
   cleric_passive: 'trigger_eligibility_unknown',
-  keraunion_thunder_chain: 'estimate_only_do_not_sample'
+  keraunion_thunder_chain: 'estimate_only_do_not_sample',
+  // Mana Shield has a known amount formula, but catalog chance alone is not
+  // an observed actor trigger profile for this event.
+  mana_shield: 'actor_trigger_profile_required_no_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   poison: Object.freeze(['duration']),
