@@ -80,13 +80,13 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     && sourceMarkersAppearInOrder(run, [
       'validateTrainingRunLock(',
       'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
     && run.includes('allowKnownSubsetDiagnostic: !candidateCoverage')
     && sourceMarkersAppearInOrder(prepare, [
       'validateTrainingRunLock(',
       'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
     && prepare.includes('allowKnownSubsetDiagnostic: !candidateCoverage');
   if (!candidateCoverageGateBeforeRootPreparation) {
@@ -97,7 +97,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
   const wpr = section(learningModule, 'function trainWpr(', 'function predictWpr(', 'R369 WPR trainer');
   for (const [source, marker, label] of [
     [run, 'validateTrainingRunLock(', 'automatic Stage D preregistration'],
-    [run, 'prepareTrainingRunInputsInternal(api, candidateCoverage)', 'training-only root preparation'],
+    [run, 'prepareTrainingRunInputsInternal(api, candidateCoverage, {', 'training-only root preparation'],
     [cell, 'policies: { A: cell.policies.policyA, B: cell.policies.policyB }', 'baseline matchup'],
     [cell, 'Object.entries(tournament.rolloutsByPolicy || {})', 'WPR policy loop'],
     [cell, "candidateSetMode: 'known_subset_diagnostic'", 'diagnostic action model'],
@@ -130,13 +130,13 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
       'validateTrainingRunLock(',
       'validateLockedCandidateWprBudget(trainingLock)',
       'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
     && sourceMarkersAppearInOrder(prepare, [
       'validateTrainingRunLock(',
       'validateLockedCandidateWprBudget(trainingLock)',
       'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ]);
   const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
