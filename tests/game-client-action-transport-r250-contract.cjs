@@ -8485,7 +8485,9 @@ async function main() {
     let observedInventoryNames = null;
     let observedNativeInventoryNames = null;
     let incompleteLegalSetError = null;
-    await assert.rejects(actionTransport.runGameClientEngineTurn({
+    let transportRejection = null;
+    try {
+      await actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8674,6 +8676,24 @@ async function main() {
         enemyRow.burnTurns = 1;
         enemyRow.burnDamagePenaltyActive = false;
         enemyRow.burnActionPending = true;
+
+        // Same-object re-normalization is not a new response. A callback must
+        // not be able to mint a later frozen snapshot and replace the exact
+        // pre-callback instance already registered by transport.
+        const lateNormalizedState = gameClientState.normalizeGameClientBattleState(payload, {
+          pageUserId: 'u-1', myBattleSide: 'ally'
+        });
+        gameClientState.freezeNormalizedR244State(lateNormalizedState);
+        assert.notEqual(lateNormalizedState, normalizedState);
+        assert.equal(lateNormalizedState.teams.enemy.find(unit => unit.key === 'enemy:1').burnTurns, 1,
+          'the late snapshot observes callback mutations and therefore must not drive the Engine roster');
+        assert.equal(normalizedState.teams.enemy.find(unit => unit.key === 'enemy:1').burnTurns, 2,
+          'the transport-bound snapshot retains the original pre-callback Burn clock');
+        assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
+          payload, pageUserId: 'u-1', myBattleSide: 'ally', normalizedState: lateNormalizedState
+        }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
+        'a later normalized state for the same mutable payload cannot replace the registered transport snapshot');
+
         capturedEngineInput = gameClientState.buildGameClientNativeEngineInput({
           payload, pageUserId: 'u-1', myBattleSide: 'ally', normalizedState
         });
@@ -8693,14 +8713,23 @@ async function main() {
           throw new Error('shadow release lock must prevent submission');
         }
       }
-    }), error => {
-      incompleteLegalSetError = error;
-      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
-        && error.runtimeSkillCount === 1
-        && Array.isArray(error.unresolvedSkillNames)
-        && error.unresolvedSkillNames.includes('Revive')
-        && error.emptySetHasExplicitExclusions === false;
-    }, 'same-response Revive remains fail-closed while Engine roster and providers share pre-callback state');
+      });
+    } catch (error) {
+      transportRejection = error;
+    }
+    incompleteLegalSetError = transportRejection;
+    assert.ok(transportRejection, 'same-response Revive case must reject before selecting or submitting');
+    assert.equal(transportRejection.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+      'unexpected earlier transport failure: ' + JSON.stringify({
+        code: transportRejection.code,
+        message: transportRejection.message,
+        details: transportRejection.details
+      }));
+    assert.equal(transportRejection.runtimeSkillCount, 1);
+    assert.ok(Array.isArray(transportRejection.unresolvedSkillNames));
+    assert.ok(transportRejection.unresolvedSkillNames.includes('Revive'));
+    assert.equal(transportRejection.emptySetHasExplicitExclusions, false,
+      'an unresolved Revive must not be rewritten as an explicit exclusion');
 
     assert.equal(Object.isFrozen(observedNormalizedState), true,
       'transport passes its recursively frozen normalizer-issued state');

@@ -21,6 +21,7 @@
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { composeCaptureBackedActionResolvers, assertCaptureBackedActionResolverTable } = __require("src/core/native_transition.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
@@ -1711,6 +1712,10 @@ async function runGameClientEngineTurn({
     ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
   });
   gameClientState.freezeNormalizedR244State(descriptorState);
+  if (!SourceResponseIdentity.registerPreCallbackNormalizedR244State(descriptorState, payload)) {
+    fail('GAME_CLIENT_R244_PRECALLBACK_SNAPSHOT_REGISTRATION_FAILED',
+      'the current source response already has a different pre-callback snapshot registered');
+  }
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,

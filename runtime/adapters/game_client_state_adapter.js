@@ -1600,9 +1600,9 @@ function buildGameClientNativeEngineInput({
     if (suppliedNormalizedState === null || typeof suppliedNormalizedState !== 'object'
         || Array.isArray(suppliedNormalizedState)
         || !R244_FROZEN_NORMALIZED_STATES.has(suppliedNormalizedState)
-        || !SourceResponseIdentity.areSameSourceResponse(suppliedNormalizedState, payload)) {
+        || !SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(suppliedNormalizedState, payload)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
-        'pre-callback R244 state must be frozen and bound to the exact same source response');
+        'pre-callback R244 state must be the exact snapshot first registered by transport for this source response');
     }
     normalizedViewerBinding = readNormalizedR244CurrentViewerBinding(suppliedNormalizedState);
     const expectedViewerId = clientStateIdentityText(pageUserId, 'pageUserId');

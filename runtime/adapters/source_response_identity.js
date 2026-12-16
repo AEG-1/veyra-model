@@ -5,6 +5,10 @@
 // two separate polls may keep those values unchanged while me.skills changes.
 const responseIdentities = new WeakMap();
 const normalizedStates = new WeakMap();
+// A response can be normalized more than once by public/offline helpers. Only
+// the exact snapshot registered by the trusted transport before invoking a
+// page callback is authoritative for the Native Engine roster.
+const preCallbackNormalizedStates = new WeakMap();
 function requireObject(value, label) {
   if (value === null || typeof value !== 'object') {
     throw new TypeError(label + ' must be an object');
@@ -37,7 +41,28 @@ function areSameSourceResponse(normalizedState, sourcePayload) {
     && normalizedIdentity === payloadIdentity;
 }
 
+// First registration wins for the lifetime of this response object. A
+// callback may re-normalize a mutated payload, but that later state cannot
+// replace the transport's already-captured pre-callback snapshot.
+function registerPreCallbackNormalizedR244State(normalizedState, sourcePayload) {
+  requireObject(normalizedState, 'pre-callback R244 normalized state');
+  requireObject(sourcePayload, 'source response');
+  if (!areSameSourceResponse(normalizedState, sourcePayload)) return false;
+  const registered = preCallbackNormalizedStates.get(sourcePayload);
+  if (registered !== undefined) return registered === normalizedState;
+  preCallbackNormalizedStates.set(sourcePayload, normalizedState);
+  return true;
+}
+
+function isRegisteredPreCallbackNormalizedR244State(normalizedState, sourcePayload) {
+  if (normalizedState === null || typeof normalizedState !== 'object'
+      || sourcePayload === null || typeof sourcePayload !== 'object') return false;
+  return preCallbackNormalizedStates.get(sourcePayload) === normalizedState;
+}
+
 module.exports = Object.freeze({
   bindNormalizedR244State,
-  areSameSourceResponse
+  areSameSourceResponse,
+  registerPreCallbackNormalizedR244State,
+  isRegisteredPreCallbackNormalizedR244State
 });
