@@ -1383,7 +1383,7 @@ module.exports = Object.freeze({
   MIN_DECISIVE_CLUSTERS,
   providerIdentityFromLock,
   validatePrerequisites,
-  validateTrainingReceipt,
+  verifyTrainingReceipt,
   validateSelectionSeedInventory,
   buildCandidateShortlist,
   buildSelectionPlan,
