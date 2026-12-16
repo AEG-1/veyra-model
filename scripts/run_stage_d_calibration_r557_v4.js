@@ -1005,11 +1005,10 @@ function fitLogitCalibrationRegression(rows) {
       break;
     }
   }
-  return {
-    intercept: Number.isFinite(intercept) ? intercept : null,
-    slope: Number.isFinite(slope) ? slope : null,
-    converged
-  };
+  if (!converged || !Number.isFinite(intercept) || !Number.isFinite(slope)) {
+    return { intercept: null, slope: null, converged: false };
+  }
+  return { intercept, slope, converged: true };
 }
 function percentile(sorted, probability) {
   if (!sorted.length) return null;

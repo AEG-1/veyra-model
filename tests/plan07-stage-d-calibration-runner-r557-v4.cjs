@@ -224,6 +224,22 @@ for (let i = 1; i < metrics.adaptiveReliabilityBins.length; i += 1) {
     < metrics.adaptiveReliabilityBins[i].lowerProbability,
   'adaptive ECE must never split equal predicted probabilities across bins');
 }
+// Perfect separation has no finite unregularized logistic calibration
+// regression. Do not report the last finite Newton iterate as a fit or
+// include it in cluster-bootstrap intervals.
+const separatedRows = Array.from({ length: 12 }, (_, cluster) => [
+  { cluster: 'separated-root-' + cluster, y: 0, p: 0.1 },
+  { cluster: 'separated-root-' + cluster, y: 1, p: 0.9 }
+]).flat();
+const separatedMetrics = Runner.summarizeBinaryPredictionRows(separatedRows);
+assert.equal(separatedMetrics.calibrationRegressionConverged, false);
+assert.equal(separatedMetrics.calibrationIntercept, null);
+assert.equal(separatedMetrics.calibrationSlope, null);
+const separatedBootstrap = Runner.clusterBootstrapIntervals(separatedRows, 80);
+assert.ok(separatedBootstrap.validReplicates >= 64);
+assert.equal(separatedBootstrap.intervals.calibrationIntercept, null);
+assert.equal(separatedBootstrap.intervals.calibrationSlope, null);
+
 const bootstrapA = Runner.clusterBootstrapIntervals(metricRows, 80);
 const bootstrapB = Runner.clusterBootstrapIntervals(metricRows, 80);
 assert.deepEqual(bootstrapA, bootstrapB, 'cluster bootstrap must be deterministic');
