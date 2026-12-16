@@ -404,7 +404,8 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
   });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.ok(client, 'the maintained entry mounts the panel client against the host');
+  assert.ok(client, 'the maintained entry mounts the panel client against the host (bootstrap='
+    + (body.children[0]?.attributes?.['data-veyra-bootstrap-status'] || 'no-fallback') + ')');
   const pin = { pageUserId: '4401', myBattleSide: 'ally' };
   const validPayload = () => ({
     me: { user_id: 4401 },
