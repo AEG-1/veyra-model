@@ -1101,6 +1101,35 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
     'oversized target-array reflection must not mutate the caller roster');
 }
 
+// Record own-key inventories receive the same early bound as arrays.
+{
+  const fixture = baseRoster();
+  let recordDescriptorReads = 0;
+  const extension = new Proxy({}, {
+    ownKeys() {
+      return Array.from({ length: 4097 }, (_, index) => 'phantom_' + index);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      recordDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic oversized target-record key inventory',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'oversized record own-key inventories must fail before descriptor scanning');
+  assert.equal(recordDescriptorReads, 0,
+    'oversized record key lists must reject before any property descriptor read');
+}
+
 // The target-provider graph snapshot already detaches nested metadata before
 // validateTargetSpec creates targetMetadata. Keep a non-Aegis accessor canary
 // to guard this earlier shared snapshot boundary.
