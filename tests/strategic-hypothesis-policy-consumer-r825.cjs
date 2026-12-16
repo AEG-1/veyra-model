@@ -213,16 +213,22 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   assert.equal(unresolvedResult.probabilitiesAssigned, false);
   assert.equal(unresolvedResult.liveSubmissionAuthorized, false);
   assert.equal(unresolvedResult.policy.qualifiedWorldCount, 0);
-  assert.equal(unresolvedResult.policy.abstainedWorldCount, 0,
-    'outcome-unresolved worlds are not PolicyRuntime abstentions because no scorer is invoked');
+  assert.equal(unresolvedResult.policy.abstainedWorldCount, 3,
+    'the consumer records an unresolved-outcome disposition even though PolicyRuntime is not invoked');
   assert.equal(unresolvedResult.policy.evaluatorQualification, null);
   assert.ok(unresolvedResult.worldPolicyEvaluations.every(row =>
-    row.status === 'not_scored_no_outcome_resolvable_candidates'
-      && row.selectionStatus == null
+    row.status === 'abstained_unresolved_action_outcome'
+      && row.selectionStatus === 'abstain_unresolved_action_outcomes'
       && row.evaluatorQualification == null
       && row.candidateCount === 1
       && row.scoreableCandidateCount === 0
-      && row.candidateScores.length === 0));
+      && row.candidateScores.length === 1
+      && row.candidateScores[0].rankingEligible === false
+      && row.candidateScores[0].decisionScore == null
+      && row.candidateScores[0].decisionBasis === 'unresolved_action_outcome'
+      && row.candidateScores[0].rank == null
+      && row.candidateScores[0].reasonCode === 'FIXTURE_MECHANICS_UNAVAILABLE'
+      && row.candidateScores[0].unresolvedInputs.includes('enemy.attackCore')));
   assert.ok(unresolvedResult.ranking.candidateSetCoverage.allWorlds.every(row =>
     row.outcomeUnresolvedCandidateCount === 1 && row.scoredCandidateCount === 0));
   const unresolvedRow = unresolvedResult.ranking.rankedCandidates[0];
