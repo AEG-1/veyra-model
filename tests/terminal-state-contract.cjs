@@ -361,6 +361,51 @@ for (const slotVacant of ['true', 1, null]) {
     'Proxy reflection cannot be generically suppressed, but failure is normalized');
 }
 {
+  let codeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    enumerable: true,
+    get() {
+      codeReads += 1;
+      throw new Error('terminal boundary must not inspect thrown error fields');
+    }
+  });
+  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+    getPrototypeOf() {
+      throw hostileThrown;
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    proxy, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+  assert.equal(codeReads, 0,
+    'reflection failures are normalized without reading a thrown object code getter');
+}
+{
+  let codeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    enumerable: false,
+    get() {
+      codeReads += 1;
+      throw new Error('terminal boundary must not inspect thrown error fields');
+    }
+  });
+  const sourceRows = [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'enemy', alive: true, hp: 10 }
+  ];
+  const rows = new Proxy(sourceRows, {
+    getPrototypeOf() {
+      throw hostileThrown;
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: rows }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+  assert.equal(codeReads, 0,
+    'roster reflection failures are normalized without reading a thrown object code getter');
+}
+{
   const revokedRecord = Proxy.revocable({ combatants: activeRoster }, {});
   revokedRecord.revoke();
   assert.throws(() => evaluateTerminalState(revokedRecord.proxy),
