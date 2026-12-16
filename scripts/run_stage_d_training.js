@@ -505,8 +505,7 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
       calibration: false,
       finalTest: false,
       qualification: false,
-      productionSubmission: false,
-      productionActivation: false
+      productionSubmission: false
     },
     sourceSha256
   };
@@ -2270,9 +2269,9 @@ function runPreparedCell(api, cell, options) {
   }
 
   // A second candidate-vs-baseline tournament is additional compute beyond the
-  // frozen baseline self-play cap. The current Gate 0 draft intentionally has
-  // no budgets.candidateWpr field, so this path must remain NOT_RUN with zero
-  // extra pairs until that exact budget is reviewed and frozen.
+  // preregistered baseline self-play cap. No candidateWpr budget is currently
+  // defined, so this path remains NOT_RUN with zero extra pairs until a new
+  // versioned study budget includes it.
   let candidateWpr;
   if (!actionModel) {
     candidateWpr = {
@@ -2378,13 +2377,13 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, lockPath: null, checkLock: false, checkEntryGates: false };
+  const options = { output: null, writeLock: null, lockPath: null, checkLock: false, verifyPreregistration: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--check-lock') {
       options.checkLock = true;
-    } else if (arg === '--check-entry-gates') {
-      options.checkEntryGates = true;
+    } else if (arg === '--verify-preregistration') {
+      options.verifyPreregistration = true;
     } else if (arg === '--write-lock') {
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
@@ -2480,7 +2479,6 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     calibrationAccessed: false,
     modelSelectionAccessed: false,
     actionSubmissionEnabled: false,
-    productionActivationEnabled: false,
     source: {
       seedManifestSha256: prepared.seedManifestSha256,
       rootClusterManifest: prepared.rootClusterManifest,
@@ -2529,16 +2527,18 @@ function LearningDigest(Stack, value) {
 }
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
-  if (options.checkEntryGates) {
-    const lock = await validateTrainingRunLock(require(BUNDLE_PATH), options.lockPath || DEFAULT_TRAINING_LOCK_PATH);
-    const coverage = await validateCandidateCoverageReceiptR489(require(BUNDLE_PATH));
+  if (options.verifyPreregistration) {
+    const api = require(BUNDLE_PATH);
+    const lock = await validateTrainingRunLock(api, options.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+    const coverage = await loadCandidateCoverageForDevelopment(api);
     process.stdout.write(JSON.stringify({
-      status: 'entry_conditions_ready',
+      status: 'preregistration_verified',
       trainingLockSha256: lock.lockSha256,
       trainingLockIdentitySha256: lock.identitySha256,
-      candidateCoverageReceiptSha256: coverage.receiptSha256,
-      candidateCoverageScope: coverage.scope,
-      candidateCoverageCells: coverage.cells
+      candidateCoverageReceiptSha256: coverage?.receiptSha256 ?? null,
+      candidateCoverageScope: coverage?.scope ?? 'known_subset_diagnostic',
+      candidateCoverageCells: coverage?.cells ?? [],
+      actionSelectionQualification: coverage ? 'accepted_declared_domain_scope' : 'NOT_QUALIFIED_COVERAGE_NOT_ESTABLISHED'
     }, null, 2) + '\\n');
     return 0;
   }
