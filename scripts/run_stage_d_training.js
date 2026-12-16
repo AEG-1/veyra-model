@@ -437,7 +437,6 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
   'tests/plan07-stage-d-training-runner-contract.cjs',
-  'tests/candidate-wpr-budget-contract-r274.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
@@ -452,7 +451,6 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'training/pipeline/engine_simulator_root_source.js',
   'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
-  'training/pipeline/engine_stage1_candidate_wpr.js',
   'training/wpr/engine_selfplay_wpr_population.js',
   'src/strategy/engine_simulator_identity.js',
   'data/r173_simulator_identity.json',
@@ -598,15 +596,6 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
         maxPairs: 12,
         maxPlies: 160,
         seatSwapped: true
-      },
-      candidateWpr: {
-        maxPairs: 12,
-        maxPlies: 160,
-        maxMatches: 24,
-        maxRolloutRowsPerPolicy: 3840,
-        maxRolloutRowsTotal: 7680,
-        maxWprFits: 1,
-        wprTrainerOptionsRef: 'wprFit'
       },
       actionValue: {
         maxPlies: 120,
