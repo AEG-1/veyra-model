@@ -908,8 +908,11 @@ function applyCalibration(rawProbability, calibration) {
 }
 function validateFoldAssignments(calibration, rollouts, Stack) {
   const assignments = calibration?.modelBinding?.foldAssignments;
+  const publishedAssignments = calibration?.foldAssignments;
   const clusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
-  if (!Array.isArray(assignments) || assignments.length !== 24 || clusters.length !== 24
+  if (!Array.isArray(assignments) || !Array.isArray(publishedAssignments)
+      || assignments.length !== 24 || publishedAssignments.length !== 24
+      || clusters.length !== 24
       || calibration.foldCount !== 4 || calibration.modelBinding.foldCount !== 4) {
     fail('R495 requires exactly four deterministic folds over 24 distinct root clusters',
       'R495_FOLD_MATRIX_INVALID');
@@ -927,7 +930,7 @@ function validateFoldAssignments(calibration, rollouts, Stack) {
   }
   if (counts.some(count => count !== 6)
       || clusters.some(cluster => !byCluster.has(cluster))
-      || !same(assignments, calibration.modelBinding.foldAssignments, Stack)) {
+      || !same(assignments, publishedAssignments, Stack)) {
     fail('R369 calibration folds must hold exactly six independent root clusters each',
       'R495_FOLD_ASSIGNMENT_INVALID');
   }
