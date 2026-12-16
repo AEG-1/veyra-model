@@ -481,8 +481,10 @@ function buildDecisionPointIdentity(preflight, decisionCursor, sourceIdentity = 
     candidateCount: preflight.legalActions.length
   };
   if (sourceIdentity == null) return Object.freeze(derived);
-  if (sourceIdentity.actorId !== preflight.actorId
+  if (sourceIdentity.schema !== Ensemble.DECISION_POINT_SCHEMA
+      || sourceIdentity.actorId !== preflight.actorId
       || sourceIdentity.side !== preflight.side
+      || sourceIdentity.rootStateSha256 !== derived.rootStateSha256
       || sourceIdentity.candidateSetSha256 !== derived.candidateSetSha256
       || sourceIdentity.candidateCount !== derived.candidateCount
       || Runner.hashJson(sourceIdentity.decisionCursor) !== Runner.hashJson(decisionCursor)) {

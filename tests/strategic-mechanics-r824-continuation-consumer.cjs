@@ -304,6 +304,42 @@ function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   };
 }
 
+
+  
+// A caller-supplied decision-point identity must bind the exact current
+// post-owner-start root digest as well as actor, side, cursor and candidate set.
+// This adversarial adapter-boundary case keeps every other identity field
+// current while substituting only the root-state digest.
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider(args) {
+    const context = rolloutContextProvider(args);
+    const preflight = Runner.prepareCounterfactualRootDecision({
+      scenario: context.worlds[0].scenario,
+      legalActionsProvider: context.legalActionsProvider,
+      perspectiveSide: 'ally',
+      continuationPolicy: context.rolloutOptions.continuationPolicy,
+      maxCandidates: context.rolloutOptions.maxCandidates
+    });
+    assert.equal(preflight.actorId, actorId);
+    assert.equal(preflight.side, 'ally');
+    assert.notEqual(DIGEST('f'), preflight.decisionStateSha256);
+    context.decisionPointIdentity = {
+      schema: Ensemble.DECISION_POINT_SCHEMA,
+      actorId: preflight.actorId,
+      side: preflight.side,
+      decisionCursor: context.decisionCursor,
+      rootStateSha256: DIGEST('f'),
+      candidateSetSha256: Runner.hashJson(preflight.legalActions),
+      candidateCount: preflight.legalActions.length
+    };
+    return context;
+  }
+}), error => error?.code === 'STRATEGIC_R824_SOURCE_DECISION_POINT_MISMATCH',
+'R824 must reject a source decision point with a matching actor/candidate/cursor but a different root-state digest');
+
 const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
   actorId,
