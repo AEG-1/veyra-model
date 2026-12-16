@@ -138,9 +138,31 @@ function evaluateTerminalState(input = {}) {
   const winnerSide = captured.winnerSide === undefined ? null : captured.winnerSide;
   const explicitDraw = captured.explicitDraw === undefined ? false : captured.explicitDraw;
 
+  if (typeof matchEnded !== 'boolean') {
+    throw terminalInputError(
+      'matchEnded must be boolean when supplied',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'matchEnded'
+    );
+  }
+  if (typeof explicitDraw !== 'boolean') {
+    throw terminalInputError(
+      'explicitDraw must be boolean when supplied',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'explicitDraw'
+    );
+  }
+  if (winnerSide !== null && winnerSide !== ''
+      && winnerSide !== 'ally' && winnerSide !== 'enemy') {
+    throw terminalInputError(
+      'winnerSide must be ally, enemy, null, or empty',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'winnerSide'
+    );
+  }
+
   if (matchEnded === true) {
     const knownWinner = winnerSide === 'ally' || winnerSide === 'enemy';
-    if (winnerSide != null && winnerSide !== '' && !knownWinner) throw new TypeError('winnerSide must be ally, enemy, null, or empty');
     if (explicitDraw === true && knownWinner) throw new TypeError('A confirmed draw cannot also have a winning side');
     return {
       terminal: true,

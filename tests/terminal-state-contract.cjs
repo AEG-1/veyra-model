@@ -418,6 +418,44 @@ for (const slotVacant of ['true', 1, null]) {
     error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
 }
 
+// Terminal flags are typed observations, never truthy/falsy coercions.
+for (const value of ['false', 0, 1, null, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: true,
+    winnerSide: 'enemy',
+    explicitDraw: value,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'explicitDraw',
+  'non-boolean explicitDraw values must not create contradictory terminal labels');
+}
+for (const value of ['true', 0, 1, null, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: value,
+    winnerSide: 'enemy',
+    explicitDraw: false,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'matchEnded',
+  'non-boolean matchEnded values must not be coerced');
+}
+for (const value of [false, true, 0, 1, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: true,
+    winnerSide: value,
+    explicitDraw: false,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'winnerSide',
+  'winnerSide must be a captured primitive string or null');
+}
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: 'enemy', explicitDraw: false
+}).reason, 'captured_match_terminal');
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: null, explicitDraw: true
+}).reason, 'captured_match_draw');
+
 // Captured terminal outcomes remain independently authoritative.
 assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
 
