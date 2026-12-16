@@ -49,6 +49,18 @@ function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
 function digest(value) {
   return crypto.createHash('sha256').update(stable(value), 'utf8').digest('hex');
 }
+// A training receipt is persisted as JSON and verified later from the parsed
+// artifact. Normalize through that exact JSON boundary before hashing so
+// optional undefined object properties cannot be included in the producer's
+// digest and then silently omitted from the immutable artifact.
+function digestSerializedJson(value) {
+  const serialized = JSON.stringify(value);
+  if (typeof serialized !== 'string') {
+    fail('training receipt payload must be serializable JSON',
+      'STAGE_D_TRAINING_RECEIPT_NOT_SERIALIZABLE');
+  }
+  return digest(JSON.parse(serialized));
+}
 function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -2514,7 +2526,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     },
     cells
   };
-  const receipt = { ...receiptCore, receiptSha256: digest(receiptCore) };
+  const receipt = { ...receiptCore, receiptSha256: digestSerializedJson(receiptCore) };
   if (rawOptions.output) {
     const output = path.resolve(ROOT, rawOptions.output);
     fs.mkdirSync(path.dirname(output), { recursive: true });
@@ -2618,6 +2630,7 @@ module.exports = Object.freeze({
   validateCandidateCoverageReceiptR489,
   loadCandidateCoverageForDevelopment,
   digest,
+  digestSerializedJson,
   validatePrimaryActionTerminalTrace,
   projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
