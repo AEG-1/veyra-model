@@ -3279,6 +3279,124 @@ function runEngineSelfPlayMatch({
   };
 }
 
+function prepareCounterfactualRootDecision({
+  scenario,
+  legalActionsProvider,
+  perspectiveSide = 'ally',
+  continuationPolicy = 'material_baseline',
+  maxCandidates = 128,
+  chaosEruptionInputsProvider = null,
+  chaosRecoveryHealMultiplierProvider = null,
+  branchId = null
+} = {}) {
+  validateScenario(scenario, 0);
+  if (typeof legalActionsProvider !== 'function') {
+    throw new TypeError('legalActionsProvider is required for root decision preflight');
+  }
+  if (!SIDES.has(perspectiveSide)) {
+    throw new TypeError('perspectiveSide must be ally or enemy');
+  }
+  if (!['material_baseline', 'search_policy', 'actor_observable_policy'].includes(continuationPolicy)) {
+    throw new TypeError('continuationPolicy must explicitly identify the root lifecycle arm');
+  }
+  if (!Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 256) {
+    throw new RangeError('maxCandidates must be in [1,256]');
+  }
+  if (chaosEruptionInputsProvider != null && typeof chaosEruptionInputsProvider !== 'function') {
+    throw new TypeError('chaosEruptionInputsProvider must be a function or null');
+  }
+  if (chaosRecoveryHealMultiplierProvider != null
+      && typeof chaosRecoveryHealMultiplierProvider !== 'function') {
+    throw new TypeError('chaosRecoveryHealMultiplierProvider must be a function or null');
+  }
+
+  const rootActorId = String(scenario.initialActorId);
+  const rootActor = findUnit(scenario.initialState, rootActorId);
+  if (String(rootActor.side) !== perspectiveSide) {
+    const error = new Error(
+      `scenario ${scenario.scenarioId} initial actor ${rootActorId} is not on perspective side ${perspectiveSide}`
+    );
+    error.code = 'COUNTERFACTUAL_ROOT_ACTOR_SIDE_MISMATCH';
+    throw error;
+  }
+  if (rootActor.alive !== true || rootActor.hp <= 0 || rootActor.slotVacant === true) {
+    const error = new Error(
+      `scenario ${scenario.scenarioId} initial actor ${rootActorId} is not an actionable living combatant`
+    );
+    error.code = 'COUNTERFACTUAL_ROOT_ACTOR_NOT_ACTIONABLE';
+    throw error;
+  }
+
+  const resolvedBranchId = branchId == null
+    ? `${scenario.scenarioId}:counterfactual:root-preflight`
+    : requireText(branchId, 'branchId');
+  const rootDecisionState = clone(scenario.initialState);
+  const rootLifecycle = createScenarioNativeLifecycle({
+    scenario,
+    arm: continuationPolicy,
+    branchId: resolvedBranchId,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider
+  });
+  const preparedRoot = prepareNextScheduledActor(
+    rootDecisionState,
+    scenario.initiativeOrder.map(String),
+    null,
+    rootActorId,
+    rootLifecycle,
+    null,
+    resolvedBranchId + ':schedule'
+  );
+  if (!preparedRoot || String(preparedRoot.actorId) !== rootActorId) {
+    const error = new Error(
+      `scenario ${scenario.scenarioId} root actor is not the first actionable actor after owner-start preparation`
+    );
+    error.code = 'COUNTERFACTUAL_ROOT_ACTOR_NOT_FIRST_AFTER_PREPARATION';
+    error.expectedActorId = rootActorId;
+    error.actualActorId = preparedRoot?.actorId == null ? null : String(preparedRoot.actorId);
+    throw error;
+  }
+  validateInitialRoster(rootDecisionState);
+  const decisionStateSha256 = hashJson(rootDecisionState);
+  const provided = legalActionsProvider(clone(rootDecisionState), rootActorId, {
+    scenarioId: scenario.scenarioId,
+    phase: 'counterfactual_root_preflight',
+    ply: 0,
+    branchId: resolvedBranchId,
+    decisionStateSha256
+  });
+  const legalActions = validateActionSet(rootDecisionState, rootActorId, provided);
+  if (legalActions.length > maxCandidates) {
+    const error = new RangeError(
+      `scenario ${scenario.scenarioId} has ${legalActions.length} legal candidates; limit is ${maxCandidates}`
+    );
+    error.code = 'COUNTERFACTUAL_ROOT_CANDIDATE_LIMIT';
+    error.scenarioId = String(scenario.scenarioId);
+    error.legalActionCount = legalActions.length;
+    error.maxCandidates = maxCandidates;
+    throw error;
+  }
+  return {
+    scenarioId: String(scenario.scenarioId),
+    actorId: rootActorId,
+    side: String(rootActor.side),
+    branchId: resolvedBranchId,
+    decisionStateSha256,
+    decisionState: rootDecisionState,
+    legalActionSet: {
+      complete: provided.complete === true,
+      completeUnderProviderContract: provided.complete === true,
+      evidence: provided.evidence,
+      nativeDecisionBinding: provided.nativeDecisionBinding
+        ? clone(provided.nativeDecisionBinding) : null,
+      coverage: clone(provided.coverage),
+      legalActionCount: legalActions.length,
+      actionKeys: legalActions.map(action => counterfactualActionExecutionKey(action)).sort()
+    },
+    legalActions
+  };
+}
+
 function runCounterfactualActionComparison({
   scenarios,
   legalActionsProvider,
@@ -3398,60 +3516,23 @@ function runCounterfactualActionComparison({
   let totalBranches = 0;
 
   for (const scenario of validatedScenarios) {
-    const rootActorId = String(scenario.initialActorId);
-    const rootActor = findUnit(scenario.initialState, rootActorId);
-    if (String(rootActor.side) !== perspectiveSide) {
-      const error = new Error(`scenario ${scenario.scenarioId} initial actor ${rootActorId} is not on perspective side ${perspectiveSide}`);
-      error.code = 'COUNTERFACTUAL_ROOT_ACTOR_SIDE_MISMATCH';
-      throw error;
-    }
-    if (rootActor.alive !== true || rootActor.hp <= 0 || rootActor.slotVacant === true) {
-      const error = new Error(`scenario ${scenario.scenarioId} initial actor ${rootActorId} is not an actionable living combatant`);
-      error.code = 'COUNTERFACTUAL_ROOT_ACTOR_NOT_ACTIONABLE';
-      throw error;
-    }
-
-    // Enumerate root legality from the same post-owner-start state that every
-    // forced branch will actually use. Pre-preparation legality can differ when
-    // DOT, stun skips, queues, shields or owner clocks advance at the boundary.
-    const rootDecisionState = clone(scenario.initialState);
-    const rootLifecycle = createScenarioNativeLifecycle({
-      scenario, arm: continuationPolicy,
-      branchId: `${scenario.scenarioId}:counterfactual:root-preflight`,
-      chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider
+    const rootPreflight = prepareCounterfactualRootDecision({
+      scenario,
+      legalActionsProvider,
+      perspectiveSide,
+      continuationPolicy,
+      maxCandidates,
+      chaosEruptionInputsProvider,
+      chaosRecoveryHealMultiplierProvider
     });
-    const preparedRoot = prepareNextScheduledActor(
-      rootDecisionState, scenario.initiativeOrder.map(String), null, rootActorId,
-      rootLifecycle, null, `${scenario.scenarioId}:counterfactual:root-preflight:schedule`
-    );
-    if (!preparedRoot || String(preparedRoot.actorId) !== rootActorId) {
-      const error = new Error(`scenario ${scenario.scenarioId} root actor is not the first actionable actor after owner-start preparation`);
-      error.code = 'COUNTERFACTUAL_ROOT_ACTOR_NOT_FIRST_AFTER_PREPARATION';
-      error.expectedActorId = rootActorId;
-      error.actualActorId = preparedRoot?.actorId == null ? null : String(preparedRoot.actorId);
-      throw error;
-    }
-    validateInitialRoster(rootDecisionState);
-    const rootDecisionStateHash = hashJson(rootDecisionState);
-    const rootProvided = legalActionsProvider(clone(rootDecisionState), rootActorId, {
-      scenarioId: scenario.scenarioId,
-      phase: 'counterfactual_root_preflight',
-      ply: 0,
-      branchId: `${scenario.scenarioId}:counterfactual:root-preflight`,
-      decisionStateSha256: rootDecisionStateHash
-    });
-    const rootActions = validateActionSet(rootDecisionState, rootActorId, rootProvided);
-    if (rootActions.length > maxCandidates) {
-      const error = new RangeError(`scenario ${scenario.scenarioId} has ${rootActions.length} legal candidates; limit is ${maxCandidates}`);
-      error.code = 'COUNTERFACTUAL_ROOT_CANDIDATE_LIMIT';
-      error.scenarioId = String(scenario.scenarioId);
-      error.legalActionCount = rootActions.length;
-      error.maxCandidates = maxCandidates;
-      throw error;
-    }
+    const rootActorId = rootPreflight.actorId;
+    const rootDecisionState = rootPreflight.decisionState;
+    const rootDecisionStateHash = rootPreflight.decisionStateSha256;
+    const rootProvided = rootPreflight.legalActionSet;
+    const rootActions = rootPreflight.legalActions;
     totalBranches += rootActions.length;
     if (totalBranches > maxTotalBranches) {
-      const error = new RangeError(`comparison requires ${totalBranches} branches; limit is ${maxTotalBranches}`);
+      const error = new RangeError('comparison requires ' + totalBranches + ' branches; limit is ' + maxTotalBranches);
       error.code = 'COUNTERFACTUAL_TOTAL_BRANCH_LIMIT';
       error.totalBranches = totalBranches;
       error.maxTotalBranches = maxTotalBranches;
@@ -3822,6 +3903,7 @@ module.exports = {
   ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
   runPairedCounterfactualSimulations,
   runCounterfactualActionComparison,
+  prepareCounterfactualRootDecision,
   counterfactualActionExecutionKey,
   buildActorObservableSelectorInput,
   hashJson,
