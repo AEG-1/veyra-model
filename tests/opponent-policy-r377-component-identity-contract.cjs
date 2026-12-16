@@ -789,6 +789,68 @@ function compose(enginePolicy, gameManagedPolicy) {
   assert.notEqual(hybridPolicy.configSha256, gameManagedControl.configSha256,
     'the R377 composition and all-game-managed control require distinct immutable policy identities');
 
+  // R378 turns an explicitly source-classified timeout/action trace into
+  // minimal R376 rotation hypotheses. This fixture is intentionally synthetic
+  // and remains a simulator assumption, never a historical observation.
+  const syntheticTimeoutTrace = [
+    {
+      explicitTimeoutMessage: true,
+      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+      matchId: 'r824-r378-synthetic-match',
+      actorId: 'r824-r378-synthetic-timeout-actor',
+      timeoutActorId: 'r824-r378-synthetic-timeout-actor',
+      turnNo: 1,
+      timeoutTurnNo: 1,
+      timeoutLogId: 100,
+      logId: 101,
+      timestamp: 1000,
+      actorClass: 'Paladin',
+      mode: 'team',
+      skillName: 'Power Slash',
+      tokensBefore: 100,
+      resourceBefore: 100,
+      resourceMax: 100,
+      kind: 'atk'
+    },
+    {
+      explicitTimeoutMessage: true,
+      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+      matchId: 'r824-r378-synthetic-match',
+      actorId: 'r824-r378-synthetic-timeout-actor',
+      timeoutActorId: 'r824-r378-synthetic-timeout-actor',
+      turnNo: 1,
+      timeoutTurnNo: 1,
+      timeoutLogId: 102,
+      logId: 103,
+      timestamp: 1100,
+      actorClass: 'Paladin',
+      mode: 'team',
+      skillName: 'Power Slash',
+      tokensBefore: 88,
+      resourceBefore: 100,
+      resourceMax: 100,
+      kind: 'atk'
+    }
+  ];
+  const inferredPolicySet = r824Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-synthetic-timeout',
+    actorRef: 'self:1',
+    traceRows: syntheticTimeoutTrace,
+    sourceEvidenceRef: 'fixture://r824/r378/synthetic-timeout-rotation',
+    sourceEvidenceSha256: r824Runner.hashJson(syntheticTimeoutTrace),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 104, timestamp: 1200, turnNo: 1 },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  assert.equal(inferredPolicySet.qualification, 'hypothesis_only_observed_behavior_proxy');
+  assert.equal(inferredPolicySet.sourceEvidence.evidenceClass, 'simulator_assumption');
+  assert.equal(inferredPolicySet.hypotheses.length, 1);
+  assert.deepEqual(inferredPolicySet.hypotheses[0].rotationSlots, ['Power Slash']);
+  assert.equal(inferredPolicySet.hypotheses[0].targetType, null);
+  const evidenceInformedPolicy = inferredPolicySet.policies[0];
+  assert.equal(evidenceInformedPolicy.id, inferredPolicySet.hypotheses[0].policyId);
+
   const capturedComparisons = [];
   const originalRunCounterfactualActionComparison = r824Runner.runCounterfactualActionComparison;
   let evaluation;
@@ -804,7 +866,7 @@ function compose(enginePolicy, gameManagedPolicy) {
     };
     evaluation = r824Ensemble.runOpponentPolicyEnsemble({
       worlds,
-      opponentPolicies: [hybridPolicy, gameManagedControl],
+      opponentPolicies: [hybridPolicy, gameManagedControl, evidenceInformedPolicy],
       legalActionsProvider,
       verifiedRootLegalActions: rootCandidates,
       verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -815,24 +877,24 @@ function compose(enginePolicy, gameManagedPolicy) {
       continuationPolicy: 'material_baseline',
       horizonPlies: 32,
       maxCandidates: 2,
-      maxCells: 4,
-      maxTotalBranches: 8
+      maxCells: 6,
+      maxTotalBranches: 12
     });
   } finally {
     r824Runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
   }
 
   assert.deepEqual(evaluation.evaluation.coverage, {
-    expectedCellCount: 4,
-    completedCellCount: 4,
+    expectedCellCount: 6,
+    completedCellCount: 6,
     missingCellKeys: [],
     gridComplete: true
   }, 'R377 must complete both policies in both paired opponent-state worlds: '
     + JSON.stringify(evaluation.diagnostics.cells));
-  assert.equal(evaluation.evaluation.worldCells.length, 4);
-  assert.equal(capturedComparisons.length, 4);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 8);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 8);
+  assert.equal(evaluation.evaluation.worldCells.length, 6);
+  assert.equal(capturedComparisons.length, 6);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
@@ -860,11 +922,18 @@ function compose(enginePolicy, gameManagedPolicy) {
           'R377 must route self:1 to the Engine component and preserve its current legal Power Slash choice');
         assert.equal(managedResponses[0].skill, 'Slash',
           'R377 must route self:2 to its independent game-managed R376 component');
-      } else {
+      } else if (cell.opponentPolicyIdentity.id === gameManagedControl.id) {
         assert.equal(engineResponses[0].skill, 'Slash',
           'the all-game-managed control must use its declared Slash rotation for self:1');
         assert.equal(managedResponses[0].skill, 'Slash',
           'the all-game-managed control must use its declared Slash rotation for self:2');
+      } else if (cell.opponentPolicyIdentity.id === evidenceInformedPolicy.id) {
+        assert.equal(engineResponses[0].skill, 'Power Slash',
+          'R378 must replay the synthetic timeout-derived Power Slash rotation through the current legal candidate set');
+        assert.equal(managedResponses[0].skill, 'Slash',
+          'R378 must keep other actors on the explicit default R376 profile');
+      } else {
+        assert.fail('R824 returned an undeclared R377/R376/R378 response-policy identity');
       }
       const terminal = trace.events.filter(event => event.type === 'terminal').at(-1);
       assert.ok(terminal && terminal.outcomeKnown === true,
@@ -882,7 +951,7 @@ function compose(enginePolicy, gameManagedPolicy) {
   const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
   );
-  assert.equal(receipts.length, 8);
+  assert.equal(receipts.length, 12);
   for (const receipt of receipts) {
     assert.ok(r824Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
     assert.strictEqual(r824Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
@@ -899,11 +968,12 @@ function compose(enginePolicy, gameManagedPolicy) {
       featureCutoff: 'pre_action_exclusive',
       postDecisionOutcomeIncluded: false
     }), receipt);
-    assert.ok([hybridPolicy.id, gameManagedControl.id].includes(receipt.opponentPolicyIdentity.id),
-      'each receipt must retain the exact policy identity that produced its world-policy cell');
+    assert.ok([hybridPolicy.id, gameManagedControl.id, evidenceInformedPolicy.id]
+      .includes(receipt.opponentPolicyIdentity.id),
+    'each receipt must retain the exact policy identity that produced its world-policy cell');
   }
   process.stdout.write(
-    'R824 R377 Engine hybrid integration passed: 2 paired opponent-state worlds × Engine/game-managed and all-game-managed policies; actor routing, independent component instances, 4 complete cells and 8 branded continuation receipts; synthetic-only.\n'
+    'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells and 12 branded continuation receipts; synthetic-only.\n'
   );
 }
 
