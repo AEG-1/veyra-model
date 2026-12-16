@@ -407,39 +407,40 @@ console.log(
   // R378's target-rule hypotheses are derived only from complete, bounded
   // decision-time target sets. The fixture remains a simulator assumption,
   // and the posterior ranking is not exposed as policy probabilities.
-  const targetEvidenceCandidates = [
-    { key: ROOT_ID, hp: 100000, slot: 2, role: 'Warrior' },
-    { key: FRONT_ID, hp: 1, slot: 1, role: 'Warrior' },
-    { key: LOW_HP_ID, hp: 10000, slot: 3, role: 'Warrior' }
-  ];
-  const candidateSetSha256 = runner.hashJson(targetEvidenceCandidates);
   const syntheticTargetTrace = [
-    { skillName: 'Slash', tokensBefore: 100, timeoutLogId: 100, logId: 101, timestamp: 1000 },
-    { skillName: 'Judgment Bash', tokensBefore: 100, timeoutLogId: 102, logId: 103, timestamp: 1100 },
-    { skillName: 'Slash', tokensBefore: 95, timeoutLogId: 104, logId: 105, timestamp: 1200 },
-    { skillName: 'Judgment Bash', tokensBefore: 95, timeoutLogId: 106, logId: 107, timestamp: 1300 }
-  ].map(row => ({
-    explicitTimeoutMessage: true,
-    controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
-    matchId: 'r824-r378-synthetic-target-match',
-    actorId: 'r824-r378-synthetic-target-actor',
-    timeoutActorId: 'r824-r378-synthetic-target-actor',
-    turnNo: 1,
-    timeoutTurnNo: 1,
-    ...row,
-    actorClass: 'Paladin',
-    mode: 'team',
-    resourceBefore: 100,
-    resourceMax: 100,
-    kind: 'atk',
-    targetId: ROOT_ID,
-    targetObservation: {
-      schema: 'veyra.r378.observed_target_decision.v1',
-      candidateSetSha256,
-      candidates: structuredClone(targetEvidenceCandidates),
-      targetKey: ROOT_ID
-    }
-  }));
+    { skillName: 'Slash', tokensBefore: 100, rootHpBefore: 100000, timeoutLogId: 100, logId: 101, timestamp: 1000 },
+    { skillName: 'Judgment Bash', tokensBefore: 100, rootHpBefore: 97000, timeoutLogId: 102, logId: 103, timestamp: 1100 },
+    { skillName: 'Slash', tokensBefore: 95, rootHpBefore: 94000, timeoutLogId: 104, logId: 105, timestamp: 1200 },
+    { skillName: 'Judgment Bash', tokensBefore: 95, rootHpBefore: 91000, timeoutLogId: 106, logId: 107, timestamp: 1300 }
+  ].map(row => {
+    const targetEvidenceCandidates = [
+      { key: ROOT_ID, hp: row.rootHpBefore, slot: 2, role: 'Warrior' },
+      { key: FRONT_ID, hp: 1, slot: 1, role: 'Warrior' },
+      { key: LOW_HP_ID, hp: 10000, slot: 3, role: 'Warrior' }
+    ];
+    return {
+      explicitTimeoutMessage: true,
+      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+      matchId: 'r824-r378-synthetic-target-match',
+      actorId: 'r824-r378-synthetic-target-actor',
+      timeoutActorId: 'r824-r378-synthetic-target-actor',
+      turnNo: 1,
+      timeoutTurnNo: 1,
+      ...row,
+      actorClass: 'Paladin',
+      mode: 'team',
+      resourceBefore: 100,
+      resourceMax: 100,
+      kind: 'atk',
+      targetId: ROOT_ID,
+      targetObservation: {
+        schema: 'veyra.r378.observed_target_decision.v1',
+        candidateSetSha256: runner.hashJson(targetEvidenceCandidates),
+        candidates: targetEvidenceCandidates,
+        targetKey: ROOT_ID
+      }
+    };
+  });
   const inferredTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
     idPrefix: 'r824-r378-synthetic-target-alternatives',
     actorRef: 'self:1',
@@ -459,7 +460,7 @@ console.log(
   assert.equal(inferredTargetPolicySet.traceIdentity.targetDecisionCoverageComplete, true);
   assert.equal(inferredTargetPolicySet.targetBehavior.status,
     'observed_target_rule_alternatives');
-  assert.equal(inferredTargetPolicySet.targetBehavior.informativeDecisionCount, 1);
+  assert.equal(inferredTargetPolicySet.targetBehavior.informativeDecisionCount, 4);
   assert.equal(inferredTargetPolicySet.targetBehavior.posteriorWeightsExposed, false);
   assert.equal(inferredTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
 
@@ -573,10 +574,9 @@ console.log(
     assert.ok([ROOT_ID, FRONT_ID, LOW_HP_ID].includes(String(firstResponse.targetId)),
       'each inferred target choice must stay in the current Engine-legal ally set');
 
-    const hypothesis = hypothesisByType.get(cell.opponentPolicyIdentity.id
-      ? (inferredTargetPolicySet.hypotheses.find(row =>
-        row.policyDescriptor.id === cell.opponentPolicyIdentity.id)?.targetType || null)
-      : null);
+    assert.equal(cell.candidateOutcomes.length, 1);
+    assert.equal(cell.candidateOutcomes[0].complete, true);
+    assert.equal(cell.candidateOutcomes[0].terminal, true);
     if (cell.opponentPolicyIdentity.id === frontTargetPolicy.id) {
       assert.equal(firstResponse.targetId, FRONT_ID,
         'the R376 front-slot control must select the current front ally');
