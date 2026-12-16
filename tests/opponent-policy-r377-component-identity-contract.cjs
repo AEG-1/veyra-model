@@ -899,8 +899,8 @@ function compose(enginePolicy, gameManagedPolicy) {
       featureCutoff: 'pre_action_exclusive',
       postDecisionOutcomeIncluded: false
     }), receipt);
-    assert.equal(receipt.opponentPolicyIdentity.id, hybridPolicy.id
-      || receipt.opponentPolicyIdentity.id === gameManagedControl.id);
+    assert.ok([hybridPolicy.id, gameManagedControl.id].includes(receipt.opponentPolicyIdentity.id),
+      'each receipt must retain the exact policy identity that produced its world-policy cell');
   }
   process.stdout.write(
     'R824 R377 Engine hybrid integration passed: 2 paired opponent-state worlds × Engine/game-managed and all-game-managed policies; actor routing, independent component instances, 4 complete cells and 8 branded continuation receipts; synthetic-only.\n'
