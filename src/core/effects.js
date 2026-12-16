@@ -5576,9 +5576,15 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   return { nextEffects, counterUpdates };
 }
 
-function advanceApplierAction(units, applierId, { eligibleEffectRows = null } = {}) {
+function advanceApplierAction(units, applierId, {
+  eligibleEffectRows = null,
+  advanceAegis = true
+} = {}) {
   if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof WeakSet)) {
     throw new TypeError('eligibleEffectRows must be a WeakSet when supplied');
+  }
+  if (typeof advanceAegis !== 'boolean') {
+    throw new TypeError('advanceAegis must be boolean');
   }
   const unitList = Array.from(units || []);
   const expired = [];
@@ -5700,7 +5706,7 @@ function advanceApplierAction(units, applierId, { eligibleEffectRows = null } = 
   // requires the complete roster to be branded before touching a ledger.
   const aegisOwnedParticipants = unitList.filter(unit => unit
     && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
-  if (aegisOwnedParticipants.length) {
+  if (advanceAegis && aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
