@@ -913,6 +913,54 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(ranking.recommendation.candidateHandle, null);
 }
 
+// Engine candidates can remain legal while their mechanics outcome is unrankable.
+// Preserve that world-local uncertainty instead of rejecting the whole candidate
+// union or silently omitting the candidate from the declared world.
+{
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ worldIndex, legalActions: candidates }) {
+      return {
+        rankedActions: candidates.map((action, index) => {
+          const unscorable = worldIndex === 1 && index === 0;
+          return {
+            action,
+            rankingEligible: !unscorable,
+            decisionScore: unscorable ? null : (index === 0 ? 0.8 : 0.4),
+            ...(unscorable ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['target.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const first = ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:0');
+  assert.equal(first.status, 'ranked');
+  assert.equal(first.availabilityStatus, 'always_available');
+  assert.equal(first.worldCount, 2,
+    'an unrankable Engine outcome must not be counted as a scored world');
+  assert.equal(first.outcomeUnresolvedWorldCount, 1);
+  assert.deepEqual(first.availabilityByWorld.map(row => row.status),
+    ['available', 'outcome_unresolved', 'available']);
+  assert.equal(first.availabilityByWorld[1].reasonCode,
+    'incomplete_mechanic_state_abstention');
+  assert.deepEqual(first.availabilityByWorld[1].unresolvedInputs, ['target.poisonTurns']);
+  assert.deepEqual(first.availabilityByWorld[1].scoringDisposition, {
+    status: 'unscorable_engine_outcome',
+    reasonCode: 'incomplete_mechanic_state_abstention',
+    decisionBasis: 'incomplete_mechanic_state_abstention'
+  });
+  assert.equal(ranking.worldCandidateCounts[1].scoreableCandidateCount, 2);
+  assert.equal(ranking.worldCandidateCounts[1].scoredCandidateCount, 1);
+  assert.equal(ranking.worldCandidateCounts[1].engineUnscorableCandidateCount, 1);
+  assert.equal(ranking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.equal(ranking.recommendation.unresolvedCandidates[0].unresolvedWorldCount, 1);
+}
 // A per-world action source is synchronous and cannot substitute another actor.
 {
   assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({

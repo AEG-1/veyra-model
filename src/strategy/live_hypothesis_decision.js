@@ -594,9 +594,10 @@ function scoreLiveCandidatesAcrossHypotheses({
         unresolvedInputs: inputs.slice()
       });
     });
+    const worldAvailabilityByKey = new Map();
     for (const [key, aggregate] of perCandidate.entries()) {
       const unresolvedOutcome = outcomeUnresolvedByKey.get(key);
-      aggregate.availabilityByWorld.push({
+      const availability = {
         scenarioId: String(scenario.scenarioId),
         status: !worldKeySet.has(key) ? 'not_available'
           : unresolvedOutcome ? 'outcome_unresolved' : 'available',
@@ -608,18 +609,23 @@ function scoreLiveCandidatesAcrossHypotheses({
           reasonCode: unresolvedOutcome.reasonCode,
           unresolvedInputs: unresolvedOutcome.unresolvedInputs.slice()
         } : {})
-      });
+      };
+      aggregate.availabilityByWorld.push(availability);
+      if (worldKeySet.has(key)) worldAvailabilityByKey.set(key, availability);
     }
     const scoreableCandidateKeys = worldKeys.filter(key => !outcomeUnresolvedByKey.has(key));
     const scoreableCandidateKeySet = new Set(scoreableCandidateKeys);
     const scoreableActions = worldActions.filter((action, index) =>
       !outcomeUnresolvedByKey.has(worldKeys[index]));
-    worldCandidateCounts.push({
+    const worldCount = {
       scenarioId: String(scenario.scenarioId),
       candidateCount: worldActions.length,
       scoreableCandidateCount: scoreableActions.length,
+      scoredCandidateCount: 0,
+      engineUnscorableCandidateCount: 0,
       outcomeUnresolvedCandidateCount: outcomeUnresolvedByKey.size
-    });
+    };
+    worldCandidateCounts.push(worldCount);
     if (scoreableCandidateKeys.length === 0) {
       worldBestHandles.push(null);
       continue;
@@ -651,6 +657,36 @@ function scoreLiveCandidatesAcrossHypotheses({
         throw new TypeError('live hypothesis world changed its outcome-resolvable candidate set');
       }
       seen.add(key);
+      if (row.rankingEligible === false) {
+        const availability = worldAvailabilityByKey.get(key);
+        if (!availability) throw new Error('live hypothesis candidate is missing its world availability receipt');
+        const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+          ? row.decisionBasis : null;
+        const inputValidationCode = typeof row.inputValidation?.code === 'string'
+          ? row.inputValidation.code : null;
+        const reasonCode = inputValidationCode
+          || (typeof row.deterministic?.reasonCode === 'string' ? row.deterministic.reasonCode : null)
+          || decisionBasis || 'engine_outcome_not_rankable';
+        const unresolvedSource = Array.isArray(row.procResolutionUncertainty)
+          ? row.procResolutionUncertainty
+          : (Array.isArray(row.deterministic?.unresolvedInputs)
+              ? row.deterministic.unresolvedInputs : []);
+        const unresolvedInputs = [...new Set(unresolvedSource.map(item =>
+          typeof item === 'string' ? item
+            : (item && typeof item.field === 'string' ? item.field : null)
+        ).filter(value => typeof value === 'string' && value.trim()))].sort();
+        availability.status = 'outcome_unresolved';
+        availability.reasonCode = reasonCode;
+        availability.unresolvedInputs = unresolvedInputs;
+        availability.scoringDisposition = {
+          status: 'unscorable_engine_outcome',
+          reasonCode,
+          ...(decisionBasis ? { decisionBasis } : {}),
+          ...(inputValidationCode ? { inputValidationCode } : {})
+        };
+        worldCount.engineUnscorableCandidateCount += 1;
+        return null;
+      }
       if (!Number.isFinite(row.decisionScore)) {
         throw new TypeError('live hypothesis world returned an invalid candidate score');
       }
@@ -659,7 +695,9 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (seen.size !== scoreableCandidateKeys.length) {
       throw new TypeError('live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
-    const scoredRows = rows.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const scoredRows = rows.filter(Boolean)
+      .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    worldCount.scoredCandidateCount = scoredRows.length;
     const bestScore = scoredRows[0]?.score ?? null;
     const bestRows = bestScore == null ? [] : scoredRows.filter(row => row.score === bestScore);
     worldBestHandles.push(bestRows.length === 1 ? candidateByKey.get(bestRows[0].key).handle : null);
@@ -748,7 +786,8 @@ function scoreLiveCandidatesAcrossHypotheses({
         world.status === 'outcome_unresolved').map(world => ({
         scenarioId: world.scenarioId,
         reasonCode: world.reasonCode,
-        unresolvedInputs: world.unresolvedInputs
+        unresolvedInputs: world.unresolvedInputs,
+        ...(world.scoringDisposition ? { scoringDisposition: world.scoringDisposition } : {})
       }))
     })),
     liveSubmissionAuthorized: false
