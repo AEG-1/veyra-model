@@ -5915,7 +5915,7 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
     assert.equal(liveResult.decision.chosenDecisionBasis,
-      'live_hypothesis_conditional_modeled_world_min_score');
+      'live_hypothesis_conditional_world_union_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
     assert.equal(liveProviderCallCount, 4,
       'the maintained Native provider runs once for the baseline and independently for each of the three mechanics worlds');
