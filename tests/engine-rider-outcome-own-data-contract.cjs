@@ -425,7 +425,24 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     });
     Object.setPrototypeOf(defender, prototype);
     assertNativeMechanicRejected('Burn inherited clock', [actor, defender], action,
-      'burnTurns', 'missing_own_data', () => getterReads);
+      'burnTurns', 'inherited', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-unknown-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-unknown-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    delete defender.stunTurns;
+    const roster = [actor, defender];
+    const result = nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55820),
+      eventKey: 'native-mechanic-unknown-stun'
+    });
+    assert.ok(result.uncertainty.includes('native_mechanic_state_unknown:stunTurns'),
+      'a missing legacy mechanic remains explicitly unknown rather than being treated as an observed zero');
+    const projectedDefender = result.afterState.find(unit => unit.id === defender.id);
+    assert.equal(Object.prototype.hasOwnProperty.call(projectedDefender, 'stunTurns'), false,
+      'Native must not materialize a missing Stun counter as zero');
   }
 
   {
