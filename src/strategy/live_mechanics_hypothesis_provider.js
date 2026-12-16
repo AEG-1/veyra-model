@@ -133,6 +133,12 @@ function reconcileAegisSessionActionRows({
       : ['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'].includes(kind)
         ? 'support' : null;
     if (observationKind == null) return null;
+    const hasDetailsField = readOwnDataValue(sourceRow, 'hasDetails');
+    if (!hasDetailsField.valid || hasDetailsField.value !== true) return null;
+    if (observationKind === 'attack') {
+      const hasFormulaField = readOwnDataValue(sourceRow, 'hasFormula');
+      if (!hasFormulaField.valid || hasFormulaField.value !== true) return null;
+    }
 
     const logIdField = readOwnDataValue(sourceRow, 'logId');
     const logId = logIdField.value;
