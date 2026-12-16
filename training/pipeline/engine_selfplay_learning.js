@@ -469,6 +469,10 @@ function validateActionValueModel(model) {
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     candidateSetMode:model.candidateSetMode,candidateSetScopeCounts:model.candidateSetScopeCounts,incompleteCandidateSetRowCount:model.incompleteCandidateSetRowCount,
     globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible,
+    ...(hasOutcomeCoverageCounts ? {
+      incompleteCandidateOutcomeRowCount,
+      excludedCandidateOutcomeCount
+    } : {}),
     ...(trainerOptions ? { trainerOptions } : {}),
     ...(rankingTrainerOptions ? {
       rankingObjective: model.rankingObjective,
