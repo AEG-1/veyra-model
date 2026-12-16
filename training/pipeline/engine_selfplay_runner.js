@@ -153,7 +153,12 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
   // Some Engine test/build hosts provide a module resolver that returns a
   // fresh module instance for each lookup. Cache the exact registered export
   // so a callback returned to a caller remains referentially identical when
-  // normalizeRolloutFeatureProviderIdentity resolvefunction resolveRegisteredCandidateContinuationFeatureProvider(
+  // normalizeRolloutFeatureProviderIdentity resolves the registry again.
+  resolvedRegisteredRolloutFeatureProviders.set(id, resolved);
+  return resolved;
+}
+
+function resolveRegisteredCandidateContinuationFeatureProvider(
   providerId = 'veyra-candidate-continuation-public-sequence-features'
 ) {
   const id = requireText(providerId, 'candidateContinuationFeatureProviderId');
@@ -177,11 +182,18 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     throw new TypeError('registered candidate-continuation feature provider module/export/config/source differs from its static registry');
   }
   return Object.freeze({
-    id, moduleId: registered.moduleId, exportName: registered.exportName, provider,
-    version, schema, configSha256, sourceSha256: registered.sourceSha256,
+    id,
+    moduleId: registered.moduleId,
+    exportName: registered.exportName,
+    provider,
+    version,
+    schema,
+    configSha256,
+    sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(featureNames.slice())
   });
 }
+
 function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   if (provider == null) {
     if (identity != null) throw new TypeError('rolloutFeatureProviderIdentity requires a rolloutFeatureProvider callback');
