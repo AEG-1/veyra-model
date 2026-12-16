@@ -1094,12 +1094,28 @@ function evaluateCandidateGroup(group, rows, Stack) {
     }
   };
 }
-function validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, Stack) {
+function validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, Stack,
+  expectedPolicyIdentity) {
   if (!Array.isArray(rows)) {
     fail('selection WPR rollouts must be an array', 'R494_MODEL_SELECTION_ROLLOUTS_INVALID');
   }
+  if (!isRecord(expectedPolicyIdentity)
+      || typeof expectedPolicyIdentity.id !== 'string'
+      || !expectedPolicyIdentity.id
+      || typeof expectedPolicyIdentity.version !== 'string'
+      || !expectedPolicyIdentity.version
+      || !/^[a-f0-9]{64}$/i.test(expectedPolicyIdentity.configSha256 || '')) {
+    fail('selection rollouts require an exact expected policy identity',
+      'R494_MODEL_SELECTION_POLICY_IDENTITY_INVALID');
+  }
   for (const row of rows) {
     Stack.Learning.validateRollout(row);
+    if (row.policyId !== expectedPolicyIdentity.id
+        || row.policyVersion !== expectedPolicyIdentity.version
+        || row.policyConfigSha256 !== expectedPolicyIdentity.configSha256) {
+      fail('selection rollout policy identity differs from the model-selection policy group',
+        'R494_MODEL_SELECTION_POLICY_PROVENANCE_MISMATCH');
+    }
     const root = rootsByCluster.get(row.initialStateCluster);
     if (!root || root.splitPartition !== 'model_selection'
         || trainingClusters.has(row.initialStateCluster)
@@ -1207,15 +1223,42 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
         populationRootReceiptSha256: scenario.populationRootReceiptSha256
       }
     ]));
+    const declaredPoliciesByKey = new Map([
+      cell.policies.policyA,
+      cell.policies.policyB
+    ].map(policy => {
+      const identity = {
+        id: policy.id,
+        version: policy.version,
+        configSha256: policy.configSha256
+      };
+      return [`${identity.id}@${identity.version}:${identity.configSha256}`, identity];
+    }));
+    if (declaredPoliciesByKey.size !== 2) {
+      fail('selection tournament requires two distinct declared policy identities',
+        'R494_MODEL_SELECTION_POLICY_IDENTITY_INVALID');
+    }
     const policyGroups = [];
     for (const [policyKey, rows] of Object.entries(tournament.rolloutsByPolicy || {}).sort((a, b) =>
       a[0].localeCompare(b[0]))) {
-      validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, runtime);
+      const expectedPolicyIdentity = declaredPoliciesByKey.get(policyKey);
+      if (!expectedPolicyIdentity) {
+        fail('selection tournament emitted rollouts for an undeclared policy identity',
+          'R494_MODEL_SELECTION_POLICY_PROVENANCE_MISMATCH');
+      }
+      validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, runtime,
+        expectedPolicyIdentity);
     }
     for (const group of shortlist.candidateGroups.filter(row =>
       row.descriptor.cellKey === cell.key)) {
+      const expectedPolicyIdentity = declaredPoliciesByKey.get(group.descriptor.policyKey);
+      if (!expectedPolicyIdentity || !same(expectedPolicyIdentity, group.descriptor.policyIdentity)) {
+        fail('trained WPR candidate group is not bound to either declared tournament policy',
+          'R494_MODEL_SELECTION_POLICY_PROVENANCE_MISMATCH');
+      }
       const policyRows = tournament.rolloutsByPolicy[group.descriptor.policyKey] || [];
-      validateEvaluationRollouts(policyRows, rootsByCluster, cell, trainingClusters, runtime);
+      validateEvaluationRollouts(policyRows, rootsByCluster, cell, trainingClusters, runtime,
+        expectedPolicyIdentity);
       const evaluation = evaluateCandidateGroup(group, policyRows, runtime);
       policyGroups.push(Object.assign({}, group.descriptor, evaluation));
     }
