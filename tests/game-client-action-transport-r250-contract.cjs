@@ -8680,8 +8680,10 @@ async function main() {
         enemyRow.bleedStacks = 1;
         enemyRow.bleedTurns = 1;
         enemyRow.burnTurns = 1;
-        enemyRow.burnDamagePenaltyActive = false;
-        enemyRow.burnActionPending = true;
+        // Keep the later response's Burn tuple internally consistent while
+        // changing its clock; the sealed pre-callback tuple remains unchanged.
+        enemyRow.burnDamagePenaltyActive = true;
+        enemyRow.burnActionPending = false;
 
         // Same-object re-normalization is not a new response. A callback must
         // not be able to mint a later frozen snapshot and replace the exact
