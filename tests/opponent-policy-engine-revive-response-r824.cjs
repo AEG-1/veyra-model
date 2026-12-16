@@ -15,7 +15,8 @@ const skillRules = global.__require('src/core/skill_rules.js');
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-revive-root-paladin';
 const REVIVER_ID = 'r824-revive-opponent-cleric';
-const FALLEN_ID = 'r824-revive-fallen-ally';
+const LOWER_VALUE_FALLEN_ID = 'r824-revive-fallen-ally-a';
+const FALLEN_ID = 'r824-revive-fallen-ally-z';
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic R824 native Revive response fixture; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
 
@@ -70,8 +71,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
     const allyId = position === 1
       ? ROOT_ID : 'r824-revive-ally-paladin-' + position;
     const enemyId = position === 1
-      ? REVIVER_ID : position === 5
-        ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
+      ? REVIVER_ID : position === 4
+        ? LOWER_VALUE_FALLEN_ID : position === 5
+          ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
     const ally = makeCombatant({
       id: allyId,
       side: 'ally',
@@ -88,12 +90,13 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       // Keep the Reviver alive through the restored actor's still-unpassed
       // slot and the wrap's next root response. The captured trace shows up to
       // 25k root damage + four 15k ally responses + 25k wrap damage (110k).
-      hp: position === 5 ? 0 : position === 1 ? 140000 : 30000,
-      maxHP: position === 5 ? 1000000 : position === 1 ? 140000 : 100000,
+      hp: position >= 4 ? 0 : position === 1 ? 140000 : 30000,
+      maxHP: position === 5 ? 1000000 : position === 4 ? 250000
+        : position === 1 ? 140000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
-    if (position === 5) {
+    if (position >= 4) {
       enemy.alive = false;
       enemy.hp = 0;
       enemy.shield = 0;
@@ -310,6 +313,18 @@ assert.ok(paladinSupportProbe.coverage.declaredNativeActionNames.every(name => n
 assert.ok(paladinSupportProbe.actions.every(action => action.skill !== 'Revive'),
   'a defeated same-side ally must not cause a non-Cleric actor to receive an undeclared Revive action');
 
+const reviveProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  REVIVER_ID,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_revive_target_preflight', ply: 0 }
+);
+const reviveProbeCandidates = reviveProbe.actions.filter(action => action.skill === 'Revive');
+assert.deepEqual(
+  reviveProbeCandidates.map(action => String(action.targetId)),
+  [LOWER_VALUE_FALLEN_ID, FALLEN_ID],
+  'the Engine provider must expose both fallen same-side recipients in stable structural identity order'
+);
+
 const rootProvided = legalActionsProvider(
   structuredClone(scenarios[0].initialState),
   ROOT_ID,
@@ -317,15 +332,14 @@ const rootProvided = legalActionsProvider(
 );
 assert.equal(rootProvided.complete, true);
 assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
-assert.equal(rootProvided.actions.length, 4);
+assert.equal(rootProvided.actions.length, 3);
 assert.ok(rootProvided.actions.every(action => action.skill === 'Slash'));
 assert.deepEqual(
   rootProvided.actions.map(action => String(action.targetId)).sort(),
   [
     REVIVER_ID,
     'r824-revive-enemy-paladin-2',
-    'r824-revive-enemy-paladin-3',
-    'r824-revive-enemy-paladin-4'
+    'r824-revive-enemy-paladin-3'
   ].sort()
 );
 const rootCandidates = runner.validateActionSet(
@@ -333,7 +347,7 @@ const rootCandidates = runner.validateActionSet(
   ROOT_ID,
   rootProvided
 );
-assert.equal(rootCandidates.length, 4);
+assert.equal(rootCandidates.length, 3);
 assert.ok(rootCandidates.every(action => action.skill === 'Slash'
   && action.tokenTransition === undefined));
 
@@ -459,7 +473,7 @@ for (const cell of evaluation.evaluation.worldCells) {
   assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
   const comparison = run.comparison;
   assert.equal(comparison.metadata.syntheticOnly, true);
-  assert.equal(comparison.traces.length, 4);
+  assert.equal(comparison.traces.length, 3);
   assert.equal(comparison.decisions.length, 1);
   assert.deepEqual(
     comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
@@ -489,8 +503,18 @@ for (const cell of evaluation.evaluation.worldCells) {
     if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
       assert.ok(reviveEvent,
         'the R376 highest-maxHP Revive profile must select a declared native support candidate when a dead same-side target exists');
-      assert.equal(reviveEvent.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.targetId, FALLEN_ID,
+        'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
+      const lowerValueRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === LOWER_VALUE_FALLEN_ID);
+      const lowerValueRecipientAfter = reviveEvent.stateAfterSnapshot.find(unit =>
+        String(unit.id) === LOWER_VALUE_FALLEN_ID);
+      assert.equal(lowerValueRecipientBefore.alive, false);
+      assert.equal(lowerValueRecipientBefore.hp, 0);
+      assert.equal(lowerValueRecipientAfter.alive, false);
+      assert.equal(lowerValueRecipientAfter.hp, 0,
+        'the non-selected fallen candidate must remain untouched by the Revive action');
       assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
       assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
       assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
@@ -611,8 +635,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 16);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
+assert.equal(receipts.length, 12);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 // R376 only applies its historical Taunt target preference when the
@@ -960,5 +985,5 @@ assert.throws(
 );
 
 console.log(
-  'R824 native Revive response integration passed: the Engine executes a configured highest-maxHP Revive policy; direct selector coverage proves first-legal baseline, highest-maxHP target choice, order-invariant selection, stable tie-breaking, malformed-knownness rejection and transactional state rollback; synthetic-only.'
+  'R824 native Revive response integration passed: the Engine executes highest-maxHP Revive against two legal fallen recipients; direct selector coverage proves first-legal baseline, order-invariant choice, stable tie-breaking, malformed-knownness rejection and transactional state rollback; all Engine cells retain complete candidate-specific receipts; synthetic-only.'
 );
