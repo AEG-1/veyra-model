@@ -892,7 +892,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'current_viewer_provider_returned_candidate');
 
   const baselineDisposition = ranking.rankedCandidates.find(row =>
-    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash))
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(powerSlash))
     .availabilityByWorld[1].candidateDisposition;
   assert.equal(baselineDisposition.candidateOrigin, 'baseline_current_viewer_candidate');
   assert.equal(baselineDisposition.candidateDerivedFromHypothesis, false);
