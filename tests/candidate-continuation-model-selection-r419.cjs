@@ -373,6 +373,31 @@ assert.equal(allAttackContinuationFeatures.legal_attack_action_fraction, 1,
 assert.equal(allAttackContinuationFeatures.legal_support_action_fraction, 0,
   'an all-attack candidate set must not be reported as all support');
 
+// A self-consistent continuation point/cursor pair must still refer to the
+// exact actor whose root decision produced the candidate branch. Substituting
+// both continuation actor fields together must not bypass the root binding.
+const mismatchedContinuationActor = r824ContinuationFeatureContext.rootDecisionPointIdentity.actorId
+  + '-substituted';
+const mismatchedContinuationActorContext = {
+  ...r824ContinuationFeatureContext,
+  continuationDecisionPointIdentity: {
+    ...r824ContinuationFeatureContext.continuationDecisionPointIdentity,
+    actorId: mismatchedContinuationActor,
+    cursor: {
+      ...r824ContinuationFeatureContext.continuationDecisionPointIdentity.cursor,
+      actorId: mismatchedContinuationActor
+    }
+  },
+  continuationCursor: {
+    ...r824ContinuationFeatureContext.continuationCursor,
+    actorId: mismatchedContinuationActor
+  }
+};
+assert.throws(() => registeredContinuationProvider.provider(
+  r824ContinuationObservation, mismatchedContinuationActorContext
+), error => error?.code === 'WPR_CONTINUATION_FEATURE_ACTOR_IDENTITY_MISMATCH',
+'the R419 feature provider must bind continuation features to the exact root actor');
+
 const mixedKindObservation = structuredClone(r824ContinuationObservation);
 mixedKindObservation.legalActions = [
   { handle: 'candidate:0', kind: 'atk' },

@@ -365,6 +365,14 @@ function validateContext(observation, context) {
     fail('continuation feature context differs from the exact same-actor cursor/root decision',
       'WPR_CONTINUATION_FEATURE_CURSOR_MISMATCH');
   }
+  // R824 continuations belong to the actor whose root action was evaluated.
+  // Matching point/cursor actor IDs alone is insufficient if both are
+  // substituted together at this independently callable feature boundary.
+  if (typeof root.actorId !== 'string' || !root.actorId.trim()
+      || point.actorId !== root.actorId || cursor.actorId !== root.actorId) {
+    fail('continuation actor identity differs from the exact root decision actor',
+      'WPR_CONTINUATION_FEATURE_ACTOR_IDENTITY_MISMATCH');
+  }
   if (!isRecord(context.sourceWorldIdentity)
       || !isRecord(context.opponentPolicyIdentity)
       || !isRecord(context.simulatorIdentity)
