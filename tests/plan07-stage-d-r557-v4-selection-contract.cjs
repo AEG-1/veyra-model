@@ -408,6 +408,30 @@ assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, wrongCandidateDescriptorShortlist, runtime
 ), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
 
+const wrongBaselineFlagShortlist = structuredClone(shortlist);
+const wrongBaselineGroup = wrongBaselineFlagShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+wrongBaselineGroup.candidates[0].descriptor.baselineCandidate =
+  !wrongBaselineGroup.candidates[0].descriptor.baselineCandidate;
+const wrongBaselineDescriptorCore = { ...wrongBaselineGroup.candidates[0].descriptor };
+delete wrongBaselineDescriptorCore.candidateSha256;
+wrongBaselineGroup.candidates[0].descriptor.candidateSha256 =
+  runtime.Learning.digest(wrongBaselineDescriptorCore);
+wrongBaselineGroup.descriptor.candidateSetSha256 = runtime.Learning.digest(
+  wrongBaselineGroup.candidates.map(candidate => candidate.descriptor)
+);
+wrongBaselineGroup.descriptor.candidates = wrongBaselineGroup.candidates.map(candidate => candidate.descriptor);
+const wrongBaselineGroupCore = { ...wrongBaselineGroup.descriptor };
+delete wrongBaselineGroupCore.groupSha256;
+wrongBaselineGroup.descriptor.groupSha256 = runtime.Learning.digest(wrongBaselineGroupCore);
+wrongBaselineFlagShortlist.candidateManifestSha256 = runtime.Learning.digest(
+  wrongBaselineFlagShortlist.candidateGroups.map(group => group.descriptor)
+);
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongBaselineFlagShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_BASELINE_FLAG_MISMATCH');
+
 const mismatchedCandidateModelShortlist = structuredClone(shortlist);
 const mismatchedCandidateModelGroup = mismatchedCandidateModelShortlist.candidateGroups
   .find(group => group.descriptor.cellKey === lineageCellKey
