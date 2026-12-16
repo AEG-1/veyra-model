@@ -2896,12 +2896,21 @@ function snapshotRiderOutcomeNode(value, state, depth) {
   }
 }
 
+const RIDER_OUTCOME_SNAPSHOTS = new WeakSet();
+
 function snapshotRiderOutcomes(value) {
+  // A snapshot produced here is deeply frozen and private-WeakSet branded.
+  // Consumers can project it before Engine resolution; resolveAttack then
+  // reuses the exact same detached value rather than traversing the caller's
+  // original Proxy graph a second time.
+  if (value && typeof value === 'object' && RIDER_OUTCOME_SNAPSHOTS.has(value)) return value;
   try {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       rejectRiderOutcomeSnapshot();
     }
-    return snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
+    const snapshot = snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
+    RIDER_OUTCOME_SNAPSHOTS.add(snapshot);
+    return snapshot;
   } catch (error) {
     const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
     invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
@@ -2913,5 +2922,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot, snapshotRiderOutcomes };
 
