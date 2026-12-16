@@ -6100,12 +6100,20 @@ async function main() {
       }))
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 6,
-      'three Aegis clock alternatives cross with the two bounded Poison duration sensitivities');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 12,
+      'three Aegis clock alternatives cross with two unweighted allocation policies and two bounded Poison duration sensitivities');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
-    assert.equal(Object.keys(liveScenarioGroups).length, 2,
-      'the complete response hypothesis set must retain both the Aegis and Poison groups');
+    assert.equal(Object.keys(liveScenarioGroups).length, 3,
+      'the complete response hypothesis set must retain Aegis lifecycle, Aegis allocation and Poison groups');
+    const aegisAllocationGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
+      groupId === 'aegis-redirect-overkill-allocation');
+    assert.ok(aegisAllocationGroup,
+      'the live Engine path must retain its independent Aegis allocation uncertainty');
+    assert.deepEqual(aegisAllocationGroup[1], [
+      'cap_each_participant_at_available_hp',
+      'redistribute_overflow_to_other_participant'
+    ], 'both unweighted allocation hypotheses remain available to the scorer');
     const poisonGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
       groupId.startsWith('poison-recipient-game-client:ally:2-log-14'));
     assert.ok(poisonGroup, 'the Poison event must produce its own source-linked sensitivity group');
