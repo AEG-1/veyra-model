@@ -1180,10 +1180,11 @@ async function runScenario({
     const result = observedStatus.lastResult;
     assert.equal(result?.status, 'shadow_only',
       'profileless state returns an explicit read-only abstention instead of an arbitrary candidate or runtime failure');
-    assert.equal(result?.chosenAction, null);
-    assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
-    assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
-      'the fixed mechanic-state diagnostic remains visible to the browser consumer');
+    assert.equal(result?.selectedAction?.status, 'not_selected',
+      'the sanitized browser summary never exposes a selected candidate for incomplete mechanic state');
+    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(result?.requestOutcome?.requestSent, false,
+      'profileless mechanic state cannot reach action submission');
     assert.equal(observedStatus.lastError == null, true,
       'an expected model abstention is a completed diagnostic result, not a runtime exception');
   } else if (expectedStatus === 'page_context_changed') {
@@ -1253,9 +1254,9 @@ async function runScenario({
   if (expectedStatus === 'missing_profile') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only');
-    assert.equal(result?.chosenAction, null);
-    assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
-    assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'));
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(result?.requestOutcome?.requestSent, false);
     assert.equal(installed.getStatus().lastError == null, true);
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
