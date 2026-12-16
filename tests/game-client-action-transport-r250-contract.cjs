@@ -7459,7 +7459,8 @@ async function main() {
     assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
     assert.equal(result.chosenAction, rootRankedLegalActions[0],
       'when a common candidate exists in the root set, hypothesis ranking maps back to the exact independently supported root Native action object');
-    assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.decision.chosenAction, rootRankedLegalActions[0],
+      'the decision record and returned result preserve the exact independently supported root Native action object');
     assert.equal(result.submission.requestSent, false);
   }
 
