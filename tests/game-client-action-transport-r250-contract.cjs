@@ -5619,7 +5619,22 @@ async function main() {
       ...unit,
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      // Keep every independent status input known in this evidence-only
+      // variant as well; the only intentionally unresolved outcome is Heal's
+      // missing source multiplier evidence.
       chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
