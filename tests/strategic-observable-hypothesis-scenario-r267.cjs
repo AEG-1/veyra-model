@@ -2430,30 +2430,36 @@ assert.equal(baseline.initialState[0].side, 'ally',
     { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
     { actorId, actionId: 'shield', skill: { name: 'Shield Ward' }, targetId: 'ally-2' }
   ];
-  const unscorableSet = {
-    schema: 'veyra.live_mechanics_hypothesis_set.v1',
-    hypothesisSetId: 'engine-unscorable',
-    hiddenStateSet: {
-      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'engine-unscorable',
-      complete: false,
-      probabilitiesAssigned: false,
-      evidenceRefs: ['fixture://engine-unscorable']
+  const unscorableSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: baseline.initialState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
     },
-    coverage: {
-      generatedScenarioCount: 2,
-      theoreticalScenarioCount: 2,
-      truncated: false,
-      optionCoverageComplete: true,
-      mechanicCoverageComplete: true,
-      probabilitiesAssigned: false,
-      unmodeledMechanics: []
-    },
-    scenarios: [
-      { scenarioId: 'world-0', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
-      { scenarioId: 'world-1', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
-    ]
-  };
+    hypothesisGroups: [{
+      id: 'engine-unscorable',
+      rationale: 'A required Poison mechanic input is unresolved in one alternative world.',
+      evidenceRefs: ['fixture://engine-unscorable'],
+      options: [
+        {
+          id: 'world-0',
+          assumption: 'The first mechanics alternative is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'world-1',
+          assumption: 'The second mechanics alternative is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: unscorableSet,
     actorId,
