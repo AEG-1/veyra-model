@@ -1261,6 +1261,12 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           const descriptorCore = { ...descriptor };
           delete descriptorCore.candidateSha256;
           const expectedLambda = CANDIDATE_LAMBDAS[candidateIndex];
+          try {
+            Stack.Learning.validateWprModel(model);
+          } catch (_modelValidationError) {
+            fail('R557.4 candidate fitted model fails its maintained WPR digest/schema validator: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+          }
           const normalizedModelRootIdentities = Array.isArray(model.trainingRootIdentities)
             ? model.trainingRootIdentities.map(root => ({
               cluster: root.cluster,
