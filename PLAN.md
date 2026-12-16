@@ -2,7 +2,7 @@
 
 **Plan ID:** `VEYRA-OPERATING-PLAN-07`  
 **Lock state:** **LOCKED EXECUTION BASELINE**  
-**Decision authority:** the repository owner sets product direction; the team independently executes within that direction.
+**Decision authority:** the owner sets product direction and makes one final model decision: ACCEPT the exact qualified model or RETURN it for more training. All intermediate work is team-executed and requires no owner approval checkpoint.
 
 This is the single finish-oriented product, evidence and acceptance contract for VEYRA. It is not the worker onboarding document: start in AGENTS.md and the live dispatch body in issue #492. Read only the sections relevant to the task; do not preload this entire file for routine work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
 
@@ -20,7 +20,7 @@ The finished product must:
 6. Improve decision and match outcomes against strong reproducible baselines, with reliability and safety treated as hard requirements rather than trade-offs.
 7. Be reproducibly built, versioned, installable, observable, disableable and recoverable.
 
-**Product authorization boundary:** VEYRA never acts for a teammate or opponent. It does not start matchmaking unattended. Team-wide controls require both verified team-leader identity and the server permission. Autonomous own-turn action selection/submission is the target behavior; production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release.
+**Product boundary:** VEYRA never acts for a teammate or opponent and does not start matchmaking unattended. Team-wide controls require verified team-leader identity and the server permission. Autonomous own-turn action selection/submission is the target behavior. Research, implementation, training, model selection, calibration, confirmation and release preparation proceed without owner approval checkpoints. The sole owner decision is final model acceptance: ACCEPT the exact qualified model/package or RETURN it for more training. Acceptance applies to that exact model/package; there is no separate activation approval. Account, own-turn, server-permission, privacy and transport checks remain automatic technical/runtime safeguards, not owner gates.
 
 ## 2. Non-negotiable product and evidence rules
 
@@ -42,7 +42,7 @@ These rules apply to every agent, branch, issue, PR, workflow and report.
 
 Use separate dispositions: **observed**, **corroborated**, **inferred hypothesis**, **simulator assumption**, and **unresolved**. An unresolved field remains unknown in the evidence record but can inform live forecasts/rankings among verified candidates. A log-derived fact becomes an observation only when response, match, cursor, actor, target, skill and before/after context are bound; formula snapshots remain exchange-scoped until current-state ownership/chronology is established. Actual terminal outcomes may label outcome-value rows when decision-time features and outcome provenance are complete; human actions/winners are never optimal-action labels. Keep inferred mechanics, hypothesis-conditioned rows and actual outcomes separately tagged; hypotheses may inform live decisions and hypothesis-model development but do not count as corroborated mechanic coverage or qualification. Scenario weights require a calibrated likelihood model, not raw frequencies.
 
-The strict fail-closed boundary remains mandatory for live writes: authenticated account identity, own fresh turn, same-response match/actor/target binding, server permission, candidate legality, request identity/idempotency, ambiguous-outcome reconciliation, kill switch, rollback and release gates. Hypothesis-generated **mechanics values may score/forecast an already verified candidate**; hypothesized candidates, costs/readiness, target rules, identity, permissions or server behavior may not authorize or enter transport. If the candidate set cannot be established independently, withhold the affected action and show conditional analysis separately. Production submission stays disabled until §10 and owner activation.
+The strict fail-closed boundary remains mandatory for live writes: authenticated account identity, own fresh turn, same-response match/actor/target binding, server permission, candidate legality, request identity/idempotency, ambiguous-outcome reconciliation, kill switch and rollback. These are machine-enforced safety conditions, not owner approval steps. Hypothesis-generated **mechanics values may score/forecast an already verified candidate**; hypothesized candidates, costs/readiness, target rules, identity, permissions or server behavior may not authorize or enter transport. If the candidate set cannot be established independently, withhold the affected action and show conditional analysis separately. Production submission stays disabled until the exact model has passed §10 qualification and received the owner's final ACCEPT decision.
 
 ## 3. How the work gets done
 
@@ -68,7 +68,7 @@ Parallel work means **no artificial waiting**, not a fixed number of simultaneou
 
 **A1. Current-client source evidence**
 
-- Use the owner-approved, sanitized current-client receipt and its evidence crosswalk as the baseline for claims about page/script signals and the bounded state shape. Cite exact artifact identities in the relevant task/evidence record rather than duplicating run chronology here.
+- Use the approved, sanitized current-client receipt and its evidence crosswalk as the baseline for claims about page/script signals and the bounded state shape. Cite exact artifact identities in the relevant task/evidence record rather than duplicating run chronology here.
 - Treat the evidence according to its actual scope. A page/state GET receipt does not establish action-write payloads, CSRF handling, server acceptance/rejection, post-action transitions, team-leader permission semantics or unobserved skill metadata. Keep those facts distinct and unknown; use contextual hypothesis scenarios for useful modeling while holding only the live behavior that depends on an unverified requirement.
 - Any future source collection stays within the approved scope. Do not use credentialed live capture, proxies, guessed routes/headers or expanded requests without an explicit owner-directed Plan amendment.
 - Persist only minimized evidence. Do not store credentials, cookies, authorization/CSRF/session values, raw response bodies, HAR files, screenshots or account/match identifiers in shared artifacts.
@@ -270,7 +270,7 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 - Make builds reproducible from pinned dependencies/lockfiles and source inputs. Generated outputs must be rebuildable and checked against their manifest; do not hand-edit generated bundles.
 - Require module contract tests and end-to-end regression tests across relevant boundaries. Tests must prove that unknown/malformed research inputs remain visible, generate labelled hypothesis variants where possible, and cannot contaminate observed evidence; live authorization/write boundaries must still reject unknown or malformed state. One broken module/partition must not corrupt unrelated results.
 - Keep cleanup incremental and behavior-preserving. Archive superseded research as history only when useful, delete only proven-unused duplicates, and preserve a clear migration note when an interface or canonical file moves.
-- Release safety remains layered: exact-package verification, owner-account/own-turn/permission tests, kill switch, known-good rollback artifact and explicit owner activation decision.
+- Release safety remains layered: exact-package verification, owner-account/own-turn/permission tests, kill switch and known-good rollback artifact. The owner makes one final model ACCEPT/RETURN decision after the complete qualification dossier; no separate activation approval follows.
 
 ### Required CI policy
 
@@ -319,7 +319,7 @@ When blocked:
 2. Identify whether the issue affects only one subtask or the whole product.
 3. Continue independent implementation, analysis, tests and cross-agent assistance immediately.
 4. Try a materially different permitted source/approach when reasonable. Do not repeat an unchanged blocked request.
-5. Escalate only for a genuine new product decision, missing owner-controlled access, or safety/release authorization.
+5. Escalate only for a genuine new product-direction decision, unavailable external permission/access, or a concrete safety/privacy issue. Do not escalate routine training, selection, calibration, confirmation or release preparation for owner approval.
 
 No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker preference or ticket assignment may be used to invent a new stop condition.
 
@@ -327,9 +327,9 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 
 - The product decisions fixed by this Plan are the installable browser userscript, owner-account/own-turn operation, broad solo/team scope, autonomous own-turn decisions, WPR as an essential capability, and the maintained modular Engine as the forward architecture. This Plan is the sole active product authority.
 - The team is delegated routine technical execution: architecture within the approved direction, implementation sequencing, tests, review requests, cross-contributor work, bug fixes, research methods and integration. Do not ask the owner to choose ordinary engineering details.
-- Only the owner changes the product objective, controlled-actor/permission boundary, scope of live authorization, release activation or the required product outcomes in this locked Plan.
-- Contributors may improve implementation details and recommend changes, but may not silently change the finish line, remove required product capabilities or create new owner-only task gates.
-- An amendment to this Plan requires an explicit owner-directed, reviewed PR. It must identify the exact requirement being changed, the reason, affected acceptance criteria, and the implications for product quality, evidence, safety and release.
+- The owner alone may change the product objective or the fixed account/permission boundary through a Plan amendment. That direction-setting authority does not create per-task approval rights. There is no owner approval step for development, training, selection, calibration, confirmation, packaging or routine release preparation.
+- Contributors may improve implementation details and recommend changes, but may not silently change the finish line or remove required product capabilities. Do not create owner-only task gates or approval comments for intermediate work.
+- A change to the product objective or fixed authorization boundary requires an owner-directed, reviewed Plan amendment. This is product-direction control, not an operational approval gate; all work within the current Plan proceeds independently.
 - Comments, issue edits, status files, worker branches and historical plans do not amend this Plan. Plan 06 and predecessor Plan 07 documents are archive material only; do not revive their sequencing, thresholds or approval rules unless a future owner-directed amendment explicitly does so.
 - The product remains in progress until every applicable §10 acceptance item is met. A milestone, issue closure, PR merge, passing workflow or completed work package does not reduce the finish line or establish product completion.
 
@@ -353,6 +353,6 @@ The project is complete only when all of these are true:
 - Exact release package, version, provenance, install/update instructions and rollback artifact are ready.
 - Repository structure and cleanup audit is complete: every active source/data/test/workflow/build file has a documented purpose and consumer; duplicate authoritative implementations are resolved; proven-unused files are removed or archived with provenance; stale contradictory instructions are retired; generated outputs are reproducible; intentional history is clearly separated.
 - All relevant code checks pass at the exact release candidate; no irrelevant full workflows were run.
-- Owner explicitly authorizes production activation; no synthetic/CI success is misrepresented as live acceptance.
+- The owner records one final decision against the exact qualification dossier and model/package identity: **ACCEPT** for release, or **RETURN FOR MORE TRAINING**. ACCEPT is the only owner gate in the product lifecycle; there is no separate activation approval. Runtime account/turn/permission and transport safeguards remain mandatory regardless of model acceptance.
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
