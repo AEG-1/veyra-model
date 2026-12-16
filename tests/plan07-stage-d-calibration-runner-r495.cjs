@@ -591,6 +591,52 @@ assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json'
     providerIdentity, coverageStack
   ), error => error.code === 'R495_TRAINING_PARTITION_INVALID',
   'the current R495 protocol requires exactly twelve training clusters');
+
+  // Exact cluster counts are insufficient unless every row is bound to its
+  // own manifest root, receipt, snapshot and feature-provider identity.
+  const foreignClusterRows = structuredClone(exactFloor.rows);
+  foreignClusterRows[0].initialStateCluster = 'model-selection-cluster';
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignClusterRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a foreign cluster cannot satisfy the exact training partition');
+
+  const foreignReceiptRows = structuredClone(exactFloor.rows);
+  foreignReceiptRows[0].sourceRootReceiptSha256 = repeat('f');
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignReceiptRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a training rollout must reference the exact source-root receipt');
+
+  const mutatedSnapshotRows = structuredClone(exactFloor.rows);
+  mutatedSnapshotRows[0].initialStateSnapshot.fixtureState = 'mutated-root';
+  assert.throws(() => Runner.validateTrainingRows(
+    mutatedSnapshotRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_ROLLOUT_ROOT_HASH_MISMATCH',
+  'a training rollout snapshot must reproduce the exact root hash');
+
+  const foreignProviderRows = structuredClone(exactFloor.rows);
+  foreignProviderRows[0].rolloutFeatureProviderIdentity = {
+    ...foreignProviderRows[0].rolloutFeatureProviderIdentity,
+    id: 'unregistered-provider'
+  };
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignProviderRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a training rollout must retain the preregistered feature-provider identity');
+
+  const duplicateManifest = structuredClone(exactFloor.training);
+  duplicateManifest.source.rootClusterManifest.cells[0].roots[11].clusterId =
+    duplicateManifest.source.rootClusterManifest.cells[0].roots[10].clusterId;
+  assert.throws(() => Runner.validateTrainingRows(
+    exactFloor.rows, duplicateManifest, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID',
+  'the cell root manifest must map every declared training cluster exactly once');
 }
 
 // Rebuilding the immutable R494 plan inside R495 must replay the
@@ -701,4 +747,4 @@ assert.ok(workflowSource.includes('The exact R557 training source does not match
 assert.equal(workflowSource.includes('LATEST_TRAINING_SHA'), false,
   'a newer unrelated main training run must not supersede the exact training source frozen by R494');
 
-process.stdout.write('R495 gated calibration runner contract passed (synthetic cross-fit only; no calibration or final-test roots generated).\\n');
+process.stdout.write('R495 gated calibration runner contract passed (synthetic cross-fit and calibration-root fixtures only; no trusted calibration or final-test roots generated).\\n');
