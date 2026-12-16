@@ -881,6 +881,15 @@ function snapshotTargetProviderResult(value, skillName) {
       }
       failResult(path, 'own keys or prototype could not be inspected');
     }
+    // Bound the caller-reported key inventory before aggregate accounting,
+    // key iteration, or any per-key descriptor reads. Arrays must report
+    // exactly their dense slots plus the non-enumerable length key.
+    if (isArray && keys.length !== arrayLength + 1) {
+      failArray(path, 'must be dense and contain no extra properties');
+    }
+    if (!isArray && keys.length > maxRecordProperties) {
+      failResult(path, 'record exceeds the per-record property-count limit');
+    }
     totalProperties += keys.length;
     if (totalProperties > maxTotalProperties) {
       failResult(path, 'exceeds the aggregate property-count budget');
@@ -890,7 +899,6 @@ function snapshotTargetProviderResult(value, skillName) {
     if (isArray) {
       if (prototype !== Array.prototype) failArray(path, 'must use the ordinary Array prototype');
       const length = arrayLength;
-      if (keys.length !== length + 1) failArray(path, 'must be dense and contain no extra properties');
       const rows = [];
       for (const key of keys) {
         if (key === 'length') continue;
@@ -921,9 +929,6 @@ function snapshotTargetProviderResult(value, skillName) {
     } else {
       if (prototype !== Object.prototype && prototype !== null) {
         failResult(path, 'record must use the ordinary Object or null prototype');
-      }
-      if (keys.length > maxRecordProperties) {
-        failResult(path, 'record exceeds the per-record property-count limit');
       }
       result = Object.create(null);
       for (const key of keys) {
@@ -1689,6 +1694,13 @@ function snapshotRuntimeSkillInventoryNames(value) {
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames prototype and keys must be inspectable');
+  }
+  // An extensible Proxy array may report arbitrary configurable phantom keys
+  // while retaining its valid non-configurable length descriptor. Reject the
+  // oversized key inventory before filter/includes work or element reflection.
+  if (keys.length > length + 1) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames own-key count exceeds its bounded dense-array shape');
   }
   if (prototype !== Array.prototype) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
