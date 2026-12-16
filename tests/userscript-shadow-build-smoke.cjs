@@ -290,6 +290,17 @@ function testBootstrapFailureVisibility() {
       ? null : {
         mountVeyraStatusPanel: panelMount || (() => ({ refresh() {}, destroy() {} }))
       };
+    context.__VEYRA_MATCHMAKING_CONTROLLER_R508 =
+      expectedCode === 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
+        ? null : {
+          createUnattendedMatchmakingController: () => ({
+            start() { return false; },
+            stop() { return false; },
+            getStatus() {
+              return { status: 'adapter_unavailable', adapterAvailable: false, enabled: false };
+            }
+          })
+        };
 
     vm.runInContext(entrySource, context, { timeout: 5000 });
     assert.equal(body.children.length, 1, 'a failed userscript bootstrap keeps one visible fallback');
@@ -374,6 +385,9 @@ function testBootstrapFailureVisibility() {
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE',
     panelMount: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
   });
   const hostFailure = exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_INITIALIZATION_FAILED',
