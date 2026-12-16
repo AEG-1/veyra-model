@@ -21,7 +21,8 @@ const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 const { resolveDeterministicAttackPreview, REQUIRED_UNIT_FIELDS } = __require("src/strategy/deterministic_forecast.js");
-const { evaluateTerminalState } = __require("src/core/terminal_state.js");
+const TerminalState = __require("src/core/terminal_state.js");
+const { evaluateTerminalState } = TerminalState;
 const { getSkill, classesForSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparation.js");
 const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
@@ -104,6 +105,14 @@ function stableValue(value) {
 
 function stableJson(value) { return JSON.stringify(stableValue(value)); }
 function hashJson(value) { return crypto.createHash('sha256').update(stableJson(value)).digest('hex'); }
+
+// Shared terminal utility semantics for R824 policy evaluation. The source
+// identity below also binds the terminal predicate and strict outcome resolver.
+const TERMINAL_UTILITY_SCALE = Object.freeze({
+  loss: 0,
+  confirmedDraw: 0.5,
+  win: 1
+});
 function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);
   return value.trim();
@@ -2718,6 +2727,38 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   };
 }
 
+function mapKnownTerminalOutcomeToUtility(row, perspectiveSide) {
+  if (!row || typeof row !== 'object' || typeof row.outcomeKnown !== 'boolean') {
+    throw new TypeError('terminal utility requires an explicit known/unknown outcome tuple');
+  }
+  if (row.outcomeKnown === false) return null;
+  if (row.draw === true && row.winnerSide === 'draw') return TERMINAL_UTILITY_SCALE.confirmedDraw;
+  if (row.draw === false && ['ally', 'enemy'].includes(row.winnerSide)
+      && ['ally', 'enemy'].includes(perspectiveSide)) {
+    return row.winnerSide === perspectiveSide ? TERMINAL_UTILITY_SCALE.win : TERMINAL_UTILITY_SCALE.loss;
+  }
+  throw new TypeError('terminal utility requires a consistent known win/loss/draw tuple');
+}
+
+// R173 utility identity binds the full maintained terminal predicate boundary,
+// including its own-data reader and roster snapshot helpers when the source module
+// exports that descriptor. The fallback is explicitly predicate-only and exists
+// only while an older current-main TerminalState module is still deployed.
+const TERMINAL_STATE_EVALUATOR_SOURCE = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE
+  || Object.freeze({
+    schema: 'veyra.core.terminal_state_evaluator_source.predicate_only_legacy.v1',
+    evaluateTerminalState: evaluateTerminalState.toString()
+  });
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR = Object.freeze({
+  schema: 'veyra.r173.terminal_utility_source.v2',
+  terminalPredicateEvaluatorSource: TERMINAL_STATE_EVALUATOR_SOURCE,
+  knownOutcomeResolverSource: resolveKnownTerminalOutcome.toString(),
+  unresolvedOutcomeResolverSource: resolveActionComparisonTerminalOutcome.toString(),
+  outcomeToUtilityMapperSource: mapKnownTerminalOutcomeToUtility.toString()
+});
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256 =
+  hashJson(TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR);
+
 function resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   if (terminal && terminal.terminal === true && terminal.outcomeKnown === false
       && Object.prototype.hasOwnProperty.call(terminal, 'winnerSide') && terminal.winnerSide === null
@@ -2745,7 +2786,7 @@ function rankActionComparisonCandidates(candidates) {
     if (candidate.outcomeKnown === true
         && ['ally', 'enemy', 'draw'].includes(candidate.winnerSide)
         && Number.isFinite(candidate.terminalUtility)
-        && [0, 0.5, 1].includes(candidate.terminalUtility)) {
+        && Object.values(TERMINAL_UTILITY_SCALE).includes(candidate.terminalUtility)) {
       scoreable.push(candidate);
       continue;
     }
@@ -3651,9 +3692,7 @@ function runCounterfactualActionComparison({
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
-      const terminalUtility = branch.row.outcomeKnown === false ? null
-        : branch.row.winnerSide === 'draw' ? 0.5
-          : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
+      const terminalUtility = mapKnownTerminalOutcomeToUtility(branch.row, perspectiveSide);
       const candidateRow = {
         candidateIndex,
         ...actionSummary,
@@ -3959,6 +3998,11 @@ function runPairedCounterfactualSimulations({
 }
 
 module.exports = {
+  TERMINAL_UTILITY_SCALE,
+  terminalUtilityEvaluatorSourceSha256: TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256,
+  terminalUtilityEvaluatorSourceDescriptor: TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR,
+  terminalStateEvaluatorSourceDescriptor: TERMINAL_STATE_EVALUATOR_SOURCE,
+  mapKnownTerminalOutcomeToUtility,
   SIMULATION_VERSION,
   ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
   runPairedCounterfactualSimulations,
