@@ -269,6 +269,63 @@ for (const [label, createDescriptor] of [
   assert.equal(responsePolicyOptionGetterCalls, beforeCalls,
     label + ' must not execute an outer descriptor-option getter');
 }
+
+// R376 wrappers must recursively snapshot every nested profile value before
+// structured cloning or downstream policy construction. A getter inside a
+// rotation array is not safe merely because the outer profile field is data.
+for (const [label, createDescriptor] of [
+  ['R376', options => Ensemble.createR376OpponentPolicyDescriptor(options)],
+  ['R380', options => Ensemble.createR380SupportTriagePolicyDescriptor(options)],
+  ['R382', options => Ensemble.createR382StunFocusPolicyDescriptor(options)],
+  ['R383', options => Ensemble.createR383StunAvoidancePolicyDescriptor(options)]
+]) {
+  let nestedRotationGetterCalls = 0;
+  const rotationSlots = [];
+  Object.defineProperty(rotationSlots, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedRotationGetterCalls += 1;
+      return 'Slash';
+    }
+  });
+  assert.throws(
+    () => createDescriptor({
+      id: 'r824-' + label.toLowerCase() + '-nested-rotation-accessor',
+      defaultProfile: { rotationSlots }
+    }),
+    error => error instanceof TypeError,
+    label + ' must reject nested accessor-backed rotation slots before cloning'
+  );
+  assert.equal(nestedRotationGetterCalls, 0,
+    label + ' must not execute nested rotation-slot getters while snapshotting profiles');
+}
+
+// The standalone R376 descriptor options path must apply the same recursive
+// own-data boundary to non-profile options, including nested configuration.
+{
+  let nestedConfigurationGetterCalls = 0;
+  const nestedValues = [];
+  Object.defineProperty(nestedValues, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedConfigurationGetterCalls += 1;
+      return true;
+    }
+  });
+  assert.throws(
+    () => Ensemble.createR376OpponentPolicyDescriptor({
+      id: 'r824-r376-nested-configuration-accessor',
+      configuration: { tauntAwareTargetPreference: nestedValues }
+    }),
+    error => error instanceof TypeError,
+    'R376 descriptor options must reject nested accessors before structured cloning configuration'
+  );
+  assert.equal(nestedConfigurationGetterCalls, 0,
+    'R376 descriptor options must not execute nested configuration getters');
+}
+
 for (const [label, createDescriptor] of [
   ['R380', options => Ensemble.createR380SupportTriagePolicyDescriptor(options)],
   ['R382', options => Ensemble.createR382StunFocusPolicyDescriptor(options)],
