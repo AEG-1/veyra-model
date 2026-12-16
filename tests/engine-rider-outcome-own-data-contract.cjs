@@ -453,15 +453,17 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     const action = makeNativeAttackAction(actor.id, defender.id);
     delete defender.stunTurns;
     const roster = [actor, defender];
-    const result = nativeTransition(roster, action, {
+    const before = snapshotOwnDescriptorShape(roster);
+    assert.throws(() => nativeTransition(roster, action, {
       rng: new api.triggers.RandomStream(55820),
       eventKey: 'native-mechanic-unknown-stun'
-    });
-    assert.ok(result.uncertainty.includes('native_mechanic_state_unknown:stunTurns'),
-      'a missing legacy mechanic remains explicitly unknown rather than being treated as an observed zero');
-    const projectedDefender = result.afterState.find(unit => unit.id === defender.id);
-    assert.equal(Object.prototype.hasOwnProperty.call(projectedDefender, 'stunTurns'), false,
-      'Native must not materialize a missing Stun counter as zero');
+    }), error => error.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'missing_own_data',
+    'the maintained Engine must fail closed when an attack requires a defender Stun counter that is genuinely unknown');
+    assert.equal(Object.prototype.hasOwnProperty.call(defender, 'stunTurns'), false,
+      'Native must not materialize an unknown Stun counter as zero');
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
+      'an unknown Engine-required Stun counter must not mutate the caller roster');
   }
 
   {
