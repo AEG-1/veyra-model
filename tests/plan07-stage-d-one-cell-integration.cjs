@@ -15,6 +15,68 @@ const Runner = require('../scripts/run_stage_d_training.js');
 const skillBook = require('../data/skill_book.json');
 const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 
+// Unknown outcomes are excludable only after the final event is proven to be
+// the terminal event for this exact branch and final-state digest. These
+// negative controls must stay independent of any R557 partition access.
+{
+  const finalState = { matchId: 'terminal-contract-fixture', turnNo: 7, winnerSide: null };
+  const finalStateHash = Runner.digest(finalState);
+  const row = {
+    branchId: 'branch-terminal-contract',
+    terminalEventId: 'branch-terminal-contract:terminal',
+    finalStateHash
+  };
+  const terminalEvent = {
+    eventId: row.terminalEventId,
+    type: 'terminal',
+    branchId: row.branchId,
+    finalStateHash,
+    outcomeKnown: false
+  };
+  const trace = {
+    branchId: row.branchId,
+    finalState,
+    events: [terminalEvent]
+  };
+  assert.strictEqual(
+    Runner.validatePrimaryActionTerminalTrace(row, trace, 'fixture-action'),
+    terminalEvent
+  );
+  assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, terminalEvent),
+    error => error?.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, type: 'status' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'an ordinary last event cannot be downgraded to an excluded unresolved terminal outcome');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, eventId: 'foreign-branch:terminal' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a terminal event from a foreign branch cannot pass on a coincidentally identical final-state digest');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace({
+    ...row,
+    terminalEventId: 'foreign-branch:terminal'
+  }, trace, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the branch row terminalEventId must agree with the terminal trace event identity');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: []
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a missing terminal event is a root-level trace failure');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    branchId: 'different-branch'
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the candidate branch');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, finalStateHash: Runner.digest({ mismatch: true }) }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the actual final state');
+}
+
 async function main() {
 let prepared = null;
 if (!fs.existsSync(trainingLockPath)) {
@@ -252,19 +314,43 @@ assert.notEqual(result.actionOracle.disposition, 'NOT_RUN',
   'the R273 action-oracle generator itself must execute');
 assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
 
-// The Judgment Seal applier-death boundary must remain quarantined as exactly
-// one source root whenever action-oracle generation executes, even when other
-// roots produce usable rows. This is the real R557.3 bounded-run shape (four
-// rows plus one blocked root), so these assertions must not live under the
-// rowCount === 0 branch.
+// A single unresolved Judgment Seal candidate must not erase the other
+// independently terminal-verified actions in the same root. The unknown action
+// remains excluded and visible; only the complete paired outcomes are fitted.
 assert.ok(result.actionOracle.generation);
 assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
-assert.equal(result.actionOracle.blockedRootCount, 1,
-  'the unresolved Judgment Seal owner-expiry boundary must remain isolated to one source root');
-const onlyBlockedRoot = result.actionOracle.generation.blocked[0];
-assert.equal(onlyBlockedRoot.initialStateCluster, root010.initialStateCluster,
-  'only R557.3 root 010 has the admitted Judgment Seal candidate that reaches the applier-death boundary');
-assert.match(onlyBlockedRoot.message, /Judgment Seal.*owner-expiry is unresolved/);
+assert.equal(result.actionOracle.blockedRootCount, 0,
+  'an unresolved candidate outcome must not block scoreable siblings at root 010');
+const root010Row = result.actionOracle.rows.find(row =>
+  row.initialStateCluster === root010.initialStateCluster);
+assert.ok(root010Row,
+  'root 010 must emit a known-subset diagnostic row for its scoreable candidates');
+assert.equal(root010Row.candidateOutcomesComplete, true,
+  'every action included in the row must have a complete paired terminal outcome');
+assert.equal(root010Row.candidateSetComplete, false);
+assert.equal(root010Row.globalOptimalActionLabelEligible, false);
+assert.equal(root010Row.candidateOutcomeCoverage.enumeratedCandidateCount,
+  root010Row.candidateOutcomeCoverage.scoredCandidateCount
+    + root010Row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount);
+assert.equal(root010Row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete, false);
+assert.equal(root010Row.candidateOutcomeCoverage.qualificationEligible, false);
+const excludedSeal = root010Row.excludedCandidateOutcomes.find(row =>
+  row.skillName === 'Judgment Seal');
+assert.ok(excludedSeal,
+  'the unresolved Judgment Seal action must remain explicitly excluded, not imputed');
+assert.equal(excludedSeal.status, 'excluded_unresolved_terminal_outcome');
+assert.equal(excludedSeal.reasonCode, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+assert.equal(excludedSeal.unresolvedScenarioIds.length, root010Row.sourceScenarioProvenance.length);
+assert.ok(root010Row.actions.length > 0,
+  'other terminally scoreable candidate actions remain available');
+assert.equal(root010Row.actions.some(action => action.actionId === excludedSeal.actionId), false,
+  'the unresolved Judgment Seal candidate must never enter the fitted action subset');
+assert.equal(root010Row.candidateOutcomeCoverage.globalOptimalActionLabelEligible, false);
+assert.equal(root010Row.terminalUtilityEvaluatorAgreement.unresolvedCount,
+  excludedSeal.unresolvedScenarioIds.length);
+assert.equal(root010Row.terminalUtilityEvaluatorAgreement.allBranchesAgree, false);
+assert.equal(root010Row.terminalUtilityEvaluatorAgreement.disposition,
+  'scoreable_candidate_subset_only_unresolved_candidates_excluded');
 for (const blocked of result.actionOracle.generation.blocked) {
   assert.ok(blocked.code);
   assert.ok(blocked.message);
@@ -278,6 +364,13 @@ for (const blocked of result.actionOracle.generation.blocked) {
   assert.ok(Number.isSafeInteger(audit.unresolvedCount));
   assert.equal(audit.comparisonsAttempted,
     audit.matchedCount + audit.rejectedCount + audit.unresolvedCount);
+}
+for (const row of result.actionOracle.rows) {
+  assert.equal(row.candidateOutcomesComplete, true);
+  assert.equal(row.candidateOutcomeCoverage.emittedCandidateOutcomesComplete, true);
+  assert.equal(row.candidateOutcomeCoverage.scoredCandidateCount, row.actions.length);
+  assert.equal(row.actions.every(action =>
+    action.pairedScenarioCount === row.candidateOutcomeCoverage.pairedScenarioCount), true);
 }
 
 if (result.actionOracle.rowCount > 0) {

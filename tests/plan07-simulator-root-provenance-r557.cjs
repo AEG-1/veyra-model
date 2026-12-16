@@ -357,6 +357,7 @@ function main() {
         observedReceiptBindings.push(...bindings);
         const firstStateHash = digest(scenarios[0].initialState);
         const traces = [];
+        const rows = [];
         const decisions = scenarios.map(scenario => {
           const rankedActions = [
             { actionKey: 'r557-branch-oracle-slash', candidateIndex: 0 },
@@ -374,6 +375,7 @@ function main() {
               branchId,
               finalState: structuredClone(finalState),
               events: [{
+                eventId: branchId + ':terminal',
                 type: 'terminal',
                 winnerSide,
                 draw: false,
@@ -381,9 +383,15 @@ function main() {
                 finalStateHash
               }]
             });
+            rows.push({
+              branchId,
+              terminalEventId: branchId + ':terminal',
+              finalStateHash
+            });
             return {
               ...candidate,
               branchId,
+              terminalEventId: branchId + ':terminal',
               traceIndex,
               finalStateHash,
               terminalReason: 'elimination',
@@ -423,7 +431,8 @@ function main() {
             }
           },
           decisions,
-          traces
+          traces,
+          rows
         };
       }
     };
@@ -542,6 +551,7 @@ function main() {
           assert.equal(scenario.splitPartition, rootScenarioForBranching.splitPartition);
         }
         const traces = [];
+        const rows = [];
         const decisions = scenarios.map(scenario => {
           const rankedActions = fixtureLegalActions.map((action, candidateIndex) => {
             const winnerSide = candidateIndex === 0 ? 'ally' : 'enemy';
@@ -556,6 +566,7 @@ function main() {
               branchId,
               finalState: structuredClone(finalState),
               events: [{
+                eventId: branchId + ':terminal',
                 type: 'terminal',
                 winnerSide,
                 draw: false,
@@ -563,10 +574,16 @@ function main() {
                 finalStateHash
               }]
             });
+            rows.push({
+              branchId,
+              terminalEventId: branchId + ':terminal',
+              finalStateHash
+            });
             return {
               actionKey: action.actionId,
               candidateIndex,
               branchId,
+              terminalEventId: branchId + ':terminal',
               traceIndex,
               finalStateHash,
               terminalReason: 'elimination',
@@ -606,7 +623,8 @@ function main() {
             }
           },
           decisions,
-          traces
+          traces,
+          rows
         };
       }
     };

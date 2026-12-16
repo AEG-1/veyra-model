@@ -2590,6 +2590,13 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
+function validatePrimaryActionTerminalTrace(row, trace, actionKey) {
+  return trainingModules().SelfPlay.validatePrimaryActionTerminalTrace(row, trace, actionKey);
+}
+function projectPrimaryActionTerminalOutcome(row, terminalEvent) {
+  return trainingModules().SelfPlay.projectPrimaryActionTerminalOutcome(row, terminalEvent);
+}
+
 module.exports = Object.freeze({
   ACTION_FEATURE_SCHEMA,
   createFeatureSchema,
@@ -2611,6 +2618,8 @@ module.exports = Object.freeze({
   validateCandidateCoverageReceiptR489,
   loadCandidateCoverageForDevelopment,
   digest,
+  validatePrimaryActionTerminalTrace,
+  projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runTrainingRun,

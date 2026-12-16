@@ -383,15 +383,16 @@ const trackedGameAiDescriptor = {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
       expectedComparisonCount: 4,
-      comparisonsAttempted: 1,
+      comparisonsAttempted: 4,
       matchedCount: 0,
       rejectedCount: 0,
-      unresolvedCount: 1,
+      unresolvedCount: 4,
       disposition: 'root_quarantined_unresolved_outcome'
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
-    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 1);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 4,
+      'the run summary counts unresolved candidate/scenario comparisons, not just unresolved candidates');
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
