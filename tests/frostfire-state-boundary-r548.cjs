@@ -494,7 +494,7 @@ assert.deepEqual(target.frostfireEffects, []);
 }
 
 // The same inactive-prefix case must resolve through the maintained native
-// owner-start consumer rather than only through the low-level tick helper.
+// owner-start consumer for both ticks, across two finalized owner turns.
 {
   const unit = makeCombatant({
     id: 'frostfire-inactive-prefix-native-start',
@@ -502,19 +502,41 @@ assert.deepEqual(target.frostfireEffects, []);
     maxHP: 100000,
     hp: 100000
   });
-  unit.frostfireEffects.push({
+  const inactiveHistory = {
     remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
-  });
-  addFrostfire(unit, 100, 2);
-  const ownerStart = lifecycle.prepareActorTurn([unit], unit.id);
-  assert.equal(ownerStart.skip, false);
-  const frostfireEvents = ownerStart.events.filter(event => event.source === 'Frostfire Bite');
-  assert.equal(frostfireEvents.length, 1);
-  assert.equal(frostfireEvents[0].dealt, 50);
-  assert.equal(unit.hp, 99950);
-  assert.equal(unit.frostfireEffects.length, 1);
-  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  };
+  unit.frostfireEffects.push(inactiveHistory);
+  addFrostfire(unit, 22375, 2);
+  assert.equal(unit.frostfireEffects.length, 2,
+    'the expired historical row remains before the refreshed active Frostfire row until owner-start');
+
+  const firstOwnerStart = lifecycle.prepareActorTurn([unit], unit.id);
+  assert.equal(firstOwnerStart.skip, false);
+  const firstTicks = firstOwnerStart.events.filter(event => event.source === 'Frostfire Bite');
+  assert.equal(firstTicks.length, 1);
+  assert.equal(firstTicks[0].dealt, 11188);
+  assert.equal(unit.hp, 100000 - 11188);
+  assert.equal(unit.frostfireEffects.length, 1,
+    'the first Native owner-start retires the inactive prefix and commits the active remainder');
+  assert.notStrictEqual(unit.frostfireEffects[0], inactiveHistory);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 11187);
   assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+
+  const firstOwnerEnd = lifecycle.finalizeActorTurn([unit], unit.id);
+  assert.equal(firstOwnerEnd.finalized, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'owner-end finalization reopens the next owner-start status phase');
+
+  const secondOwnerStart = lifecycle.prepareActorTurn([unit], unit.id);
+  assert.equal(secondOwnerStart.skip, false);
+  const secondTicks = secondOwnerStart.events.filter(event => event.source === 'Frostfire Bite');
+  assert.equal(secondTicks.length, 1);
+  assert.equal(secondTicks[0].dealt, 11187);
+  assert.equal(unit.hp, 100000 - 22375);
+  assert.deepEqual(unit.frostfireEffects, [],
+    'the second Native owner-start consumes the final remainder and removes the exhausted row');
+  assert.equal(firstTicks[0].dealt + secondTicks[0].dealt, 22375,
+    'the two Native owner-start transactions must conserve the refreshed total exactly');
 }
 
 // Both the direct tick helper and native owner-turn entry reject unsafe
