@@ -357,6 +357,7 @@ function main() {
         observedReceiptBindings.push(...bindings);
         const firstStateHash = digest(scenarios[0].initialState);
         const traces = [];
+        const rows = [];
         const decisions = scenarios.map(scenario => {
           const rankedActions = [
             { actionKey: 'r557-branch-oracle-slash', candidateIndex: 0 },
@@ -381,6 +382,11 @@ function main() {
                 outcomeKnown: true,
                 finalStateHash
               }]
+            });
+            rows.push({
+              branchId,
+              terminalEventId: branchId + ':terminal',
+              finalStateHash
             });
             return {
               ...candidate,
@@ -425,7 +431,8 @@ function main() {
             }
           },
           decisions,
-          traces
+          traces,
+          rows
         };
       }
     };
