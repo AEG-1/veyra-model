@@ -1042,11 +1042,13 @@ const r376TauntRangeRows = [
   { id: 'r376-taunt-range-priority', position: 1, hp: 100, maxHP: 100, tauntTurnsRemaining: 2 },
   { id: 'r376-taunt-range-low-hp', position: 2, hp: 20, maxHP: 100 }
 ];
-function makeR376TauntRangeInput() {
-  // The actor-observation selector returns a deeply frozen snapshot. The R376
-  // direct-consumer boundary test mutates a detached test copy to model a
-  // malformed caller input without rewriting the trusted projection.
-  return structuredClone(makeR382Input({ targetRows: r376TauntRangeRows }));
+function makeR376TauntRangeInput(priorityTauntClock) {
+  // The actor-observation selector returns a deeply frozen snapshot. Build a
+  // fresh source fixture per case instead of mutating that trusted projection.
+  const targetRows = r376TauntRangeRows.map((row, index) => index === 0
+    ? { ...row, tauntTurnsRemaining: priorityTauntClock }
+    : { ...row });
+  return makeR382Input({ targetRows });
 }
 function makeR376TauntRangePolicy(id) {
   return GameAI.createGameAiBehaviorPolicy({
@@ -1055,20 +1057,16 @@ function makeR376TauntRangePolicy(id) {
     defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
   });
 }
-const r376ValidTauntRangeInput = makeR376TauntRangeInput();
+const r376ValidTauntRangeInput = makeR376TauntRangeInput(2);
 assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-valid')
   .selectAction(r376ValidTauntRangeInput), 'candidate:0',
 'R376 may prefer a same-response own-data Taunt counter of one or two turns');
-const r376ExpiredTauntRangeInput = makeR376TauntRangeInput();
-r376ExpiredTauntRangeInput.observation.units
-  .find(unit => unit.ref === 'opponent:1').public.tauntTurnsRemaining = 0;
+const r376ExpiredTauntRangeInput = makeR376TauntRangeInput(0);
 assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-expired')
   .selectAction(r376ExpiredTauntRangeInput), 'candidate:1',
   'an explicit expired Taunt counter must not activate the preference');
 for (const invalidTauntClock of [3, -1, 1.5, '1']) {
-  const malformedTauntRangeInput = makeR376TauntRangeInput();
-  malformedTauntRangeInput.observation.units
-    .find(unit => unit.ref === 'opponent:1').public.tauntTurnsRemaining = invalidTauntClock;
+  const malformedTauntRangeInput = makeR376TauntRangeInput(invalidTauntClock);
   assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-invalid-' + String(invalidTauntClock))
     .selectAction(malformedTauntRangeInput), 'candidate:1',
     'out-of-range, negative, fractional or coercible Taunt clocks must not trigger a target preference');
