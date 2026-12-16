@@ -1683,7 +1683,7 @@ function buildTrustedR558PublicStateWinFeatures(observation) {
       'WPR_RUNTIME_DECISION_POINT_INVALID');
   }
   const actors = new Map();
-  let controlledActorCount = 0;
+  const controlledActorRefs = new Set();
   for (const row of observation.features) {
     if (!row.field.startsWith('public.')) continue;
     const field = row.field.slice('public.'.length);
@@ -1709,7 +1709,7 @@ function buildTrustedR558PublicStateWinFeatures(observation) {
         fail('the controlled actor must belong to the decision-point side',
           'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
       }
-      controlledActorCount++;
+      controlledActorRefs.add(row.actorRef);
     }
     if (row.evidenceClass !== 'observed_context'
         || row.temporalScope !== 'current_decision_state'
@@ -1719,8 +1719,12 @@ function buildTrustedR558PublicStateWinFeatures(observation) {
     }
     let actor = actors.get(row.actorRef);
     if (!actor) {
-      actor = { side: isSelf ? 'self' : 'opponent', ref: (isSelf ? 'self:' : 'opponent:') + slot, fields: Object.create(null) };
+      actor = { side: isSelf ? 'self' : 'opponent', role: row.actorRole,
+        ref: (isSelf ? 'self:' : 'opponent:') + slot, fields: Object.create(null) };
       actors.set(row.actorRef, actor);
+    } else if (actor.role !== row.actorRole) {
+      fail('public WPR rows for one actor must retain one consistent roster role',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
     if (Object.prototype.hasOwnProperty.call(actor.fields, field)) {
       fail('public WPR roster projection contains a duplicate actor field',
@@ -1761,7 +1765,7 @@ function buildTrustedR558PublicStateWinFeatures(observation) {
       }
     }
   }
-  if (controlledActorCount !== 1) {
+  if (controlledActorRefs.size !== 1) {
     fail('trusted R558 WPR projection requires exactly one source-bound controlled actor',
       'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
   }
