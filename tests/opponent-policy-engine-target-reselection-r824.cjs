@@ -477,15 +477,20 @@ console.log(
   const hypothesisByType = new Map(inferredTargetPolicySet.hypotheses.map(row =>
     [row.targetType, row]
   ));
+  const targetTypeByPolicyId = new Map(inferredTargetPolicySet.hypotheses.map(row =>
+    [row.policyId, row.targetType]
+  ));
   assert.equal(hypothesisByType.size, 7);
+  assert.equal(targetTypeByPolicyId.size, 7);
   for (const targetType of expectedTargetTypes) {
     const hypothesis = hypothesisByType.get(targetType);
-    assert.ok(hypothesis && hypothesis.policyDescriptor,
+    assert.ok(hypothesis && typeof hypothesis.policyId === 'string',
       'R378 must emit a separately identified simulator policy for ' + targetType);
     assert.ok(Number.isSafeInteger(hypothesis.targetTypeRank)
       && hypothesis.targetTypeRank >= 1 && hypothesis.targetTypeRank <= 7);
-    assert.equal(hypothesis.policyDescriptor.id, inferredTargetPolicySet.policies.find(policy =>
-      policy.id === hypothesis.policyDescriptor.id)?.id);
+    assert.ok(inferredTargetPolicySet.policies.some(policy =>
+      policy.id === hypothesis.policyId && policy.configSha256 === hypothesis.configSha256),
+    "R378's public policy inventory must preserve each hypothesis identity");
   }
 
   const r378Policies = inferredTargetPolicySet.policies;
@@ -584,8 +589,7 @@ console.log(
       assert.equal(firstResponse.targetId, FRONT_ID,
         'the R376 low-HP control must select the current lowest-HP ally');
     } else {
-      const targetType = inferredTargetPolicySet.hypotheses.find(row =>
-        row.policyDescriptor.id === cell.opponentPolicyIdentity.id)?.targetType;
+      const targetType = targetTypeByPolicyId.get(cell.opponentPolicyIdentity.id);
       assert.ok(targetType, 'the rollout must retain its exact R378 target-type hypothesis');
       if (targetType === 'st_rand') {
         assert.ok([ROOT_ID, FRONT_ID, LOW_HP_ID].includes(String(firstResponse.targetId)),
