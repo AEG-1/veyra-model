@@ -336,7 +336,7 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
 // unavailable candidate path. These cases cover the material-evaluator
 // descriptor preflight, the Engine snapshot ownKeys walk, and structuredClone
 // rejecting a Proxy even when its Stun property is a valid own data value.
-function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label) {
+function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, weights = { stunTurnPenalty: 1 }) {
   const before = structuredClone([owner, target]);
   const decision = api.chooseStrategicMove({
     state: { combatants: [owner, targetProxy] },
@@ -346,7 +346,7 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label) 
       targetId: target.id,
       skill: { name: 'Slash' }
     }],
-    weights: { stunTurnPenalty: 1 },
+    weights,
     luckSamples: 0
   });
   assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes',
@@ -368,6 +368,23 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label) 
     }
   });
   assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'throwing Stun descriptor trap');
+}
+{
+  // With the Stun penalty weight disabled, weighted-input preflight does not
+  // inspect the counter. The material baseline still reports status load, so
+  // its descriptor read must independently normalize reflection failure into
+  // the same typed unresolved candidate path (not leak a raw Proxy exception).
+  const fixture = makeStunPreflightFixture('stun-proxy-disabled-weight');
+  const targetProxy = new Proxy(fixture.target, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'stunTurns') throw new Error('synthetic disabled-weight descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertProxyStunCandidateUnavailable(
+    fixture.owner, fixture.target, targetProxy, 'disabled-weight Stun descriptor trap',
+    { stunTurnPenalty: 0 }
+  );
 }
 {
   const fixture = makeStunPreflightFixture('stun-proxy-ownkeys-trap');
