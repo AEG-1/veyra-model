@@ -2,6 +2,12 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const PublicStateWinFeatures = __require('src/strategy/public_state_win_feature_provider.js');
+const PUBLIC_STATE_WIN_FEATURE_PROVIDER_SOURCE_SHA256 = '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87';
+const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+  sourceSha256: PUBLIC_STATE_WIN_FEATURE_PROVIDER_SOURCE_SHA256
+});
+const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256 = sha256Hex(PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY);
 const { assertSimulatorCreatedContinuationReceipt } = __require(
   'src/strategy/candidate_continuation_receipt_verifier.js'
 );
@@ -34,7 +40,8 @@ const R558_BELIEF_FEATURE_PROJECTION_SCHEMAS = Object.freeze([
   'veyra.opponent_runtime_state_features.v1.6.0',
   'veyra.opponent_runtime_state_features.v1.9.0',
   'veyra.opponent_runtime_state_features.v1.10.0',
-  'veyra.opponent_runtime_state_features.v1.11.0'
+  'veyra.opponent_runtime_state_features.v1.11.0',
+  'veyra.opponent_runtime_state_features.v1.12.0'
 ]);
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
@@ -293,10 +300,14 @@ function validateSimulatorIdentity(value, label = 'simulatorIdentity') {
   });
 }
 function validateWorldIdentity(value, label = 'worldIdentity') {
-  exactKeys(value, [
+  const worldIdentityKeys = [
     'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
     'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
-  ], label);
+  ];
+  if (Object.prototype.hasOwnProperty.call(value, 'publicStateObservationSha256')) {
+    worldIdentityKeys.push('publicStateObservationSha256');
+  }
+  exactKeys(value, worldIdentityKeys, label);
   if (!R558_WORLD_EVIDENCE_CLASSES.includes(value.evidenceClass)) {
     fail(label + '.evidenceClass is unsupported', 'WPR_RUNTIME_WORLD_EVIDENCE_INVALID');
   }
@@ -315,7 +326,12 @@ function validateWorldIdentity(value, label = 'worldIdentity') {
     evidenceRef: text(value.evidenceRef, label + '.evidenceRef'),
     evidenceSha256: sha(value.evidenceSha256, label + '.evidenceSha256'),
     beliefProviderIdentity,
-    knownnessSha256: sha(value.knownnessSha256, label + '.knownnessSha256')
+    knownnessSha256: sha(value.knownnessSha256, label + '.knownnessSha256'),
+    ...(Object.prototype.hasOwnProperty.call(value, 'publicStateObservationSha256') ? {
+      publicStateObservationSha256: sha(
+        value.publicStateObservationSha256, label + '.publicStateObservationSha256'
+      )
+    } : {})
   });
 }
 function validateWprTrainerOptions(value) {
@@ -1806,10 +1822,53 @@ function prepareWprBeliefProjectionModels({
   });
 }
 
-function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
+function validateTrustedPublicStateObservation(value, {
+  worldIdentity, decisionPointIdentity, observationCursor, sourceResponseEvidence,
+  knownnessSha256, label = 'publicStateObservation'
+} = {}) {
+  exactKeys(value, [
+    'schema', 'observation', 'worldStateSha256', 'knownnessSha256',
+    'sourceResponseRef', 'sourceResponseSha256', 'decisionPointIdentity',
+    'observationCursor', 'featureCutoff', 'postDecisionOutcomeIncluded'
+  ], label);
+  if (value.schema !== 'veyra.wpr.r558.public_state_value_observation_binding.v1'
+      || value.featureCutoff !== 'pre_action_exclusive'
+      || value.postDecisionOutcomeIncluded !== false
+      || sha(value.worldStateSha256, label + '.worldStateSha256') !== worldIdentity.worldStateSha256
+      || sha(value.knownnessSha256, label + '.knownnessSha256') !== knownnessSha256
+      || value.sourceResponseRef !== sourceResponseEvidence.responseRef
+      || sha(value.sourceResponseSha256, label + '.sourceResponseSha256') !== sourceResponseEvidence.evidenceSha256
+      || !same(validateDecisionPoint(value.decisionPointIdentity), decisionPointIdentity)
+      || !same(validateCursor(value.observationCursor, label + '.observationCursor'), observationCursor)) {
+    fail('public-state WPR observation must bind the exact source world, response, decision point and pre-action cursor',
+      'WPR_RUNTIME_PUBLIC_STATE_OBSERVATION_BINDING_MISMATCH');
+  }
+  const observation = immutableSnapshot(value.observation);
+  const publicStateObservationSha256 = sha256Hex(observation);
+  if (!worldIdentity.publicStateObservationSha256
+      || worldIdentity.publicStateObservationSha256 !== publicStateObservationSha256) {
+    fail('public-state observation digest must be included in the exact #823 world identity',
+      'WPR_RUNTIME_PUBLIC_STATE_OBSERVATION_DIGEST_MISMATCH');
+  }
+  if (!isRecord(observation)
+      || observation.schema !== 'veyra_public_state_value_observation_v3'
+      || observation.perspectiveSide !== 'self'
+      || !Array.isArray(observation.units)) {
+    fail('trusted WPR requires the maintained public-state value observation schema',
+      'WPR_RUNTIME_PUBLIC_STATE_OBSERVATION_INVALID');
+  }
+  return immutableSnapshot({
+    ...observation,
+    worldIdentity,
+    decisionPointIdentity
+  });
+}
+
+function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared, trustedMode = false) {
   featureProjection = immutableSnapshot(featureProjection);
   if (!isRecord(featureProjection)
       || !R558_BELIEF_FEATURE_PROJECTION_SCHEMAS.includes(featureProjection.schema)
+      || (trustedMode && featureProjection.schema !== 'veyra.opponent_runtime_state_features.v1.12.0')
       || featureProjection.decisionPointReady !== true
       || featureProjection.wprReady !== true) {
     fail('a decision-point-ready #823 R558 feature projection is required',
@@ -1861,11 +1920,16 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
   const worldIds = new Set();
   for (let index = 0; index < featureProjection.worldObservations.length; index++) {
     const observation = featureProjection.worldObservations[index];
-    exactKeys(observation, [
+    const worldObservationKeys = [
       'schema', 'worldIdentity', 'decisionPointIdentity', 'observationCursor',
       'featureCutoff', 'postDecisionOutcomeIncluded', 'knownnessMap',
       'knownnessSha256', 'features'
-    ], 'beliefProjection.worldObservations[' + index + ']');
+    ];
+    if (Object.prototype.hasOwnProperty.call(observation, 'publicStateObservation')) {
+      worldObservationKeys.push('publicStateObservation');
+    }
+    exactKeys(observation, worldObservationKeys,
+      'beliefProjection.worldObservations[' + index + ']');
     if (observation.schema !== R558_BELIEF_WORLD_OBSERVATION_SCHEMA
         || observation.featureCutoff !== 'pre_action_exclusive'
         || observation.postDecisionOutcomeIncluded !== false) {
@@ -1950,8 +2014,19 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       ...observation,
       features: decisionEligibleFeatures
     });
+    const publicStateObservation = trustedMode
+      ? validateTrustedPublicStateObservation(observation.publicStateObservation, {
+        worldIdentity,
+        decisionPointIdentity: point,
+        observationCursor: cursor,
+        sourceResponseEvidence,
+        knownnessSha256: observation.knownnessSha256.toLowerCase(),
+        label: 'beliefProjection.worldObservations[' + index + '].publicStateObservation'
+      })
+      : sanitizedObservation;
     worldRows.push({
       observation: sanitizedObservation,
+      featureObservation: publicStateObservation,
       worldIdentity,
       excludedExchangeFeatureRowCount,
       excludedDecisionIneligibleFeatureRowCount
@@ -1960,12 +2035,13 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
 
 
   const predictions = [];
-  for (const { observation, worldIdentity } of worldRows) {
+  for (const { observation, featureObservation, worldIdentity } of worldRows) {
     // The provider implementation and identity are identical for every model,
     // so extract one immutable feature vector per state world and reuse it
     // across opponent-policy-specific model weights/calibration.
     const preparedFeatures = bundles[0].evaluator.extractFeatures(
-      observation, prepared.featureContext
+      featureObservation,
+      prepared.featureContext
     );
     for (const bundle of bundles) {
       const contract = bundle.domain.contract;
@@ -2029,7 +2105,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     simulatorTrainingBinding: prepared.simulatorTrainingBinding,
     qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
   }, { preserveObjectPrototype: true });
-  TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
+  if (trustedMode) TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
   return trustedResult;
 }
 
@@ -2040,19 +2116,50 @@ function createWprBeliefProjectionEvaluator({
   const prepared = prepareWprBeliefProjectionModels({
     modelBundles, simulatorIdentity, maxWorldPolicyCells
   });
-  const session = Object.freeze({
+  return Object.freeze({
     schema: 'veyra.wpr.population_bound_world_evaluator_session.r558.v1',
     modelBundleCount: prepared.bundles.length,
     simulatorIdentity: prepared.simulator,
     maxWorldPolicyCells: prepared.maxWorldPolicyCells,
     evaluate(featureProjection) {
-      return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared);
+      return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared, false);
+    }
+  });
+}
+
+function createTrustedWprBeliefProjectionEvaluator({
+  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+} = {}) {
+  if (!Array.isArray(modelBundles)) {
+    fail('trusted WPR modelBundles must be an array of source-bound R419 artifacts',
+      'WPR_RUNTIME_MODEL_BUNDLE_INVALID');
+  }
+  const trustedBundles = modelBundles.map((bundle, index) => {
+    exactKeys(bundle, ['id', 'boundModel'], 'trustedModelBundles[' + index + ']');
+    return {
+      id: text(bundle.id, 'trustedModelBundles[' + index + '].id'),
+      boundModel: bundle.boundModel,
+      featureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+      featureProviderIdentity: PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY,
+      featureProviderIdentitySha256: PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256
+    };
+  });
+  const prepared = prepareWprBeliefProjectionModels({
+    modelBundles: trustedBundles, simulatorIdentity, maxWorldPolicyCells
+  });
+  const session = Object.freeze({
+    schema: 'veyra.wpr.population_bound_world_evaluator_session.r558.v2',
+    modelBundleCount: prepared.bundles.length,
+    simulatorIdentity: prepared.simulator,
+    featureProviderIdentity: PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY,
+    maxWorldPolicyCells: prepared.maxWorldPolicyCells,
+    evaluate(featureProjection) {
+      return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared, true);
     }
   });
   TRUSTED_WPR_BELIEF_PROJECTION_SESSIONS.add(session);
   return session;
 }
-
 function evaluateWprBeliefProjection({
   featureProjection, modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
 } = {}) {
@@ -2257,6 +2364,7 @@ module.exports = Object.freeze({
   evaluateCandidateContinuation: evaluateCandidateContinuationReceipt,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
+  createTrustedWprBeliefProjectionEvaluator,
   isTrustedWprBeliefProjectionEvaluatorSession,
   isTrustedWprBeliefProjectionResult,
   assertTrustedWprBeliefProjectionEvaluatorSession,

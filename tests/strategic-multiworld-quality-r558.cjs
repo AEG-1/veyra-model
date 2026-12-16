@@ -10,6 +10,8 @@ const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 const WprInference = global.__require('src/strategy/wpr_model_inference.js');
 const WprLearning = require('../training/pipeline/engine_selfplay_learning.js');
 const WprPopulation = require('../training/wpr/engine_selfplay_wpr_population.js');
+const PublicStateWinFeatures = global.__require('src/strategy/public_state_win_feature_provider.js');
+const StrategicValueObservation = global.__require('src/strategy/strategic_value_observation.js');
 
 const sha = value => require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest = character => character.repeat(64);
@@ -879,7 +881,27 @@ for (const cell of joinedAliasPlannerCells) {
     });
   }
 }
-const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()];
+const joinedAliasPublicStateObservation = StrategicValueObservation.buildPublicStateValueObservation([
+  {
+    id: 'joined-alias-self', side: 'ally', position: 1,
+    hp: 80, maxHP: 100, alive: true, shield: 10,
+    tokens: 20, tokensMax: 40, resource: 50, resourceMax: 100,
+    damageDealt: 25, poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+    stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 0
+  },
+  {
+    id: 'joined-alias-opponent', side: 'enemy', position: 1,
+    hp: 45, maxHP: 100, alive: true, shield: 0,
+    tokens: 10, tokensMax: 40, resource: 25, resourceMax: 100,
+    damageDealt: 15, poisonTurns: 1, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+    stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
+  }
+], 'ally');
+const joinedAliasPublicStateObservationSha256 = WprLearning.digest(joinedAliasPublicStateObservation);
+const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()].map(world => ({
+  ...world,
+  publicStateObservationSha256: joinedAliasPublicStateObservationSha256
+}));
 assert.equal(joinedAliasWprWorlds.length, 2);
 assert.equal(joinedAliasWprWorlds[0].worldStateSha256, joinedAliasWprWorlds[1].worldStateSha256);
 assert.equal(joinedAliasWprWorlds[0].knownnessSha256, joinedAliasWprWorlds[1].knownnessSha256);
@@ -979,6 +1001,30 @@ const joinedAliasRuntimeOwnPolicyIdentity = {
   version: '1.0.0',
   configSha256: digest('f')
 };
+const joinedAliasRuntimeFeatureProviderIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+  sourceSha256: '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87'
+});
+const joinedAliasRuntimeFeatureProviderIdentitySha256 = WprLearning.digest(
+  joinedAliasRuntimeFeatureProviderIdentity
+);
+function buildJoinedAliasPublicStateObservation(selfHp, opponentHp) {
+  return StrategicValueObservation.buildPublicStateValueObservation([
+    {
+      id: 'training-self', side: 'ally', position: 1,
+      hp: selfHp, maxHP: 100, alive: selfHp > 0, shield: 0,
+      tokens: 20, tokensMax: 40, resource: 50, resourceMax: 100,
+      damageDealt: 30, poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+      stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 0
+    },
+    {
+      id: 'training-opponent', side: 'enemy', position: 1,
+      hp: opponentHp, maxHP: 100, alive: opponentHp > 0, shield: 0,
+      tokens: 10, tokensMax: 40, resource: 25, resourceMax: 100,
+      damageDealt: 10, poisonTurns: 1, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+      stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
+    }
+  ], 'ally');
+}
 const joinedAliasControllerCounts = {
   ally: { engine: 1, gameAi: 0, player: 0 },
   enemy: { engine: 1, gameAi: 0, player: 0 }
@@ -1012,10 +1058,10 @@ function makeJoinedAliasBoundModel(opponentPolicyIdentity, modelIndex) {
     const snapshot = { schema: 'r558.strategic-wpr-training-root.v1', cluster };
     const initialStateSha256 = WprLearning.digest(snapshot);
     for (const outcome of ['ally', 'enemy']) {
-      const features = {
-        self_hp_fraction: outcome === 'ally' ? 0.85 : 0.25,
-        opponent_pressure: outcome === 'ally' ? 0.15 : 0.80
-      };
+      const publicObservation = outcome === 'ally'
+        ? buildJoinedAliasPublicStateObservation(85, 25)
+        : buildJoinedAliasPublicStateObservation(25, 85);
+      const features = PublicStateWinFeatures.buildPublicStateWinFeatures(publicObservation);
       trainingRollouts.push({
         provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
         complete: true,
@@ -1031,8 +1077,8 @@ function makeJoinedAliasBoundModel(opponentPolicyIdentity, modelIndex) {
         initialStateSnapshot: snapshot,
         stateFeaturesSha256: WprLearning.digest(features),
         features,
-        rolloutFeatureProviderIdentity: joinedAliasFeatureProviderIdentity,
-        rolloutFeatureProviderIdentitySha256: joinedAliasFeatureProviderIdentitySha256,
+        rolloutFeatureProviderIdentity: joinedAliasRuntimeFeatureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256: joinedAliasRuntimeFeatureProviderIdentitySha256,
         populationContractSha256: verifiedDomain.sha256,
         populationId: domain.populationId,
         matchMode: domain.matchMode,
@@ -1043,7 +1089,7 @@ function makeJoinedAliasBoundModel(opponentPolicyIdentity, modelIndex) {
   }
   const model = WprLearning.trainWpr({
     rollouts: trainingRollouts,
-    featureNames: ['self_hp_fraction', 'opponent_pressure'],
+    featureNames: PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES,
     policyId: joinedAliasRuntimeOwnPolicyIdentity.id,
     policyVersion: joinedAliasRuntimeOwnPolicyIdentity.version,
     policyConfigSha256: joinedAliasRuntimeOwnPolicyIdentity.configSha256,
@@ -1065,16 +1111,6 @@ function makeJoinedAliasBoundModel(opponentPolicyIdentity, modelIndex) {
     calibration
   });
 }
-const joinedAliasRuntimeFeatureProvider = observation => {
-  const values = Object.fromEntries(observation.features.map(row => [row.field, row.value]));
-  return {
-    self_hp_fraction: values.self_hp_fraction,
-    opponent_pressure: values.opponent_pressure
-  };
-};
-const joinedAliasRuntimeFeatureProviderIdentitySha256 = WprLearning.digest(
-  joinedAliasFeatureProviderIdentity
-);
 const joinedAliasResponseRef = 'fixture://r558/strategic-wpr-source-response';
 const joinedAliasResponseSha256 = WprLearning.digest({
   responseRef: joinedAliasResponseRef,
@@ -1086,7 +1122,7 @@ const joinedAliasProjectionWorlds = joinedAliasWprWorlds.map(world => ({
   evidenceSha256: joinedAliasResponseSha256
 }));
 const joinedAliasProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.12.0',
   provider: plannerBeliefIdentity,
   sourceEvidence: {
     source: 'synthetic_r558_source_response_fixture',
@@ -1122,6 +1158,18 @@ const joinedAliasProjection = {
     postDecisionOutcomeIncluded: false,
     knownnessMap: joinedAliasKnownnessMap,
     knownnessSha256: joinedAliasKnownnessSha256,
+    publicStateObservation: {
+      schema: 'veyra.wpr.r558.public_state_value_observation_binding.v1',
+      observation: joinedAliasPublicStateObservation,
+      worldStateSha256: worldIdentity.worldStateSha256,
+      knownnessSha256: joinedAliasKnownnessSha256,
+      sourceResponseRef: joinedAliasResponseRef,
+      sourceResponseSha256: joinedAliasResponseSha256,
+      decisionPointIdentity: plannerDecisionPoint,
+      observationCursor: plannerDecisionPoint.decisionCursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    },
     features: [
       {
         field: 'self_hp_fraction',
@@ -1142,12 +1190,17 @@ const joinedAliasProjection = {
 };
 const joinedAliasModelBundles = plannerPolicies.map((policy, index) => ({
   id: 'r558-strategic-wpr-model-' + index,
-  boundModel: makeJoinedAliasBoundModel(policy, index),
-  featureProvider: joinedAliasRuntimeFeatureProvider,
-  featureProviderIdentity: joinedAliasFeatureProviderIdentity,
-  featureProviderIdentitySha256: joinedAliasRuntimeFeatureProviderIdentitySha256
+  boundModel: makeJoinedAliasBoundModel(policy, index)
 }));
-const joinedAliasTrustedWprSession = WprInference.createWprBeliefProjectionEvaluator({
+assert.throws(() => WprInference.createTrustedWprBeliefProjectionEvaluator({
+  modelBundles: joinedAliasModelBundles.map(bundle => ({
+    ...bundle,
+    featureProvider: () => ({ forged: true })
+  })),
+  simulatorIdentity: plannerSimulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID',
+'a trusted model bundle cannot inject an arbitrary feature-provider callback');
+const joinedAliasTrustedWprSession = WprInference.createTrustedWprBeliefProjectionEvaluator({
   modelBundles: joinedAliasModelBundles,
   simulatorIdentity: plannerSimulatorIdentity
 });
@@ -1163,6 +1216,18 @@ assert.equal(joinedAliasTrustedWprResult.probabilitiesAssigned, false);
 assert.equal(joinedAliasTrustedWprResult.worldLikelihoodsAssigned, false);
 assert.equal(joinedAliasTrustedWprResult.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+const forgedJoinedAliasProjection = structuredClone(joinedAliasProjection);
+forgedJoinedAliasProjection.worldObservations[0].publicStateObservation.observation.units[0].hp = 1;
+assert.throws(() => joinedAliasTrustedWprSession.evaluate(forgedJoinedAliasProjection),
+  error => error.code === 'WPR_RUNTIME_PUBLIC_STATE_OBSERVATION_DIGEST_MISMATCH',
+  'the bound public-state value observation cannot be changed without changing its source-world identity');
+const wrongTrustedProjectionSchema = {
+  ...joinedAliasProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.11.0'
+};
+assert.throws(() => joinedAliasTrustedWprSession.evaluate(wrongTrustedProjectionSchema),
+  error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+  'trusted model sessions require the R558 v1.12 world-bound public-state contract');
 const joinedAliasDecision = chooseFromPlannerCells(joinedAliasPlannerCells, null, {
   session: joinedAliasTrustedWprSession,
   projection: joinedAliasProjection
