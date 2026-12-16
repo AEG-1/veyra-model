@@ -60,8 +60,12 @@ function requireDigest(value, label) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) throw new TypeError(`${label} must be a SHA-256 digest`);
   return value.toLowerCase();
 }
+const resolvedRegisteredRolloutFeatureProviders = new Map();
+
 function resolveRegisteredRolloutFeatureProvider(providerId) {
   const id = requireText(providerId, 'rolloutFeatureProviderId');
+  const cached = resolvedRegisteredRolloutFeatureProviders.get(id);
+  if (cached) return cached;
   const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[id];
   if (!registered) return null;
   const providerModule = __require(registered.moduleId);
@@ -74,7 +78,7 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
       || !providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
     throw new TypeError('registered public-state rollout feature provider module/export/config differs from its static registry');
   }
-  return Object.freeze({
+  const resolved = Object.freeze({
     id,
     moduleId: registered.moduleId,
     exportName: registered.exportName,
@@ -84,6 +88,12 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
   });
+  // Some Engine test/build hosts provide a module resolver that returns a
+  // fresh module instance for each lookup. Cache the exact registered export
+  // so a callback returned to a caller remains referentially identical when
+  // normalizeRolloutFeatureProviderIdentity resolves the registry again.
+  resolvedRegisteredRolloutFeatureProviders.set(id, resolved);
+  return resolved;
 }
 
 function resolveRegisteredCandidateContinuationFeatureProvider() {
