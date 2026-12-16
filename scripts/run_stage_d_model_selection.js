@@ -1309,7 +1309,13 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
     status: 'passed_with_explicit_policy_dispositions',
     protocolVersion: 'r557.4',
     trainingReceiptSha256: requireSha(training.receiptSha256, 'training.receiptSha256'),
-    trainingSourceCommit: requireText(training.sourceCommit, 'training.sourceCommit'),
+    trainingSourceCommit: /^[a-f0-9]{40}$/i.test(training.sourceCommit || '')
+      ? training.sourceCommit.toLowerCase()
+      : fail('R557.4 training receipt must be bound to an exact source commit SHA',
+        'R494_PRESELECTION_GATE_SOURCE_COMMIT_INVALID'),
+    trainingRunnerSourceSha256: requireSha(
+      training.runnerSourceSha256, 'training.runnerSourceSha256'
+    ),
     trainingLockSha256: requireSha(lock.lockSha256, 'training.lockSha256'),
     trainingLockIdentitySha256: requireSha(lock.identitySha256, 'training.identitySha256'),
     trainingSourceInventorySha256: Stack.Learning.digest(lock.sourceSha256),
@@ -1317,6 +1323,10 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
     rootGeneratorVersion: requireText(source.rootGeneratorVersion, 'training.rootGeneratorManifest.source.rootGeneratorVersion'),
     rootGeneratorConfigSha256: requireSha(source.rootGeneratorConfigSha256, 'training.rootGeneratorManifest.source.rootGeneratorConfigSha256'),
     seedManifestSha256: requireSha(source.seedManifestSha256, 'training.rootGeneratorManifest.source.seedManifestSha256'),
+    simulatorVersion: requireText(source.simulatorVersion, 'training.rootClusterManifest.source.simulatorVersion'),
+    populationMatrixSha256: requireSha(
+      manifest.populationMatrixSha256, 'training.rootClusterManifest.populationMatrixSha256'
+    ),
     trainingRootCount: TRAINING_ROOT_COUNT,
     minimumIndependentSourceClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
     trainingRootManifestSha256: requireSha(manifest.sha256, 'training.rootClusterManifest.sha256'),
