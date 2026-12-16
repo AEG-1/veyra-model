@@ -443,6 +443,97 @@ function deriveUltimateReadinessGate(actor, skill, actorId) {
   };
 }
 
+function snapshotAvailabilityOwnDataRecord(value, label, code, { allowMissing = false } = {}) {
+  if (value == null && allowMissing) return value;
+  if (!value || typeof value !== 'object') {
+    fail(code, label + ' must be an ordinary or null-prototype own-data record');
+  }
+
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, label + ' array identity could not be inspected');
+  }
+  if (isArray) fail(code, label + ' must be an ordinary or null-prototype own-data record');
+
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_reflectionError) {
+    fail(code, label + ' could not be inspected without executing property access');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail(code, label + ' must be an ordinary or null-prototype own-data record');
+  }
+  if (keys.length > 64) {
+    fail(code, label + ' exceeds the own-property count limit');
+  }
+
+  const detached = Object.create(null);
+  for (const key of keys) {
+    if (typeof key !== 'string') {
+      fail(code, label + ' may not contain symbol-keyed fields');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_reflectionError) {
+      fail(code, label + '.' + key + ' descriptor could not be inspected');
+    }
+    if (!descriptor
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail(code, label + '.' + key + ' must be an own enumerable data property');
+    }
+    Object.defineProperty(detached, key, {
+      value: descriptor.value, enumerable: true, writable: true, configurable: true
+    });
+  }
+  return detached;
+}
+
+// Availability callback output is read by both the strict decision-binding
+// verifier and the seven-gate validator. Snapshot every record they consume
+// before either path reads it; otherwise an accessor/Proxy can return different
+// status, gate or binding values to each consumer.
+function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = false } = {}) {
+  const code = 'STRATEGY_SKILL_AVAILABILITY_RESULT_INVALID';
+  const result = snapshotAvailabilityOwnDataRecord(
+    value, 'availability provider result', code);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+
+  let snapshot = result;
+  if (Object.prototype.hasOwnProperty.call(result, 'gates')) {
+    const gates = snapshotAvailabilityOwnDataRecord(
+      result.gates, 'availability provider gates', code);
+    if (gates && typeof gates === 'object' && !Array.isArray(gates)) {
+      const gateSnapshot = { ...gates };
+      for (const gateName of AVAILABILITY_GATES) {
+        if (!Object.prototype.hasOwnProperty.call(gates, gateName)) continue;
+        gateSnapshot[gateName] = snapshotAvailabilityOwnDataRecord(
+          gates[gateName], 'availability provider gate ' + gateName, code);
+      }
+      snapshot = { ...snapshot, gates: gateSnapshot };
+    } else {
+      snapshot = { ...snapshot, gates };
+    }
+  }
+
+  if (includeDecisionBinding
+      && Object.prototype.hasOwnProperty.call(snapshot, 'decisionBinding')) {
+    snapshot = {
+      ...snapshot,
+      decisionBinding: snapshotAvailabilityOwnDataRecord(
+        snapshot.decisionBinding, 'availability provider decision binding', code,
+        { allowMissing: true })
+    };
+  }
+  return snapshot;
+}
+
 function validateStatus(result, skill, actorId, actor, context = {}, roster = [], unresolvedAvailabilityPolicy = 'error') {
   if (!['error', 'exclude_skill'].includes(unresolvedAvailabilityPolicy)) {
     throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
@@ -2214,12 +2305,14 @@ function createNativeLegalActionProvider({
         ? buildProviderCallbackBinding(decisionBinding, 'availabilityProvider', availabilityRequest,
           ++runtimeProviderCallbackInvocation)
         : null;
-      const availabilityResult = availabilityProvider({
+      const availabilityResultRaw = availabilityProvider({
         ...availabilityRequest,
         context: availabilityCallbackBinding
           ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
           : structuredClone(decisionContext)
       });
+      const availabilityResult = snapshotAvailabilityProviderResult(
+        availabilityResultRaw, { includeDecisionBinding: requireDecisionBindingEcho });
       if (requireDecisionBindingEcho) {
         assertDecisionBindingEcho(availabilityResult, availabilityCallbackBinding, 'availabilityProvider', actorId, skillName);
       }
