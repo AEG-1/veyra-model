@@ -261,14 +261,16 @@ async function main() {
 // enable reconciles the original operation before any new state-changing call.
 {
   let resolveJoin;
+  let joinSignal;
   const calls = [];
   const adapter = {
     async readStatus() {
       calls.push('readStatus');
       return { status: 'idle' };
     },
-    joinQueue({ requestId }) {
+    joinQueue({ requestId, signal }) {
       calls.push('joinQueue:' + requestId);
+      joinSignal = signal;
       return new Promise(resolve => { resolveJoin = resolve; });
     },
     async startMatch() { throw new Error('not expected'); },
@@ -331,11 +333,15 @@ async function main() {
   assert.equal(h.controller.start(), true);
   await h.fireNext();
   assert.equal(calls.length, 2);
+  assert.ok(joinSignal && joinSignal.aborted === false,
+    'each adapter operation receives its own live abort signal');
   const deadline = h.timers.find(row => !row.cancelled && !row.fired && row.delay === 1000);
   assert.ok(deadline, 'each adapter operation receives a bounded deadline');
   deadline.fired = true;
   deadline.callback();
   await drainMicrotasks();
+  assert.equal(joinSignal.aborted, true,
+    'a timed-out adapter operation is aborted without stopping the controller session');
   assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
   assert.equal(h.controller.getStatus().pendingOperation, 'join');
   assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
@@ -360,11 +366,13 @@ async function main() {
 // the abandoned generation cannot clear or overwrite the new generation.
 {
   let resolveFirstRead;
+  let firstReadSignal;
   let readCount = 0;
   let joinCalls = 0;
   const adapter = {
-    readStatus() {
+    readStatus({ signal }) {
       readCount += 1;
+      if (readCount === 1) firstReadSignal = signal;
       if (readCount === 1) return new Promise(resolve => { resolveFirstRead = resolve; });
       return Promise.resolve({ status: 'in_match' });
     },
@@ -376,9 +384,12 @@ async function main() {
   assert.equal(h.controller.start(), true);
   await h.fireNext();
   assert.equal(typeof resolveFirstRead, 'function');
+  assert.ok(firstReadSignal && firstReadSignal.aborted === false);
   assert.equal(h.timers.some(row => !row.cancelled && !row.fired && row.delay === 1000), true);
   assert.equal(h.controller.stop(), true);
   await drainMicrotasks();
+  assert.equal(firstReadSignal.aborted, true,
+    'global Stop aborts the active operation even when the adapter ignores its signal');
   assert.equal(h.timers.some(row => !row.cancelled && !row.fired && row.delay === 1000), false,
     'Stop cancels the abandoned operation deadline');
   assert.equal(h.controller.start(), true);
