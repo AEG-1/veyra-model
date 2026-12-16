@@ -384,6 +384,32 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
   assert.deepEqual(fixture.roster, before, label + ': rejection must precede candidate/roster mutation');
 }
 
+// The callback's outer record is also a bounded reflection surface. Reject
+// phantom own keys before requesting any descriptor from the caller Proxy.
+{
+  let descriptorReads = 0;
+  const record = new Proxy({
+    complete: true,
+    evidence: 'synthetic oversized outer reader record',
+    skillNames: ['Slash']
+  }, {
+    ownKeys(target) {
+      return [
+        ...Reflect.ownKeys(target),
+        ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)
+      ];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('oversized outer runtime inventory own-key list',
+    record, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID');
+  assert.equal(descriptorReads, 0,
+    'oversized outer reader key lists must reject before any field descriptor read');
+}
+
 {
   let getterReads = 0;
   const result = { complete: true, skillNames: ['Slash'] };
