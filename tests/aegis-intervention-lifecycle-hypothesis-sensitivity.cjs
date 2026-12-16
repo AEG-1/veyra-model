@@ -2018,6 +2018,30 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     'cap_at_each_participant_hp',
     'deterministic forecast forwards the explicit simulator policy into the Engine');
 
+  const forecastOptionsDefaultWorld = engineRedirectWorld();
+  assert.throws(() => DeterministicForecast.evaluateDeterministicAttackOptions({
+    attacker: forecastOptionsDefaultWorld.attacker,
+    targets: [forecastOptionsDefaultWorld.recipient],
+    skills: ['Slash'],
+    combatants: forecastOptionsDefaultWorld.units,
+    riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+  'multi-target forecast remains fail-closed without an explicit overkill hypothesis');
+
+  const forecastOptionsCapWorld = engineRedirectWorld();
+  const forecastOptions = DeterministicForecast.evaluateDeterministicAttackOptions({
+    attacker: forecastOptionsCapWorld.attacker,
+    targets: [forecastOptionsCapWorld.recipient],
+    skills: ['Slash'],
+    combatants: forecastOptionsCapWorld.units,
+    riderOutcomes: {},
+    aegisOverkillPolicy: 'cap_at_each_participant_hp'
+  });
+  assert.equal(forecastOptions.length, 1);
+  assert.equal(forecastOptions[0].preview.result.damage.aegisRedirect.overkillPolicy,
+    'cap_at_each_participant_hp',
+    'multi-target forecast forwards its explicit overkill hypothesis into every candidate preview');
+
   const finalWishWorld = engineRedirectWorld({
     recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
   });
