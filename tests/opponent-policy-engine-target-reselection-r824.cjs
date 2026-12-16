@@ -486,6 +486,15 @@ console.log(
   ));
   assert.equal(hypothesisByType.size, 7);
   assert.equal(targetTypeByPolicyId.size, 7);
+  const targetRankByType = new Map(inferredTargetPolicySet.hypotheses.map(row =>
+    [row.targetType, row.targetTypeRank]
+  ));
+  assert.equal(targetRankByType.get('st_rand'), 1,
+    'the repeated observation of the high-HP target must rank the random-target rule first under the pinned R376 prior');
+  assert.equal(targetRankByType.get('dyn_low'), 7,
+    'the repeated high-HP choices must rank the dynamic-lowest-HP rule last');
+  assert.equal(inferredTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+  assert.equal(inferredTargetPolicySet.targetBehavior.posteriorWeightsExposed, false);
   for (const targetType of expectedTargetTypes) {
     const hypothesis = hypothesisByType.get(targetType);
     assert.ok(hypothesis && typeof hypothesis.policyId === 'string',
