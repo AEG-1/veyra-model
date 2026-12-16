@@ -162,7 +162,9 @@ function normalizeR550TargetCoveragePartition(coverage, rosterIds, skillName) {
     invalid('excludedUnits contain duplicate identities');
   }
   const expected = expectedRosterIds.slice().sort();
-  if (evaluatedUnitIds.join('|') !== expected.join('|')) {
+  const sameIdentities = (left, right) => left.length === right.length
+    && left.every((identity, index) => identity === right[index]);
+  if (!sameIdentities(evaluatedUnitIds, expected)) {
     invalid('evaluatedUnitIds do not equal the complete R511 roster');
   }
   const evaluatedSet = new Set(evaluatedUnitIds);
@@ -176,7 +178,7 @@ function normalizeR550TargetCoveragePartition(coverage, rosterIds, skillName) {
     if (eligibleSet.has(id)) invalid('eligible and excluded identities overlap');
   }
   const partition = [...eligibleUnitIds, ...excludedIds].sort();
-  if (partition.join('|') !== evaluatedUnitIds.join('|')) {
+  if (!sameIdentities(partition, evaluatedUnitIds)) {
     invalid('eligible and excluded identities do not partition the evaluated roster');
   }
   return { evaluatedUnitIds, eligibleUnitIds, excludedUnits };
