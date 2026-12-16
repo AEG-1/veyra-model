@@ -4214,6 +4214,96 @@ async function main() {
     value: undefined, configurable: true, enumerable: false, writable: true
   });
   try {
+    // A page-owned accessor is unavailable: inspecting the token must never
+    // execute the page's getter, and the existing same-origin page-read
+    // fallback remains the only path to a replacement token.
+    let globalTokenGetterCalls = 0;
+    let globalFallbackCalls = 0;
+    Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', {
+      configurable: true,
+      enumerable: false,
+      get() {
+        globalTokenGetterCalls += 1;
+        return 'accessor-must-not-run';
+      }
+    });
+    const accessorGlobalTransport = actionTransport.createGameClientActionTransport({
+      fetchImpl: async (url, options) => {
+        globalFallbackCalls += 1;
+        assert.match(url, /pvp_battle\.php/);
+        assert.equal(options.credentials, 'same-origin');
+        return {
+          ok: true, status: 200,
+          text: async () => 'var PVP_ACTION_CSRF = "a1b2c3";'
+        };
+      },
+      requestTimeoutSetTimeoutImpl: callback => ({ callback }),
+      requestTimeoutClearTimeoutImpl: () => {},
+      AbortControllerImpl: FakeAbortController
+    });
+    assert.equal(await accessorGlobalTransport.readCsrf(7001), 'a1b2c3');
+    assert.equal(globalTokenGetterCalls, 0,
+      'accessor-backed page CSRF globals must never be invoked');
+    assert.equal(globalFallbackCalls, 1,
+      'an unavailable page-global token must use the existing bounded page GET');
+
+    // Valid own-data page globals are consumed without an extra request.
+    Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', {
+      value: 'd4e5f6', configurable: true, enumerable: false, writable: true
+    });
+    let validGlobalFetchCalls = 0;
+    const validGlobalTransport = actionTransport.createGameClientActionTransport({
+      fetchImpl: async () => {
+        validGlobalFetchCalls += 1;
+        throw new Error('a valid own-data page token must not require a page GET');
+      },
+      requestTimeoutSetTimeoutImpl: callback => ({ callback }),
+      requestTimeoutClearTimeoutImpl: () => {},
+      AbortControllerImpl: FakeAbortController
+    });
+    assert.equal(await validGlobalTransport.readCsrf(7001), 'd4e5f6');
+    assert.equal(validGlobalFetchCalls, 0);
+
+    // Clear the own-data global so provider rejection exercises the page GET.
+    Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', {
+      value: undefined, configurable: true, enumerable: false, writable: true
+    });
+
+    // Provider values are not string-coerced. Both a malformed primitive and
+    // a hostile coercible object are ignored in favor of the page GET.
+    let providerCoercionCalls = 0;
+    const hostileProviderValue = {
+      toString() {
+        providerCoercionCalls += 1;
+        return 'badc0ffee';
+      },
+      [Symbol.toPrimitive]() {
+        providerCoercionCalls += 1;
+        return 'badc0ffee';
+      }
+    };
+    for (const suppliedValue of ['not-a-hex-token', hostileProviderValue]) {
+      let providerFallbackCalls = 0;
+      const providerTransport = actionTransport.createGameClientActionTransport({
+        fetchImpl: async () => {
+          providerFallbackCalls += 1;
+          return {
+            ok: true, status: 200,
+            text: async () => 'var PVP_ACTION_CSRF = "f00baa";'
+          };
+        },
+        csrfProvider: async () => suppliedValue,
+        requestTimeoutSetTimeoutImpl: callback => ({ callback }),
+        requestTimeoutClearTimeoutImpl: () => {},
+        AbortControllerImpl: FakeAbortController
+      });
+      assert.equal(await providerTransport.readCsrf(7001), 'f00baa');
+      assert.equal(providerFallbackCalls, 1,
+        'invalid provider credentials must use the existing same-origin page GET');
+    }
+    assert.equal(providerCoercionCalls, 0,
+      'provider token objects must be rejected without invoking coercion hooks');
+
     const csrfDeadlineTimers = createManualTimerHarness();
     let csrfTimeoutSignal = null;
     const csrfTimeoutTransport = actionTransport.createGameClientActionTransport({
