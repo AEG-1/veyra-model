@@ -792,7 +792,7 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
   'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
-  'stunTurns', 'poisonTurns', 'poisoned', 'burnTurns',
+  'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
   'effects', 'targetMarks',
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
@@ -911,6 +911,70 @@ function snapshotAttackCombatantFields(unit, fields) {
   return Object.freeze(snapshot);
 }
 
+function cloneCombatantSnapshot(value) {
+  const safeCopies = new Map();
+  const safeRecord = unit => {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
+    if (safeCopies.has(unit)) return safeCopies.get(unit);
+    let stunDescriptor;
+    try {
+      stunDescriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      const error = new TypeError('Stun status requires an inspectable own data counter');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = 'reflection_failure';
+      throw error;
+    }
+    if (!stunDescriptor || Object.prototype.hasOwnProperty.call(stunDescriptor, 'value')) {
+      safeCopies.set(unit, unit);
+      return unit;
+    }
+    const safe = {};
+    safeCopies.set(unit, safe);
+    for (const key of Reflect.ownKeys(unit)) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, key);
+      } catch (_reflectionError) {
+        const error = new TypeError('Stun status snapshot contains an uninspectable field');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      Object.defineProperty(safe, key, {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        writable: true,
+        configurable: true
+      });
+    }
+    return safe;
+  };
+  let sanitized;
+  try {
+    sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
+  } catch (snapshotError) {
+    if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
+    const error = new TypeError('Stun status snapshot contains an uninspectable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
+  try {
+    return structuredClone(sanitized);
+  } catch (_cloneError) {
+    const error = new TypeError('Stun status snapshot contains an uncloneable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
@@ -923,6 +987,37 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   procConfig = snapshotStatusProcConfig(procConfig);
+  const inspectStunCounter = unit => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      return { turns: 0, valid: false, reason: 'reflection_failure' };
+    }
+    if (!descriptor) return { turns: 0, valid: false, reason: 'missing_own_data' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { turns: 0, valid: false, reason: 'accessor' };
+    }
+    const turns = descriptor.value;
+    if (!Number.isSafeInteger(turns) || turns < 0) {
+      return { turns: 0, valid: false, reason: 'invalid_value' };
+    }
+    return {
+      turns,
+      valid: true,
+      writable: descriptor.writable === true,
+      reason: descriptor.writable === true ? null : 'not_writable'
+    };
+  };
+  const defenderStunCounter = inspectStunCounter(defender);
+  if (!defenderStunCounter.valid) {
+    const error = new TypeError('Defender Stun formula state is unavailable; an own safe-integer data counter is required');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = defenderStunCounter.reason;
+    error.unitRole = 'defender';
+    throw error;
+  }
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();
@@ -1170,7 +1265,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (cleanseRecipient) {
       // Preflight the existing native cleanse reducer on a clone so validation
       // cannot leave a partially-mutated event-time roster.
-      applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(cleanseRecipient), cleanse.effectName);
+      applyBlessedRecoveryCleanseOutcome(attackerRead, cloneCombatantSnapshot(cleanseRecipient), cleanse.effectName);
     }
   } else if (sk.name === 'Blessed Recovery' && !hasBlessedRecoveryCleanse) {
     const error = new Error('Blessed Recovery requires an explicit R453 event-time outcome; the cleanse trigger and any applied heal amount are not inferred');
@@ -1232,7 +1327,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Run the existing transition against a deep copy before any HP, shield,
     // resource, or status mutation. This proves that the exact named status is
     // present and safely removable in the event-time recipient snapshot.
-    applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
+    applyBlessedRecoveryCleanseOutcome(attackerRead, cloneCombatantSnapshot(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
   }
   const heavenMercyOutcome = riderOutcomes.heavenMercy ?? null;
   if (heavenMercyOutcome != null) {
@@ -1426,7 +1521,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // any later combatant projection spreads the original attacker. A spread
   // would execute unrelated own shield-ledger accessors before the shared
   // validator could reject them.
-  const attackerCurrent = { ...attackerRead,
+  const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
     attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
     attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
     petAttackContribution: (attackerRead.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
@@ -1436,7 +1531,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...defender,
+  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
     defenseCore: (defender.defenseCore || 0) * activeModifier(defender, 'defense_core'),
     defenseEquipment: (defender.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
     petDefenseContribution: (defender.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
@@ -1509,7 +1604,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const classBar = barFactor({ unit: attackerRead, skill: sk, fullResource });
   const powerSlashMultiplier = sk.name === 'Power Slash'
     ? (sk.powerSlashMultiplier || 12) : (sk.powerSlashMultiplier || 1);
-  const unroundedRetalBase = (defender.stunTurns > 0 || (resolveCombatClass(attackerRead) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
+  const defenderStunTurns = defenderStunCounter.turns;
+  const unroundedRetalBase = (defenderStunTurns > 0 || (resolveCombatClass(attackerRead) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
   // Captured attack formulas expose exchange_self_damage_base as an integer
   // before armor/global/owner-taken multipliers. Preserve that stage boundary:
   // rounding only after those multipliers creates one-point residuals (for
@@ -1519,7 +1615,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const poisonedTarget = isPoisonActive(defender);
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
-    + (Number(defender.stunTurns || 0) > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
+    + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
     + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
     || (Array.isArray(defender.buffs) && defender.buffs.length > 0)
@@ -1681,7 +1777,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // allocated. Preview the exact source ledger and floor-removed arithmetic
   // before mutating either participant, so normal and Aegis paths share one
   // post-strip state.
-  const targetBeforeHitPreview = structuredClone(defender);
+  const targetBeforeHitPreview = cloneCombatantSnapshot(defender);
   if (riders.shieldStripRate && targetBeforeHitPreview.shield > 0) {
     stripShield(targetBeforeHitPreview, riders.shieldStripRate, {
       source: sk.name || 'shield_strip', rounding: 'floor_removed'
@@ -1727,7 +1823,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
         const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
-        const previewProtector = cloneAegisEngineOwnedCombatants(protector);
+        const previewProtector = cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(protector));
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
@@ -1775,7 +1871,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy is not combined with a same-exchange Miracle Thread revival and its heal cut',
         { recipientId: String(defender.id), primaryRecipientResult: incomingAegisPreview.recipientResult });
     }
-    const retaliationPreviewTarget = structuredClone(attackerRead);
+    const retaliationPreviewTarget = cloneCombatantSnapshot(attackerRead);
     const retaliationPreview = applyDamage(retaliationPreviewTarget, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -1840,7 +1936,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Simulate retaliation against a clone so shields/layers count toward
     // survival. A raw HP-vs-damage comparison incorrectly rejects protected
     // Paladins whose own shields absorb the retaliation.
-    const retaliationPreview = structuredClone(attackerRead);
+    const retaliationPreview = cloneCombatantSnapshot(attackerRead);
     applyDamage(retaliationPreview, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -1883,7 +1979,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewDefender = incomingAegisPreviewTarget
     || (hasAegisLifecycle
       ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
-      : structuredClone(targetBeforeHitPreview));
+      : cloneCombatantSnapshot(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
@@ -1893,12 +1989,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     });
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(attackerRead)
-    : structuredClone(attackerRead);
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
+    : cloneCombatantSnapshot(attackerRead);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(allCombatants)
-    : structuredClone(allCombatants);
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
+    : cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
@@ -2032,12 +2128,27 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
 
   const effectiveStunOathshieldProcs = new Set();
   for (const [proc, input] of stunProcInputs) {
-    if (input.oathshieldRate == null || input.recipientId == null
-        || stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
-    const procTargetAlive = proc.recipient === 'attacker'
+    // Validate the Stun destination only when the event is known to have
+    // triggered, was not evaded and its target survives the exchange. This
+    // prevents partial live commits without turning a missing/false trigger
+    // into a zero-effect or action-wide failure.
+    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    const targetsAttacker = proc.recipient === 'attacker';
+    const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
+    if (!procTargetAlive) continue;
+    const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
+    if (!stunCounter.valid || !stunCounter.writable) {
+      const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = stunCounter.reason;
+      error.unitRole = targetsAttacker ? 'attacker' : 'defender';
+      throw error;
+    }
+    if (input.oathshieldRate == null || input.recipientId == null) continue;
     const recipient = previewById.get(input.recipientId);
-    if (procTargetAlive && recipient && recipient.side === attackerRead.side) {
+    if (recipient && recipient.side === attackerRead.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
   }
@@ -2799,5 +2910,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot };
 
