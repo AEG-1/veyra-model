@@ -2117,13 +2117,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         error.applicationPhase = applicationPhase;
         throw error;
       }
+      // Keep the preflight graph in the same order as the selected hypothesis.
+      // An after-primary counter must mutate the shared attacker preview before
+      // retaliation preflight; an after-retaliation counter is replayed below,
+      // after the retaliation has been applied to that same preview graph.
+      const counterPreviewTarget = applicationPhase === 'after_primary_hit'
+        ? previewAttackerAfterExchange : counterRecipientPreview;
       counterPreview = mirrorAegisCounter({
         balancedDamageBase: mirrorAegisCounterOutcome.balancedDamageBase,
         counterMultiplier: 10,
         outgoingMultiplier: mirrorAegisCounterOutcome.outgoingMultiplier,
         targetDamageTakenMultiplier: mirrorAegisCounterOutcome.targetDamageTakenMultiplier,
         globalDamageMultiplier: 0.5,
-        target: counterRecipientPreview
+        target: counterPreviewTarget
       });
     }
     mirrorAegisCounterPlan = {
@@ -2138,6 +2144,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     source: defender.id || 'defender',
     tag: 'retaliation_preflight'
   });
+  if (mirrorAegisCounterPlan?.triggerWillFire
+      && mirrorAegisCounterPlan.applicationPhase === 'after_retaliation') {
+    mirrorAegisCounter({
+      balancedDamageBase: mirrorAegisCounterOutcome.balancedDamageBase,
+      counterMultiplier: 10,
+      outgoingMultiplier: mirrorAegisCounterOutcome.outgoingMultiplier,
+      targetDamageTakenMultiplier: mirrorAegisCounterOutcome.targetDamageTakenMultiplier,
+      globalDamageMultiplier: 0.5,
+      target: previewAttackerAfterExchange
+    });
+  }
   // Replay post-exchange heals, then Final Wish, Poison Bloom, and immediate
   // rain in the same order as the real resolver.
   if (hasBlessedRecoveryCleanse) {

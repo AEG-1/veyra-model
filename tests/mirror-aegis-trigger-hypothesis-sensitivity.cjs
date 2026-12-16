@@ -343,6 +343,9 @@ assertMirrorAegisPolicyRejected('unknown-probability-field', {
   const actor = structuredClone(initialState.actor);
   actor.hp = 50;
   actor.alive = true;
+  Object.defineProperty(actor, 'stunTurns', {
+    value: 0, enumerable: true, writable: false, configurable: true
+  });
   const mirror = structuredClone(initialState.mirror);
   const policy = {
     ...validPolicy,
@@ -359,7 +362,13 @@ assertMirrorAegisPolicyRejected('unknown-probability-field', {
     turnBonus: 1,
     rng: new api.triggers.RandomStream(54201),
     eventKey: 'mirror-aegis-after-primary-lethal-counter',
-    procConfig: [],
+    procConfig: [{
+      name: 'counter-killed-attacker-stun',
+      effect: 'stun',
+      chance: 1,
+      recipient: 'attacker',
+      duration: 1
+    }],
     combatants: [actor, mirror],
     resourceTransition: null,
     riderOutcomes: { mirrorAegisCounter: policy }
@@ -381,6 +390,8 @@ assertMirrorAegisPolicyRejected('unknown-probability-field', {
   assert.equal(result.damage.retaliation.ignored, true,
     'the defender retaliation must be recorded as ignored after the counter kills its recipient');
   assert.equal(result.damage.retaliation.dealt, 0);
+  assert.equal(result.procs[0].applied.status, 'not_applied_recipient_unavailable',
+    'an attacker-targeted Stun proc is unavailable after the counter kills its recipient');
 }
 
 // The same receipt must preserve a Saint's Miracle Thread revival rather than
