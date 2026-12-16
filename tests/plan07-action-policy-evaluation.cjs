@@ -29,6 +29,21 @@ function matchedTerminalBranchAudit(actionId, scenarioId) {
   };
 }
 
+function unresolvedTerminalBranchReceipt(actionId, scenarioId) {
+  const branchId = 'synthetic-unknown-branch:' + JSON.stringify([actionId, scenarioId]);
+  return {
+    scenarioId,
+    reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+    branchId,
+    terminalEventId: branchId + ':terminal',
+    finalStateSha256: 'b'.repeat(64),
+    terminalEventType: 'terminal',
+    outcomeKnown: false,
+    winnerSide: null,
+    draw: null
+  };
+}
+
 function makeRow(cluster, {
   complete = true,
   reverse = false,
@@ -150,17 +165,16 @@ function trainModel(
     { complete: false }
   ));
   for (const row of rows) {
-    const unresolvedScenarioIds = row.sourceScenarioProvenance.map(source => ({
-      scenarioId: source.scenarioId,
-      reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
-    }));
+    const excludedActionId = 'unresolved-seal-' + row.initialStateCluster;
+    const unresolvedScenarioIds = row.sourceScenarioProvenance.map(source =>
+      unresolvedTerminalBranchReceipt(excludedActionId, source.scenarioId));
     row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
     row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount = 1;
     row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
     row.candidateOutcomeCoverage.globalOptimalActionLabelEligible = false;
     row.globalOptimalActionLabelEligible = false;
     row.excludedCandidateOutcomes = [{
-      actionId: 'unresolved-seal-' + row.initialStateCluster,
+      actionId: excludedActionId,
       skillName: 'Judgment Seal',
       status: 'excluded_unresolved_terminal_outcome',
       reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
@@ -331,6 +345,52 @@ function trainModel(
     candidateSetMode: 'known_subset_diagnostic'
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'the stored branch receipt must preserve the exact terminal event identity');
+
+  const foreignExcludedTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain their exact branch-bound terminal event identity');
+
+  const malformedExcludedFinalState = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedExcludedFinalState,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain a canonical final-state digest');
+
+  const fabricatedKnownTuple = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].winnerSide = 'ally';
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].outcomeKnown = true;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: fabricatedKnownTuple,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes cannot contain a fabricated winner or known outcome flag');
 
   const evaluatorDisagreement = rows.map(row => {
     const copy = structuredClone(row);
