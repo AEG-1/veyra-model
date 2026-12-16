@@ -88,10 +88,10 @@ async function main() {
   assert.equal(afterQueue.requestOutcome, 'accepted');
   assert.deepEqual(calls, ['readStatus', 'joinQueue:browser-host-request-1']);
 
-  assert.equal(host.stop(), false,
-    'the gameplay shadow session was never started, so host Stop reports no active shadow poller');
+  assert.equal(host.stop(), true,
+    'global Stop reports the active matchmaking controller it actually stopped');
   assert.equal(host.getStatus().matchmaking.enabled, false,
-    'the global host Stop still disables the independent matchmaking controller');
+    'the global host Stop disables the independent matchmaking controller');
   assert.equal(host.getStatus().matchmaking.status, 'disabled');
   assert.equal(host.startUnattendedMatchmaking(), true,
     'the separate matchmaking control can restart after an explicit Stop');
