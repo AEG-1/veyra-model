@@ -134,25 +134,30 @@ function evaluateTerminalState(input = {}) {
       context: 'terminal input',
       optional: ['combatants', 'matchEnded', 'winnerSide', 'explicitDraw']
     });
-  const matchEnded = captured.matchEnded === undefined ? false : captured.matchEnded;
-  const winnerSide = captured.winnerSide === undefined ? null : captured.winnerSide;
-  const explicitDraw = captured.explicitDraw === undefined ? false : captured.explicitDraw;
+  // Distinguish an omitted optional flag from an explicitly supplied
+  // undefined value. Only omission receives the documented default.
+  const hasMatchEnded = Object.prototype.hasOwnProperty.call(captured, 'matchEnded');
+  const hasWinnerSide = Object.prototype.hasOwnProperty.call(captured, 'winnerSide');
+  const hasExplicitDraw = Object.prototype.hasOwnProperty.call(captured, 'explicitDraw');
+  const matchEnded = hasMatchEnded ? captured.matchEnded : false;
+  const winnerSide = hasWinnerSide ? captured.winnerSide : null;
+  const explicitDraw = hasExplicitDraw ? captured.explicitDraw : false;
 
-  if (typeof matchEnded !== 'boolean') {
+  if (hasMatchEnded && typeof matchEnded !== 'boolean') {
     throw terminalInputError(
       'matchEnded must be boolean when supplied',
       'ENGINE_TERMINAL_INPUT_INVALID',
       'matchEnded'
     );
   }
-  if (typeof explicitDraw !== 'boolean') {
+  if (hasExplicitDraw && typeof explicitDraw !== 'boolean') {
     throw terminalInputError(
       'explicitDraw must be boolean when supplied',
       'ENGINE_TERMINAL_INPUT_INVALID',
       'explicitDraw'
     );
   }
-  if (winnerSide !== null && winnerSide !== ''
+  if (hasWinnerSide && winnerSide !== null && winnerSide !== ''
       && winnerSide !== 'ally' && winnerSide !== 'enemy') {
     throw terminalInputError(
       'winnerSide must be ally, enemy, null, or empty',

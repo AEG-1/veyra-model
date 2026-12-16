@@ -418,7 +418,7 @@ for (const slotVacant of ['true', 1, null]) {
 }
 
 // Terminal flags are typed observations, never truthy/falsy coercions.
-for (const value of ['false', 0, 1, null, {}, []]) {
+for (const value of ['false', 0, 1, null, undefined, {}, []]) {
   assert.throws(() => evaluateTerminalState({
     matchEnded: true,
     winnerSide: 'enemy',
@@ -428,7 +428,7 @@ for (const value of ['false', 0, 1, null, {}, []]) {
     && error.field === 'explicitDraw',
   'non-boolean explicitDraw values must not create contradictory terminal labels');
 }
-for (const value of ['true', 0, 1, null, {}, []]) {
+for (const value of ['true', 0, 1, null, undefined, {}, []]) {
   assert.throws(() => evaluateTerminalState({
     matchEnded: value,
     winnerSide: 'enemy',
@@ -438,7 +438,7 @@ for (const value of ['true', 0, 1, null, {}, []]) {
     && error.field === 'matchEnded',
   'non-boolean matchEnded values must not be coerced');
 }
-for (const value of [false, true, 0, 1, {}, []]) {
+for (const value of [false, true, 0, 1, undefined, {}, []]) {
   assert.throws(() => evaluateTerminalState({
     matchEnded: true,
     winnerSide: value,
