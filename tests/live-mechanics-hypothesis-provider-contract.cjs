@@ -861,9 +861,11 @@ assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
 ]], 'Taunt remains an actor/logged-target/cursor-bound unresolved effect, not a proven aura or state transition');
 assert.equal(tauntOnly.scenarios[0].hypothesisTrace.length, 0,
   'Taunt evidence must not emit a finite lifecycle patch or action recommendation');
-assert.equal(Object.hasOwn(tauntOnly.scenarios[0].initialState.find(unit => unit.id === 'warrior-2'),
-  'tauntTurnsRemaining'), false,
-  'the logged target must not be assigned an inferred Taunt aura or remaining clock');
+const tauntLoggedTarget = tauntOnly.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+  assert.equal(Object.hasOwn(tauntLoggedTarget, field), false,
+    'the logged target must not be assigned inferred Taunt aura state: ' + field);
+}
 
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 1);
