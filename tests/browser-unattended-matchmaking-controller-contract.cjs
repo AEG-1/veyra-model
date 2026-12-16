@@ -313,14 +313,16 @@ async function main() {
 // later queue/start request; a late response cannot overwrite reconciliation.
 {
   let resolveJoin;
+  let joinSignal;
   const calls = [];
   const adapter = {
     async readStatus() {
       calls.push('readStatus');
       return { status: 'idle' };
     },
-    joinQueue({ requestId }) {
+    joinQueue({ requestId, signal }) {
       calls.push('joinQueue:' + requestId);
+      joinSignal = signal;
       return new Promise(resolve => { resolveJoin = resolve; });
     },
     async startMatch() { throw new Error('not expected'); },
