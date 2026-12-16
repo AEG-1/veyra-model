@@ -130,7 +130,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/candidate-wpr-budget-contract-r274.cjs',
     'tests/plan07-candidate-coverage-draft-r489.cjs',
     'tests/plan07-model-selection-readiness-r494.cjs',
-    'tests/plan07-model-selection-runner-r494.cjs'
+    'tests/plan07-model-selection-runner-r494.cjs',
+    'tests/plan07-stage-d-calibration-runner-r495.cjs'
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
