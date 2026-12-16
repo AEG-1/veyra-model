@@ -338,7 +338,10 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
 // rejecting a Proxy even when its Stun property is a valid own data value.
 function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, weights = { stunTurnPenalty: 1 }) {
   const before = structuredClone([owner, target]);
-  const decision = api.chooseStrategicMove({
+  // Exercise the Strategic Move policy directly: the public headless
+  // wrapper first builds an actor-observation projection and rejects Proxies
+  // independently of Stun mechanics, which is a different boundary.
+  const decision = api.strategicPolicy.chooseStrategicMove({
     state: { combatants: [owner, targetProxy] },
     actorId: owner.id,
     legalActions: [{
