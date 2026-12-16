@@ -689,6 +689,11 @@ async function runScenario({
             };
           })
         };
+        assert.equal(Object.getPrototypeOf(builtInput.roster[0]), Object.prototype,
+          'the host-side test adapter creates an ordinary record in its own JavaScript realm');
+        assert.notEqual(Object.getPrototypeOf(builtInput.roster[0]),
+          vm.runInContext('Object.prototype', context),
+          'the embedded kernel must accept a plain host-realm record across the isolated adapter boundary');
         assert.equal(builtInput.roster.every(unit =>
           ['chaosMarks', 'stunTurns', 'burnTurns',
             'burnDamagePenaltyActive', 'burnActionPending']
