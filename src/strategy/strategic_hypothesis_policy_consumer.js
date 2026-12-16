@@ -332,24 +332,42 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     const unresolvedCandidateScores = ranking.rankedCandidates.flatMap(candidate => {
       const availability = candidate.availabilityByWorld?.[worldIndex];
       if (!availability || availability.status !== 'outcome_unresolved') return [];
+      const reasonCode = availability.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+      const mechanicStateIncomplete = reasonCode === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
+        || reasonCode === 'STRATEGY_MECHANIC_STATE_INVALID';
       return [{
         candidateHandle: candidate.candidateHandle,
         rankingEligible: false,
         decisionScore: null,
-        decisionBasis: 'unresolved_action_outcome',
+        decisionBasis: mechanicStateIncomplete
+          ? 'incomplete_mechanic_state_abstention' : 'unresolved_action_outcome',
         rank: null,
-        reasonCode: availability.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+        reasonCode,
         unresolvedInputs: Array.isArray(availability.unresolvedInputs)
           ? availability.unresolvedInputs.slice() : []
       }];
     });
-    const hasUnresolvedOutcomes = (coverage?.outcomeUnresolvedCandidateCount || 0) > 0;
+    const allCandidatesUnresolved = (coverage?.candidateCount || 0) > 0
+      && coverage?.scoreableCandidateCount === 0
+      && unresolvedCandidateScores.length === coverage.candidateCount;
+    const allUnresolvedFromMechanicState = allCandidatesUnresolved
+      && unresolvedCandidateScores.every(row =>
+        row.reasonCode === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
+          || row.reasonCode === 'STRATEGY_MECHANIC_STATE_INVALID');
+    const unresolvedWorldStatus = allCandidatesUnresolved
+      ? (allUnresolvedFromMechanicState
+        ? 'abstained_incomplete_mechanic_state'
+        : 'abstained_unresolved_action_outcome')
+      : diagnostic.status;
+    const unresolvedSelectionStatus = allCandidatesUnresolved
+      ? (allUnresolvedFromMechanicState
+        ? 'abstain_incomplete_mechanic_state'
+        : 'abstain_unresolved_action_outcomes')
+      : diagnostic.selectionStatus;
     return {
       ...diagnostic,
-      status: hasUnresolvedOutcomes
-        ? 'abstained_unresolved_action_outcome' : diagnostic.status,
-      selectionStatus: hasUnresolvedOutcomes
-        ? 'abstain_unresolved_action_outcomes' : diagnostic.selectionStatus,
+      status: unresolvedWorldStatus,
+      selectionStatus: unresolvedSelectionStatus,
       candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
       scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
       rankingEligibleCandidateCount: diagnostic.rankingEligibleCandidateCount,
