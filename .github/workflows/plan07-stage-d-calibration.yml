@@ -221,6 +221,20 @@ jobs:
           echo "prereg_file=$PREREG_FILE" >> "$GITHUB_OUTPUT"
           echo "selection_receipt=$SELECTION_RECEIPT" >> "$GITHUB_OUTPUT"
 
+      - name: Materialize the exact R557 training source snapshot
+        id: training-source
+        env:
+          TRAINING_SHA: ${{ steps.upstream.outputs.training_sha }}
+        run: |
+          set -euo pipefail
+          SOURCE_ROOT="$RUNNER_TEMP/r495-training-source"
+          mkdir -p "$SOURCE_ROOT"
+          git archive "$TRAINING_SHA" | tar -x -C "$SOURCE_ROOT"
+          test -s "$SOURCE_ROOT/scripts/run_stage_d_model_selection.js"
+          test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"
+          test -s "$SOURCE_ROOT/scripts/test-groups.js"
+          echo "source_root=$SOURCE_ROOT" >> "$GITHUB_OUTPUT"
+
       - name: Reject an existing R495 tag or global attempt artifact (tri-state)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -263,7 +277,7 @@ jobs:
 
       - name: Freeze exact R495 candidate and calibration seed plan without generating roots
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
@@ -288,7 +302,7 @@ jobs:
 
       - name: Reserve the global one-shot calibration attempt before root generation
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
@@ -323,7 +337,7 @@ jobs:
 
       - name: Execute only the frozen calibration partition
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
