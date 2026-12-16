@@ -410,10 +410,14 @@ function snapshotTargetPublicState(unit) {
   } catch (_reflectionError) {
     return null;
   }
-  if (!wrapperDescriptor || wrapperDescriptor.enumerable !== true
+  if (!wrapperDescriptor
       || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
     return null;
   }
+  // A non-enumerable public wrapper may still carry ordinary target fields
+  // used by the legacy selector, but it cannot establish source-observed
+  // Stun/Taunt status. Only enumerable wrappers authorize those counters.
+  const mechanicCountersEligible = wrapperDescriptor.enumerable === true;
 
   const publicSource = wrapperDescriptor.value;
   let publicIsArray;
@@ -442,6 +446,7 @@ function snapshotTargetPublicState(unit) {
 
     const value = descriptor.value;
     if (field === 'stunTurns' || field === 'tauntTurnsRemaining') {
+      if (!mechanicCountersEligible) continue;
       const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
       snapshot[field + 'Known'] = known;
       if (known) snapshot[field] = value;
