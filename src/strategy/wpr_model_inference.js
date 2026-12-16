@@ -2357,7 +2357,6 @@ module.exports = Object.freeze({
   verifyBoundWprModel,
   predictWprRaw,
   applyWprCalibration,
-  validateCandidateContinuationReceipt,
   immutableSnapshot,
   validateFeatureProviderIdentity,
   finiteVector,
