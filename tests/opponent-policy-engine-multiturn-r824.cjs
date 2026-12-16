@@ -11,7 +11,8 @@ const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
-const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
+const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
 
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
@@ -2529,6 +2530,71 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
 // Give the controlled actor enough synthetic health to survive the
 // first opponent reply and reach its next turn even when a target is eliminated.
 // The own legal-action set is re-preflighted and must remain execution-identical.
+function makeR824ResponsePolicyHypothesisSet(id, baselineState) {
+  return LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 1,
+    actorId,
+    baselineState,
+    sourceCursor: {
+      sinceLogId: 824100,
+      lastLogId: 824101,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id,
+      rationale: 'Keep the authenticated-owner test root fixed while evaluating the independently labelled response-policy and public actor-state alternatives.',
+      evidenceRefs: ['fixture://r824/response-policy-consumer/' + id],
+      options: [
+        {
+          id: 'paired-response-comparison-a',
+          assumption: 'First probability-free conditional comparison over the shared owner root.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'paired-response-comparison-b',
+          assumption: 'Second probability-free conditional comparison over the same shared owner root.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+}
+
+function evaluateR824ResponsePolicyConsumer({
+  hypothesisSet,
+  baselineLegalActions,
+  stateWorlds,
+  opponentPolicies,
+  legalActionsProvider,
+  legalActionProviderIdentity,
+  maxCells
+}) {
+  return MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider: () => ({
+      worlds: stateWorlds,
+      opponentPolicies,
+      legalActionsProvider,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      worldInventory: { complete: false },
+      decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+      rolloutOptions: {
+        continuationPolicy: 'material_baseline',
+        horizonPlies: 32,
+        maxCandidates: baselineLegalActions.length,
+        maxCells,
+        maxTotalBranches: 256
+      }
+    })
+  });
+}
+
 const r381Worlds = worlds.map(world => ({
   ...world,
   scenario: {
@@ -2662,16 +2728,27 @@ assert.deepEqual(
   r381RootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
   'R381 Strategic Move must bind the post-owner-start root to the same exact current-viewer candidate set'
 );
-const r381PlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
-  state: { combatants: r381RootDecision.rootDecisionState },
-  actorId,
-  legalActions: r381PreparedRootCandidates,
-  decisionCursor: decisionPointIdentity.decisionCursor
+const r381PreparedIdentity = runner.prepareCounterfactualRootDecision({
+  scenario: r381Worlds[0].scenario,
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  perspectiveSide: 'ally',
+  continuationPolicy: 'material_baseline',
+  maxCandidates: 3
 });
-const r381RootDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
-  plannerDecisionPointIdentity: r381PlannerDecisionPointIdentity,
-  verifiedRootActions: r381PreparedRootCandidates
-});
+assert.deepEqual(
+  r381PreparedIdentity.legalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R381 identity must bind the same exact post-preparation current-viewer candidate set'
+);
+const r381RootDecisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: r381PreparedIdentity.actorId,
+  side: r381PreparedIdentity.side,
+  decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+  rootStateSha256: r381PreparedIdentity.decisionStateSha256,
+  candidateSetSha256: runner.hashJson(r381PreparedIdentity.legalActions),
+  candidateCount: r381PreparedIdentity.legalActions.length
+};
 assert.equal(r381RootDecisionPointIdentity.candidateCount, r381PreparedRootCandidates.length);
 assert.equal(r381RootDecisionPointIdentity.candidateSetSha256, runner.hashJson(r381PreparedRootCandidates));
 const r381ExpensiveCostControl = Ensemble.createR376OpponentPolicyDescriptor({
@@ -2729,45 +2806,35 @@ assert.notEqual(
   'the lower-cost Judgment Bash response must produce a distinct multi-turn trajectory from the higher-cost Power Slash control'
 );
 
-const r381StrategicDecision = StrategicPolicy.chooseStrategicMove({
-  state: { combatants: r381RootDecision.rootDecisionState },
-  actorId,
-  legalActions: r381PreparedRootCandidates,
-  luckSamples: 0,
-  multiWorldEvaluation: r381EngineEnvelope
-});
-const r381MultiWorldPlanner = r381StrategicDecision.multiWorldPlanner;
-assert.ok(r381MultiWorldPlanner,
-  'Strategic Move must consume the producer-issued R381 world-policy matrix');
-assert.equal(r381MultiWorldPlanner.gridComplete, true);
-assert.equal(r381MultiWorldPlanner.expectedCellCount, 4);
-assert.equal(r381MultiWorldPlanner.completedCellCount, 4);
-assert.equal(r381MultiWorldPlanner.stateWorldCount, 2);
-assert.equal(r381MultiWorldPlanner.opponentPolicyCount, 2);
-assert.equal(r381MultiWorldPlanner.candidateSetBindingValidation.status, 'validated',
-  'Strategic Move must verify the R381 producer-issued exact ordered own-candidate envelope');
-assert.equal(r381MultiWorldPlanner.candidateSetBindingValidation.envelopeCount, 1);
-assert.equal(r381MultiWorldPlanner.worldInventoryComplete, false);
-assert.equal(r381MultiWorldPlanner.probabilitiesAssigned, false,
-  'R381 simulator-assumption world/policy counts must not become likelihood weights');
-assert.equal(r381MultiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
-assert.equal(r381MultiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
-assert.equal(r381MultiWorldPlanner.recommendation.qualification,
-  'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
-assert.equal(r381StrategicDecision.rankedActions.length, r381PreparedRootCandidates.length);
-assert.deepEqual(
-  r381StrategicDecision.rankedActions
-    .map(row => row._sourceCandidateIndex).sort((left, right) => left - right),
-  r381PreparedRootCandidates.map((_, index) => index),
-  'Strategic Move must retain every original verified root candidate exactly once after R381 consumption'
+const r381ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
+  'r381-token-policy-consumer',
+  r381Worlds[0].scenario.initialState
 );
-if (r381StrategicDecision.chosenAction) {
-  assert.ok(r381PreparedRootCandidates.some(action =>
-    action.actionId === r381StrategicDecision.chosenAction.actionId
-      && action.skill === r381StrategicDecision.chosenAction.skill
-      && action.targetId === r381StrategicDecision.chosenAction.targetId),
-  'any R381 conditional robust recommendation must remain one of the verified own root candidates');
-}
+const r381StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
+  hypothesisSet: r381ConsumerHypotheses,
+  baselineLegalActions: r381PreparedRootCandidates,
+  stateWorlds: r381Worlds,
+  opponentPolicies: [r381ExpensiveCostControl, r381ConservationPolicy],
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  legalActionProviderIdentity: r381ProviderIdentity,
+  maxCells: 4
+});
+assert.equal(r381StrategicConsumerResult.schema, MechanicsR824.RESULT_SCHEMA);
+assert.equal(r381StrategicConsumerResult.probabilitiesAssigned, false);
+assert.equal(r381StrategicConsumerResult.liveSubmissionAuthorized, false);
+assert.equal(r381StrategicConsumerResult.worldPolicyEvaluations.length, 2);
+assert.equal(r381StrategicConsumerResult.ranking.candidateSetCoverage.complete, true);
+assert.ok(r381StrategicConsumerResult.worldPolicyEvaluations.every(world =>
+  world.status === 'complete'
+    && world.matrix.gridComplete === true
+    && world.matrix.receiptGridComplete === true
+    && world.matrix.expectedCellCount === 4
+    && world.matrix.completedCellCount === 4
+    && world.matrix.candidates.length === r381PreparedRootCandidates.length
+    && world.matrix.cells.every(cell => cell.candidateOutcomes.length === r381PreparedRootCandidates.length
+      && cell.candidateOutcomes.every(row => row.receiptAvailable === true
+        && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
+  'the maintained Strategic Move consumer must score only complete R381 candidate × state × policy receipt grids');
 
 // R382/R383 are also exercised through the full multi-turn producer. The
 // current source capture exposes team effect summaries but no source-bound
@@ -2820,16 +2887,27 @@ assert.deepEqual(
   r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
   'R382 must preserve the exact same verified own root action set as R381'
 );
-const r382PlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
-  state: { combatants: r382RootDecision.rootDecisionState },
-  actorId,
-  legalActions: r382PreparedRootCandidates,
-  decisionCursor: decisionPointIdentity.decisionCursor
+const r382PreparedIdentity = runner.prepareCounterfactualRootDecision({
+  scenario: r382Worlds[0].scenario,
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  perspectiveSide: 'ally',
+  continuationPolicy: 'material_baseline',
+  maxCandidates: 3
 });
-const r382RootDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
-  plannerDecisionPointIdentity: r382PlannerDecisionPointIdentity,
-  verifiedRootActions: r382PreparedRootCandidates
-});
+assert.deepEqual(
+  r382PreparedIdentity.legalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  r382PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R382/R383 identity must preserve the same exact post-preparation current-viewer candidate set'
+);
+const r382RootDecisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: r382PreparedIdentity.actorId,
+  side: r382PreparedIdentity.side,
+  decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+  rootStateSha256: r382PreparedIdentity.decisionStateSha256,
+  candidateSetSha256: runner.hashJson(r382PreparedIdentity.legalActions),
+  candidateCount: r382PreparedIdentity.legalActions.length
+};
 const r382TargetControl = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-stun-unaware-engine-control',
   version: 'r376-stun-unaware-engine-control-v1',
@@ -2912,29 +2990,32 @@ for (const cell of r382EngineComparison.evaluation.worldCells) {
       'without a source-bound stun counter, R383 must preserve the established R376 target preference rather than infer status from Engine state');
   }
 }
-const r382StrategicDecision = StrategicPolicy.chooseStrategicMove({
-  state: { combatants: r382RootDecision.rootDecisionState },
-  actorId,
-  legalActions: r382PreparedRootCandidates,
-  luckSamples: 0,
-  multiWorldEvaluation: r382EngineEnvelope
-});
-const r382Planner = r382StrategicDecision.multiWorldPlanner;
-assert.ok(r382Planner, 'Strategic Move must consume the R382 producer-issued status-world matrix');
-assert.equal(r382Planner.gridComplete, true);
-assert.equal(r382Planner.expectedCellCount, 6);
-assert.equal(r382Planner.completedCellCount, 6);
-assert.equal(r382Planner.stateWorldCount, 2);
-assert.equal(r382Planner.opponentPolicyCount, 3);
-assert.equal(r382Planner.candidateSetBindingValidation.status, 'validated');
-assert.equal(r382Planner.worldInventoryComplete, false);
-assert.equal(r382Planner.probabilitiesAssigned, false);
-assert.equal(r382Planner.continuationWprDecisionInfluenceAuthorized, false);
-assert.equal(r382Planner.recommendation.liveSubmissionAuthorized, false);
-assert.equal(r382StrategicDecision.rankedActions.length, r382PreparedRootCandidates.length);
-assert.deepEqual(
-  r382StrategicDecision.rankedActions
-    .map(row => row._sourceCandidateIndex).sort((left, right) => left - right),
-  r382PreparedRootCandidates.map((_, index) => index),
-  'the R382 consumer must retain every verified own root candidate exactly once'
+const r382ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
+  'r382-r383-status-policy-consumer',
+  r382Worlds[0].scenario.initialState
 );
+const r382StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
+  hypothesisSet: r382ConsumerHypotheses,
+  baselineLegalActions: r382PreparedRootCandidates,
+  stateWorlds: r382Worlds,
+  opponentPolicies: [r382TargetControl, r382StatusFocus, r383StatusAvoidance],
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  legalActionProviderIdentity: r382ProviderIdentity,
+  maxCells: 6
+});
+assert.equal(r382StrategicConsumerResult.schema, MechanicsR824.RESULT_SCHEMA);
+assert.equal(r382StrategicConsumerResult.probabilitiesAssigned, false);
+assert.equal(r382StrategicConsumerResult.liveSubmissionAuthorized, false);
+assert.equal(r382StrategicConsumerResult.worldPolicyEvaluations.length, 2);
+assert.equal(r382StrategicConsumerResult.ranking.candidateSetCoverage.complete, true);
+assert.ok(r382StrategicConsumerResult.worldPolicyEvaluations.every(world =>
+  world.status === 'complete'
+    && world.matrix.gridComplete === true
+    && world.matrix.receiptGridComplete === true
+    && world.matrix.expectedCellCount === 6
+    && world.matrix.completedCellCount === 6
+    && world.matrix.candidates.length === r382PreparedRootCandidates.length
+    && world.matrix.cells.every(cell => cell.candidateOutcomes.length === r382PreparedRootCandidates.length
+      && cell.candidateOutcomes.every(row => row.receiptAvailable === true
+        && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
+  'the maintained Strategic Move consumer must preserve complete R382/R383 conditional receipt grids');
