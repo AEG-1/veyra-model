@@ -319,9 +319,6 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     [row.executionKey, row.candidateHandle]));
   const worldPolicyEvaluations = worldDiagnostics.map((diagnostic, worldIndex) => {
     const coverage = ranking.candidateSetCoverage.allWorlds[worldIndex];
-    // LiveHypothesis deliberately does not invoke the policy scorer when
-    // every candidate has an unresolved effect. Keep that world explicitly
-    // unscored; availability and unresolved reasons remain on the ranking.
     const candidateScores = scoreRowsByWorld[worldIndex].map(row => ({
       candidateHandle: handleByExecutionKey.get(row.executionKey) || null,
       rankingEligible: row.rankingEligible,
@@ -329,12 +326,37 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       decisionBasis: row.decisionBasis,
       rank: row.rank
     }));
+    // LiveHypothesis deliberately does not invoke PolicyRuntime when an
+    // action's outcome is unresolved. Preserve a consumer-level disposition
+    // row from the trusted per-world availability result, without presenting
+    // it as a policy score or a PolicyRuntime invocation.
+    const unresolvedCandidateScores = ranking.rankedCandidates.flatMap(candidate => {
+      const availability = candidate.availabilityByWorld?.[worldIndex];
+      if (!availability || availability.status !== 'outcome_unresolved') return [];
+      return [{
+        candidateHandle: candidate.candidateHandle,
+        rankingEligible: false,
+        decisionScore: null,
+        decisionBasis: 'unresolved_action_outcome',
+        rank: null,
+        reasonCode: availability.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+        unresolvedInputs: Array.isArray(availability.unresolvedInputs)
+          ? availability.unresolvedInputs.slice() : []
+      }];
+    });
+    const allCandidatesOutcomeUnresolved = (coverage?.candidateCount || 0) > 0
+      && coverage?.scoreableCandidateCount === 0
+      && (coverage?.outcomeUnresolvedCandidateCount || 0) > 0;
     return {
       ...diagnostic,
+      status: allCandidatesOutcomeUnresolved
+        ? 'abstained_unresolved_action_outcome' : diagnostic.status,
+      selectionStatus: allCandidatesOutcomeUnresolved
+        ? 'abstain_unresolved_action_outcomes' : diagnostic.selectionStatus,
       candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
       scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
       rankingEligibleCandidateCount: diagnostic.rankingEligibleCandidateCount,
-      candidateScores
+      candidateScores: [...candidateScores, ...unresolvedCandidateScores]
     };
   });
   const firstPolicyWorld = worldPolicyEvaluations.find(row => row.modelVersion) || null;
