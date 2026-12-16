@@ -5459,11 +5459,26 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const strategyRoster = bridge.roster.map(unit => ({
+    const SYNTHETIC_MECHANIC_STATE_TAGS = Object.freeze({
+      chaosMarks: 'number_zero',
+      stunTurns: 'number_zero',
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_false'
+    });
+    const withSyntheticMechanicState = unit => ({
       ...unit,
+      sourceFieldStates: { ...(unit.sourceFieldStates || {}), ...SYNTHETIC_MECHANIC_STATE_TAGS },
+      chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false
+    });
+    const strategyRoster = bridge.roster.map(unit => ({
+      ...withSyntheticMechanicState(unit),
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5499,6 +5514,11 @@ async function main() {
     assert.equal(rankedHeal.every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
+    assert.equal(strategyRoster.every(unit => Object.entries(SYNTHETIC_MECHANIC_STATE_TAGS).every(
+      ([field, tag]) => Object.hasOwn(unit, field)
+        && unit.sourceFieldStates?.[field] === tag
+        && unit[field] === (tag === 'number_zero' ? 0 : false)
+    )), true, 'the scoreable sibling fixture carries explicit typed synthetic mechanic state and matching tags');
     assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
       'the test proves abstention even when an independently legal sibling action is scoreable');
     assert.equal(mixedDecision.selectionBlockers.length, 5);
@@ -5558,10 +5578,9 @@ async function main() {
     assert.deepEqual(evidenceOnlyDisposition.envelopeRejections, []);
 
     const evidenceOnlyStrategyRoster = evidenceOnlyRoster.map(unit => ({
-      ...unit,
+      ...withSyntheticMechanicState(unit),
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5616,10 +5635,9 @@ async function main() {
         // channels. Supply the same test-only deterministic mechanics inputs
         // used by the direct chooser assertion; they are not source evidence.
         input.roster = input.roster.map(unit => ({
-          ...unit,
+          ...withSyntheticMechanicState(unit),
           shield: Number.isFinite(unit.shield) ? unit.shield : 0,
           resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-          chaosMarks: 0,
           attackCore: 100,
           attackEquipment: 0,
           petAttackContribution: 0,

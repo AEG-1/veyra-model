@@ -633,24 +633,39 @@ async function runScenario({
         engineActorResources.push(actor?.resource ?? null);
         const builtInput = {
           ...input,
-          roster: input.roster.map(unit => ({
-            ...unit,
-            // Explicit synthetic combat-profile inputs for the positive
-            // controlled fixture only; these are not R244 source claims.
-            chaosMarks: 0,
-            // Preserve the controlled actor's same-response R244 resource;
-            // only non-viewer synthetic combatants receive a test default.
-            resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
-            tokensMax: 20,
-            attackCore: 50,
-            attackEquipment: 0,
-            petAttackContribution: 0,
-            defenseCore: 10,
-            defenseEquipment: 0,
-            petDefenseContribution: 0,
-            petDefenseRaw: 0,
-            critMultiplier: 1.5
-          }))
+          roster: input.roster.map(unit => {
+            // Explicit synthetic combat-profile/mechanic inputs for the
+            // positive controlled fixture only; these are not R244 source claims.
+            const sourceFieldStates = {
+              ...(unit.sourceFieldStates || {}),
+              chaosMarks: 'number_zero',
+              stunTurns: 'number_zero',
+              burnTurns: 'number_zero',
+              burnDamagePenaltyActive: 'boolean_false',
+              burnActionPending: 'boolean_false'
+            };
+            return {
+              ...unit,
+              sourceFieldStates,
+              chaosMarks: 0,
+              stunTurns: 0,
+              burnTurns: 0,
+              burnDamagePenaltyActive: false,
+              burnActionPending: false,
+              // Preserve the controlled actor's same-response R244 resource;
+              // only non-viewer synthetic combatants receive a test default.
+              resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
+              tokensMax: 20,
+              attackCore: 50,
+              attackEquipment: 0,
+              petAttackContribution: 0,
+              defenseCore: 10,
+              defenseEquipment: 0,
+              petDefenseContribution: 0,
+              petDefenseRaw: 0,
+              critMultiplier: 1.5
+            };
+          })
         };
         if (asyncLifecycle === 'stop_restart_engine_input' || asyncLifecycle === 'navigate_during_engine_input') {
           return new Promise(resolve => pendingEngineInputResolutions.push(() => resolve(builtInput)));
@@ -1162,11 +1177,16 @@ async function runScenario({
       'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   }
   if (expectedStatus === 'missing_profile') {
-    assert.equal(observedStatus.lastResult, null,
-      'profileless state does not produce a shadow decision');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(observedStatus.lastError?.code),
-      'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+    const result = observedStatus.lastResult;
+    assert.equal(result?.status, 'shadow_only',
+      'profileless state returns an explicit read-only abstention instead of an arbitrary candidate or runtime failure');
+    assert.equal(result?.selectedAction?.status, 'not_selected',
+      'the sanitized browser summary never exposes a selected candidate for incomplete mechanic state');
+    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(result?.requestOutcome?.requestSent, false,
+      'profileless mechanic state cannot reach action submission');
+    assert.equal(observedStatus.lastError == null, true,
+      'an expected model abstention is a completed diagnostic result, not a runtime exception');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
@@ -1232,12 +1252,12 @@ async function runScenario({
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   if (expectedStatus === 'missing_profile') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'missing source-backed profile inputs never produce a selected or candidate result');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(installed.getStatus().lastError?.code));
-    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
-      'the surfaced profileless failure contains only its fixed symbolic code');
+    const result = installed.getStatus().lastResult;
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(result?.requestOutcome?.requestSent, false);
+    assert.equal(installed.getStatus().lastError == null, true);
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
@@ -1259,7 +1279,19 @@ async function runScenario({
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
     assert.equal(result?.selectedAction.status, 'selected',
-      'the maintained R455 decision policy selected a generated candidate');
+      'the maintained R455 decision policy selected a generated candidate; '
+      + JSON.stringify({
+        selectedAction: result?.selectedAction,
+        selectionStatus: result?.selectionStatus,
+        decisionSelectionStatus: result?.decision?.selectionStatus,
+        blockers: result?.decision?.selectionBlockers,
+        validation: result?.decision?.rankedActions?.map(row => ({
+          decisionScore: row.decisionScore,
+          inputValidation: row.inputValidation,
+          decisionBasis: row.decisionBasis
+        })),
+        surfacedError: installed.getStatus().lastError
+      }));
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'production submission remains disabled after the successful shadow decision');
   } else if (expectedStatus === 'actor_identity_blocked') {
