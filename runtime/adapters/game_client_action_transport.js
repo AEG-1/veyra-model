@@ -2041,13 +2041,16 @@ async function runGameClientEngineTurn({
         const baselineProviderBinding = nativeDecisionMetadata.decisionBinding;
         const perWorldCandidateProvider = ({ initialState, worldIndex }) => {
           try {
+            hypothesisAnalysisStage = 'per_world_native_provider_invocation';
             const worldActions = legalActionsProvider(
               initialState, actorId, context, effectiveActionResolvers
             );
+            hypothesisAnalysisStage = 'per_world_native_candidate_validation';
             const worldMetadata = assertCompleteNativeDecisionSet(worldActions, actorId, {
               requireDecisionBindingEcho,
               allowEmpty: true
             });
+            hypothesisAnalysisStage = 'per_world_inventory_identity_validation';
             const worldInventory = worldMetadata.runtimeInventory;
             const worldBinding = worldMetadata.decisionBinding;
             const sameSkillInventory = Array.isArray(worldInventory?.skillNames)
@@ -2066,6 +2069,7 @@ async function runGameClientEngineTurn({
               fail('GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
                 'a mechanics world must reuse the exact current-viewer skill inventory and provider identity');
             }
+            hypothesisAnalysisStage = 'per_world_candidate_capture';
             for (const action of worldActions) {
               const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(action);
               const prior = worldCandidateActionsByExecution.get(executionKey);
@@ -2087,14 +2091,17 @@ async function runGameClientEngineTurn({
             actorId,
             legalActions,
             candidateSetProvider: perWorldCandidateProvider,
-            scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => hypothesisChooseMove({
+            scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => {
+              hypothesisAnalysisStage = 'world_policy_scoring';
+              return hypothesisChooseMove({
               ...strategyOptions,
               state: { combatants: initialState },
               actorId,
               legalActions: worldActions,
               actionResolvers: effectiveActionResolvers,
               hypothesisScenario: scenario
-            })
+              });
+            }
           }),
           scenarioScoreBasis: hypothesisScoreBasis
         };
