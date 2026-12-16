@@ -306,7 +306,28 @@ assert.equal(result.ranking.probabilitiesAssigned, false);
 assert.equal(result.ranking.candidateSetCoverage.complete, true);
 assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
 assert.equal(result.worldPolicyEvaluations.length, 2);
-assert.ok(result.worldPolicyEvaluations.every(row => row.status === 'complete'));
+assert.ok(
+  result.worldPolicyEvaluations.every(row => row.status === 'complete'),
+  JSON.stringify(result.worldPolicyEvaluations.map(row => ({
+    worldIndex: row.worldIndex,
+    status: row.status,
+    expectedCandidateCount: row.expectedCandidateCount,
+    scoreableCandidateCount: row.scoreableCandidateCount,
+    unresolvedRootCandidateCount: row.unresolvedRootCandidateCount,
+    matrixStatus: row.matrix ? {
+      gridComplete: row.matrix.gridComplete,
+      receiptGridComplete: row.matrix.receiptGridComplete,
+      expectedCellCount: row.matrix.expectedCellCount,
+      completedCellCount: row.matrix.completedCellCount,
+      receiptCoverage: row.matrix.continuationReceiptCoverage,
+      candidates: row.matrix.candidates?.map(candidate => ({
+        candidateHandle: candidate.candidateHandle,
+        complete: candidate.complete,
+        issuedReceiptCount: candidate.issuedReceiptCount
+      }))
+    } : null
+  })))
+);
 
 for (const mechanicsWorld of result.worldPolicyEvaluations) {
   assert.equal(mechanicsWorld.matrix.gridComplete, true);
