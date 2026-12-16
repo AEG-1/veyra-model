@@ -11,6 +11,11 @@ const { evaluateTerminalState } = require('../src/core/terminal_state.js');
 const { createVacantSlot } = require('../src/core/roster_slots.js');
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 
+assert.equal(Counterfactual.SIMULATION_VERSION, 'r421_rampage_howl_captured_modifier_variants_v1',
+  'the action-comparison receipt extension does not change the pinned simulator mechanics version');
+assert.equal(Counterfactual.ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION, 'r273_action_terminal_receipt_v2',
+  'the new unresolved-terminal representation has its own configuration identity');
+
 function knownOutcome(terminal) {
   return Counterfactual.resolveKnownTerminalOutcome(terminal, {
     branchId: 'terminal-state-contract-fixture',

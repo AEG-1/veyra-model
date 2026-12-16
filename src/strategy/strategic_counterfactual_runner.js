@@ -30,7 +30,8 @@ const { createNativeActionTransition, createCaptureBackedActionResolvers } = __r
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
 
-const SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v2';
+const SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v1';
+const ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION = 'r273_action_terminal_receipt_v2';
 const SIDES = new Set(['ally', 'enemy']);
 const STATUS_COUNTER_FIELDS = ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'];
 const SHIELD_LAYER_FIELDS = ['oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
@@ -2962,7 +2963,8 @@ function runCounterfactualActionComparison({
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
-    simulationVersion: SIMULATION_VERSION
+    simulationVersion: SIMULATION_VERSION,
+    terminalOutcomeReceiptVersion: ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION
   };
   const rows = [];
   const traces = [];
@@ -3155,6 +3157,7 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
+      terminalOutcomeReceiptVersion: ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
       terminalUtility: 'known win=1, confirmed draw=0.5, loss=0; explicit outcomeKnown=false terminal branches carry null utility and are retained only as candidate-exclusion receipts; unresolved is never converted to draw/loss/win; not calibrated probability',
       terminalUtilityEvaluator: {
         id: 'r173-terminal-predicate-winner-map',
@@ -3380,6 +3383,7 @@ function runPairedCounterfactualSimulations({
 
 module.exports = {
   SIMULATION_VERSION,
+  ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
   runPairedCounterfactualSimulations,
   runCounterfactualActionComparison,
   counterfactualActionExecutionKey,
