@@ -2203,7 +2203,12 @@ async function runGameClientEngineTurn({
             liveHypothesisEvidence: liveEventSummary
           };
         } else {
-          if (chosen != null) {
+          // A one-world baseline diagnostic for an explicitly unmodeled
+          // mechanic is additive context, not a counterfactual selection
+          // decision. Preserve the already verified baseline choice there.
+          const preserveBaselineDiagnostic =
+            recommendation.status === 'baseline_diagnostic_only_unmodeled_mechanics';
+          if (chosen != null && !preserveBaselineDiagnostic) {
             chosen = null;
             decision = {
               ...decision,
@@ -2276,9 +2281,8 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  const fingerprint = actionFingerprint(chosen);
-  let candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
-  if (!candidateAction && chosen?.hypothesisCandidateEvidence?.schema
+  let candidateAction = null;
+  if (chosen?.hypothesisCandidateEvidence?.schema
       === 'veyra.live_hypothesis_candidate_evidence.v1') {
     const evidence = chosen.hypothesisCandidateEvidence;
     const candidateKey = LiveHypothesisDecision.candidateIdentity(chosen);
@@ -2296,7 +2300,15 @@ async function runGameClientEngineTurn({
       fail('GAME_CLIENT_HYPOTHESIS_CANDIDATE_PROOF_INCOMPLETE',
         'a hypothesis-derived own action must remain inferred and complete across every enumerated mechanics world');
     }
-    candidateAction = chosen;
+    // Submit only the exact action object emitted by the canonical
+    // current-viewer provider for this mechanics world. Keep hypothesis
+    // provenance on the decision receipt, not on the provider action passed
+    // to the existing transport.
+    candidateAction = hypothesisWorldCandidateSets[0]?.legalActions.find(action =>
+      LiveHypothesisDecision.candidateIdentity(action) === candidateKey) || null;
+  } else {
+    const fingerprint = actionFingerprint(chosen);
+    candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
   }
   if (!candidateAction) {
     fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_LEGAL_SET',
