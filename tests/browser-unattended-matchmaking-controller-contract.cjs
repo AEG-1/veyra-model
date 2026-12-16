@@ -180,6 +180,100 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
   h.controller.stop();
 }
 
+// Stop during a potentially-sent queue request retains its identity. A
+// late "queued" response from the stopped generation is ignored; the next
+// enable reconciles the original operation before any new state-changing call.
+{
+  let resolveJoin;
+  const calls = [];
+  const adapter = {
+    async readStatus() {
+      calls.push('readStatus');
+      return { status: 'idle' };
+    },
+    joinQueue({ requestId }) {
+      calls.push('joinQueue:' + requestId);
+      return new Promise(resolve => { resolveJoin = resolve; });
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile({ operation, requestId }) {
+      calls.push('reconcile:' + operation + ':' + requestId);
+      return { status: 'queued' };
+    }
+  };
+  const h = harness(adapter, ['join-in-flight']);
+  assert.equal(h.controller.start(), true);
+  const firstTimer = h.timers.find(row => !row.cancelled && !row.fired);
+  assert.ok(firstTimer);
+  firstTimer.fired = true;
+  firstTimer.callback();
+  await drainMicrotasks();
+  assert.equal(typeof resolveJoin, 'function');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+
+  assert.equal(h.controller.stop(), true);
+  assert.equal(h.controller.getStatus().status, 'stopped_pending_reconciliation');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  resolveJoin({ status: 'queued' });
+  await drainMicrotasks();
+  assert.equal(h.controller.getStatus().status, 'stopped_pending_reconciliation',
+    'a late completion from the stopped generation cannot clear the outstanding request');
+
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.deepEqual(calls, [
+    'readStatus',
+    'joinQueue:join-in-flight',
+    'reconcile:join:join-in-flight'
+  ], 'the restarted controller reconciles first and never submits a duplicate join');
+  h.controller.stop();
+}
+
+// Request IDs are single-use for the controller lifetime. A broken injected
+// request-ID source cannot accidentally reuse an idempotency key after a
+// reconciled not_applied result.
+{
+  let joins = 0;
+  const adapter = {
+    async readStatus() { return { status: 'idle' }; },
+    async joinQueue() {
+      joins += 1;
+      return joins === 1 ? { status: 'ambiguous' } : { status: 'queued' };
+    },
+    async startMatch() { return { status: 'started' }; },
+    async reconcile() { return { status: 'not_applied' }; }
+  };
+  const timers = [];
+  const controller = createUnattendedMatchmakingController({
+    adapter,
+    AbortControllerImpl: AbortController,
+    createRequestId: () => 'same-request-id',
+    pollIntervalMs: 2000,
+    setTimeoutImpl(callback, delay) {
+      const timer = { callback, delay, cancelled: false, fired: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeoutImpl(timer) { timer.cancelled = true; }
+  });
+  async function fire() {
+    const timer = timers.find(row => !row.cancelled && !row.fired);
+    assert.ok(timer);
+    timer.fired = true;
+    timer.callback();
+    await drainMicrotasks();
+  }
+  assert.equal(controller.start(), true);
+  await fire();
+  await fire();
+  await fire();
+  assert.equal(joins, 1);
+  assert.equal(controller.getStatus().status, 'adapter_error');
+  assert.equal(controller.getStatus().lastErrorCode, 'MATCHMAKING_REQUEST_ID_UNAVAILABLE');
+  controller.stop();
+}
+
 // Stop invalidates an in-flight read even if a hostile/slow adapter ignores
 // AbortSignal. No queue request may follow the stale completion.
 {
