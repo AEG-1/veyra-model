@@ -471,6 +471,8 @@ function candidateDispositionMetadata(preflight) {
     ? coverage.excludedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
   const unresolvedNativeBySkill = new Map((Array.isArray(coverage.unresolvedNativeActions)
     ? coverage.unresolvedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
+  const nativeTargetCoverageBySkill = new Map((Array.isArray(coverage.nativeActionTargetCoverage)
+    ? coverage.nativeActionTargetCoverage : []).map(row => [String(row?.skillName ?? ''), row]));
   const nativeCandidateTargetsBySkill = new Map();
   for (const action of (Array.isArray(preflight.legalActions) ? preflight.legalActions : [])) {
     const skillName = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
@@ -488,9 +490,12 @@ function candidateDispositionMetadata(preflight) {
   const nativeActionDispositionReport = declaredNativeActionNames.map(skillName => {
     const excluded = excludedNativeBySkill.get(String(skillName));
     const unresolved = unresolvedNativeBySkill.get(String(skillName));
-    // Only consume target partitions attached to validated native
-    // unresolved rows. Ordinary exclusions do not establish target legality.
-    const explicitTargetCoverage = unresolved?.targetCoverage || null;
+    // Native target partitions are validated by R173 before preflight
+    // returns. Unresolved rows carry their own validated partition; available
+    // Heal/party-support candidates use the validated per-skill coverage row.
+    // Ordinary exclusions do not establish target legality.
+    const explicitTargetCoverage = unresolved?.targetCoverage
+      || nativeTargetCoverageBySkill.get(String(skillName)) || null;
     const candidateTargets = nativeCandidateTargetsBySkill.get(String(skillName));
     const eligibleNativeTargetIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
       ? explicitTargetCoverage.eligibleUnitIds.map(String)
