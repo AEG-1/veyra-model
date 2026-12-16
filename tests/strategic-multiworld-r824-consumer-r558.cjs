@@ -22,6 +22,44 @@ const WprInference = require('../src/strategy/wpr_model_inference.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 
+// The browser/shared WPR façade deliberately keeps simulator-receipt validation
+// private. Exercise it through the public evaluation entry point: authentic
+// receipts pass internal validation and stop at the currently unavailable
+// continuation model; malformed or rebound receipts fail before that point.
+// The Node-only R824 capability verifier supplies the immutable receipt object
+// for assertions without exporting the private WPR validator to browser code.
+function validateWprContinuationForTest(input) {
+  let evaluationError = null;
+  try {
+    WprInference.evaluateCandidateContinuation(input);
+  } catch (error) {
+    evaluationError = error;
+  }
+  if (!evaluationError
+      || evaluationError.code !== 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE') {
+    if (evaluationError) throw evaluationError;
+    throw new Error('valid receipt evaluation unexpectedly returned a continuation forecast');
+  }
+  const receipt = Ensemble.validateSimulatorCreatedContinuationReceipt(input.receipt, {});
+  const continuation = receipt.continuation;
+  return {
+    candidateHandle: input.expectedBindings.candidateHandle,
+    featureCutoff: continuation.featureCutoff,
+    postDecisionOutcomeIncluded: continuation.postDecisionOutcomeIncluded,
+    syntheticOnly: receipt.syntheticOnly === true,
+    verifiedRootActionSha256: receipt.rootCandidate.verifiedRootActionSha256,
+    continuationPolicyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
+    simulatorIdentity: receipt.simulatorIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+    continuationObservation: continuation.observation,
+    terminalOutcomeIdentity: receipt.terminalOutcome,
+    terminalOutcome: receipt.terminalOutcome.outcome,
+    terminalOutcomeSide: receipt.terminalOutcome.rootActorSide,
+    terminalStateSha256: receipt.terminalOutcome.terminalStateSha256
+  };
+}
+
 assert.equal(typeof ModelInference.brandValidatedCandidateContinuationForecast, 'undefined');
 assert.equal(typeof ModelInference.isValidatedCandidateContinuationForecast, 'undefined');
 assert.equal(typeof ContinuationModel.brandValidatedCandidateContinuationForecast, 'undefined');
@@ -399,7 +437,7 @@ const wprExpectedBindings = {
   rolloutConfigurationSha256: result.diagnostics.rolloutConfigurationSha256,
   utilityEvaluatorIdentity: wprContinuationEntry.cell.utilityEvaluatorIdentity
 };
-const validatedWprContinuation = WprInference.validateCandidateContinuationReceipt({
+const validatedWprContinuation = validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
 });
@@ -425,7 +463,7 @@ const missingPolicyIdentityReceipt = {
   ...wprContinuationEntry.outcome.continuationReceipt,
   rolloutConfiguration: missingPolicyIdentityConfiguration
 };
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: missingPolicyIdentityReceipt,
   expectedBindings: {
     ...wprExpectedBindings,
@@ -444,7 +482,7 @@ const unsupportedContinuationModeReceipt = {
   ...wprContinuationEntry.outcome.continuationReceipt,
   rolloutConfiguration: unsupportedContinuationModeConfiguration
 };
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: unsupportedContinuationModeReceipt,
   expectedBindings: {
     ...wprExpectedBindings,
@@ -464,7 +502,7 @@ const substitutedContinuationPolicyConfiguration = {
   ...wprExpectedBindings.rolloutConfiguration,
   continuationPolicyIdentity: substitutedContinuationPolicyIdentity
 };
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: {
     ...wprExpectedBindings,
@@ -649,7 +687,7 @@ const substitutedCallerAction = {
 assert.equal(runner.counterfactualActionExecutionKey(substitutedCallerAction),
   runner.counterfactualActionExecutionKey(wprRootAction),
   'the tampered caller candidate retains the reduced execution key');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: {
     ...wprExpectedBindings,
@@ -701,7 +739,7 @@ assert.equal(Object.isFrozen(wprContinuationEntry.outcome.continuationReceipt.te
   'the full v2 terminal outcome identity is immutable inside the producer receipt');
 const malformedTerminalOutcomeReceipt = structuredClone(wprContinuationEntry.outcome.continuationReceipt);
 malformedTerminalOutcomeReceipt.terminalOutcome.outcome = 'opponent_side_win';
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: malformedTerminalOutcomeReceipt,
   expectedBindings: wprExpectedBindings
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
@@ -759,25 +797,25 @@ assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receiptValidator: receipt => receipt
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID',
 'a caller-supplied pass-through validator cannot mint an authentic continuation row');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: { ...wprContinuationEntry.outcome.continuationReceipt },
   expectedBindings: wprExpectedBindings
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'WPR rejects a shallow copy that lacks the producer module-private capability');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     rootActionSha256: runner.hashJson({ ...wprRootAction, actionId: 'swapped-root-action' }) }
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a caller-supplied root action digest that differs from the original candidate');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     sourceWorldIdentity: { ...wprExpectedBindings.sourceWorldIdentity,
       evidenceRef: 'fixture://substituted-world-evidence' } }
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID',
 'WPR rejects a receipt rebound to another source-world evidence reference');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     opponentPolicyIdentity: { ...wprExpectedBindings.opponentPolicyIdentity,
@@ -788,7 +826,7 @@ const substitutedRolloutConfiguration = {
   ...wprExpectedBindings.rolloutConfiguration,
   horizonPlies: wprExpectedBindings.rolloutConfiguration.horizonPlies - 1
 };
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => validateWprContinuationForTest({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: { ...wprExpectedBindings,
     rolloutConfiguration: substitutedRolloutConfiguration,
