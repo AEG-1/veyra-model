@@ -392,7 +392,8 @@ export function createUnattendedMatchmakingController({
     if (controller && controller.signal?.aborted !== true) {
       try { controller.abort(); } catch (_) { /* generation invalidation remains authoritative */ }
     }
-    status = pending ? 'stopped_pending_reconciliation' : 'disabled';
+    status = !adapterAvailable ? 'adapter_unavailable'
+      : pending ? 'stopped_pending_reconciliation' : 'disabled';
     publish();
     return wasEnabled;
   }
