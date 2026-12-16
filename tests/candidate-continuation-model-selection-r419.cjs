@@ -459,9 +459,11 @@ assert.equal(mixedKindFeatures.legal_attack_action_fraction, 2 / 6,
   'canonical and legacy attack markers are counted as attacks');
 assert.equal(mixedKindFeatures.legal_support_action_fraction, 3 / 6,
   'only explicit heal, revive and support kinds are counted as support');
-assert.equal(mixedKindFeatures.legal_attack_action_fraction
-  + mixedKindFeatures.legal_support_action_fraction, 5 / 6,
-  'unknown future kinds remain unclassified instead of inflating support coverage');
+assert.ok(Math.abs(
+  mixedKindFeatures.legal_attack_action_fraction
+    + mixedKindFeatures.legal_support_action_fraction - 5 / 6
+) < 1e-12,
+'unknown future kinds remain unclassified instead of inflating support coverage');
 
 const r824ContinuationIdentity =
   authenticSyntheticContinuationReceipt.rolloutConfiguration.continuationPolicyIdentity;
