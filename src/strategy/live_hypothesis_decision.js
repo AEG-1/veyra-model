@@ -658,16 +658,19 @@ function scoreLiveCandidatesAcrossHypotheses({
       || left.inputOrder - right.inputOrder;
   });
 
-  const robustCandidates = rankedCandidates.filter(row =>
-    row.status === 'ranked' && row.worstCaseScore != null);
+  const modeledCandidates = rankedCandidates.filter(row =>
+    row.status === 'ranked' && row.evaluatedMinimumScore != null
+      && row.availability.presentWorldCount === worldCount && row.contractStable);
+  const modeledBest = modeledCandidates[0] || null;
+  const modeledSecond = modeledCandidates[1] || null;
+  const uniqueModeledMaximin = Boolean(modeledBest
+    && (!modeledSecond || modeledBest.evaluatedMinimumScore > modeledSecond.evaluatedMinimumScore));
+  const robustCandidates = modeledCandidates.filter(row => row.worstCaseScore != null);
   const best = robustCandidates[0] || null;
   const second = robustCandidates[1] || null;
   const uniqueMaximin = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
   const bestAcrossWorlds = worldBestHandles.length === worldCount
-    && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0])
-    && Boolean(best && best.candidateHandle === worldBestHandles[0]);
-  const uniqueModeledMaximin = Boolean(best
-    && (!second || best.evaluatedMinimumScore > second.evaluatedMinimumScore));
+    && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
   const completeWorldPolicyGrid = scenarioCoverageComplete && candidateSetsComplete;
   const recommendation = !completeWorldPolicyGrid ? {
     status: 'withheld_incomplete_world_candidate_coverage',
