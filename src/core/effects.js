@@ -329,22 +329,95 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     Object.assign(error, details);
     throw error;
   };
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  let optionsAreArray = false;
+  if (options && typeof options === 'object') {
+    try {
+      optionsAreArray = Array.isArray(options);
+    } catch (_reflectionError) {
+      reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+        'Aegis Intervention options could not be inspected');
+    }
+  }
+  if (!options || typeof options !== 'object' || optionsAreArray) {
     reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
       'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
   }
-  const recipientShieldFlag = Object.getOwnPropertyDescriptor(options, 'ignoreRecipientShield');
-  if (!recipientShieldFlag && 'ignoreRecipientShield' in options) {
-    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
-      'ignoreRecipientShield must be an own boolean option; inherited bypass flags are not accepted');
+  // Options may originate in a caller-owned simulator boundary. Never use
+  // property [[Get]] / [[HasProperty]] while validating them: both operations
+  // can execute arbitrary Proxy traps. Own values and inherited presence are
+  // resolved from descriptors only, with a bounded, cycle-safe prototype walk.
+  function hasInheritedOption(field, code, label) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(options);
+    } catch (_reflectionError) {
+      reject(code, label + ' prototype chain could not be inspected');
+    }
+    const visited = new Set([options]);
+    const maxPrototypeDepth = 64;
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (visited.has(prototype) || prototypeDepth >= maxPrototypeDepth) {
+        reject(code, label + ' prototype chain is cyclic or exceeds the inspection bound');
+      }
+      visited.add(prototype);
+      prototypeDepth += 1;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        reject(code, label + ' inherited descriptor could not be inspected');
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        reject(code, label + ' prototype chain could not be inspected');
+      }
+    }
+    return false;
   }
-  if (recipientShieldFlag && (!Object.prototype.hasOwnProperty.call(recipientShieldFlag, 'value')
-      || typeof recipientShieldFlag.value !== 'boolean')) {
+  function readOwnOptionDescriptor(field, code, label) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      reject(code, label + ' own descriptor could not be inspected');
+    }
+    if (!descriptor) {
+      if (hasInheritedOption(field, code, label)) {
+        reject(code, label + ' must be an own data property when supplied');
+      }
+      return null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      reject(code, label + ' must be an own data property when supplied');
+    }
+    return descriptor;
+  }
+
+  const recipientShieldFlag = readOwnOptionDescriptor(
+    'ignoreRecipientShield', 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'ignoreRecipientShield');
+  if (recipientShieldFlag && typeof recipientShieldFlag.value !== 'boolean') {
     reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
       'ignoreRecipientShield must be an own boolean option when supplied');
   }
+  const overkillPolicyDescriptor = readOwnOptionDescriptor(
+    'overkillPolicy', 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+    'overkillPolicy');
+  const overkillPolicy = overkillPolicyDescriptor ? overkillPolicyDescriptor.value : null;
+  if (overkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(overkillPolicy)) {
+    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+      'overkillPolicy must be null, cap_at_each_participant_hp or redistribute_overflow_to_other_participant',
+      { overkillPolicy });
+  }
+  const sourceDescriptor = readOwnOptionDescriptor(
+    'source', 'STRATEGY_AEGIS_REDIRECT_SOURCE_INVALID', 'source');
+  const source = sourceDescriptor && sourceDescriptor.value !== undefined
+    ? sourceDescriptor.value : 'Aegis Intervention';
   const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
-  const { source = 'Aegis Intervention' } = options;
 
   for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
@@ -389,33 +462,63 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   // Preflight both independent shield ledgers before mutating either unit. If
   // either participant has overlapping source layers, the whole transaction
   // fails atomically rather than damaging one side and then throwing on the other.
-  const recipientLedger = recipientShare > 0 && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
-  const protectorLedger = protectorShare > 0 ? assertShieldDamageResolvable(protector) : null;
+  // Validate both ledgers before either participant is changed. A spillover
+  // hypothesis may redirect damage onto a participant whose original split
+  // was zero, so both ledgers are preflighted whenever a policy is active.
+  const recipientLedger = (overkillPolicy !== null || recipientShare > 0)
+    && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
+  const protectorLedger = (overkillPolicy !== null || protectorShare > 0)
+    ? assertShieldDamageResolvable(protector) : null;
   const recipientShieldBlock = ignoreRecipientShield ? 0 : Math.min(recipient.shield, recipientShare);
   const protectorShieldBlock = Math.min(protector.shield, protectorShare);
   const recipientHpDemand = recipientShare - recipientShieldBlock;
   const protectorHpDemand = protectorShare - protectorShieldBlock;
-  if (recipientHpDemand > recipient.hp || protectorHpDemand > protector.hp) {
+  const recipientOverflow = Math.max(0, recipientHpDemand - recipient.hp);
+  const protectorOverflow = Math.max(0, protectorHpDemand - protector.hp);
+  if ((recipientOverflow > 0 || protectorOverflow > 0) && overkillPolicy === null) {
     reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
-      'Aegis Intervention split would exceed a participant HP pool; overkill and simultaneous lethal handling are not modeled by this transaction primitive', {
+      'Aegis Intervention split would exceed a participant HP pool; overkill and simultaneous lethal handling are not modeled by the default transaction primitive', {
         incomingDamage, recipientShare, protectorShare,
         recipientHpDemand, recipientHP: recipient.hp,
         protectorHpDemand, protectorHP: protector.hp
       });
   }
 
-  const recipientResult = applyDamage(recipient, recipientShare, {
+  // These policies are deliberately confined to explicit simulator
+  // hypotheses. "Cap" discards a share beyond that participant's capacity.
+  // "Redistribute" transfers only the portion that fits inside the other
+  // participant's remaining shield + HP capacity. If both participants are
+  // already over cap, neither has spare capacity and no transfer occurs.
+  const redistribute = overkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientRemainingShield = ignoreRecipientShield
+    ? 0 : Math.max(0, recipient.shield - recipientShieldBlock);
+  const protectorRemainingShield = Math.max(0, protector.shield - protectorShieldBlock);
+  const recipientSpareCapacity = Math.max(0,
+    recipient.hp - recipientHpDemand + recipientRemainingShield);
+  const protectorSpareCapacity = Math.max(0,
+    protector.hp - protectorHpDemand + protectorRemainingShield);
+  const reallocatedToProtector = redistribute
+    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+  const reallocatedToRecipient = redistribute
+    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
+  const recipientAppliedShare = recipientShare
+    - reallocatedToProtector + reallocatedToRecipient;
+  const protectorAppliedShare = protectorShare
+    - reallocatedToRecipient + reallocatedToProtector;
+  const recipientResult = applyDamage(recipient, recipientAppliedShare, {
     ignoreShield: ignoreRecipientShield, source, tag: 'aegis_recipient_share'
   });
-  const protectorResult = applyDamage(protector, protectorShare, {
+  const protectorResult = applyDamage(protector, protectorAppliedShare, {
     source, tag: 'aegis_protector_share'
   });
   const blockedTotal = recipientResult.blocked + protectorResult.blocked;
   const dealtTotal = recipientResult.dealt + protectorResult.dealt;
-  if (blockedTotal + dealtTotal !== incomingDamage) {
+  const wastedDamage = incomingDamage - blockedTotal - dealtTotal;
+  if (wastedDamage < 0 || !Number.isFinite(wastedDamage)
+      || Math.abs(blockedTotal + dealtTotal + wastedDamage - incomingDamage) > 1e-9) {
     reject('STRATEGY_AEGIS_REDIRECT_CONSERVATION_FAILURE',
       'Aegis Intervention resolved shares do not reconcile to the original incoming damage', {
-        incomingDamage, blockedTotal, dealtTotal,
+        incomingDamage, blockedTotal, dealtTotal, wastedDamage,
         recipientResult, protectorResult
       });
   }
@@ -424,10 +527,16 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     type: 'aegis_intervention_redirect',
     incomingDamage,
     splitPolicy: 'recipient_floor_protector_remainder',
+    overkillPolicy,
     recipientId: String(recipient.id),
     protectorId: String(protector.id),
     recipientShare,
     protectorShare,
+    recipientOverflow,
+    protectorOverflow,
+    reallocatedToRecipient,
+    reallocatedToProtector,
+    wastedDamage,
     recipientResult,
     protectorResult,
     blockedTotal,
