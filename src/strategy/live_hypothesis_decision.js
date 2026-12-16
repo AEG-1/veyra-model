@@ -756,7 +756,7 @@ function scoreWorldSpecificLiveCandidateUnion({
     const allWorldsScored = perWorld.length === worldResults.length
       && perWorld.every(row => row.status === 'present_and_scored');
     const rootOutcome = rootOutcomeUnresolvedByKey.get(key) || null;
-    const candidate = {
+    const resultRow = {
       candidateHandle: candidate.candidateHandle,
       rootVerified: candidate.rootVerified,
       rootCandidateIndex: candidate.rootCandidateIndex,
@@ -779,7 +779,7 @@ function scoreWorldSpecificLiveCandidateUnion({
       evidenceClasses: [...new Set(perWorld.map(row => row.evidenceClass))],
       evidenceRefs: [...new Set(perWorld.flatMap(row => row.evidenceRefs))].sort()
     };
-    return candidate;
+    return resultRow;
   }).sort((a, b) => {
     if (a.robustlyAvailableAndScoredInEveryWorld !== b.robustlyAvailableAndScoredInEveryWorld) {
       return a.robustlyAvailableAndScoredInEveryWorld ? -1 : 1;
