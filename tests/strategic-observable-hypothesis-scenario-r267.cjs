@@ -909,6 +909,55 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     const probe = structuredClone(baseline);
     const target = probe.initialState.find(unit => unit.id === 'ally-2');
     let getterCalls = 0;
+    Object.defineProperty(target, 'id', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 'ally-2'; }
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, 'id');
+    const beforeKeys = Reflect.ownKeys(target);
+    const beforePrototype = Object.getPrototypeOf(target);
+    assert.throws(
+      () => buildBurnProvenanceProbe(probe, 'accessor-target-id'),
+      /requires each roster unit to expose an own enumerable data id before cloning/
+    );
+    assert.equal(getterCalls, 0, 'accessor-backed roster identity must never execute during preflight');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'id'), beforeDescriptor,
+      'rejected accessor identity must preserve the caller descriptor');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      'rejected accessor identity must preserve the caller key surface');
+    assert.equal(Object.getPrototypeOf(target), beforePrototype,
+      'rejected accessor identity must preserve the caller prototype');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, 'id', {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: 'ally-2'
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, 'id');
+    const beforeKeys = Reflect.ownKeys(target);
+    const beforePrototype = Object.getPrototypeOf(target);
+    assert.throws(
+      () => buildBurnProvenanceProbe(probe, 'non-enumerable-target-id'),
+      /requires each roster unit to expose an own enumerable data id before cloning/
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'id'), beforeDescriptor,
+      'rejected non-enumerable identity must preserve the caller descriptor');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      'rejected non-enumerable identity must preserve the caller key surface');
+    assert.equal(Object.getPrototypeOf(target), beforePrototype,
+      'rejected non-enumerable identity must preserve the caller prototype');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
     Object.defineProperty(target, 'sourceFieldStates', {
       configurable: true,
       enumerable: true,

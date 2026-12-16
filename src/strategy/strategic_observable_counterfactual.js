@@ -142,6 +142,73 @@ function ownDescriptorForBurnProvenance(target, field, groupId, optionId) {
   }
 }
 
+function indexR267PrecloneRosterByOwnEnumerableId(baselineScenario, groupId, optionId) {
+  let rosterIsArray = false;
+  try {
+    rosterIsArray = Array.isArray(baselineScenario?.initialState);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect the roster before cloning`);
+  }
+  if (!rosterIsArray) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an array roster before cloning`);
+  }
+
+  const roster = baselineScenario.initialState;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(roster, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect the roster length before cloning`);
+  }
+  const length = lengthDescriptor?.value;
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(length) || length < 1) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires a bounded own-data roster length before cloning`);
+  }
+
+  const unitsById = new Map();
+  for (let index = 0; index < length; index += 1) {
+    let elementDescriptor;
+    try {
+      elementDescriptor = Object.getOwnPropertyDescriptor(roster, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect roster element ${index} before cloning`);
+    }
+    if (!elementDescriptor
+        || !Object.prototype.hasOwnProperty.call(elementDescriptor, 'value')
+        || elementDescriptor.enumerable !== true) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own enumerable data roster elements before cloning`);
+    }
+    const unit = elementDescriptor.value;
+    let unitIsArray = false;
+    try {
+      unitIsArray = Array.isArray(unit);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect roster unit ${index} before cloning`);
+    }
+    if (!unit || typeof unit !== 'object' || unitIsArray) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires each roster unit to expose an own enumerable data id before cloning`);
+    }
+
+    const idDescriptor = ownDescriptorForBurnProvenance(unit, 'id', groupId, optionId);
+    if (!idDescriptor
+        || !Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+        || idDescriptor.enumerable !== true) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires each roster unit to expose an own enumerable data id before cloning`);
+    }
+    const unitId = idDescriptor.value;
+    if (typeof unitId !== 'string' || !unitId.trim()) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires each roster unit id to be a nonempty primitive string before cloning`);
+    }
+    if (unitsById.has(unitId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires unique own enumerable data id values before cloning`);
+    }
+    unitsById.set(unitId, unit);
+  }
+  return unitsById;
+}
+
 function inheritedDescriptorForBurnProvenance(target, field, groupId, optionId) {
   let prototype;
   try {
@@ -464,25 +531,29 @@ function buildHypothesisCompletionSetR267({
     for (const option of group.options) {
       for (const patch of option.patches) {
         if (!Array.isArray(patch?.path)
-            || !patch.path.some(field => ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field))
-            || typeof patch.unitId !== 'string') continue;
-        const key = `${patch.unitId}`;
-        if (!burnPatchTargets.has(key)) burnPatchTargets.set(key, { groupId: group.id, optionId: option.id });
+            || !patch.path.some(field => ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field))) {
+          continue;
+        }
+        if (typeof patch.unitId !== 'string' || !patch.unitId.trim()) {
+          throw new TypeError(`hypothesis ${group.id}/${option.id} requires a nonempty primitive Burn target unitId before cloning`);
+        }
+        if (!burnPatchTargets.has(patch.unitId)) {
+          burnPatchTargets.set(patch.unitId, { groupId: group.id, optionId: option.id });
+        }
       }
     }
   }
-  for (const [unitId, provenanceContext] of burnPatchTargets) {
-    const matchingUnits = [];
-    for (const unit of baselineScenario.initialState) {
-      if (!unit || typeof unit !== 'object') continue;
-      const idDescriptor = ownDescriptorForBurnProvenance(
-        unit, 'id', provenanceContext.groupId, provenanceContext.optionId);
-      if (idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
-          && idDescriptor.value === unitId) matchingUnits.push(unit);
-    }
-    if (matchingUnits.length === 1) {
+  if (burnPatchTargets.size > 0) {
+    const provenanceContext = burnPatchTargets.values().next().value;
+    const unitsById = indexR267PrecloneRosterByOwnEnumerableId(
+      baselineScenario, provenanceContext.groupId, provenanceContext.optionId);
+    for (const [unitId, targetContext] of burnPatchTargets) {
+      const target = unitsById.get(unitId);
+      if (!target) {
+        throw new TypeError(`hypothesis ${targetContext.groupId}/${targetContext.optionId} references a missing Burn target with an own enumerable data id`);
+      }
       assertBurnProvenanceDescriptorsSafe(
-        matchingUnits[0], provenanceContext.groupId, provenanceContext.optionId);
+        target, targetContext.groupId, targetContext.optionId);
     }
   }
 
