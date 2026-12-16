@@ -963,6 +963,26 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
     'skillNames own keys are captured exactly once');
 }
 
+// In-limit arrays can still report oversized Proxy own-key lists.
+{
+  const fixture = baseRoster();
+  let indexDescriptorReads = 0;
+  const skillNames = new Proxy(['Slash'], {
+    ownKeys(target) {
+      return [...Reflect.ownKeys(target), ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key !== 'length') indexDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('in-limit skill inventory with oversized own-key list', {
+    complete: true, evidence: 'synthetic phantom-key inventory', skillNames
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+  assert.equal(indexDescriptorReads, 0,
+    'oversized skill-name key lists must reject before reading any element descriptor');
+}
+
 // A fully reconciled inventory retains existing behavior across the provider,
 // value-observation and native multi-turn search consumers.
 {
@@ -1047,6 +1067,64 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
   }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
   'target array accessor must fail before candidate mapping');
   assert.equal(getterCalls, 0, 'target array accessors must not execute');
+}
+
+// An in-bound target array with an oversized Proxy own-key list must reject
+// before per-element descriptors are read or candidate validation begins.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let elementDescriptorReads = 0;
+  const targets = new Proxy([{ targetId: fixture.enemyId }], {
+    ownKeys(target) {
+      return [...Reflect.ownKeys(target), ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key !== 'length') elementDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic oversized target-array key inventory',
+    targets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'oversized target-array own-key inventories must fail before descriptor scanning');
+  assert.equal(elementDescriptorReads, 0,
+    'oversized target-array key lists must reject before any element descriptor read');
+  assert.deepEqual(fixture.roster, before,
+    'oversized target-array reflection must not mutate the caller roster');
+}
+
+// The target-provider graph snapshot already detaches nested metadata before
+// validateTargetSpec creates targetMetadata. Keep a non-Aegis accessor canary
+// to guard this earlier shared snapshot boundary.
+{
+  const fixture = baseRoster();
+  let getterReads = 0;
+  const metadata = { nested: {} };
+  Object.defineProperty(metadata.nested, 'description', {
+    enumerable: true,
+    get() { getterReads += 1; return 'caller data'; }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic nested metadata accessor',
+    targets: [{ targetId: fixture.enemyId, metadata }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'nested metadata accessors must fail at the provider snapshot boundary');
+  assert.equal(getterReads, 0,
+    'nested non-Aegis metadata accessors must not execute during target-metadata cloning');
 }
 
 // The detached result snapshot has finite scalar budgets as well as
