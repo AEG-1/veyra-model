@@ -37,6 +37,9 @@ on:
       - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - training/evaluation/**
+      - tests/strategic-multiworld-quality-r558.cjs
+      - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - package.json
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
@@ -76,6 +79,9 @@ on:
       - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - training/evaluation/**
+      - tests/strategic-multiworld-quality-r558.cjs
+      - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - package.json
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml

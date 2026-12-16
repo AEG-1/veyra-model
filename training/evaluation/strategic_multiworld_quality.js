@@ -3,7 +3,7 @@
 const PLANNER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
 const REFERENCE_SCHEMA = 'veyra.strategic_move.independent_multi_world_reference.r558.v1';
 const COMPARISON_SCHEMA = 'veyra.strategic_move.multi_world_comparison_evaluation.r558.v1';
-const RESULT_SCHEMA = 'veyra.strategic_move.multi_world_quality_report.r558.v2';
+const RESULT_SCHEMA = 'veyra.strategic_move.multi_world_quality_report.r558.v3';
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const WORLD_EVIDENCE_CLASSES = new Set([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
@@ -254,6 +254,176 @@ function ndcgAtK(predictedValues, referenceRanking, requestedK) {
     ndcg: referenceRanking.idealDiscountedGain === 0
       ? 1 : dcg / referenceRanking.idealDiscountedGain,
     effectiveK
+  };
+}
+
+function compareRankingAgreement(predictedValues, referenceValues) {
+  if (!Array.isArray(predictedValues) || !Array.isArray(referenceValues)
+      || predictedValues.length !== referenceValues.length || predictedValues.length < 2) {
+    fail('ranking agreement requires the exact same candidate list with at least two candidates');
+  }
+
+  const candidateCount = predictedValues.length;
+  if (predictedValues.some(value => typeof value !== 'number' || !Number.isFinite(value))
+      || referenceValues.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+    fail('ranking agreement requires finite numeric predictions and reference utilities');
+  }
+  const predictedBest = Math.max(...predictedValues);
+  const referenceBest = Math.max(...referenceValues);
+  const predictedTop = [];
+  const referenceTop = [];
+  for (let index = 0; index < candidateCount; index += 1) {
+    if (predictedValues[index] === predictedBest) predictedTop.push(index);
+    if (referenceValues[index] === referenceBest) referenceTop.push(index);
+  }
+
+  const predictedTopSet = new Set(predictedTop);
+  const referenceTopSet = new Set(referenceTop);
+  let topChoiceIntersectionCount = 0;
+  for (const index of predictedTopSet) {
+    if (referenceTopSet.has(index)) topChoiceIntersectionCount += 1;
+  }
+  const topChoiceUnionCount = predictedTopSet.size + referenceTopSet.size
+    - topChoiceIntersectionCount;
+  // A reference tie across every candidate expresses no top-choice preference.
+  // Keep it uninformative instead of awarding agreement to every policy.
+  const topChoiceAgreement = referenceTop.length === candidateCount
+    ? null : topChoiceIntersectionCount / topChoiceUnionCount;
+
+  // Pairwise accuracy excludes pairs tied by the independent reference. Sort
+  // by reference utility, then use a Fenwick frequency tree over compressed
+  // prediction values. For each reference-value block, compare against rows
+  // from strictly lower reference blocks before inserting the block itself.
+  // This preserves exact tie semantics in O(C log C), rather than enumerating
+  // all C(C-1)/2 candidate pairs for every world-policy cell.
+  const predictedLevels = [...new Set(predictedValues)].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0);
+  const predictedRank = new Map(predictedLevels.map((value, index) => [value, index + 1]));
+  const scoreFrequency = new Uint32Array(predictedLevels.length + 1);
+  const prefixCount = end => {
+    let total = 0;
+    for (let index = end; index > 0; index -= index & -index) total += scoreFrequency[index];
+    return total;
+  };
+  const addScore = rank => {
+    for (let index = rank; index < scoreFrequency.length; index += index & -index) {
+      scoreFrequency[index] += 1;
+    }
+  };
+  const orderedByReference = referenceValues.map((reference, index) => ({
+    reference,
+    predicted: predictedValues[index],
+    originalIndex: index
+  })).sort((left, right) => left.reference < right.reference ? -1
+    : left.reference > right.reference ? 1 : left.originalIndex - right.originalIndex);
+
+  let pairwiseComparablePairCount = 0;
+  let pairwiseConcordantPairCount = 0;
+  let pairwisePredictionTiePairCount = 0;
+  let pairwiseDiscordantPairCount = 0;
+  let pairwiseReferenceTiePairCount = 0;
+  let insertedCount = 0;
+  for (let start = 0; start < orderedByReference.length;) {
+    let end = start + 1;
+    while (end < orderedByReference.length
+        && orderedByReference[end].reference === orderedByReference[start].reference) {
+      end += 1;
+    }
+    const groupCount = end - start;
+    pairwiseReferenceTiePairCount += groupCount * (groupCount - 1) / 2;
+
+    // Query the tree before inserting this reference-tied block: pairs within
+    // the block are intentionally excluded from pairwise ranking accuracy.
+    for (let index = start; index < end; index += 1) {
+      const rank = predictedRank.get(orderedByReference[index].predicted);
+      const lowerPredictions = prefixCount(rank - 1);
+      const lowerOrEqualPredictions = prefixCount(rank);
+      pairwiseConcordantPairCount += lowerPredictions;
+      pairwisePredictionTiePairCount += lowerOrEqualPredictions - lowerPredictions;
+      pairwiseDiscordantPairCount += insertedCount - lowerOrEqualPredictions;
+    }
+    for (let index = start; index < end; index += 1) {
+      addScore(predictedRank.get(orderedByReference[index].predicted));
+    }
+    insertedCount += groupCount;
+    start = end;
+  }
+
+  const totalCandidatePairs = candidateCount * (candidateCount - 1) / 2;
+  pairwiseComparablePairCount = totalCandidatePairs - pairwiseReferenceTiePairCount;
+  if (pairwiseComparablePairCount !== pairwiseConcordantPairCount
+      + pairwisePredictionTiePairCount + pairwiseDiscordantPairCount) {
+    fail('pairwise ranking counts do not reconcile to the comparable reference pairs');
+  }
+  const pairwiseAgreement = pairwiseComparablePairCount === 0 ? null
+    : (pairwiseConcordantPairCount + 0.5 * pairwisePredictionTiePairCount)
+      / pairwiseComparablePairCount;
+  return {
+    topChoiceAgreement,
+    predictedTopCandidateCount: predictedTop.length,
+    referenceTopCandidateCount: referenceTop.length,
+    topChoiceIntersectionCount,
+    topChoiceUnionCount,
+    pairwiseAgreement,
+    pairwiseComparablePairCount,
+    pairwiseConcordantPairCount,
+    pairwisePredictionTiePairCount,
+    pairwiseDiscordantPairCount,
+    pairwiseReferenceTiePairCount
+  };
+}
+function summarizeAgreement(values) {
+  if (!values.length) return null;
+  const sum = values.reduce((total, value) => total + value, 0);
+  return {
+    count: values.length,
+    mean: sum / values.length,
+    p50: quantileNearestRank(values, 0.50),
+    p95: quantileNearestRank(values, 0.95),
+    p99: quantileNearestRank(values, 0.99),
+    minimum: Math.min(...values),
+    maximum: Math.max(...values)
+  };
+}
+
+function summarizeRankingAgreement(perCell) {
+  const informativeTopCells = perCell.filter(row => row.topChoiceAgreement !== null);
+  const comparablePairCells = perCell.filter(row => row.pairwiseComparablePairCount > 0);
+  const topChoiceValues = informativeTopCells.map(row => row.topChoiceAgreement);
+  const pairwiseComparablePairCount = perCell.reduce(
+    (sum, row) => sum + row.pairwiseComparablePairCount, 0);
+  const pairwiseConcordantPairCount = perCell.reduce(
+    (sum, row) => sum + row.pairwiseConcordantPairCount, 0);
+  const pairwisePredictionTiePairCount = perCell.reduce(
+    (sum, row) => sum + row.pairwisePredictionTiePairCount, 0);
+  const pairwiseDiscordantPairCount = perCell.reduce(
+    (sum, row) => sum + row.pairwiseDiscordantPairCount, 0);
+  const pairwiseReferenceTiePairCount = perCell.reduce(
+    (sum, row) => sum + row.pairwiseReferenceTiePairCount, 0);
+
+  return {
+    topChoiceAgreement: {
+      metric: 'tie_aware_top_candidate_jaccard',
+      summary: summarizeAgreement(topChoiceValues),
+      informativeCellCount: informativeTopCells.length,
+      uninformativeCellCount: perCell.length - informativeTopCells.length,
+      totalCellCount: perCell.length
+    },
+    pairwiseAgreement: {
+      metric: 'pairwise_accuracy_half_credit_for_prediction_ties',
+      agreement: pairwiseComparablePairCount === 0 ? null
+        : (pairwiseConcordantPairCount + 0.5 * pairwisePredictionTiePairCount)
+          / pairwiseComparablePairCount,
+      comparableCandidatePairCount: pairwiseComparablePairCount,
+      concordantCandidatePairCount: pairwiseConcordantPairCount,
+      predictionTieCandidatePairCount: pairwisePredictionTiePairCount,
+      discordantCandidatePairCount: pairwiseDiscordantPairCount,
+      referenceTieCandidatePairCount: pairwiseReferenceTiePairCount,
+      macroSummary: summarizeAgreement(comparablePairCells.map(row => row.pairwiseAgreement)),
+      informativeCellCount: comparablePairCells.length,
+      uninformativeCellCount: perCell.length - comparablePairCells.length,
+      totalCellCount: perCell.length
+    }
   };
 }
 
@@ -550,6 +720,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
       const referenceUtilities = referenceCell.candidateReferences.map(row => row.utility);
       const comparisonScores = cell.candidateScores.map(row => row.score);
       const ranking = ndcgAtK(comparisonScores, referenceRankingsByKey.get(key), requestedK);
+      const agreement = compareRankingAgreement(comparisonScores, referenceUtilities);
       const topScore = Math.max(...comparisonScores);
       const topCandidates = comparisonScores
         .map((score, candidateIndex) => score === topScore ? candidateIndex : -1)
@@ -582,6 +753,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
         opponentPolicyIdentity: cell.opponentPolicyIdentity,
         ndcgAtK: ranking.ndcg,
         deltaNdcgVsPlanner: ranking.ndcg - plannerNdcg,
+        ...agreement,
         selectedCandidateHandle,
         selectedCandidateNormalizedRegret,
         selectedCandidateTacticalRiskScore,
@@ -608,6 +780,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
         effectiveK: Math.min(requestedK, candidateCount),
         macroAverageAcrossEnumeratedCells: ndcgValues.reduce((sum, value) => sum + value, 0) / ndcgValues.length,
         minimumAcrossEnumeratedCells: Math.min(...ndcgValues),
+        ...summarizeRankingAgreement(perCell),
         deltaVsPlanner: summarizeSigned(deltas),
         perCell
       },
@@ -923,6 +1096,7 @@ function evaluateStrategicMultiWorldQuality({
     const plannerUtilities = cell.outcomes.map(row => row.utility);
     const referenceUtilities = referenceCell.candidateReferences.map(row => row.utility);
     const ranking = ndcgAtK(plannerUtilities, referenceRankingsByKey.get(cell.cellKey), requestedK);
+    const agreement = compareRankingAgreement(plannerUtilities, referenceUtilities);
     let chosenRegret = null;
     let chosenRisk = null;
     let chosenCriticalFailure = null;
@@ -950,6 +1124,7 @@ function evaluateStrategicMultiWorldQuality({
       opponentPolicyIdentity: cell.opponentPolicyIdentity,
       ndcgAtK: ranking.ndcg,
       effectiveK: ranking.effectiveK,
+      ...agreement,
       selectedCandidateNormalizedRegret: chosenRegret,
       selectedCandidateTacticalRiskScore: chosenRisk,
       selectedCandidateCriticalFailure: chosenCriticalFailure
@@ -1010,6 +1185,7 @@ function evaluateStrategicMultiWorldQuality({
       effectiveK: Math.min(requestedK, candidateCount),
       macroAverageAcrossEnumeratedCells: ndcgValues.reduce((sum, value) => sum + value, 0) / ndcgValues.length,
       minimumAcrossEnumeratedCells: Math.min(...ndcgValues),
+      ...summarizeRankingAgreement(perCell),
       perCell
     },
     comparisonEvaluations: comparisonResults,
