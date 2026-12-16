@@ -152,7 +152,7 @@ function normalizeWorldCell(value, label) {
     simulatorIdentity: normalizeIdentity(value.simulatorIdentity,
       ['id', 'version', 'configSha256', 'sourceSha256'], label + '.simulatorIdentity'),
     utilityEvaluatorIdentity: normalizeIdentity(value.utilityEvaluatorIdentity,
-      ['id', 'version', 'configSha256'], label + '.utilityEvaluatorIdentity'),
+      ['id', 'version', 'configSha256', 'sourceSha256'], label + '.utilityEvaluatorIdentity'),
     horizonPlies: integer(value.horizonPlies, label + '.horizonPlies', 2, 32),
     candidateOutcomes: value.candidateOutcomes
   };
@@ -1064,8 +1064,9 @@ function evaluateStrategicMultiWorldQuality({
   const referenceEvaluatorIdentity = normalizeIdentity(referenceEvaluation.referenceEvaluatorIdentity,
     ['id', 'version', 'configSha256', 'sourceSha256'], 'referenceEvaluation.referenceEvaluatorIdentity');
   if (referenceEvaluatorIdentity.id === plannerUtilityEvaluatorIdentity.id
-      || referenceEvaluatorIdentity.configSha256 === plannerUtilityEvaluatorIdentity.configSha256) {
-    fail('independent reference evaluator must have a distinct identity and configuration from the planner utility evaluator');
+      || referenceEvaluatorIdentity.configSha256 === plannerUtilityEvaluatorIdentity.configSha256
+      || referenceEvaluatorIdentity.sourceSha256 === plannerUtilityEvaluatorIdentity.sourceSha256) {
+    fail('independent reference evaluator must have a distinct identity and configuration, and a distinct implementation source');
   }
 
   const referenceCellsByKey = new Map();

@@ -23,7 +23,8 @@ const simulatorIdentity = {
   configSha256: digest('5'), sourceSha256: digest('6')
 };
 const plannerUtilityEvaluatorIdentity = {
-  id: 'planner-utility-v1', version: '1.0.0', configSha256: digest('7')
+  id: 'planner-utility-v1', version: '1.0.0',
+  configSha256: digest('7'), sourceSha256: digest('c')
 };
 const referenceEvaluatorIdentity = {
   id: 'independent-reference-v1', version: '1.0.0',
@@ -595,6 +596,22 @@ evaluatorReuse.referenceEvaluation.worldCells.forEach(cell => {
 });
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(evaluatorReuse),
   /distinct identity and configuration/);
+
+const sharedImplementation = makeFixtures();
+const separatelyNamedReference = {
+  ...sharedImplementation.referenceEvaluation.referenceEvaluatorIdentity,
+  id: 'independent-reference-different-id',
+  version: 'different-version',
+  configSha256: digest('e'),
+  sourceSha256: plannerUtilityEvaluatorIdentity.sourceSha256
+};
+sharedImplementation.referenceEvaluation.referenceEvaluatorIdentity = separatelyNamedReference;
+sharedImplementation.referenceEvaluation.worldCells.forEach(cell => {
+  cell.referenceEvaluatorIdentity = separatelyNamedReference;
+});
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(sharedImplementation),
+  /distinct identity and configuration, and a distinct implementation source/,
+  'a new ID/configuration cannot make the same utility implementation an independent reference');
 
 const cursorMismatch = makeFixtures();
 cursorMismatch.referenceEvaluation.decisionPoint.decisionCursor.eventOrder += 1;
