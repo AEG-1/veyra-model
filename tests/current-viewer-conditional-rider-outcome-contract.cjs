@@ -15,7 +15,7 @@ const TargetProviderR423 = require('../src/actions/current_viewer_target_provide
 
 function currentViewerFixture({
   skillName, className, role, resourceName, resource, resourceCost = 0, requiresFullResource = 0,
-  skillCost, outcomeTargetMetadata = null, mutatePayload = null
+  skillCost, outcomeTargetMetadata = null, mutatePayload = null, actionEnvelopeProviderOverride = null
 }) {
   const payload = {
     ok: true,
@@ -114,7 +114,7 @@ function currentViewerFixture({
   const legalProvider = NativeActionCatalog.createNativeLegalActionProvider({
     availabilityProvider: AvailabilityR385.createCurrentViewerAvailabilityEvidenceProviderR385(),
     targetProvider,
-    actionEnvelopeProvider: ActionEnvelope.createCurrentViewerActionEnvelopeProvider(),
+    actionEnvelopeProvider: actionEnvelopeProviderOverride || ActionEnvelope.createCurrentViewerActionEnvelopeProvider(),
     runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
     runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
     runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
@@ -415,6 +415,33 @@ async function main() {
       'the complete event-time Heaven Mercy outcome must be preserved for every legal target');
   }
 
+
+
+  // A hypothesis-only partial envelope is still outcome metadata. It must not
+  // be silently ignored and turned into an apparently resolved legal action.
+  {
+    const baseEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
+    const partialHypothesisProvider = args => {
+      const envelope = baseEnvelopeProvider(args);
+      if (args.skill?.name !== 'Blessed Recovery') return envelope;
+      const partial = { ...envelope };
+      delete partial.outcomeStatus;
+      delete partial.outcomeReasonCode;
+      delete partial.outcomeUnresolvedInputs;
+      delete partial.outcomeEvidence;
+      return partial;
+    };
+    const row = cases.find(item => item.skillName === 'Blessed Recovery');
+    const fixture = currentViewerFixture({
+      ...row,
+      actionEnvelopeProviderOverride: partialHypothesisProvider
+    });
+    assert.throws(
+      () => fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext),
+      error => error && error.code === 'STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+      'hypothesis-only envelope metadata must fail closed instead of being silently discarded'
+    );
+  }
 
   // Prove the Native target-provider snapshot rejects nested unsafe metadata.
   function assertMetadataSnapshotRejected(row, metadata, label) {

@@ -3355,7 +3355,7 @@ function createNativeLegalActionProvider({
             }
           }
         }
-        const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence']
+        const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence', 'outcomeHypotheses']
           .some(field => Object.prototype.hasOwnProperty.call(envelope, field));
         if (skillName !== 'Heal' && hasOutcomeMetadata) {
           const contract = CONDITIONAL_ATTACK_OUTCOME_CONTRACTS[skillName];
