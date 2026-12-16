@@ -95,7 +95,7 @@ assert.ok(baseScenario.initialState.every(unit =>
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
 
-function createLegalActionsProvider({ additionalRootSkillTargetId = null, markUnresolvedTargetId = null } = {}) {
+function createLegalActionsProvider({ enableRootPowerSlash = false, markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
   assert.ok(declaredSkillNames.includes(rootSkill));
@@ -131,21 +131,21 @@ function createLegalActionsProvider({ additionalRootSkillTargetId = null, markUn
     const isRootActor = String(currentActorId) === actorId;
     const actionSkill = isRootActor ? rootSkill : responseSkill;
     const availableSkillNames = new Set([actionSkill]);
-    const powerSlashTargetAvailable = isRootActor
-      && additionalRootSkillTargetId != null
-      && eligibleSet.has(String(additionalRootSkillTargetId));
-    if (powerSlashTargetAvailable) availableSkillNames.add('Power Slash');
+    const powerSlashAvailable = isRootActor
+      && enableRootPowerSlash === true
+      && eligibleTargetIds.length > 0;
+    if (powerSlashAvailable) availableSkillNames.add('Power Slash');
     const excludedSkills = declaredSkillNames
       .filter(skillName => !availableSkillNames.has(skillName))
       .map(skillName => ({
         skillName,
         status: 'excluded',
         reasonCode: isRootActor && skillName === 'Power Slash'
-          && additionalRootSkillTargetId == null
+          && !enableRootPowerSlash
           ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
           : 'test_fixture_inventory_exclusion',
         reason: isRootActor && skillName === 'Power Slash'
-          && additionalRootSkillTargetId == null
+          && !enableRootPowerSlash
           ? 'This synthetic mechanics world withholds the optional root Power Slash candidate.'
           : 'This actor fixture exposes only its selected synthetic attack slot.',
         evidence: FIXTURE_EVIDENCE
@@ -177,25 +177,27 @@ function createLegalActionsProvider({ additionalRootSkillTargetId = null, markUn
         } : {})
       };
     });
-    if (powerSlashTargetAvailable) {
+    if (powerSlashAvailable) {
       const cost = SkillRules.getSkill('Power Slash').cost;
-      actions.push({
-        actionId: 'r824-joined-root:' + actorId + ':Power Slash:' + String(additionalRootSkillTargetId),
-        actorId,
-        skill: 'Power Slash',
-        kind: 'atk',
-        targetId: String(additionalRootSkillTargetId),
-        turnBonus: 1,
-        tokenTransition: {
-          cost,
-          gain: 0,
-          max: actor.tokensMax,
-          costPhase: 'after_action',
-          gainPhase: 'after_action',
-          gainOnlyIfActorAlive: true
-        },
-        tokenTransitionEvidence: FIXTURE_EVIDENCE
-      });
+      for (const targetId of eligibleTargetIds) {
+        actions.push({
+          actionId: 'r824-joined-root:' + actorId + ':Power Slash:' + targetId,
+          actorId,
+          skill: 'Power Slash',
+          kind: 'atk',
+          targetId,
+          turnBonus: 1,
+          tokenTransition: {
+            cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          },
+          tokenTransitionEvidence: FIXTURE_EVIDENCE
+        });
+      }
     }
     return {
       complete: true,
@@ -281,9 +283,8 @@ assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
 function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   const optionId = scenario.hypothesisTrace[0]?.optionId;
-  const additionalRootSkillTargetId = optionId === 'power-slash-available'
-    ? 'enemy-paladin-3' : null;
-  const legalActionsProvider = createLegalActionsProvider({ additionalRootSkillTargetId });
+  const enableRootPowerSlash = optionId === 'power-slash-available';
+  const legalActionsProvider = createLegalActionsProvider({ enableRootPowerSlash });
   const stateWorlds = [];
   for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
     const worldState = structuredClone(initialState);
@@ -387,6 +388,8 @@ assert.equal(result.liveSubmissionAuthorized, false);
 assert.equal(result.ranking.probabilitiesAssigned, false);
 assert.equal(result.ranking.candidateSetCoverage.complete, true);
 assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
+assert.deepEqual(result.worldPolicyEvaluations.map(row => row.matrix.candidates.length), [10, 5],
+  'each mechanics world must preserve its complete owner skill × target candidate set');
 assert.equal(result.worldPolicyEvaluations.length, 2);
 assert.ok(
   result.worldPolicyEvaluations.every(row => row.status === 'complete'),
