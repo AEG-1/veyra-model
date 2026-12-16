@@ -378,6 +378,21 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     return output;
   }
 
+  function snapshotNativeRosterWithoutSourceFieldStates(roster) {
+    return roster.map(unit => {
+      const descriptors = Object.getOwnPropertyDescriptors(unit);
+      const output = Object.create(null);
+      for (const key of Reflect.ownKeys(descriptors)) {
+        if (key === 'sourceFieldStates' || typeof key !== 'string') continue;
+        const descriptor = descriptors[key];
+        output[key] = Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          ? snapshotOwnDescriptorShape(descriptor.value)
+          : { __descriptorShape: 'accessor' };
+      }
+      return output;
+    });
+  }
+
   function assertNativeOutcomeRejected(label, action, expectedReason, getterCount, actor, defender) {
     const roster = [actor, defender];
     const before = snapshotOwnDescriptorShape(roster);
@@ -500,6 +515,67 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     defender.sourceFieldStates = sourceFieldStates;
     assertNativeMechanicRejected('R246 source tag accessor', [actor, defender], action,
       'sourceFieldStates', 'invalid_member', () => getterReads);
+  }
+
+  // The maintained R244 Native producer can emit exactly 22 tags. The
+  // boundary accepts that maximum but rejects a larger ownKeys report before
+  // fetching any per-key descriptor.
+  {
+    const actor = makeNativeCombatant('native-mechanic-max-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-max-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const sourceFieldStates = makeStatusTags(defender);
+    for (let index = 0; index < 17; index += 1) {
+      sourceFieldStates['native-source-field-' + index] = 'absent';
+    }
+    assert.equal(Object.keys(sourceFieldStates).length, 22);
+    defender.sourceFieldStates = sourceFieldStates;
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55821),
+      eventKey: 'native-mechanic-max-sidecar'
+    });
+    assert.equal(result.events.length, 1,
+      'the exact R244 producer maximum must pass source-field-state validation');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-oversized-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-oversized-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const roster = [actor, defender];
+    const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
+    const oversizedKeys = Array.from({ length: 23 }, (_, index) => 'reported-field-' + index);
+    let ownKeysCalls = 0;
+    let descriptorReads = 0;
+    const sourceFieldStates = new Proxy(Object.create(null), {
+      ownKeys() {
+        ownKeysCalls += 1;
+        return oversizedKeys;
+      },
+      getOwnPropertyDescriptor() {
+        descriptorReads += 1;
+        return { configurable: true, enumerable: true, writable: false, value: 'absent' };
+      }
+    });
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: sourceFieldStates,
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55822),
+      eventKey: 'native-mechanic-oversized-sidecar'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'sourceFieldStates' && error.reason === 'too_many_members',
+    'oversized Proxy ownKeys output must be rejected at the fixed Native consumer boundary');
+    assert.equal(ownKeysCalls, 1, 'Native must preflight the key list exactly once');
+    assert.equal(descriptorReads, 0,
+      'an oversized ownKeys result must be rejected before any per-key descriptor trap');
+    assert.strictEqual(defender.sourceFieldStates, sourceFieldStates,
+      'the rejected sidecar remains caller-owned and is not replaced or mutated');
+    assert.deepEqual(snapshotNativeRosterWithoutSourceFieldStates(roster), before,
+      'oversized sidecar rejection must precede any combatant mutation');
   }
 
   {

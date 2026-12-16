@@ -21,6 +21,16 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   })
 });
 
+const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS = Object.freeze({
+  'veyra-candidate-continuation-public-sequence-features': Object.freeze({
+    moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
+    exportName: 'buildCandidateContinuationFeatures',
+    version: '7.0.0',
+    schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7',
+    sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
+  })
+});
+
 const clone = value => structuredClone(value);
 const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]`
   : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`
@@ -134,6 +144,43 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     configSha256,
     sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
+  });
+}
+
+
+function resolveRegisteredCandidateContinuationFeatureProvider(
+  providerId = 'veyra-candidate-continuation-public-sequence-features'
+) {
+  const id = requireText(providerId, 'candidateContinuationFeatureProviderId');
+  const registered = REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS[id];
+  if (!registered) return null;
+  const providerModule = __require(registered.moduleId);
+  const provider = providerModule[registered.exportName];
+  const configSha256 = Learning.digest(providerModule.FEATURE_CONFIG);
+  const version = providerModule.FEATURE_PROVIDER_VERSION;
+  const schema = providerModule.FEATURE_SCHEMA;
+  const featureNames = providerModule.FEATURE_NAMES;
+  if (typeof provider !== 'function'
+      || providerModule.FEATURE_PROVIDER_ID !== id
+      || version !== registered.version
+      || schema !== registered.schema
+      || !Array.isArray(featureNames) || !featureNames.length
+      || featureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(featureNames).size !== featureNames.length
+      || !/^[a-f0-9]{64}$/.test(configSha256)
+      || !/^[a-f0-9]{64}$/.test(registered.sourceSha256)) {
+    throw new TypeError('registered candidate-continuation feature provider module/export/config/source differs from its static registry');
+  }
+  return Object.freeze({
+    id,
+    moduleId: registered.moduleId,
+    exportName: registered.exportName,
+    provider,
+    version,
+    schema,
+    configSha256,
+    sourceSha256: registered.sourceSha256,
+    featureNames: Object.freeze(featureNames.slice())
   });
 }
 
@@ -1664,6 +1711,7 @@ module.exports = {
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
+  resolveRegisteredCandidateContinuationFeatureProvider,
   createTrainedPolicyRuntime
 };
 

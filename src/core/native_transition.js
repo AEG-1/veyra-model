@@ -718,6 +718,10 @@ const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
 ]);
+// The maintained R244 Native producer emits at most 22 source tags:
+// 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
+// fields + alive. Keep this consumer ceiling aligned with that producer.
+const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
 
 function nativeMechanicStateFailure(field, reason) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
@@ -821,25 +825,44 @@ function validateNativeMechanicState(roster) {
         nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
       }
       let sourcePrototype;
-      let sourceDescriptors;
       let sourceKeys;
       try {
         sourcePrototype = Object.getPrototypeOf(sourceStates);
-        sourceDescriptors = Object.getOwnPropertyDescriptors(sourceStates);
-        sourceKeys = Reflect.ownKeys(sourceDescriptors);
+        sourceKeys = Reflect.ownKeys(sourceStates);
       } catch (_reflectionError) {
         nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
       }
       if (sourcePrototype !== Object.prototype && sourcePrototype !== null) {
         nativeMechanicStateFailure('sourceFieldStates', 'invalid_prototype');
       }
+      if (sourceKeys.length > NATIVE_SOURCE_FIELD_STATES_MAX_KEYS) {
+        nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
+      }
+      // Reject symbols before any per-key descriptor trap. The R244 producer
+      // emits string-keyed JSON field states only.
+      if (sourceKeys.some(key => typeof key !== 'string')) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+      }
+      // Snapshot each bounded own descriptor exactly once. Do not use
+      // Object.getOwnPropertyDescriptors here: it fetches every descriptor
+      // before the caller-reported key count can be bounded.
+      const sourceDescriptors = Object.create(null);
       for (const key of sourceKeys) {
-        const descriptor = sourceDescriptors[key];
-        if (typeof key !== 'string' || !descriptor.enumerable
+        if (key.length > 128) {
+          nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+        }
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(sourceStates, key);
+        } catch (_reflectionError) {
+          nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+        }
+        if (!descriptor || !descriptor.enumerable
             || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || typeof descriptor.value !== 'string') {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
+        sourceDescriptors[key] = descriptor;
       }
       for (const field of NATIVE_R246_MECHANIC_FIELDS) {
         const stateDescriptor = sourceDescriptors[field];
