@@ -184,17 +184,16 @@ assertUnknownOutcome({ ...capturedWinner, winnerSide: 'draw' });
 assertUnknownOutcome({ ...capturedWinner, draw: null });
 assertUnknownOutcome({ ...capturedWinner, outcomeKnown: false });
 
-// The explicit captured-end flag is an exact boolean, not truthiness. When it
-// is not literal true, validated combatant elimination remains authoritative.
-const truthyFlagOnly = evaluateTerminalState({
+// A non-boolean captured-end flag is malformed input, not a false value.
+assert.throws(() => evaluateTerminalState({
   combatants: [
     { side: 'ally', alive: false, hp: 0 },
     { side: 'enemy', alive: true, hp: 1 }
   ],
   matchEnded: 1,
   winnerSide: 'ally'
-});
-assert.equal(truthyFlagOnly.winnerSide, 'enemy');
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'matchEnded');
 
 // A side absent from the roster is missing input, not an eliminated side.
 // Preserve a terminal winner only when both side partitions are represented,
