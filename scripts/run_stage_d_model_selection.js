@@ -540,6 +540,11 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
             'R494_MODEL_SELECTION_TRAINING_ROOT_ALIAS');
         }
         stateClusterByHash.set(initialStateSha256, clusterId);
+        const priorIdentityForCluster = sourceRootIdentityByCluster.get(clusterId);
+        if (priorIdentityForCluster !== undefined && priorIdentityForCluster !== identitySha256) {
+          fail('one training source-root cluster cannot alias multiple pinned source-root identities',
+            'R494_MODEL_SELECTION_TRAINING_ROOT_ALIAS');
+        }
         const priorSource = sourceRootsByIdentity.get(identitySha256);
         if (priorSource && (priorSource.clusterId !== clusterId
             || priorSource.seedId !== seedId
