@@ -144,6 +144,45 @@ function rankingAgreementOracle(predictedValues, referenceValues) {
   };
 }
 
+function robustChoiceOracle(cells,candidateCount,valuesForCell) {
+  const candidates=Array.from({length:candidateCount},(_,candidateIndex)=>{
+    let worstCaseUtility=Infinity,worstCaseRegret=-Infinity,worstRank=-Infinity;
+    for(const cell of cells){const values=valuesForCell(cell);
+      const ordered=Array.from({length:candidateCount},(_,index)=>index).sort((a,b)=>values[b]-values[a]||a-b);
+      const ranks=new Array(candidateCount);let ahead=0,previous=null,rank=1;
+      for(const index of ordered){if(previous===null||values[index]!==previous)rank=ahead+1;ranks[index]=rank;ahead++;previous=values[index];}
+      worstCaseUtility=Math.min(worstCaseUtility,values[candidateIndex]);
+      worstCaseRegret=Math.max(worstCaseRegret,Math.max(...values)-values[candidateIndex]);
+      worstRank=Math.max(worstRank,ranks[candidateIndex]);
+    }
+    return {candidateHandle:'candidate:'+candidateIndex,candidateIndex,worstCaseUtility,worstCaseRegret,rankRange:{worst:worstRank}};
+  }).sort((a,b)=>b.worstCaseUtility-a.worstCaseUtility||a.worstCaseRegret-b.worstCaseRegret||a.rankRange.worst-b.rankRange.worst||a.candidateIndex-b.candidateIndex);
+  const first=candidates[0],leaders=candidates.filter(row=>row.worstCaseUtility===first.worstCaseUtility
+    &&row.worstCaseRegret===first.worstCaseRegret&&row.rankRange.worst===first.rankRange.worst);
+  return {candidates,leaders,unique:leaders.length===1,leader:leaders.length===1?leaders[0]:null};
+}
+
+function robustChoiceAssessmentOracle(evaluatedCandidateHandle,referenceAggregate) {
+  const reference=referenceAggregate.leader;
+  const evaluated=referenceAggregate.candidates.find(row=>row.candidateHandle===evaluatedCandidateHandle)||null;
+  const comparable=Boolean(evaluated&&reference);
+  return {
+    status:!evaluated?'evaluated_choice_withheld':!referenceAggregate.unique?'reference_robust_tie':'evaluated',
+    evaluatedCandidateHandle,referenceCandidateHandle:reference?.candidateHandle??null,
+    referenceLeaderCandidateHandles:referenceAggregate.leaders.map(row=>row.candidateHandle).sort(),
+    agreement:comparable?evaluatedCandidateHandle===reference.candidateHandle:null,
+    evaluatedCandidateRobustOrderRank:evaluated?referenceAggregate.candidates.findIndex(row=>row.candidateHandle===evaluatedCandidateHandle)+1:null,
+    evaluatedCandidateWorstCaseReferenceUtility:evaluated?.worstCaseUtility??null,
+    referenceWorstCaseUtility:reference?.worstCaseUtility??null,
+    worstCaseUtilityGap:comparable?reference.worstCaseUtility-evaluated.worstCaseUtility:null,
+    evaluatedCandidateWorstCaseReferenceRegret:evaluated?.worstCaseRegret??null,
+    referenceWorstCaseRegret:reference?.worstCaseRegret??null,
+    worstCaseRegretGap:comparable?evaluated.worstCaseRegret-reference.worstCaseRegret:null,
+    evaluatedCandidateWorstReferenceRank:evaluated?.rankRange.worst??null,
+    referenceWorstRank:reference?.rankRange.worst??null,
+    worstCaseRankGap:comparable?evaluated.rankRange.worst-reference.rankRange.worst:null
+  };
+}
 function makeFixtures(values = plannerUtilities, referenceValues = referenceUtilities,
   candidateCount = decisionPoint.candidateCount) {
   const candidateHandles = Array.from({ length: candidateCount }, (_, index) => 'candidate:' + index);
@@ -444,6 +483,40 @@ assert.equal(result.comparisonEvaluations.evaluators[1].removedFeatureGroups[0],
 assert.equal(result.comparisonEvaluations.evaluators[1].selectedCandidate.normalizedRegret.count, 4);
 assert.ok(result.ranking.macroAverageAcrossEnumeratedCells > 0
   && result.ranking.macroAverageAcrossEnumeratedCells < 1);
+const plannerCellsForRobustOracle=fixtures.multiWorldEvaluation.worldCells;
+const referenceByCell=new Map(fixtures.referenceEvaluation.worldCells.map(cell=>[cell.worldId+'\u0000'+cell.opponentPolicyIdentity.id,cell]));
+const referenceRobustOracle=robustChoiceOracle(plannerCellsForRobustOracle,decisionPoint.candidateCount,cell=>
+  referenceByCell.get(cell.worldId+'\u0000'+cell.opponentPolicyIdentity.id).candidateReferences.map(row=>row.utility));
+const expectedPlannerRobust=robustChoiceAssessmentOracle('candidate:0',referenceRobustOracle);
+for(const key of Object.keys(expectedPlannerRobust))assert.deepEqual(result.robustChoiceAssessment[key],expectedPlannerRobust[key],key);
+assert.equal(result.robustChoiceAssessment.metric,'independent_reference_maximin_choice_agreement');
+assert.equal(result.robustChoiceAssessment.aggregation,
+  'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells');
+assert.equal(result.robustChoiceAssessment.agreement,false);
+assert.equal(result.robustChoiceAssessment.referenceCandidateHandle,'candidate:1');
+assert.equal(result.robustChoiceAssessment.worstCaseRegretGap,1);
+assert.equal(result.robustChoiceAssessment.probabilitiesAssigned,false);
+assert.equal(result.robustChoiceAssessment.worldLikelihoodsAssigned,false);
+for(let index=0;index<fixtures.comparisonEvaluations.length;index++){
+  const evaluator=fixtures.comparisonEvaluations[index];
+  const comparisonResult=result.comparisonEvaluations.evaluators[index];
+  const cellsByKey=new Map(evaluator.worldCells.map(cell=>[cell.worldId+'\u0000'+cell.opponentPolicyIdentity.id,cell]));
+  const oracle=robustChoiceOracle(plannerCellsForRobustOracle,decisionPoint.candidateCount,cell=>
+    cellsByKey.get(cell.worldId+'\u0000'+cell.opponentPolicyIdentity.id).candidateScores.map(row=>row.score));
+  const chosen=oracle.unique?oracle.leader.candidateHandle:null;
+  const expected=robustChoiceAssessmentOracle(chosen,referenceRobustOracle);
+  for(const key of Object.keys(expected))assert.deepEqual(comparisonResult.robustChoiceAssessment[key],expected[key],evaluator.kind+' '+key);
+}
+const sameChoiceFixtures=makeFixtures(plannerUtilities,plannerUtilities);
+const sameChoiceResult=Quality.evaluateStrategicMultiWorldQuality(sameChoiceFixtures);
+assert.equal(sameChoiceResult.robustChoiceAssessment.agreement,true);
+assert.equal(sameChoiceResult.robustChoiceAssessment.referenceCandidateHandle,'candidate:0');
+const referenceTieFixtures=makeFixtures(plannerUtilities,Array.from({length:4},()=>[1,1,1]));
+const referenceTieResult=Quality.evaluateStrategicMultiWorldQuality(referenceTieFixtures);
+assert.equal(referenceTieResult.robustChoiceAssessment.status,'reference_robust_tie');
+assert.equal(referenceTieResult.robustChoiceAssessment.referenceCandidateHandle,null);
+assert.equal(referenceTieResult.robustChoiceAssessment.referenceLeaderTieCount,3);
+assert.equal(referenceTieResult.robustChoiceAssessment.agreement,null);
 assert.equal(result.selectedCandidate.candidateHandle, 'candidate:0');
 assert.equal(result.selectedCandidate.normalizedRegret.count, 4);
 assert.equal(result.selectedCandidate.normalizedRegret.mean, 0.25);
@@ -623,6 +696,34 @@ for (const candidateCount of [2, 3, 8, 32, 128, 512]) {
     ...differentialFixtures,
     k: Math.min(10, candidateCount)
   });
+  const differentialReferenceByCell = new Map(differentialFixtures.referenceEvaluation.worldCells.map(cell =>
+    [cell.worldId + '\\u0000' + cell.opponentPolicyIdentity.id, cell]));
+  const differentialReferenceRobust = robustChoiceOracle(differentialFixtures.multiWorldEvaluation.worldCells,
+    candidateCount, cell => differentialReferenceByCell.get(
+      cell.worldId + '\\u0000' + cell.opponentPolicyIdentity.id
+    ).candidateReferences.map(row => row.utility));
+  const differentialExpected = robustChoiceAssessmentOracle(
+    differentialResult.selectedCandidate.candidateHandle, differentialReferenceRobust);
+  for (const key of Object.keys(differentialExpected)) {
+    assert.deepEqual(differentialResult.robustChoiceAssessment[key], differentialExpected[key],
+      'planner/reference robust choice must match the independent oracle at ' + candidateCount + ' candidates: ' + key);
+  }
+  for (let comparisonIndex = 0; comparisonIndex < differentialFixtures.comparisonEvaluations.length; comparisonIndex += 1) {
+    const evaluator = differentialFixtures.comparisonEvaluations[comparisonIndex];
+    const evaluatorByCell = new Map(evaluator.worldCells.map(cell =>
+      [cell.worldId + '\\u0000' + cell.opponentPolicyIdentity.id, cell]));
+    const evaluatorRobust = robustChoiceOracle(differentialFixtures.multiWorldEvaluation.worldCells,
+      candidateCount, cell => evaluatorByCell.get(
+        cell.worldId + '\\u0000' + cell.opponentPolicyIdentity.id
+      ).candidateScores.map(row => row.score));
+    const evaluatorChoice = evaluatorRobust.unique ? evaluatorRobust.leader.candidateHandle : null;
+    const evaluatorExpected = robustChoiceAssessmentOracle(evaluatorChoice, differentialReferenceRobust);
+    const evaluatorActual = differentialResult.comparisonEvaluations.evaluators[comparisonIndex].robustChoiceAssessment;
+    for (const key of Object.keys(evaluatorExpected)) {
+      assert.deepEqual(evaluatorActual[key], evaluatorExpected[key],
+        evaluator.kind + '/reference robust choice must match oracle at ' + candidateCount + ' candidates: ' + key);
+    }
+  }
   for (let cellIndex = 0; cellIndex < differentialFixtures.multiWorldEvaluation.worldCells.length; cellIndex += 1) {
     const predictedValues = differentialFixtures.multiWorldEvaluation.worldCells[cellIndex].candidateOutcomes
       .map(row => row.utility);
@@ -652,4 +753,7 @@ assert.equal(tieResult.selectedCandidate.status, 'withheld_robust_tie');
 assert.equal(tieResult.selectedCandidate.candidateHandle, null);
 assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
 assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
+assert.equal(tieResult.robustChoiceAssessment.status, 'evaluated_choice_withheld');
+assert.equal(tieResult.robustChoiceAssessment.evaluatedCandidateHandle, null);
+assert.equal(tieResult.robustChoiceAssessment.agreement, null);
 assert.equal(tieFixtures.plannerResult.chosenAction, null);

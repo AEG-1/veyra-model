@@ -221,6 +221,65 @@ function rankUtilities(values) {
   return { ordered, ranks };
 }
 
+
+function aggregateRobustCandidateValues(cells,candidateCount,valuesForCell,label) {
+  if(!Array.isArray(cells)||cells.length<1||!Number.isSafeInteger(candidateCount)||candidateCount<2||typeof valuesForCell!=='function')
+    fail(label+' robust aggregation inputs are invalid');
+  const perCell=cells.map(cell=>{const values=valuesForCell(cell);
+    if(!Array.isArray(values)||values.length!==candidateCount||values.some(value=>typeof value!=='number'||!Number.isFinite(value)))
+      fail(label+' robust aggregation must preserve one finite utility per root candidate and cell');
+    return {values,ranks:rankUtilities(values).ranks,bestUtility:Math.max(...values)};});
+  const rows=Array.from({length:candidateCount},(_,candidateIndex)=>{
+    let worstCaseUtility=Infinity,bestCaseUtility=-Infinity,worstCaseRegret=-Infinity,bestRank=Infinity,worstRank=-Infinity;
+    for(const cell of perCell){const utility=cell.values[candidateIndex],rank=cell.ranks[candidateIndex];
+      worstCaseUtility=Math.min(worstCaseUtility,utility);bestCaseUtility=Math.max(bestCaseUtility,utility);
+      worstCaseRegret=Math.max(worstCaseRegret,cell.bestUtility-utility);bestRank=Math.min(bestRank,rank);worstRank=Math.max(worstRank,rank);}
+    return {candidateHandle:'candidate:'+candidateIndex,candidateIndex,worstCaseUtility,bestCaseUtility,worstCaseRegret,rankRange:{best:bestRank,worst:worstRank}};
+  }).sort((a,b)=>b.worstCaseUtility-a.worstCaseUtility||a.worstCaseRegret-b.worstCaseRegret||a.rankRange.worst-b.rankRange.worst||a.candidateIndex-b.candidateIndex);
+  return rows.map((row,index)=>({...row,robustOrderRank:index+1}));
+}
+
+function summarizeRobustLeaders(aggregates) {
+  if(!Array.isArray(aggregates)||!aggregates.length)fail('robust aggregate candidate rows are required');
+  const first=aggregates[0],leaders=aggregates.filter(row=>row.worstCaseUtility===first.worstCaseUtility
+    &&row.worstCaseRegret===first.worstCaseRegret&&row.rankRange.worst===first.rankRange.worst);
+  return {unique:leaders.length===1,leader:leaders.length===1?leaders[0]:null,leaders};
+}
+
+function uniqueRobustChoice(aggregates) {
+  const summary=summarizeRobustLeaders(aggregates);
+  return summary.leader?.candidateHandle??null;
+}
+
+function buildReferenceRobustChoiceAssessment(evaluatedCandidateHandle,referenceAggregates,label) {
+  const reference=summarizeRobustLeaders(referenceAggregates);let evaluated=null;
+  if(evaluatedCandidateHandle!==null){
+    if(typeof evaluatedCandidateHandle!=='string'||!/^candidate:(0|[1-9][0-9]*)$/.test(evaluatedCandidateHandle))
+      fail(label+' robust choice candidate handle is malformed');
+    evaluated=referenceAggregates.find(row=>row.candidateHandle===evaluatedCandidateHandle)||null;
+    if(!evaluated)fail(label+' robust choice candidate is outside the independent reference candidate set');
+  }
+  const leader=reference.leader,comparable=Boolean(evaluated&&leader);
+  return {metric:'independent_reference_maximin_choice_agreement',
+    aggregation:'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+    status:!evaluated?'evaluated_choice_withheld':!reference.unique?'reference_robust_tie':'evaluated',
+    evaluatedCandidateHandle,referenceCandidateHandle:leader?.candidateHandle??null,
+    referenceLeaderCandidateHandles:reference.leaders.map(row=>row.candidateHandle).sort(),
+    agreement:comparable?evaluatedCandidateHandle===leader.candidateHandle:null,
+    evaluatedCandidateRobustOrderRank:evaluated?.robustOrderRank??null,
+    evaluatedCandidateWorstCaseReferenceUtility:evaluated?.worstCaseUtility??null,
+    referenceWorstCaseUtility:leader?.worstCaseUtility??null,
+    worstCaseUtilityGap:comparable?leader.worstCaseUtility-evaluated.worstCaseUtility:null,
+    evaluatedCandidateWorstCaseReferenceRegret:evaluated?.worstCaseRegret??null,
+    referenceWorstCaseRegret:leader?.worstCaseRegret??null,
+    worstCaseRegretGap:comparable?evaluated.worstCaseRegret-leader.worstCaseRegret:null,
+    evaluatedCandidateWorstReferenceRank:evaluated?.rankRange.worst??null,
+    referenceWorstRank:leader?.rankRange.worst??null,
+    worstCaseRankGap:comparable?evaluated.rankRange.worst-leader.rankRange.worst:null,
+    referenceLeaderTieCount:reference.leaders.length,probabilitiesAssigned:false,worldLikelihoodsAssigned:false,
+    interpretation:'descriptive_choice_comparison_on_the_same_enumerated_cells_not_expected_utility_or_probability'};
+}
+
 function prepareReferenceRanking(referenceValues, requestedK) {
   const candidateCount = referenceValues.length;
   const effectiveK = Math.min(requestedK, candidateCount);
@@ -593,7 +652,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
   const {
     decisionPoint, candidateCount, cells, cellsByKey, referenceCellsByKey,
     plannerUtilityEvaluatorIdentity, referenceEvaluatorIdentity, horizonPlies,
-    requestedK, plannerQualityByKey, referenceRankingsByKey
+    requestedK, plannerQualityByKey, referenceRankingsByKey, referenceRobustAggregates
   } = context;
   if (!Array.isArray(comparisonEvaluations) || comparisonEvaluations.length < 2) {
     fail('comparisonEvaluations must explicitly include at least one baseline and one ablation');
@@ -766,6 +825,9 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
       fail(label + ' must cover every planner world-policy cell exactly once');
     }
   const ndcgValues = perCell.map(row => row.ndcgAtK);
+    const comparisonAggregates=aggregateRobustCandidateValues(cells,candidateCount,
+      plannerCell=>byKey.get(cellKey(plannerCell.worldId,plannerCell.opponentPolicyIdentity)).candidateScores.map(row=>row.score),label);
+    const comparisonChoice=uniqueRobustChoice(comparisonAggregates);
     const deltas = perCell.map(row => row.deltaNdcgVsPlanner);
     const selectedCellCount = normalizedRegrets.length;
     comparisons.push({
@@ -800,7 +862,8 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
           criticalFailureCellShare: criticalFailureCellCount / selectedCellCount,
           selectedCellCount
         }
-      }
+      },
+      robustChoiceAssessment:buildReferenceRobustChoiceAssessment(comparisonChoice,referenceRobustAggregates,label)
     });
   }
   if (counts.baseline < 1 || counts.ablation < 1) {
@@ -931,41 +994,10 @@ function evaluateStrategicMultiWorldQuality({
     fail('planner top-level and recommendation candidate handles disagree');
   }
 
-  // Reconstruct the planner's robust candidate ordering from the exact cells.
-  // Rank each cell once. Re-sorting the same candidate vector for every
-  // candidate would turn a linear-after-sort quality pass into O(C^2 log C)
-  // work for each world-policy cell.
-  const perCellRankData = cells.map(cell => {
-    const values = cell.outcomes.map(row => row.utility);
-    return { values, ranks: rankUtilities(values).ranks, bestUtility: Math.max(...values) };
-  });
-  const aggregate = Array.from({ length: candidateCount }, (_, candidateIndex) => {
-    let worstCaseUtility = Infinity;
-    let bestCaseUtility = -Infinity;
-    let worstCaseRegret = -Infinity;
-    let bestRank = Infinity;
-    let worstRank = -Infinity;
-    for (const cellData of perCellRankData) {
-      const utility = cellData.values[candidateIndex];
-      const rank = cellData.ranks[candidateIndex];
-      worstCaseUtility = Math.min(worstCaseUtility, utility);
-      bestCaseUtility = Math.max(bestCaseUtility, utility);
-      worstCaseRegret = Math.max(worstCaseRegret, cellData.bestUtility - utility);
-      bestRank = Math.min(bestRank, rank);
-      worstRank = Math.max(worstRank, rank);
-    }
-    return {
-      candidateHandle: 'candidate:' + candidateIndex,
-      candidateIndex,
-      worstCaseUtility,
-      bestCaseUtility,
-      worstCaseRegret,
-      rankRange: { best: bestRank, worst: worstRank }
-    };
-  }).sort((left, right) => right.worstCaseUtility - left.worstCaseUtility
-    || left.worstCaseRegret - right.worstCaseRegret
-    || left.rankRange.worst - right.rankRange.worst
-    || left.candidateIndex - right.candidateIndex);
+  // Recompute the planner choice once, then reuse this exact robust
+  // aggregation for independent references and baseline/ablation evaluators.
+  const aggregate=aggregateRobustCandidateValues(cells,candidateCount,
+    cell=>cell.outcomes.map(row=>row.utility),'planner');
   const first = aggregate[0];
   const second = aggregate[1];
   const hasUniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
@@ -1135,18 +1167,12 @@ function evaluateStrategicMultiWorldQuality({
     cellKey(row.worldId, row.opponentPolicyIdentity),
     row.ndcgAtK
   ]));
-  const comparisonResults = evaluateComparisonEvaluations(comparisonEvaluations, {
-    decisionPoint,
-    candidateCount,
-    cells,
-    cellsByKey,
-    referenceCellsByKey,
-    plannerUtilityEvaluatorIdentity,
-    referenceEvaluatorIdentity,
-    horizonPlies,
-    requestedK,
-    plannerQualityByKey,
-    referenceRankingsByKey
+  const referenceRobustAggregates=aggregateRobustCandidateValues(cells,candidateCount,
+    cell=>referenceCellsByKey.get(cell.cellKey).candidateReferences.map(row=>row.utility),'independent reference');
+  const plannerRobustChoiceAssessment=buildReferenceRobustChoiceAssessment(expectedChosen,referenceRobustAggregates,'planner');
+  const comparisonResults=evaluateComparisonEvaluations(comparisonEvaluations,{
+    decisionPoint,candidateCount,cells,cellsByKey,referenceCellsByKey,referenceRobustAggregates,
+    plannerUtilityEvaluatorIdentity,referenceEvaluatorIdentity,horizonPlies,requestedK,plannerQualityByKey,referenceRankingsByKey
   });
   const ndcgValues = perCell.map(row => row.ndcgAtK);
   const chosenStatus = selectedCandidateHandle === null ? 'withheld_robust_tie' : 'evaluated_robust_choice';
@@ -1189,6 +1215,7 @@ function evaluateStrategicMultiWorldQuality({
       perCell
     },
     comparisonEvaluations: comparisonResults,
+    robustChoiceAssessment:plannerRobustChoiceAssessment,
     selectedCandidate: {
       status: chosenStatus,
       candidateHandle: selectedCandidateHandle,
