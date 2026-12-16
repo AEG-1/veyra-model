@@ -1,5 +1,6 @@
 'use strict';
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
+const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -194,6 +195,53 @@ function chooseMechanicsMove(input = {}) {
     chosenAction: result.chosenAction == null ? null : rankedActions[0].action
   };
 }
+
+function chooseMechanicsMoveAcrossHypotheses(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('mechanics hypothesis aggregation input must be an object');
+  }
+  const {
+    hypothesisSet,
+    actorId,
+    legalActions,
+    worldLegalActionsProvider,
+    state: rootState = {},
+    ...policyInput
+  } = input;
+  if (typeof actorId !== 'string' || !actorId.trim()) {
+    throw new TypeError('mechanics hypothesis aggregation requires the exact current actor ID');
+  }
+  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+    throw new TypeError('mechanics hypothesis aggregation requires the caller-verified root candidate set');
+  }
+  if (typeof worldLegalActionsProvider !== 'function') {
+    throw new TypeError('mechanics hypothesis aggregation requires a per-world maintained Engine candidate provider');
+  }
+  if (!rootState || typeof rootState !== 'object' || Array.isArray(rootState)
+      || (rootState.combatants != null && !Array.isArray(rootState.combatants))) {
+    throw new TypeError('root state must be an object with an optional combatants array');
+  }
+  if (policyInput.multiWorldEvaluation != null || policyInput.stateWprEvaluation != null
+      || policyInput.replyActorIds != null && policyInput.replyActorIds.length
+      || policyInput.turnProvider != null || policyInput.advanceState != null) {
+    throw new TypeError('mechanics candidate-union scoring is one root action per declared mechanics world; nested WPR grids and continuation searches must be evaluated separately');
+  }
+  return LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet,
+    actorId,
+    legalActions,
+    worldLegalActionsProvider,
+    scoreBasis: 'deterministic_engine_state_utility_reference',
+    scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMechanicsMove({
+      ...policyInput,
+      state: { ...rootState, combatants: initialState },
+      actorId,
+      legalActions: worldActions,
+      luckSamples: Number.isSafeInteger(policyInput.luckSamples) ? policyInput.luckSamples : 0
+    })
+  });
+}
+
 function withPolicySelector(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('runtime factory options must be an object');
@@ -229,6 +277,7 @@ module.exports = Object.freeze({
   assertActorFeatureKnownness,
   chooseStrategicMove,
   chooseMechanicsMove,
+  chooseMechanicsMoveAcrossHypotheses,
   withPolicySelector,
   getCompactPolicyInfo
 });

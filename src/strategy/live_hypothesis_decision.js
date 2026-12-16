@@ -2,6 +2,11 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
+const LIVE_WORLD_CANDIDATE_SET_SCHEMA = 'veyra.live_mechanics_world_candidate_set.r267.v1';
+const LIVE_WORLD_CANDIDATE_PROVIDER_IDENTITY_SCHEMA = 'veyra.live_mechanics_world_candidate_provider_identity.r267.v1';
+const MAX_LIVE_WORLD_CANDIDATES = 256;
+const MAX_LIVE_UNION_CANDIDATES = 512;
+const { sha256Hex } = __require('src/core/sha256.js');
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
 function fail(code, message) {
@@ -32,6 +37,11 @@ function candidateIdentity(action) {
   delete material.actionId;
   delete material.legalityEvidence;
   delete material.tokenTransitionEvidence;
+  // Outcome-knownness is world-dependent; it changes scoreability, not action identity.
+  delete material.outcomeStatus;
+  delete material.outcomeReasonCode;
+  delete material.outcomeUnresolvedInputs;
+  delete material.outcomeEvidence;
   const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
   if (typeof skillName !== 'string' || !skillName.trim()) {
     throw new TypeError('candidate action must have a stable skill name');
@@ -361,11 +371,553 @@ function buildLiveHypothesisSet({
   };
 }
 
+
+function candidateOutcomeDisposition(action, label) {
+  const outcomeStatus = action?.outcomeStatus;
+  if (outcomeStatus == null) return null;
+  if (outcomeStatus !== 'unresolved') {
+    throw new TypeError(label + ' has an unsupported outcome status');
+  }
+  const inputs = action.outcomeUnresolvedInputs;
+  if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
+      || !Array.isArray(inputs) || inputs.length === 0
+      || inputs.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(inputs).size !== inputs.length) {
+    throw new TypeError(label + ' has malformed unresolved-outcome metadata');
+  }
+  return {
+    reasonCode: action.outcomeReasonCode,
+    unresolvedInputs: inputs.slice(),
+    evidence: typeof action.outcomeEvidence === 'string' && action.outcomeEvidence.trim()
+      ? action.outcomeEvidence : null
+  };
+}
+
+function validateWorldCandidateProviderIdentity(value, label) {
+  record(value, label);
+  if (value.schema !== LIVE_WORLD_CANDIDATE_PROVIDER_IDENTITY_SCHEMA
+      || typeof value.id !== 'string' || !value.id.trim()
+      || typeof value.version !== 'string' || !value.version.trim()
+      || typeof value.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.configSha256)) {
+    throw new TypeError(label + ' must bind an exact maintained Engine candidate-provider identity');
+  }
+  return {
+    schema: value.schema,
+    id: value.id,
+    version: value.version,
+    configSha256: value.configSha256.toLowerCase()
+  };
+}
+
+function validateWorldCandidateSet({
+  provided, scenario, worldIndex, actorId, providerIdentity
+}) {
+  record(provided, 'world candidate provider result');
+  if (provided.schema !== LIVE_WORLD_CANDIDATE_SET_SCHEMA
+      || provided.candidateDomain !== 'maintained_engine_supported_subset'
+      || typeof provided.complete !== 'boolean'
+      || typeof provided.evidence !== 'string' || !provided.evidence.trim()
+      || !EVIDENCE_CLASSES.has(provided.evidenceClass)
+      || !Array.isArray(provided.evidenceRefs) || provided.evidenceRefs.length === 0
+      || provided.evidenceRefs.some(ref => typeof ref !== 'string' || !ref.trim())
+      || new Set(provided.evidenceRefs).size !== provided.evidenceRefs.length
+      || !Array.isArray(provided.actions)
+      || provided.actions.length > MAX_LIVE_WORLD_CANDIDATES) {
+    throw new TypeError('world candidate provider must return an explicit, bounded maintained-Engine subset with evidence');
+  }
+  const identity = validateWorldCandidateProviderIdentity(
+    provided.providerIdentity, 'world candidate provider identity'
+  );
+  if (providerIdentity && stableJson(identity) !== stableJson(providerIdentity)) {
+    fail('LIVE_HYPOTHESIS_WORLD_CANDIDATE_PROVIDER_MISMATCH',
+      'every hypothesis world must use the same exact candidate-provider identity');
+  }
+  record(provided.coverage, 'world candidate provider coverage');
+  const expectedEnumerationStatus = provided.complete ? 'complete' : 'incomplete';
+  if (provided.coverage.completenessScope !== 'maintained_engine_supported_subset'
+      || provided.coverage.enumerationStatus !== expectedEnumerationStatus) {
+    throw new TypeError('world candidate coverage must state completeness only for the maintained supported subset');
+  }
+  const rosterIds = new Set(scenario.initialState.map(unit => String(unit.id)));
+  const actionRows = provided.actions.map((action, index) => {
+    record(action, 'world candidate action ' + index);
+    if (String(action.actorId ?? '') !== actorId) {
+      fail('LIVE_HYPOTHESIS_WORLD_CANDIDATE_ACTOR_MISMATCH',
+        'a mechanics-world candidate must remain bound to the original decision actor');
+    }
+    const targetIds = action.targetIds == null
+      ? (action.targetId == null ? [] : [action.targetId])
+      : action.targetIds;
+    if (!Array.isArray(targetIds)
+        || targetIds.some(id => !rosterIds.has(String(id)))
+        || new Set(targetIds.map(String)).size !== targetIds.length) {
+      throw new TypeError('world candidate target references must be unique members of the unchanged roster');
+    }
+    const key = candidateIdentity(action);
+    return { key, action };
+  });
+  if (new Set(actionRows.map(row => row.key)).size !== actionRows.length) {
+    throw new TypeError('world candidate set contains duplicate execution-equivalent actions');
+  }
+  return {
+    complete: provided.complete,
+    evidence: provided.evidence,
+    evidenceClass: provided.evidenceClass,
+    evidenceRefs: provided.evidenceRefs.slice(),
+    providerIdentity: identity,
+    coverage: {
+      completenessScope: provided.coverage.completenessScope,
+      enumerationStatus: provided.coverage.enumerationStatus,
+      unresolvedMechanics: Array.isArray(provided.coverage.unresolvedMechanics)
+        ? provided.coverage.unresolvedMechanics.map(String) : []
+    },
+    actionRows
+  };
+}
+
+function publicCandidateView(action, roster) {
+  const positionById = new Map(roster.map((unit, index) => [
+    String(unit.id),
+    String(unit.side) + ':' + String(unit.position ?? unit.slot ?? index + 1)
+  ]));
+  const skill = typeof action.skill === 'string' ? action.skill : action.skill?.name;
+  const targetIds = action.targetIds == null
+    ? (action.targetId == null ? [] : [action.targetId]) : action.targetIds;
+  const result = {
+    skill: String(skill),
+    kind: String(action.kind ?? action.skill?.kind ?? 'other'),
+    targetRefs: targetIds.map(id => positionById.get(String(id)))
+  };
+  if (result.targetRefs.length === 1) result.targetRef = result.targetRefs[0];
+  for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
+    const value = action[field] ?? action.skill?.[field];
+    if (typeof value === 'string' || typeof value === 'boolean'
+        || (typeof value === 'number' && Number.isFinite(value))) result[field] = value;
+  }
+  return result;
+}
+
+function scoreWorldSpecificLiveCandidateUnion({
+  hypothesisSet, actorId, legalActions, scoreScenario, worldLegalActionsProvider,
+  scoreBasis = 'caller_supplied_maintained_engine_scorer'
+} = {}) {
+  if (typeof worldLegalActionsProvider !== 'function') {
+    throw new TypeError('worldLegalActionsProvider must enumerate supported candidates independently in each mechanics world');
+  }
+  if (typeof scoreBasis !== 'string' || !scoreBasis.trim()) {
+    throw new TypeError('scoreBasis must identify the maintained per-world scoring basis');
+  }
+  const coverage = hypothesisSet.coverage;
+  const hiddenStateSet = hypothesisSet.hiddenStateSet;
+  const scenarioCoverageComplete = coverage.truncated === false
+    && coverage.optionCoverageComplete !== false;
+  const mechanicCoverageComplete = coverage.mechanicCoverageComplete !== false;
+  const baselineState = hypothesisSet.scenarios[0].initialState;
+  const baselineIdentity = rosterIdentity(baselineState);
+  const baselineActor = baselineIdentity.find(unit => unit.id === actorId);
+  if (!baselineActor) throw new TypeError('current actor is absent from the hypothesis baseline');
+  const rootCandidateKeys = legalActions.map(candidateIdentity);
+  if (new Set(rootCandidateKeys).size !== rootCandidateKeys.length) {
+    throw new TypeError('caller-verified root candidate set contains duplicate stable execution identities');
+  }
+  for (const action of legalActions) {
+    if (String(action.actorId ?? '') !== actorId) {
+      fail('LIVE_HYPOTHESIS_ROOT_CANDIDATE_ACTOR_MISMATCH',
+        'the caller-verified root candidate set must belong to the original decision actor');
+    }
+  }
+  const rootOutcomeUnresolvedByKey = new Map();
+  legalActions.forEach((action, index) => {
+    const disposition = candidateOutcomeDisposition(action, 'root legal action ' + index);
+    if (disposition) rootOutcomeUnresolvedByKey.set(rootCandidateKeys[index], disposition);
+  });
+
+  const candidateByKey = new Map();
+  legalActions.forEach((action, index) => {
+    const key = rootCandidateKeys[index];
+    candidateByKey.set(key, {
+      key,
+      rootVerified: true,
+      rootCandidateIndex: index,
+      candidateHandle: 'candidate:' + index,
+      actionView: publicCandidateView(action, baselineState),
+      worldRows: [],
+      scores: [],
+      ranks: []
+    });
+  });
+
+  const worldResults = [];
+  let commonProviderIdentity = null;
+  let totalWorldCandidateCells = 0;
+  for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
+    const identity = rosterIdentity(scenario.initialState);
+    if (stableJson(identity) !== stableJson(baselineIdentity)) {
+      fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
+        'live hypothesis worlds cannot change actor identity, side or roster position');
+    }
+    const providerRoster = clone(scenario.initialState);
+    const beforeProviderState = stableJson(providerRoster);
+    const provided = worldLegalActionsProvider({
+      initialState: providerRoster,
+      actorId,
+      scenario: Object.freeze({
+        scenarioId: String(scenario.scenarioId),
+        hypothesisTrace: clone(scenario.hypothesisTrace || []),
+        hypothesisOnly: true
+      }),
+      worldIndex
+    });
+    if (provided && typeof provided.then === 'function') {
+      throw new TypeError('worldLegalActionsProvider must be synchronous');
+    }
+    if (stableJson(providerRoster) !== beforeProviderState) {
+      fail('LIVE_HYPOTHESIS_WORLD_PROVIDER_MUTATED_STATE',
+        'world candidate enumeration must be read-only; mechanics changes belong in the hypothesis clone');
+    }
+    const normalized = validateWorldCandidateSet({
+      provided,
+      scenario,
+      worldIndex,
+      actorId,
+      providerIdentity: commonProviderIdentity
+    });
+    if (commonProviderIdentity == null) commonProviderIdentity = normalized.providerIdentity;
+    totalWorldCandidateCells += normalized.actionRows.length;
+    if (totalWorldCandidateCells > 32768) {
+      throw new RangeError('live hypothesis world-candidate workload exceeds 32,768 world/action cells');
+    }
+
+    const worldCandidateMap = new Map();
+    for (const { key, action } of normalized.actionRows) {
+      if (!candidateByKey.has(key)) {
+        if (candidateByKey.size >= MAX_LIVE_UNION_CANDIDATES) {
+          throw new RangeError('live hypothesis candidate union exceeds 512 distinct action possibilities');
+        }
+        candidateByKey.set(key, {
+          key,
+          rootVerified: false,
+          rootCandidateIndex: null,
+          candidateHandle: null,
+          actionView: publicCandidateView(action, scenario.initialState),
+          worldRows: [],
+          scores: [],
+          ranks: []
+        });
+      }
+      worldCandidateMap.set(key, {
+        action,
+        outcome: candidateOutcomeDisposition(action, 'world candidate ' + worldIndex),
+        status: null,
+        score: null,
+        rank: null,
+        reasonCode: null
+      });
+    }
+
+    const worldActions = normalized.actionRows.map(row => row.action);
+    const scoreableActions = worldActions.filter(action =>
+      candidateOutcomeDisposition(action, 'world candidate ' + worldIndex) == null);
+    const worldScores = [];
+    if (scoreableActions.length > 0) {
+      const scoreResult = scoreScenario({
+        initialState: clone(scenario.initialState),
+        legalActions: clone(scoreableActions),
+        scenario: Object.freeze({
+          scenarioId: String(scenario.scenarioId),
+          hypothesisTrace: clone(scenario.hypothesisTrace || []),
+          hypothesisOnly: true
+        }),
+        worldIndex
+      });
+      if (scoreResult && typeof scoreResult.then === 'function') {
+        throw new TypeError('live hypothesis scoreScenario must be synchronous');
+      }
+      if (!scoreResult || !Array.isArray(scoreResult.rankedActions)
+          || scoreResult.rankedActions.length !== scoreableActions.length) {
+        throw new TypeError('live hypothesis world did not score every outcome-resolvable action in its own candidate set');
+      }
+      const scoreableKeySet = new Set(scoreableActions.map(candidateIdentity));
+      const seen = new Set();
+      for (const row of scoreResult.rankedActions) {
+        if (!row || !row.action) throw new TypeError('live hypothesis world returned a malformed candidate score row');
+        const key = candidateIdentity(row.action);
+        if (!scoreableKeySet.has(key) || seen.has(key)) {
+          throw new TypeError('live hypothesis scorer changed its world-specific candidate set');
+        }
+        seen.add(key);
+        const target = worldCandidateMap.get(key);
+        if (row.rankingEligible === false || !Number.isFinite(row.decisionScore)) {
+          target.status = 'present_but_unscorable';
+          target.reasonCode = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+            ? row.decisionBasis : 'engine_outcome_not_rankable';
+        } else {
+          target.status = 'present_and_scored';
+          target.score = row.decisionScore;
+          worldScores.push({ key, score: row.decisionScore });
+        }
+      }
+      if (seen.size !== scoreableActions.length) {
+        throw new TypeError('live hypothesis scorer omitted an action from its own world-specific candidate set');
+      }
+    }
+    for (const entry of worldCandidateMap.values()) {
+      if (entry.outcome) {
+        entry.status = 'present_outcome_unresolved';
+        entry.reasonCode = entry.outcome.reasonCode;
+      } else if (entry.status == null) {
+        entry.status = 'present_but_unscorable';
+        entry.reasonCode = 'engine_world_score_missing';
+      }
+    }
+    worldScores.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const rankByKey = new Map(worldScores.map((row, index) => [row.key, index + 1]));
+    for (const [key, row] of worldCandidateMap) {
+      if (row.status === 'present_and_scored') row.rank = rankByKey.get(key) ?? null;
+    }
+    const bestScore = worldScores[0]?.score ?? null;
+    const bestRows = bestScore == null ? [] : worldScores.filter(row => row.score === bestScore);
+    worldResults.push({
+      scenarioId: String(scenario.scenarioId),
+      worldIndex,
+      complete: normalized.complete,
+      providerIdentity: normalized.providerIdentity,
+      evidence: normalized.evidence,
+      evidenceClass: normalized.evidenceClass,
+      evidenceRefs: normalized.evidenceRefs,
+      coverage: normalized.coverage,
+      assumptions: (scenario.hypothesisTrace || []).map(row => ({
+        groupId: String(row.groupId),
+        optionId: String(row.optionId),
+        assumption: String(row.assumption),
+        evidenceClass: String(row.evidenceClass),
+        evidenceRefs: Array.isArray(row.evidenceRefs) ? row.evidenceRefs.slice() : []
+      })),
+      candidateCount: worldActions.length,
+      scoredCandidateCount: worldScores.length,
+      bestCandidateKey: bestRows.length === 1 ? bestRows[0].key : null,
+      candidateMap: worldCandidateMap
+    });
+  }
+
+  const worldCandidateSetsComplete = worldResults.every(world => world.complete);
+  const robustCoverageComplete = scenarioCoverageComplete
+    && mechanicCoverageComplete && worldCandidateSetsComplete;
+  const allKeys = [...candidateByKey.keys()];
+  const derivedKeys = allKeys.filter(key => !candidateByKey.get(key).rootVerified)
+    .sort((a, b) => a.localeCompare(b));
+  const orderedKeys = [
+    ...rootCandidateKeys,
+    ...derivedKeys
+  ];
+  derivedKeys.forEach((key, index) => {
+    candidateByKey.get(key).candidateHandle = 'hypothesis-candidate:' + index;
+  });
+
+  const rankedCandidates = orderedKeys.map(key => {
+    const candidate = candidateByKey.get(key);
+    const perWorld = worldResults.map(world => {
+      const row = world.candidateMap.get(key);
+      if (row) {
+        return {
+          scenarioId: world.scenarioId,
+          status: row.status,
+          availabilityStatus: 'present_in_maintained_engine_supported_subset',
+          legalityAuthority: 'engine_hypothesis_candidate_not_server_authenticated',
+          score: row.score,
+          rank: row.rank,
+          reasonCode: row.reasonCode,
+          evidenceClass: world.evidenceClass,
+          evidenceRefs: world.evidenceRefs.slice(),
+          assumptions: world.assumptions
+        };
+      }
+      return {
+        scenarioId: world.scenarioId,
+        status: world.complete
+          ? 'not_returned_by_complete_supported_subset'
+          : 'unknown_not_enumerated_in_incomplete_subset',
+        availabilityStatus: world.complete
+          ? 'not_returned_in_supported_engine_subset'
+          : 'unknown_due_to_incomplete_enumeration',
+        legalityAuthority: 'not_established',
+        score: null,
+        rank: null,
+        reasonCode: null,
+        evidenceClass: world.evidenceClass,
+        evidenceRefs: world.evidenceRefs.slice(),
+        assumptions: world.assumptions
+      };
+    });
+    const scored = perWorld.filter(row => row.status === 'present_and_scored');
+    const scoreMin = scored.length ? Math.min(...scored.map(row => row.score)) : null;
+    const scoreMax = scored.length ? Math.max(...scored.map(row => row.score)) : null;
+    const rankValues = scored.map(row => row.rank).filter(Number.isSafeInteger);
+    const allWorldsScored = perWorld.length === worldResults.length
+      && perWorld.every(row => row.status === 'present_and_scored');
+    const rootOutcome = rootOutcomeUnresolvedByKey.get(key) || null;
+    const resultRow = {
+      candidateHandle: candidate.candidateHandle,
+      rootVerified: candidate.rootVerified,
+      rootCandidateIndex: candidate.rootCandidateIndex,
+      action: candidate.actionView,
+      rootOutcomeUnresolved: rootOutcome != null,
+      presenceByWorld: perWorld,
+      presentWorldCount: perWorld.filter(row => row.status.startsWith('present_')).length,
+      scoredWorldCount: scored.length,
+      scoreRange: scored.length ? { min: scoreMin, max: scoreMax } : null,
+      evaluatedMinimumScore: scoreMin,
+      worstCaseScore: robustCoverageComplete && allWorldsScored ? scoreMin : null,
+      bestCaseScore: scoreMax,
+      rankRange: rankValues.length ? {
+        best: Math.min(...rankValues),
+        worst: Math.max(...rankValues)
+      } : null,
+      worldCount: scored.length,
+      robustlyAvailableAndScoredInEveryWorld: robustCoverageComplete
+        && allWorldsScored && rootOutcome == null,
+      evidenceClasses: [...new Set(perWorld.map(row => row.evidenceClass))],
+      evidenceRefs: [...new Set(perWorld.flatMap(row => row.evidenceRefs))].sort()
+    };
+    return resultRow;
+  }).sort((a, b) => {
+    if (a.robustlyAvailableAndScoredInEveryWorld !== b.robustlyAvailableAndScoredInEveryWorld) {
+      return a.robustlyAvailableAndScoredInEveryWorld ? -1 : 1;
+    }
+    const left = a.worstCaseScore ?? a.evaluatedMinimumScore ?? -Infinity;
+    const right = b.worstCaseScore ?? b.evaluatedMinimumScore ?? -Infinity;
+    return right - left
+      || Number(b.rootVerified) - Number(a.rootVerified)
+      || a.candidateHandle.localeCompare(b.candidateHandle);
+  });
+  const robustUnion = rankedCandidates.filter(row => row.robustlyAvailableAndScoredInEveryWorld);
+  const bestRobustUnion = robustUnion[0] || null;
+  const secondRobustUnion = robustUnion[1] || null;
+  const uniqueRobustUnionLeader = Boolean(bestRobustUnion
+    && (!secondRobustUnion || bestRobustUnion.worstCaseScore > secondRobustUnion.worstCaseScore));
+  const bestEvaluated = rankedCandidates.find(row => row.scoredWorldCount > 0) || null;
+  const unresolvedRoot = rootOutcomeUnresolvedByKey.size > 0;
+  let recommendation;
+  if (!scenarioCoverageComplete) {
+    recommendation = {
+      status: 'withheld_incomplete_hypothesis_scenario_coverage',
+      candidateHandle: null,
+      liveSubmissionAuthorized: false
+    };
+  } else if (!worldCandidateSetsComplete) {
+    recommendation = {
+      status: 'withheld_incomplete_world_candidate_enumeration',
+      candidateHandle: null,
+      liveSubmissionAuthorized: false
+    };
+  } else if (unresolvedRoot) {
+    recommendation = {
+      status: 'withheld_unresolved_root_candidate_outcomes',
+      candidateHandle: null,
+      unresolvedCandidates: [...rootOutcomeUnresolvedByKey.entries()].map(([key, value]) => ({
+        candidateHandle: candidateByKey.get(key).candidateHandle,
+        reasonCode: value.reasonCode,
+        unresolvedInputs: value.unresolvedInputs.slice()
+      })),
+      liveSubmissionAuthorized: false
+    };
+  } else if (!uniqueRobustUnionLeader) {
+    recommendation = {
+      status: 'withheld_no_unique_robust_union_leader',
+      candidateHandle: null,
+      liveSubmissionAuthorized: false
+    };
+  } else if (!bestRobustUnion.rootVerified) {
+    recommendation = {
+      status: 'withheld_non_root_candidate_union_leader',
+      candidateHandle: null,
+      bestConditionalUnionCandidateHandle: bestRobustUnion.candidateHandle,
+      liveSubmissionAuthorized: false
+    };
+  } else if (!mechanicCoverageComplete) {
+    recommendation = {
+      status: 'conditional_root_candidate_with_unmodeled_mechanics',
+      candidateHandle: bestRobustUnion.candidateHandle,
+      worstCaseScore: bestRobustUnion.worstCaseScore,
+      unmodeledMechanics: coverage.unmodeledMechanics || [],
+      qualification: 'conditional_on_unmodeled_mechanics_remaining',
+      liveSubmissionAuthorized: false
+    };
+  } else {
+    recommendation = {
+      status: 'conditional_root_candidate_in_incomplete_hypothesis_set',
+      candidateHandle: bestRobustUnion.candidateHandle,
+      worstCaseScore: bestRobustUnion.worstCaseScore,
+      uniquelyBestInEveryWorld: worldResults.every(world =>
+        world.bestCandidateKey === worldResults[0]?.bestCandidateKey),
+      qualification: 'not_qualified_source_and_server_legality_authentication_still_required',
+      liveSubmissionAuthorized: false
+    };
+  }
+
+  const core = {
+    schema: LIVE_RANKING_SCHEMA,
+    candidateAnalysis: 'world_specific_mechanics_candidate_union',
+    status: 'conditional_live_analysis',
+    candidateSetSource: 'caller_verified_root_set_plus_per_world_maintained_engine_supported_subset',
+    rootCandidateSetUnchanged: true,
+    candidateSetUnchangedAcrossWorlds: false,
+    candidateDomain: 'maintained_engine_supported_subset',
+    providerIdentity: commonProviderIdentity,
+    rootCandidateCount: legalActions.length,
+    candidateUnionCount: rankedCandidates.length,
+    worldCount: worldResults.length,
+    worldCandidateSetsComplete,
+    scenarioCoverageComplete,
+    mechanicCoverageComplete,
+    robustCoverageComplete,
+    totalWorldCandidateCells,
+    probabilitiesAssigned: false,
+    sourceDecisionBinding: {
+      actorId,
+      side: baselineActor.side,
+      rootStateSha256: sha256Hex(baselineState),
+      rootCandidateSetSha256: sha256Hex(legalActions),
+      rootCandidateCount: legalActions.length
+    },
+    scoreBasis,
+    worldCandidateSets: worldResults.map(world => ({
+      scenarioId: world.scenarioId,
+      complete: world.complete,
+      candidateCount: world.candidateCount,
+      scoredCandidateCount: world.scoredCandidateCount,
+      providerIdentity: world.providerIdentity,
+      evidence: world.evidence,
+      evidenceClass: world.evidenceClass,
+      evidenceRefs: world.evidenceRefs.slice(),
+      coverage: world.coverage,
+      assumptions: world.assumptions
+    })),
+    rankedCandidates,
+    diagnostics: {
+      bestEvaluatedCandidateHandle: bestEvaluated?.candidateHandle ?? null,
+      bestRobustUnionCandidateHandle: bestRobustUnion?.candidateHandle ?? null,
+      bestRobustUnionCandidateIsRootVerified: bestRobustUnion?.rootVerified === true
+    },
+    recommendation,
+    legalityQualification: {
+      rootCandidateSetServerAuthenticated: false,
+      hypothesisWorldCandidateSetsServerAuthenticated: false,
+      perWorldAbsenceMeansNotReturnedBySupportedEngineSubsetOnly: true,
+      liveSubmissionAuthorized: false
+    },
+    liveSubmissionAuthorized: false
+  };
+  return { ...core, analysisSha256: sha256Hex(core) };
+}
+
 function scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet,
   actorId,
   legalActions,
-  scoreScenario
+  scoreScenario,
+  worldLegalActionsProvider = null,
+  scoreBasis
 } = {}) {
   if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
@@ -374,6 +926,34 @@ function scoreLiveCandidatesAcrossHypotheses({
     throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
   }
   if (typeof scoreScenario !== 'function') throw new TypeError('scoreScenario must be the maintained policy scorer');
+  if (worldLegalActionsProvider != null) {
+    if (typeof worldLegalActionsProvider !== 'function') {
+      throw new TypeError('worldLegalActionsProvider must be a synchronous per-world Engine candidate enumerator');
+    }
+    const coverage = hypothesisSet.coverage;
+    if (!coverage || coverage.truncated !== false
+        || coverage.generatedScenarioCount !== hypothesisSet.scenarios.length
+        || coverage.theoreticalScenarioCount !== coverage.generatedScenarioCount) {
+      fail('LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+        'world-specific candidate union refuses truncated or inconsistent scenario coverage');
+    }
+    const hiddenStateSet = hypothesisSet.hiddenStateSet;
+    if (!hiddenStateSet || hiddenStateSet.schema !== 'veyra.research.hidden_state_completion_set.r267.v1'
+        || hiddenStateSet.complete !== false || hiddenStateSet.probabilitiesAssigned !== false) {
+      throw new TypeError('live hypothesis set must remain explicitly incomplete and probability-free');
+    }
+    const baselineIdentity = rosterIdentity(hypothesisSet.scenarios[0].initialState);
+    const baselineActor = baselineIdentity.find(unit => unit.id === String(actorId));
+    if (!baselineActor) throw new TypeError('current actor is absent from the hypothesis baseline');
+    return scoreWorldSpecificLiveCandidateUnion({
+      hypothesisSet,
+      actorId: String(actorId),
+      legalActions,
+      scoreScenario,
+      worldLegalActionsProvider,
+      scoreBasis: scoreBasis || 'caller_supplied_maintained_engine_scorer'
+    });
+  }
   const coverage = hypothesisSet.coverage;
   if (!coverage || coverage.truncated !== false
       || coverage.generatedScenarioCount !== hypothesisSet.scenarios.length
