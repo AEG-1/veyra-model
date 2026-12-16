@@ -1736,7 +1736,12 @@ async function runGameClientEngineTurn({
         descriptorMetadata: skill.descriptorMetadata
       }))
     });
-  const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
+  const engineInput = await engineInputProvider({
+    payload, turn, pageUserId, myBattleSide, matchIdentity,
+    // One exact, recursively frozen R244 state must feed both the Engine
+    // roster builder and every current-viewer availability/target consumer.
+    normalizedState: descriptorState
+  });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
