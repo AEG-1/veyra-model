@@ -538,6 +538,48 @@ function validateFrozenSelectionPlan(selectionPlan, training, lock, Stack = load
   }
 }
 
+function validateTrainingCoverageForCalibration(selection, training, Stack = loadModules()) {
+  // R557's general WPR fitting floor is five independent clusters, but R495's
+  // preregistered four-fold calibration contract is stricter: twelve training
+  // and twelve calibration clusters are required so every fold can hold six
+  // and fit on eighteen. Reject under-covered selected candidates before the
+  // immutable plan is retained or the global one-shot attempt is reserved.
+  const expectedClusters = training?.source?.rootClusterManifest?.splitManifest?.trainingClusters;
+  if (!Array.isArray(expectedClusters) || expectedClusters.length !== 12
+      || expectedClusters.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(expectedClusters).size !== 12) {
+    fail('R495 requires exactly twelve distinct preregistered training root clusters',
+      'R495_TRAINING_PARTITION_INVALID');
+  }
+  const expected = expectedClusters.slice().sort();
+  if (!Array.isArray(selection?.records) || selection.records.length === 0) {
+    fail('R495 training coverage preflight requires at least one selected WPR candidate',
+      'R495_NO_SELECTED_DEVELOPMENT_MODELS');
+  }
+  for (const record of selection.records) {
+    const modelClusters = record?.plan?.trainingRootClusters;
+    const rolloutRows = record?.trainingRollouts;
+    const rolloutClusters = Array.isArray(rolloutRows)
+      ? [...new Set(rolloutRows.map(row => row?.initialStateCluster))].sort() : [];
+    const modelValid = Array.isArray(modelClusters) && modelClusters.length === 12
+      && modelClusters.every(value => typeof value === 'string' && value.trim())
+      && new Set(modelClusters).size === 12 && same(modelClusters.slice().sort(), expected, Stack);
+    const rowsValid = Array.isArray(rolloutRows) && rolloutClusters.length === 12
+      && rolloutClusters.every(value => typeof value === 'string' && value.trim())
+      && same(rolloutClusters, expected, Stack);
+    if (!modelValid || !rowsValid) {
+      const observed = Math.min(
+        Array.isArray(modelClusters) ? new Set(modelClusters).size : 0,
+        rolloutClusters.length
+      );
+      const candidateId = record?.plan?.selectedCandidateId || record?.plan?.policyKey || 'unknown';
+      fail('selected WPR candidate ' + candidateId + ' covers ' + observed
+        + ' of 12 preregistered training root clusters; R495 four-fold calibration requires all twelve',
+      'R495_TRAINING_PARTITION_INVALID');
+    }
+  }
+  return true;
+}
 function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, Stack = loadModules()) {
   Stack.Selector.validatePrerequisites(training, lock, Stack);
   Stack.Selector.validateCurrentMainSourceAgainstTrainingLock(lock, ROOT);
@@ -577,6 +619,7 @@ function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, S
     fail('R494 produced no selected development WPR model; calibration must remain NOT_RUN without consuming its one-shot attempt',
       'R495_NO_SELECTED_DEVELOPMENT_MODELS');
   }
+  validateTrainingCoverageForCalibration(selection, training, Stack);
   const providerIdentity = providerIdentityFromLock(lock);
   const cellRows = selection.cells.map(cell => ({
     cellKey: cell.cellKey,
@@ -1684,7 +1727,8 @@ module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
   loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
-  selectedGroupRecords, validateFrozenSelectionPlan, buildCalibrationPlan, validateCalibrationPlan,
+  selectedGroupRecords, validateFrozenSelectionPlan, validateTrainingCoverageForCalibration,
+  buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
   fitLogitCalibrationRegression, clusterBootstrapIntervals, applyCalibration,
