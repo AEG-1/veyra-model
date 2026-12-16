@@ -374,6 +374,7 @@ function main() {
               branchId,
               finalState: structuredClone(finalState),
               events: [{
+                eventId: branchId + ':terminal',
                 type: 'terminal',
                 winnerSide,
                 draw: false,
@@ -384,6 +385,7 @@ function main() {
             return {
               ...candidate,
               branchId,
+              terminalEventId: branchId + ':terminal',
               traceIndex,
               finalStateHash,
               terminalReason: 'elimination',
@@ -556,6 +558,7 @@ function main() {
               branchId,
               finalState: structuredClone(finalState),
               events: [{
+                eventId: branchId + ':terminal',
                 type: 'terminal',
                 winnerSide,
                 draw: false,
@@ -567,6 +570,7 @@ function main() {
               actionKey: action.actionId,
               candidateIndex,
               branchId,
+              terminalEventId: branchId + ':terminal',
               traceIndex,
               finalStateHash,
               terminalReason: 'elimination',
