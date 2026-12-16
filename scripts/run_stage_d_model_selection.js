@@ -881,6 +881,7 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               trainingRolloutCount: modelEntry.model.trainingRolloutCount,
               trainingClusterCount: trainingClusterIds.length,
               trainingRowsSha256: modelEntry.model.trainingRowsSha256,
+              trainingBaselineModelSha256: modelEntry.model.modelSha256,
               trainingClusterIds,
               trainingClusterIdsSha256: Stack.Learning.digest(trainingClusterIds),
               trainingRootIdentities,
@@ -1096,6 +1097,19 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
     fail('preselection source matrices contain duplicate or missing population/mode cells',
       'R494_PRESELECTION_GATE_CELL_COVERAGE_INVALID');
   }
+  const orderedCandidateGroups = shortlist.candidateGroups.slice().sort((left, right) =>
+    (left.descriptor.cellKey + '::' + left.descriptor.policyKey)
+      .localeCompare(right.descriptor.cellKey + '::' + right.descriptor.policyKey));
+  const candidateManifestDescriptors = orderedCandidateGroups.map(group => group.descriptor);
+  const actualCandidateCount = shortlist.candidateGroups.reduce(
+    (sum, group) => sum + (Array.isArray(group?.candidates) ? group.candidates.length : 0), 0
+  );
+  if (!same(shortlist.candidateGroups, orderedCandidateGroups)
+      || shortlist.candidateManifestSha256 !== Stack.Learning.digest(candidateManifestDescriptors)
+      || shortlist.candidateCount !== actualCandidateCount) {
+    fail('R557.4 candidate manifest order, digest or count does not reproduce from its exact policy groups',
+      'R494_PRESELECTION_GATE_CANDIDATE_MANIFEST_DIGEST_MISMATCH');
+  }
   const groupsByKey = new Map();
   for (const group of shortlist.candidateGroups) {
     const descriptor = group?.descriptor;
@@ -1200,6 +1214,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             || row.trainingClusterIdsSha256 !== Stack.Learning.digest(clusterIds)
             || row.trainingRootIdentitiesSha256 !== Stack.Learning.digest(rootIdentities)
             || !/^[a-f0-9]{64}$/i.test(row.trainingRowsSha256 || '')
+            || !/^[a-f0-9]{64}$/i.test(row.trainingBaselineModelSha256 || '')
             || !Number.isSafeInteger(row.trainingRolloutCount) || row.trainingRolloutCount < 1
             || !group || group.candidates?.length !== CANDIDATE_LAMBDAS.length
             || group.descriptor.candidateCount !== CANDIDATE_LAMBDAS.length
@@ -1234,9 +1249,61 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           fail('preselection policy training cluster list differs from its exact root-to-cluster map: ' + cellKey,
             'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
         }
+        const candidateDescriptors = [];
+        for (let candidateIndex = 0; candidateIndex < group.candidates.length; candidateIndex += 1) {
+          const candidate = group.candidates[candidateIndex];
+          const descriptor = candidate?.descriptor;
+          const model = candidate?.model;
+          if (!isRecord(descriptor) || !isRecord(model)) {
+            fail('preselection candidate must retain its exact descriptor and fitted model: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+          }
+          const descriptorCore = { ...descriptor };
+          delete descriptorCore.candidateSha256;
+          const expectedLambda = CANDIDATE_LAMBDAS[candidateIndex];
+          const normalizedModelRootIdentities = Array.isArray(model.trainingRootIdentities)
+            ? model.trainingRootIdentities.map(root => ({
+              cluster: root.cluster,
+              initialStateSha256: typeof root.initialStateSha256 === 'string'
+                ? root.initialStateSha256.toLowerCase() : root.initialStateSha256
+            })).sort((left, right) => String(left.cluster).localeCompare(String(right.cluster)))
+            : null;
+          if (descriptor.candidateSha256 !== Stack.Learning.digest(descriptorCore)) {
+            fail('R557.4 candidate descriptor digest does not reproduce: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
+          }
+          if (!same(group.descriptor.candidates[candidateIndex], descriptor)
+              || !same(descriptor.trainerOptions, model.trainerOptions)
+              || !Number.isFinite(descriptor.trainerOptions?.lambda)
+              || descriptor.trainerOptions.lambda !== expectedLambda
+              || descriptor.candidateId !== cellKey + '::' + expected.policyKey
+                + '::lambda-' + expectedLambda.toFixed(3)
+              || descriptor.policyKey !== expected.policyKey
+              || !same(descriptor.policyIdentity, expected.policyIdentity)
+              || descriptor.populationId !== lockCell.populationContract.populationId
+              || descriptor.matchMode !== lockCell.populationContract.matchMode
+              || descriptor.populationContractSha256 !== lockCell.populationContractSha256
+              || descriptor.trainingRowsSha256 !== row.trainingRowsSha256
+              || descriptor.baselineTrainingModelSha256 !== row.trainingBaselineModelSha256
+              || descriptor.baselineCandidate !== (expectedLambda === lockCell.budgets?.wprFit?.lambda)
+              || descriptor.modelSha256 !== model.modelSha256
+              || descriptor.featureNamesSha256 !== Stack.Learning.digest(model.featureNames)
+              || !same(descriptor.featureProviderIdentity, providerIdentity)
+              || descriptor.featureProviderIdentitySha256 !== Stack.Learning.digest(providerIdentity)
+              || model.policyId !== expected.policyIdentity.id
+              || model.policyVersion !== expected.policyIdentity.version
+              || model.policyConfigSha256 !== expected.policyIdentity.configSha256
+              || model.trainingRowsSha256 !== row.trainingRowsSha256
+              || !same(model.trainingInitialStateClusters?.slice().sort(), clusterIds)
+              || !same(normalizedModelRootIdentities, rootIdentities)) {
+            fail('R557.4 candidate descriptor/model is not bound to its receipt-backed policy, source rows and baseline: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+          }
+          candidateDescriptors.push(descriptor);
+        }
         if (group.descriptor.groupSha256 !== Stack.Learning.digest((({ groupSha256, ...core }) => core)(group.descriptor))
-            || group.descriptor.candidateSetSha256 !== Stack.Learning.digest(
-              group.candidates.map(candidate => candidate.descriptor))) {
+            || !same(group.descriptor.candidates, candidateDescriptors)
+            || group.descriptor.candidateSetSha256 !== Stack.Learning.digest(candidateDescriptors)) {
           fail('preselection candidate group digest does not reproduce: ' + cellKey,
             'R494_PRESELECTION_GATE_CANDIDATE_GROUP_DIGEST_MISMATCH');
         }
@@ -1253,6 +1320,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           trainingRolloutCount: row.trainingRolloutCount,
           trainingClusterCount: clusterIds.length,
           trainingRowsSha256: row.trainingRowsSha256.toLowerCase(),
+          trainingBaselineModelSha256: row.trainingBaselineModelSha256.toLowerCase(),
           trainingClusterIds: clusterIds.slice().sort(),
           trainingRootIdentities: rootIdentities.map(root => ({
             cluster: root.cluster,
