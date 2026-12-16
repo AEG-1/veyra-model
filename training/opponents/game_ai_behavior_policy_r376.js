@@ -387,43 +387,113 @@ function getUnitSlot(ref) {
   const match = /:(\d+)$/.exec(String(ref));
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
-function roleForUnit(unit) {
-  return String(unit.public?.role || ROLE_BY_CLASS[unit.public?.class] || unit.public?.class || '');
+function targetRoleFromPublicSnapshot(publicState) {
+  const role = typeof publicState.role === 'string' ? publicState.role : '';
+  const className = typeof publicState.class === 'string' ? publicState.class : '';
+  return role || ROLE_BY_CLASS[className] || className || '';
 }
-function observedStunTurns(unit) {
+
+function targetNumberFromPublicSnapshot(value) {
+  // Do not run caller-controlled valueOf/toString hooks during target ranking.
+  if (!['number', 'string', 'boolean'].includes(typeof value)) return NaN;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : NaN;
+}
+
+// Read the target's public wrapper once, then detach only the scalar fields
+// consumed by the policy. Accessor-backed, inherited, hidden and uninspectable
+// values remain unavailable; no later consumer touches unit.public again.
+function snapshotTargetPublicState(unit) {
+  let wrapperDescriptor;
   try {
-    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
-    if (!publicDescriptor || publicDescriptor.enumerable !== true
-        || !Object.hasOwn(publicDescriptor, 'value') || !isRecord(publicDescriptor.value)) {
-      return { stunTurnsKnown: false };
-    }
-    const stunDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'stunTurns');
-    if (!stunDescriptor || stunDescriptor.enumerable !== true
-        || !Object.hasOwn(stunDescriptor, 'value')
-        || !Number.isSafeInteger(stunDescriptor.value) || stunDescriptor.value < 0) {
-      return { stunTurnsKnown: false };
-    }
-    return { stunTurnsKnown: true, stunTurns: stunDescriptor.value };
+    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
   } catch (_reflectionError) {
-    return { stunTurnsKnown: false };
+    return null;
   }
+  if (!wrapperDescriptor
+      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
+    return null;
+  }
+  // A non-enumerable public wrapper may still carry ordinary target fields
+  // used by the legacy selector, but it cannot establish source-observed
+  // Stun/Taunt status. Only enumerable wrappers authorize those counters.
+  const mechanicCountersEligible = wrapperDescriptor.enumerable === true;
+
+  const publicSource = wrapperDescriptor.value;
+  let publicIsArray;
+  try {
+    publicIsArray = Array.isArray(publicSource);
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (publicSource === null || typeof publicSource !== 'object' || publicIsArray) return null;
+
+  const snapshot = Object.create(null);
+  const fields = [
+    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+  ];
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(publicSource, field);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      continue;
+    }
+
+    const value = descriptor.value;
+    if (field === 'stunTurns' || field === 'tauntTurnsRemaining') {
+      if (!mechanicCountersEligible) continue;
+      const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+      snapshot[field + 'Known'] = known;
+      if (known) snapshot[field] = value;
+    } else if (field === 'hp' || field === 'maxHP') {
+      const number = targetNumberFromPublicSnapshot(value);
+      if (Number.isFinite(number)) snapshot[field] = number;
+    } else if (field === 'role' || field === 'class') {
+      if (typeof value === 'string') snapshot[field] = value;
+    } else if (field === 'alive') {
+      if (typeof value === 'boolean') snapshot[field] = value;
+    }
+  }
+
+  snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
+  snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
+  return snapshot;
 }
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
+  // Every opponent wrapper is inspected once, and the exact detached value is
+  // reused by legal-target construction and the optional backline hypothesis.
+  const publicByRef = new Map();
+  for (const unit of observation.units) {
+    if (unit.side === 'opponent') {
+      publicByRef.set(unit.ref, snapshotTargetPublicState(unit));
+    }
+  }
   const legal = input.candidates.filter(row => row.skill === chosenSkill && row.target
     && ['attack', 'atk'].includes(String(row.kind).toLowerCase()) && byRef.has(row.target));
   const unique = new Map();
   for (const row of legal) {
     const unit = byRef.get(row.target);
-    if (unit.side !== 'opponent' || unit.public.alive === false || !(Number(unit.public.hp) > 0)) continue;
+    const publicState = publicByRef.get(row.target);
+    if (unit.side !== 'opponent' || !publicState
+        || publicState.alive === false || !(publicState.hp > 0)) continue;
     unique.set(row.target, {
       key: row.target,
-      hp: Number(unit.public.hp),
-      hpMax: Number(unit.public.maxHP),
+      hp: publicState.hp,
+      hpMax: publicState.maxHP,
       slot: getUnitSlot(row.target),
-      role: roleForUnit(unit),
-      ...observedStunTurns(unit)
+      role: targetRoleFromPublicSnapshot(publicState),
+      stunTurnsKnown: publicState.stunTurnsKnown,
+      ...(publicState.stunTurnsKnown ? { stunTurns: publicState.stunTurns } : {}),
+      tauntTurnsRemainingKnown: publicState.tauntTurnsRemainingKnown,
+      ...(publicState.tauntTurnsRemainingKnown
+        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {})
     });
   }
   let candidates = [...unique.values()];
@@ -434,7 +504,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   // server-enforced redirect/taunt rule.
   if (configuration.tauntAwareTargetPreference !== false) {
     const tauntCandidates = candidates.filter(row =>
-      Number(byRef.get(row.key)?.public?.tauntTurnsRemaining || 0) > 0);
+      row.tauntTurnsRemainingKnown === true && row.tauntTurnsRemaining > 0);
     if (tauntCandidates.length) candidates = tauntCandidates;
   }
   // R382 is an explicit simulator-assumption preference over the same current
@@ -456,9 +526,14 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   // preference filter over the supplied legal candidates, never a legality
   // provider or a claim about the authenticated server rules.
   if (configuration.retiredClientBacklineGuardHypothesis === true && chosenSkill !== 'Back Stab') {
-    const livingFront = observation.units.some(unit => unit.side === 'opponent'
-      && unit.public.alive !== false && Number(unit.public.hp) > 0
-      && getUnitSlot(unit.ref) >= 1 && getUnitSlot(unit.ref) <= 4);
+    const livingFront = observation.units.some(unit => {
+      if (unit.side !== 'opponent' || getUnitSlot(unit.ref) < 1 || getUnitSlot(unit.ref) > 4) {
+        return false;
+      }
+      const publicState = publicByRef.get(unit.ref);
+      return publicState !== null && publicState !== undefined
+        && publicState.alive !== false && publicState.hp > 0;
+    });
     if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
   }
   // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize

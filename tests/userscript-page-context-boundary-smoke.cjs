@@ -1115,6 +1115,8 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
   assert.equal(visibleText.includes('PRIVATE_PANEL_DESTROY_FAILURE'), false);
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'a controller is not exposed when its duplicate-install handle could not be registered');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    'a partial stable singleton is removed when alias registration fails');
   assert.equal(testState.hostStopCalls, 1,
     'registration failure attempts Stop even when the host teardown reports an error');
   assert.equal(testState.panelDestroyCalls, 1,
@@ -1136,6 +1138,153 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
 exerciseInstallSentinelRegistrationFailureRollsBack();
 
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
+
+
+
+function exerciseLegacyInstallMarkerBlocksDuplicateRuntime() {
+  for (const marker of [
+    '__VEYRA_SHADOW_CONTROLLER_R508__',
+    '__VEYRA_SHADOW_CONTROLLER__'
+  ]) {
+    const body = new Element('body');
+    const documentRef = { body, createElement: tag => new Element(tag) };
+    const sandbox = {
+      document: documentRef,
+      location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+      URL, URLSearchParams, TextEncoder, AbortController,
+      performance: { now: () => 1000 },
+      fetch: async () => { throw new Error('duplicate-install fixture must not issue a state GET'); },
+      setInterval: () => 1, clearInterval: () => {},
+      setTimeout: () => 1, clearTimeout: () => {},
+      __VEYRA_UPGRADE_COUNTS: { destroyGetter: 0 }
+    };
+    const context = vm.createContext(sandbox);
+    vm.runInContext([
+      'const prior = {};',
+      'Object.defineProperty(prior, "destroy", {',
+      '  get() {',
+      '    globalThis.__VEYRA_UPGRADE_COUNTS.destroyGetter += 1;',
+      '    throw new Error("page-owned prior destroy getter must not execute");',
+      '  }',
+      '});',
+      'Object.defineProperty(globalThis, ' + JSON.stringify(marker) + ', {',
+      '  value: prior, configurable: true, enumerable: false, writable: false',
+      '});'
+    ].join('\n'), context);
+    const previous = context[marker];
+    vm.runInContext(bundle, context, { timeout: 30000 });
+    assert.equal(context.__VEYRA_UPGRADE_COUNTS.destroyGetter, 0,
+      marker + ': duplicate detection never reads or calls a page-owned destroy property');
+    assert.strictEqual(context[marker], previous,
+      marker + ': the existing controller marker is preserved untouched');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER__,
+      marker === '__VEYRA_SHADOW_CONTROLLER__' ? previous : undefined,
+      marker + ': the stable marker is preserved only when it was the pre-existing marker');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+      marker === '__VEYRA_SHADOW_CONTROLLER_R508__' ? previous : undefined,
+      marker + ': the compatibility alias is preserved only when it was the pre-existing marker');
+    assert.equal(body.children.length, 0,
+      marker + ': the blocked duplicate does not create a second panel or poller');
+  }
+}
+exerciseLegacyInstallMarkerBlocksDuplicateRuntime();
+
+function exerciseStableSingletonIsIdempotentAndReleasable() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL, URLSearchParams, TextEncoder, AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('singleton fixture must not issue a state GET'); },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  });
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER__;
+  assert.ok(installed, 'the stable marker is registered for the active controller');
+  assert.strictEqual(installed, context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'the stable marker and R508 compatibility alias identify the same controller');
+  assert.equal(installed.version, '0.0.0-r508-shadow',
+    'the controller exposes its install version');
+  assert.equal(body.children.length, 1);
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.strictEqual(context.__VEYRA_SHADOW_CONTROLLER__, installed,
+    're-evaluating the same artifact preserves its existing controller');
+  assert.equal(body.children.length, 1,
+    're-evaluating the artifact cannot create a second panel or poller');
+
+  assert.equal(installed.destroy(), true, 'explicit teardown succeeds');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    'teardown releases the stable singleton');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'teardown releases the version-specific compatibility alias');
+  assert.equal(body.children.length, 0);
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER__,
+    'a clean explicit teardown permits a later deliberate installation');
+  assert.equal(body.children.length, 1);
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__.destroy(), true);
+}
+exerciseStableSingletonIsIdempotentAndReleasable();
+
+function exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm() {
+  function createPage() {
+    const body = new Element('body');
+    const documentRef = { body, createElement: tag => new Element(tag) };
+    const context = vm.createContext({
+      document: documentRef,
+      location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+      URL, URLSearchParams, TextEncoder, AbortController,
+      performance: { now: () => 1000 },
+      fetch: async () => { throw new Error('upgrade fixture must not issue a state GET'); },
+      setInterval: () => 1, clearInterval: () => {},
+      setTimeout: () => 1, clearTimeout: () => {}
+    });
+    return { body, context };
+  }
+
+  const oldPage = createPage();
+  vm.runInContext(bundle, oldPage.context, { timeout: 30000 });
+  assert.equal(oldPage.context.__VEYRA_SHADOW_CONTROLLER__?.version, '0.0.0-r508-shadow',
+    'the original artifact installs in its own page realm');
+
+  // A userscript source update is observed on a new document navigation.
+  // Use a future version marker/label to model the next published artifact;
+  // the new page has a fresh global and cannot inherit the retired realm's
+  // in-memory panel, timer or host references.
+  const nextBundle = replaceOnceForUpgrade(
+    bundle,
+    "const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';",
+    "const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R509__';"
+  ).replace(
+    "const INSTALL_VERSION = '0.0.0-r508-shadow';",
+    "const INSTALL_VERSION = '0.0.0-r509-shadow';"
+  );
+  const newPage = createPage();
+  vm.runInContext(nextBundle, newPage.context, { timeout: 30000 });
+  const upgraded = newPage.context.__VEYRA_SHADOW_CONTROLLER__;
+  assert.ok(upgraded, 'the new artifact installs after navigation');
+  assert.equal(upgraded.version, '0.0.0-r509-shadow',
+    'the new page exposes the new install version');
+  assert.strictEqual(upgraded, newPage.context.__VEYRA_SHADOW_CONTROLLER_R509__,
+    'the new artifact publishes its own compatibility alias');
+  assert.equal(newPage.context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'the fresh realm does not retain the previous version alias');
+  assert.equal(newPage.body.children.length, 1,
+    'the upgraded artifact mounts exactly one panel in the new realm');
+  upgraded.destroy();
+  oldPage.context.__VEYRA_SHADOW_CONTROLLER__?.destroy();
+}
+function replaceOnceForUpgrade(source, needle, replacement) {
+  const index = source.indexOf(needle);
+  assert.notEqual(index, -1, 'the simulated release marker must exist');
+  return source.slice(0, index) + replacement + source.slice(index + needle.length);
+}
+exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
 
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length
