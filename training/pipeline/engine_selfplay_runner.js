@@ -1140,6 +1140,7 @@ function generateActionValueRows({
           let row = null;
           let trace = null;
           let terminalEvent = null;
+          let fullBranchRow = null;
           try {
             row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
             if (!row || row.branchTraceComplete !== true
@@ -1152,7 +1153,7 @@ function generateActionValueRows({
             trace = comparison.traces[row.traceIndex];
             const fullBranchRows = Array.isArray(comparison.rows)
               ? comparison.rows.filter(branchRow => branchRow?.branchId === row.branchId) : [];
-            const fullBranchRow = fullBranchRows.length === 1 ? fullBranchRows[0] : null;
+            fullBranchRow = fullBranchRows.length === 1 ? fullBranchRows[0] : null;
             const expectedTerminalEventId = `${row.branchId}:terminal`;
             if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
                 || !Array.isArray(trace.events) || trace.events.length === 0
