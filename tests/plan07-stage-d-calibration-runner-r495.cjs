@@ -452,6 +452,61 @@ assert.equal(parser.reserve, false);
 assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json']),
   error => error.code === 'R495_ARGUMENT_INVALID');
 
+// Rebuilding the immutable R494 plan inside R495 must replay the
+// selectionRunnerCommit sealed into that plan, not the current calibration
+// workflow's GITHUB_SHA. The current workflow identity must be restored even
+// when R494 validation throws.
+{
+  const originalGithubSha = process.env.GITHUB_SHA;
+  const currentCalibrationSha = '2'.repeat(40);
+  const frozenSelectionSha = 'f'.repeat(40);
+  process.env.GITHUB_SHA = currentCalibrationSha;
+  let observedSelectionSha = null;
+  const fakeStack = {
+    Selector: {
+      validateSelectionPlan(plan, training, lock, stack) {
+        observedSelectionSha = process.env.GITHUB_SHA;
+        assert.equal(plan.selectionRunnerCommit, frozenSelectionSha);
+        assert.deepEqual(training, { id: 'training' });
+        assert.deepEqual(lock, { id: 'lock' });
+        assert.equal(stack, fakeStack);
+        return { planSha256: 'frozen-plan' };
+      }
+    }
+  };
+  const validated = Runner.validateFrozenSelectionPlan(
+    { selectionRunnerCommit: frozenSelectionSha },
+    { id: 'training' },
+    { id: 'lock' },
+    fakeStack
+  );
+  assert.equal(validated.planSha256, 'frozen-plan');
+  assert.equal(observedSelectionSha, frozenSelectionSha);
+  assert.equal(process.env.GITHUB_SHA, currentCalibrationSha,
+    'R495 current workflow commit is restored after frozen R494 plan validation');
+
+  assert.throws(() => Runner.validateFrozenSelectionPlan(
+    { selectionRunnerCommit: 'not-a-commit' }, {}, {}, fakeStack
+  ), error => error.code === 'R495_SELECTION_RUNNER_COMMIT_INVALID');
+  assert.equal(process.env.GITHUB_SHA, currentCalibrationSha,
+    'invalid frozen selection identity cannot leak an altered workflow SHA');
+
+  process.env.GITHUB_SHA = '3'.repeat(40);
+  const throwingStack = {
+    Selector: {
+      validateSelectionPlan() { throw new Error('synthetic R494 validation failure'); }
+    }
+  };
+  assert.throws(() => Runner.validateFrozenSelectionPlan(
+    { selectionRunnerCommit: frozenSelectionSha }, {}, {}, throwingStack
+  ), /synthetic R494 validation failure/);
+  assert.equal(process.env.GITHUB_SHA, '3'.repeat(40),
+    'the current R495 workflow commit is restored when R494 validation throws');
+
+  if (originalGithubSha === undefined) delete process.env.GITHUB_SHA;
+  else process.env.GITHUB_SHA = originalGithubSha;
+}
+
 const workflowSource = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/plan07-stage-d-calibration.yml'), 'utf8');
 assert.ok(workflowSource.includes('git archive "$TRAINING_SHA" | tar -x -C "$SOURCE_ROOT"'));
 assert.ok(workflowSource.includes('test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"'));
