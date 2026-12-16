@@ -1265,9 +1265,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(recipientGetCalls, 0, 'Aegis recipient arrays must not use ordinary property reads');
 }
 
-// Non-Aegis metadata is recursively snapshotted. A nested accessor must be
-// rejected before any getter can execute, rather than being invoked later by
-// structuredClone on the original provider-owned metadata object.
+// The complete target-provider result is snapshotted before target-spec
+// validation. A nested metadata accessor is rejected at that first boundary.
 {
   const fixture = baseRoster();
   const before = structuredClone(fixture.roster);
@@ -1335,8 +1334,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       metadata: { aegisRecipientIds: recipients }
     },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_METADATA_INVALID',
-  'Proxy-backed Aegis recipient metadata must fail through the typed metadata boundary');
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'the provider-result boundary must reject a Proxy-backed Aegis metadata graph before candidate creation');
   assert.equal(ownKeysCalls, 1, 'the recipient own-key inventory must be captured once');
   assert.equal(lengthDescriptorReads, 1, 'the recipient length descriptor must be captured once');
   assert.equal(recipientDescriptorReads, 1, 'the recipient identity descriptor must be captured once');
