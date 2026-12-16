@@ -11,6 +11,7 @@ const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
 
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-heal-root-paladin';
@@ -212,7 +213,8 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
       const action = {
         actionId: 'r824-heal-response:' + context.scenarioId + ':'
           + currentActorId + ':' + skillName + ':' + targetId,
-        actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId, turnBonus: 1
+        actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId,
+        ...(String(actor.side) === 'enemy' ? { cost: skill.cost } : {}), turnBonus: 1
       };
       if (skill.cost > 0) {
         action.tokenTransition = makeTokenTransition(actor, skill);
@@ -230,6 +232,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
       skill: 'Heal',
       kind: 'heal',
       targetId: String(target.id),
+      cost: skill.cost,
       targetIds: [],
       targetCount: 1,
       turnBonus: 1,
@@ -373,6 +376,9 @@ const triagePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
     targetType: 'st_low'
   }
 });
+const tokenConservationPolicy = Ensemble.createR381TokenConservationPolicyDescriptor({
+  id: 'r824-opponent-cleric-r381-token-conservation'
+});
 const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-opponent-cleric-attack-control',
   version: 'r376-native-heal-response-v1',
@@ -386,6 +392,55 @@ assert.notEqual(healPolicy.configSha256, triagePolicy.configSha256,
   'the R376 first-legal and R380 health-triage policies must have distinct immutable identities');
 assert.notEqual(triagePolicy.configSha256, attackPolicy.configSha256,
   'the R380 triage and attack-only control must have distinct immutable identities');
+
+assert.notEqual(tokenConservationPolicy.configSha256, triagePolicy.configSha256,
+  'R381 token conservation must have its own immutable policy identity');
+
+const clericSelectorInput = StrategicObservation.buildActorObservableSelectorInput({
+  roster: structuredClone(scenarios[0].initialState),
+  actorId: HEALER_ID,
+  legalActions: clericHealProbe.actions,
+  perspectiveSide: 'enemy',
+  ply: 1
+});
+const costsBySkill = Object.fromEntries(['Power Slash', 'Slash', 'Heal'].map(skillName => [
+  skillName,
+  [...new Set(clericSelectorInput.candidates
+    .filter(candidate => candidate.skill === skillName)
+    .map(candidate => candidate.cost))]
+]));
+assert.deepEqual(costsBySkill, {
+  'Power Slash': [skillRules.getSkill('Power Slash').cost],
+  Slash: [skillRules.getSkill('Slash').cost],
+  Heal: [skillRules.getSkill('Heal').cost]
+}, 'R381 must receive canonical own-data token costs for attack and native Heal candidates');
+assert.equal(clericSelectorInput.candidates.filter(candidate => candidate.skill === 'Heal').length,
+  clericHealProbe.actions.filter(action => action.skill === 'Heal').length,
+  'the actor-observable R381 input must retain every declared native Heal target candidate');
+const r381ProbeHandle = tokenConservationPolicy.createPolicy().selectAction(clericSelectorInput);
+assert.equal(clericSelectorInput.candidates.find(candidate => candidate.handle === r381ProbeHandle)?.skill,
+  'Slash', 'R381 must select the zero-cost legal Slash over five-token Heal and higher-cost Power Slash');
+const companionOpponent = scenarios[0].initialState.find(unit =>
+  String(unit.side) === 'enemy' && String(unit.id) !== HEALER_ID);
+assert.ok(companionOpponent, 'the multi-actor response fixture must include a non-Cleric opponent');
+const companionPreflight = legalActionsProvider(
+  structuredClone(scenarios[0].initialState), String(companionOpponent.id),
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_r381_companion_response_preflight', ply: 1 }
+);
+const companionSelectorInput = StrategicObservation.buildActorObservableSelectorInput({
+  roster: structuredClone(scenarios[0].initialState),
+  actorId: String(companionOpponent.id),
+  legalActions: companionPreflight.actions,
+  perspectiveSide: 'enemy',
+  ply: 1
+});
+assert.ok(companionSelectorInput.candidates.length > 0);
+assert.ok(companionSelectorInput.candidates.every(candidate =>
+  candidate.cost === skillRules.getSkill(candidate.skill).cost),
+'R381 must receive an explicit canonical cost for every non-Cleric opponent response candidate');
+assert.equal(tokenConservationPolicy.createPolicy().selectAction(companionSelectorInput),
+  companionSelectorInput.candidates[0].handle,
+  'R381 must also accept the complete low-cost action set for a non-Cleric opponent');
 
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
@@ -410,7 +465,7 @@ try {
       evidenceRef: 'fixture://r824-heal-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [healPolicy, triagePolicy, attackPolicy],
+    opponentPolicies: [healPolicy, triagePolicy, tokenConservationPolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -421,21 +476,21 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 5,
-    maxCells: 6,
-    maxTotalBranches: 30
+    maxCells: 8,
+    maxTotalBranches: 40
   });
 } finally {
   runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
 }
 
 assert.deepEqual(evaluation.evaluation.coverage, {
-  expectedCellCount: 6,
-  completedCellCount: 6,
+  expectedCellCount: 8,
+  completedCellCount: 8,
   missingCellKeys: [],
   gridComplete: true
 }, 'R824 native Heal cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
-assert.equal(evaluation.evaluation.worldCells.length, 6);
-assert.equal(capturedRuns.length, 6);
+assert.equal(evaluation.evaluation.worldCells.length, 8);
+assert.equal(capturedRuns.length, 8);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === 5
     && cell.candidateOutcomes.every((row, index) =>
@@ -478,8 +533,11 @@ for (const cell of evaluation.evaluation.worldCells) {
       && event.actorId === HEALER_ID && event.skill === 'Heal');
     const clericPowerSlash = events.find(event => event.type === 'attack_action'
       && event.actorId === HEALER_ID && event.skill === 'Power Slash');
+    const clericSlash = events.find(event => event.type === 'attack_action'
+      && event.actorId === HEALER_ID && event.skill === 'Slash');
 
     const isR380Triage = cell.opponentPolicyIdentity.id === triagePolicy.id;
+    const isR381Conservation = cell.opponentPolicyIdentity.id === tokenConservationPolicy.id;
     if (cell.opponentPolicyIdentity.id === healPolicy.id || isR380Triage) {
       assert.ok(healEvent,
         isR380Triage
@@ -535,6 +593,27 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(nextClericTurn.tokenTransition.cost, powerSlashCost);
       assert.equal(nextClericTurn.tokenTransition.afterCost,
         nextClericTurn.tokenTransition.before - powerSlashCost);
+    } else if (isR381Conservation) {
+      const clericAttackEvents = events.filter(event => event.actorId === HEALER_ID
+        && event.type === 'attack_action');
+      const clericHealEvents = events.filter(event => event.actorId === HEALER_ID
+        && event.type === 'native_action' && event.skill === 'Heal');
+      assert.ok(clericSlash, 'R381 must choose the Engine-issued zero-cost Slash candidate');
+      assert.ok(clericAttackEvents.length >= 2,
+        'R381 must make repeated choices on the Cleric\'s natural later turns');
+      assert.ok(clericAttackEvents.every(event => event.skill === 'Slash'),
+        'R381 must prefer zero-cost Slash over both native Heal and higher-cost Power Slash');
+      assert.equal(clericHealEvents.length, 0,
+        'R381 must not spend five tokens on native Heal while a zero-cost legal candidate exists');
+      for (const event of clericAttackEvents) {
+        const before = event.stateBeforeSnapshot.find(unit => String(unit.id) === HEALER_ID);
+        const after = event.stateAfterSnapshot.find(unit => String(unit.id) === HEALER_ID);
+        assert.ok(before && after, 'each R381 Slash response must retain the Cleric token snapshots');
+        assert.equal(event.tokenTransition, null,
+          'zero-cost Slash must retain the Engine explicit no-transition value');
+        assert.equal(after.tokens, before.tokens,
+          'R381 must preserve the native-response actor token ledger when using Slash');
+      }
     } else {
       assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
       assert.ok(clericPowerSlash, 'the attack-only R376 control must choose its Power Slash slot');
@@ -568,9 +647,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 30);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 30);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 30);
+assert.equal(receipts.length, 40);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 40);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 40);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 function makeHealTargetSelectionInput() {
@@ -679,5 +758,5 @@ function makeHealTargetSelectionInput() {
 assert.ok(r380DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 console.log(
-  'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal, R380 public-health triage and R376 attack-only control; native 5% max-HP Heal, cost transitions, target choice and 30 continuation receipts validated; synthetic-only.'
+  'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal Heal, R380 public-health triage, R381 token-conserving and R376 attack-only response policies; canonical costs for native Heal and attack candidates, Engine target choice, resource transitions and 40 continuation receipts validated; synthetic-only.'
 );
