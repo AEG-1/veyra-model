@@ -288,6 +288,53 @@ assert.throws(() => selectionRunner.validateTrainingModelRows(
   rootInventory
 ), error => error.code === 'R494_MODEL_SELECTION_TRAINING_ROW_LINEAGE_MISMATCH');
 
+// Build the actual frozen pre-read shortlist from one trained policy and one
+// explicitly blocked policy. The plan must retain the blocker instead of
+// silently dropping that policy from the cell's evidence summary.
+const blockedPolicy = lineageLockCell.policies.B;
+const blockedPolicyKey = blockedPolicy.id + '@' + blockedPolicy.version + ':' + blockedPolicy.configSha256;
+const shortlistTrainingCore = Object.assign({}, receiptCore, {
+  cells: lock.cells.map(lockCell => {
+    const isLineageCell = lockCell.cellKey === lineageCellKey;
+    const wpr = isLineageCell ? {
+      [lineagePolicyKey]: eligiblePolicyEntry,
+      [blockedPolicyKey]: {
+        disposition: 'NOT_QUALIFIED',
+        blocker: {
+          code: 'SELFPLAY_WPR_TRAINING_RECEIPTS_INSUFFICIENT',
+          message: 'Synthetic test blocked policy fixture; no training model is admitted.'
+        },
+        rolloutCount: 0,
+        decisiveCount: 0,
+        rootClusterCount: 0
+      }
+    } : {};
+    return {
+      populationId: lockCell.populationContract.populationId,
+      matchMode: lockCell.populationContract.matchMode,
+      populationContract: {
+        contract: lockCell.populationContract,
+        sha256: lockCell.populationContractSha256
+      },
+      wpr
+    };
+  })
+});
+const shortlistTraining = Object.assign({}, shortlistTrainingCore, {
+  receiptSha256: runtime.Learning.digest(shortlistTrainingCore)
+});
+assert.equal(selectionRunner.validatePrerequisites(shortlistTraining, lock, runtime), true);
+const shortlist = selectionRunner.buildCandidateShortlist(shortlistTraining, lock, runtime);
+assert.equal(shortlist.policyGroupCount, 1);
+const lineageSummary = shortlist.cellSummaries.find(row => row.cellKey === lineageCellKey);
+assert.equal(lineageSummary.policyGroupCount, 1);
+assert.equal(lineageSummary.policyDispositions.length, 2);
+assert.equal(lineageSummary.policyDispositions.find(row => row.policyKey === lineagePolicyKey).disposition,
+  'READY_FOR_MODEL_SELECTION');
+const blockedSummary = lineageSummary.policyDispositions.find(row => row.policyKey === blockedPolicyKey);
+assert.equal(blockedSummary.disposition, 'NOT_QUALIFIED');
+assert.equal(blockedSummary.blocker.code, 'SELFPLAY_WPR_TRAINING_RECEIPTS_INSUFFICIENT');
+
 assert.equal(selectionRunner.PLAN_SCHEMA || 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1',
   'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1');
 assert.throws(() => selectionRunner.validateSelectionSeedInventory({
