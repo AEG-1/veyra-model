@@ -482,6 +482,27 @@ assert.ok(tiedMetrics.ece >= 0 && tiedMetrics.ece <= 1);
   assert.ok(preflightAt >= 0 && planFreezeAt > preflightAt,
     'coverage must be checked during plan pre-read, before immutable plan retention and reservation');
 }
+// The model metadata and the actual serialized rollout rows are independent
+// inputs to the 24-cluster binding; validate each side even when the other is complete.
+{
+  const trainingClusters = training.source.rootClusterManifest.splitManifest.trainingClusters.slice();
+  const coverageStack = { Learning };
+  const fullRows = trainingClusters.map((cluster, index) => ({ initialStateCluster: cluster, row: index }));
+  const shortRowsRecord = {
+    plan: { selectedCandidateId: 'rows-undercovered', trainingRootClusters: trainingClusters.slice() },
+    trainingRollouts: fullRows.slice(1)
+  };
+  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+    { records: [shortRowsRecord] }, training, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+  const shortModelRecord = {
+    plan: { selectedCandidateId: 'model-undercovered', trainingRootClusters: trainingClusters.slice(1) },
+    trainingRollouts: fullRows
+  };
+  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+    { records: [shortModelRecord] }, training, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+}
 const parser = Runner.parseArgs([
   '--prepare-plan',
   '--training', 'training.json',
