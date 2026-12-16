@@ -2235,6 +2235,30 @@ async function runGameClientEngineTurn({
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
         'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
     }
+    if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
+      // Shadow remains the product's read-only browser state surface even
+      // when mechanics worlds withhold an action choice. Preserve the typed
+      // decision/availability diagnostics and explicit no-request outcome.
+      return {
+        status: 'shadow_only',
+        matchId: matchIdentity.matchIdString,
+        matchIdentity,
+        turnNo: turn.turnNo,
+        actorId,
+        actorBattleKey,
+        legalActionCount: legalActions.length,
+        candidateSetCoverage,
+        legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+        chosenAction: null,
+        submission: {
+          status: 'disabled',
+          code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+          requestSent: false,
+          releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+        },
+        decision
+      };
+    }
     return {
       status: 'decision_abstained',
       matchId: matchIdentity.matchIdString,
