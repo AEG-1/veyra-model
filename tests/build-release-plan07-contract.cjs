@@ -230,8 +230,7 @@ const actualCodes = actualBlockers.map(row => row.code);
 
 for (const expected of [
   'plan07AcceptanceIncomplete',
-  'ownerActivationAuthorizationMissing',
-  'productionSubmissionDisabled'
+  'finalModelAcceptanceMissing'
 ]) {
   assert.ok(actualCodes.includes(expected), `current Plan 07 state must report ${expected}`);
 }
@@ -261,7 +260,7 @@ assert.equal(main({
   stderr: { write(value) { output.push(String(value)); } }
 }), 2);
 assert.match(output.join(''), /blocked by Plan 07/);
-assert.match(output.join(''), /ownerActivationAuthorizationMissing/);
+assert.match(output.join(''), /finalModelAcceptanceMissing/);
 if (!fs.existsSync(path.join(repositoryRoot, 'src/userscript/entry.js'))) {
   assert.match(output.join(''), /userscriptBootstrapMissing/);
 }
@@ -287,21 +286,23 @@ try {
   fs.writeFileSync(path.join(tempRoot, 'work/CURRENT_ENGINE.json'), JSON.stringify({
     schema: 'veyra.current_engine_manifest.v1',
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },
-    product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: false },
+    product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: true },
     completion: { state: 'in_progress' },
     currentClientCapture: { status: 'same-origin sign-in GET returned HTTP 403' },
     release: {
-      productionSubmissionEnabled: false,
-      productionActivationEnabled: false,
+      productionSubmissionEnabled: true,
+      productionActivationEnabled: true,
       releaseRequiresExactPackageValidation: true,
-      ownerReleaseAuthorizationRequired: true
+      ownerReleaseAuthorizationRequired: true,
+      finalModelAcceptanceRequired: true
     }
   }));
   const staleCannotAuthorize = collectPlan07ReleaseBlockers(
     readCurrentEngineManifest(tempRoot), { root: tempRoot }
   ).map(row => row.code);
   assert.ok(staleCannotAuthorize.includes('plan07AcceptanceIncomplete'));
-  assert.ok(staleCannotAuthorize.includes('ownerActivationAuthorizationMissing'));
+  assert.ok(staleCannotAuthorize.includes('finalModelAcceptanceMissing'),
+    'legacy activation/submission flags cannot replace the final exact-model decision');
   assert.ok(staleCannotAuthorize.includes('productionSubmissionDisabled'));
   assert.ok(staleCannotAuthorize.includes('userscriptBootstrapMissing'));
   assert.ok(staleCannotAuthorize.includes('userscriptAssemblerMissing'));
@@ -317,19 +318,43 @@ try {
   const readyShape = {
     schema: 'veyra.current_engine_manifest.v1',
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },
-    product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: true },
+    product: {
+      deploymentSurface: 'browser_userscript',
+      modelAcceptance: {
+        decision: 'ACCEPTED',
+        decidedBy: 'AEG-1',
+        modelIdentitySha256: 'a'.repeat(64),
+        qualificationDossierSha256: 'b'.repeat(64),
+        releasePackageIdentitySha256: 'c'.repeat(64),
+        evidenceUrl: 'https://github.com/AEG-1/veyra-model/issues/492#issuecomment-12345',
+        decidedAt: '2026-12-16T00:00:00Z'
+      }
+    },
     completion: { state: 'complete' },
     currentClientCapture: verifiedCurrentClientCapture(),
     release: {
-      productionSubmissionEnabled: true,
-      productionActivationEnabled: true,
+      finalModelAcceptanceRequired: true,
       releaseRequiresExactPackageValidation: true,
-      ownerReleaseAuthorizationRequired: true
+      killSwitchRequired: true,
+      rollbackArtifactRequired: true
     }
   };
   assert.equal(isVerifiedCurrentClientCapture(readyShape.currentClientCapture), true);
+  assert.equal(isFinalModelAcceptance(readyShape.product.modelAcceptance), true);
   assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), [],
-    'only complete receipt evidence from the approved main workflow clears the current-client blocker');
+    'one exact final model ACCEPT decision, complete evidence and machine safety contracts clear the release blocker');
+  for (const mutate of [
+    value => ({ ...value, decision: 'PENDING' }),
+    value => ({ ...value, decidedBy: 'someone-else' }),
+    value => ({ ...value, modelIdentitySha256: 'bad' }),
+    value => ({ ...value, qualificationDossierSha256: null }),
+    value => ({ ...value, releasePackageIdentitySha256: 'bad' }),
+    value => ({ ...value, evidenceUrl: 'https://example.com/accept' }),
+    value => ({ ...value, decidedAt: 'not-a-date' })
+  ]) {
+    assert.equal(isFinalModelAcceptance(mutate(readyShape.product.modelAcceptance)), false,
+      'an incomplete or mismatched final decision must not release the model');
+  }
 
   // The real failed 403/no-form collector receipt still has a v3 schema, run
   // identity, artifact and privacy-safe defaults; no positive source evidence
