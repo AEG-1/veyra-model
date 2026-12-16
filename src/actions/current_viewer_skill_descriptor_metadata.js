@@ -593,10 +593,20 @@
       return row.name;
     });
     const expectedSet = new Set(expectedNames);
-    const actualSet = new Set(inventorySkillNames);
     if (expectedSet.size !== expectedNames.length
-        || actualSet.size !== inventorySkillNames.length
-        || inventorySkillNames.some(name => typeof name !== 'string' || !name.trim())
+        || inventorySkillNames.some(name => typeof name !== 'string' || !name.trim())) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+        'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
+    }
+    const actualSet = new Set(inventorySkillNames);
+    // Keep the established per-skill error for a callback that substitutes a
+    // different skill. The new inventory-level error below is reserved for a
+    // previously-bound skill silently disappearing from the later inventory.
+    if (inventorySkillNames.some(name => !expectedSet.has(name))) {
+      throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
+        'runtime inventory contains a skill without exactly one matching pre-callback descriptor');
+    }
+    if (actualSet.size !== inventorySkillNames.length
         || expectedNames.length !== inventorySkillNames.length
         || expectedNames.some(name => !actualSet.has(name))) {
       mismatch('inventory.skillNames', expectedNames.length, inventorySkillNames.length);
