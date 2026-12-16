@@ -242,6 +242,77 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   assert.equal(unresolvedResult.ranking.recommendation.candidateHandle, null);
 }
 
+// A mixed world may retain useful scores for outcome-resolvable siblings,
+ // but one legal action with an unresolved outcome withholds the world-level
+ // recommendation. The unresolved row remains null-scored and independently
+ // identified; the scored sibling's heuristic value is preserved.
+{
+  const mixedUnresolvedSlash = {
+    actionId: 'mixed-unresolved-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    targetId: 'enemy',
+    kind: 'atk',
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'FIXTURE_MIXED_OUTCOME_UNKNOWN',
+    outcomeUnresolvedInputs: ['enemy.attackCore']
+  };
+  const mixedResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet,
+    actorId: 'actor',
+    legalActions: [healActor, mixedUnresolvedSlash],
+    candidateSetProvider() {
+      return { legalActions: [healActor, mixedUnresolvedSlash], complete: true };
+    },
+    policyOptions: {
+      actionResolvers: {
+        Heal({ state, action }) {
+          const afterState = structuredClone(state);
+          const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+          assert.ok(target);
+          target.hp = Math.min(target.maxHP, target.hp + 10);
+          target.alive = target.hp > 0;
+          return { afterState };
+        }
+      }
+    }
+  });
+  assert.equal(mixedResult.probabilitiesAssigned, false);
+  assert.equal(mixedResult.liveSubmissionAuthorized, false);
+  assert.equal(mixedResult.policy.qualifiedWorldCount, 0);
+  assert.equal(mixedResult.policy.abstainedWorldCount, 3);
+  assert.equal(mixedResult.ranking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(mixedResult.ranking.recommendation.candidateHandle, null);
+  assert.ok(mixedResult.worldPolicyEvaluations.every(row =>
+    row.status === 'abstained_unresolved_action_outcome_with_partial_scores'
+      && row.selectionStatus === 'abstain_unresolved_action_outcomes'
+      && row.candidateCount === 2
+      && row.scoreableCandidateCount === 1
+      && row.evaluatorQualification === 'heuristic_reference_only_not_win_probability'
+      && row.candidateScores.length === 2));
+  for (const row of mixedResult.worldPolicyEvaluations) {
+    const scoredSibling = row.candidateScores.find(score =>
+      score.candidateHandle === mixedResult.ranking.rankedCandidates.find(candidate =>
+        candidate.executionKey === score.executionKey)?.candidateHandle);
+    const actualScoredRow = row.candidateScores.find(score =>
+      score.decisionBasis !== 'unresolved_action_outcome');
+    const unresolvedRow = row.candidateScores.find(score =>
+      score.decisionBasis === 'unresolved_action_outcome');
+    assert.ok(actualScoredRow);
+    assert.equal(actualScoredRow.rankingEligible, true);
+    assert.ok(Number.isFinite(actualScoredRow.decisionScore));
+    assert.ok(Number.isSafeInteger(actualScoredRow.rank));
+    assert.ok(unresolvedRow);
+    assert.equal(unresolvedRow.rankingEligible, false);
+    assert.equal(unresolvedRow.decisionScore, null);
+    assert.equal(unresolvedRow.rank, null);
+    assert.equal(unresolvedRow.disposition, 'action_outcome_unresolved');
+    assert.equal(unresolvedRow.reasonCode, 'FIXTURE_MIXED_OUTCOME_UNKNOWN');
+    assert.deepEqual(unresolvedRow.unresolvedInputs, ['enemy.attackCore']);
+    assert.equal(scoredSibling, actualScoredRow);
+  }
+}
+
 // A missing actor mechanic-state input must retain provider candidates but
 // abstain in every world through PolicyRuntime's shared fail-closed boundary.
 {
