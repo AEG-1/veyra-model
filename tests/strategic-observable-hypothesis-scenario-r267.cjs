@@ -544,6 +544,172 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
 }
 
+{
+  // Bleed pair hypotheses use the same source-bound descriptor discipline as
+  // Burn/Frostfire. Missing remains unknown; a present ledger must explicitly
+  // establish both paired fields as absent before a conditional completion.
+  function buildBleedPairProbe(probeBaseline, {
+    path = ['bleedStacks', 'bleedTurns'],
+    value = { bleedStacks: 2, bleedTurns: 1 },
+    suffix = 'pair'
+  } = {}) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-bleed-pair-preclone-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'bleed-pair-provenance',
+        rationale: 'Bleed stacks and owner-turn duration form one atomic state pair; unknown source state remains unobserved.',
+        evidenceRefs: ['src/core/effects.js#addBleed', 'src/core/effects.js#advanceOwnerTurn',
+          'tests/bleed-counter-own-data-contract.cjs'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the baseline without asserting an explicit Bleed absence.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'conditional-bleed-pair',
+            assumption: 'Simulator-only alternative: add the supplied coherent Bleed pair.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{ unitId: 'ally-2', path, op: 'set', value }]
+          }
+        ]
+      }]
+    });
+  }
+
+  for (const field of ['bleedStacks', 'bleedTurns', 'sourceFieldStates']) {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    target.extensionState = {};
+    let getterCalls = 0;
+    const getterValue = field === 'sourceFieldStates'
+      ? { bleedStacks: 'absent', bleedTurns: 'absent' } : (field === 'bleedStacks' ? 2 : 1);
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return getterValue; }
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, field);
+    const beforeKeys = Reflect.ownKeys(target);
+    const extensionStateBefore = target.extensionState;
+    assert.throws(
+      () => buildBleedPairProbe(probe, {
+        path: ['extensionState', field === 'sourceFieldStates' ? 'bleedStacks' : field],
+        suffix: 'hostile-' + field
+      }),
+      field === 'sourceFieldStates'
+        ? /cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance for Bleed/
+        : /cannot inspect accessor-backed or non-enumerable Bleed state/
+    );
+    assert.equal(getterCalls, 0, field + ' getter must not execute during Bleed preflight');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), beforeDescriptor,
+      field + ' source descriptor remains unchanged after rejection');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      field + ' source descriptor surface remains unchanged after rejection');
+    assert.strictEqual(target.extensionState, extensionStateBefore,
+      'preclone Bleed rejection must not replace the nested extension object');
+    assert.deepEqual(target.extensionState, {},
+      'preclone Bleed rejection must leave nested extension state unchanged');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    target.extensionState = {};
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'bleedTurns', {
+      configurable: true,
+      get() { getterCalls += 1; return 1; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(
+      () => buildBleedPairProbe(probe, {
+        path: ['extensionState', 'bleedTurns'],
+        suffix: 'inherited-clock-getter'
+      }),
+      /cannot trust inherited Bleed state bleedTurns/
+    );
+    assert.equal(getterCalls, 0, 'inherited Bleed getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, 'bleedStacks', {
+      configurable: true, enumerable: false, writable: true, value: 0
+    });
+    assert.throws(
+      () => buildBleedPairProbe(probe, { suffix: 'non-enumerable-own-state' }),
+      /cannot inspect accessor-backed or non-enumerable Bleed state bleedStacks/
+    );
+  }
+
+  // A source ledger, when present, must explicitly mark both paired fields
+  // absent. A missing ledger still means unknown and can be explored.
+  {
+    const explicitAbsent = structuredClone(baseline);
+    explicitAbsent.initialState.find(unit => unit.id === 'ally-2').sourceFieldStates = {
+      bleedStacks: 'absent',
+      bleedTurns: 'absent'
+    };
+    const worlds = buildBleedPairProbe(explicitAbsent, { suffix: 'explicit-absent-ledger' });
+    assert.equal(worlds.scenarios.length, 2);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 0);
+    assert.equal(worlds.coverage.probabilitiesAssigned, false);
+  }
+
+  for (const [suffix, ledger] of [
+    ['missing-clock-tag', { bleedStacks: 'absent' }],
+    ['source-present-stack', { bleedStacks: 'number_zero', bleedTurns: 'absent' }]
+  ]) {
+    const probe = structuredClone(baseline);
+    probe.initialState.find(unit => unit.id === 'ally-2').sourceFieldStates = ledger;
+    const worlds = buildBleedPairProbe(probe, { suffix });
+    assert.equal(worlds.scenarios.length, 1,
+      suffix + ' cannot generate a paired completion when absence is not established');
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own-data absent Bleed provenance|cannot overwrite source-present Bleed provenance/);
+  }
+
+  // Caller-supplied pair records are read through own enumerable data
+  // descriptors. A getter or a non-enumerable value is never accepted.
+  {
+    const probe = structuredClone(baseline);
+    let getterCalls = 0;
+    const pair = {};
+    Object.defineProperty(pair, 'bleedStacks', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 2; }
+    });
+    Object.defineProperty(pair, 'bleedTurns', {
+      configurable: true, enumerable: true, writable: true, value: 1
+    });
+    const worlds = buildBleedPairProbe(probe, { value: pair, suffix: 'accessor-pair-value' });
+    assert.equal(worlds.scenarios.length, 1);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.equal(getterCalls, 0, 'Bleed pair accessors must not execute');
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own enumerable data for Bleed field bleedStacks/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const pair = { bleedStacks: 2 };
+    Object.defineProperty(pair, 'bleedTurns', {
+      configurable: true, enumerable: false, writable: true, value: 1
+    });
+    const worlds = buildBleedPairProbe(probe, { value: pair, suffix: 'non-enumerable-pair-value' });
+    assert.equal(worlds.scenarios.length, 1);
+    assert.equal(worlds.coverage.rejectedCombinations.length, 1);
+    assert.match(worlds.coverage.rejectedCombinations[0].reason,
+      /requires own enumerable data for Bleed field bleedTurns/);
+  }
+}
+
 
 /*
  * Burn's clock and two penalty latches are one atomic Engine state. These
@@ -1167,7 +1333,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(sourcePresentBurnSet.coverage.rejectedCombinations.length, 1);
   assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
 
-  // Special Burn fields may only be written as the complete top-level tuple.
+// Special Burn fields may only be written as the complete top-level tuple.
   // A nested generic extension path must not bypass the atomic-field guard.
   for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
     const nestedBaseline = structuredClone(baseline);
@@ -1206,12 +1372,531 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
       field + ' nested-path candidate must be rejected');
     assert.equal(nestedPathResult.coverage.rejectedCombinations.length, 1);
     assert.match(nestedPathResult.coverage.rejectedCombinations[0].reason,
-      /may only set the Burn clock and both penalty latches together/);
+      /may only patch the exact atomic top-level Burn state tuple/);
     assert.deepEqual(nestedBaseline.initialState, before,
       field + ' nested Burn path must not mutate the caller baseline');
     assert.deepEqual(nestedTarget.extensionState, {},
       field + ' nested Burn path must not mutate a generic extension object');
   }
+}
+
+{
+  function buildFrostfireProvenanceProbe(probeBaseline, suffix) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-frostfire-provenance-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'frostfire-source-provenance',
+        rationale: 'Frostfire sensitivity hypotheses cannot turn inherited, accessor-backed, unavailable or incomplete source provenance into an explicit absence claim.',
+        evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#assertFrostfireProvenanceDescriptorsSafe'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the current state without a Frostfire patch.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'historical-rate-candidate',
+            assumption: 'Explore a conditional historical-rate Frostfire candidate only when source provenance permits it.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'ally-2',
+              path: ['frostfireEffects'],
+              op: 'set',
+              value: [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }]
+            }]
+          }
+        ]
+      }]
+    });
+  }
+
+  function buildNestedFrostfireProvenanceProbe(probeBaseline, suffix) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-nested-frostfire-provenance-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'frostfire-nested-source-provenance',
+        rationale: 'Rejected nested Frostfire paths must inspect the original source-state descriptors before any clone can execute accessors.',
+        evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#assertFrostfireProvenanceDescriptorsSafe'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the current baseline.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'nested-frostfire-state',
+            assumption: 'Attempt a rejected nested Frostfire write; it must not cause baseline cloning before provenance checks.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'ally-2',
+              path: ['extensionState', 'frostfireEffects'],
+              op: 'set',
+              value: [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }]
+            }]
+          }
+        ]
+      }]
+    });
+  }
+
+  for (const field of ['frostfireEffects', 'sourceFieldStates']) {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    target.extensionState = {};
+    let getterCalls = 0;
+    const getterValue = field === 'frostfireEffects' ? [] : { frostfireEffects: 'absent' };
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return getterValue; }
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, field);
+    const beforeKeys = Reflect.ownKeys(target);
+    const extensionStateBefore = target.extensionState;
+    assert.throws(
+      () => buildNestedFrostfireProvenanceProbe(probe, 'nested-hostile-baseline-' + field),
+      /cannot inspect accessor-backed or non-enumerable Frostfire/
+    );
+    assert.equal(getterCalls, 0, field + ' getter must not run before nested-path rejection');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), beforeDescriptor,
+      field + ' source accessor must remain unchanged after rejection');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      field + ' descriptor surface must remain unchanged after rejection');
+    assert.strictEqual(target.extensionState, extensionStateBefore,
+      'nested extension target must not be replaced or mutated');
+    assert.deepEqual(target.extensionState, {},
+      'nested extension remains unchanged when pre-clone provenance rejects');
+  }
+
+  // No source ledger is an allowed synthetic baseline for conditional
+  // sensitivity work. It is not an observed absence claim.
+  const noLedger = buildFrostfireProvenanceProbe(structuredClone(baseline), 'no-source-ledger');
+  assert.equal(noLedger.scenarios.length, 2);
+  assert.equal(noLedger.coverage.rejectedCombinations.length, 0);
+  const explicitAbsent = structuredClone(baseline);
+  Object.defineProperty(explicitAbsent.initialState.find(unit => unit.id === 'ally-2'),
+    'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true,
+      value: { frostfireEffects: 'absent' }
+    });
+  const explicitAbsentSet = buildFrostfireProvenanceProbe(explicitAbsent, 'explicit-own-data-absent');
+  assert.equal(explicitAbsentSet.scenarios.length, 2);
+  assert.equal(explicitAbsentSet.coverage.rejectedCombinations.length, 0);
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return { frostfireEffects: 'absent' }; }
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'own-ledger-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire sourceFieldStates/);
+    assert.equal(getterCalls, 0, 'own Frostfire sourceFieldStates getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'sourceFieldStates', {
+      configurable: true,
+      get() { getterCalls += 1; return { frostfireEffects: 'absent' }; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-ledger-accessor'),
+      /cannot trust inherited Frostfire sourceFieldStates provenance/);
+    assert.equal(getterCalls, 0, 'inherited Frostfire sourceFieldStates getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledgerPrototype = Object.create(null);
+    Object.defineProperty(ledgerPrototype, 'frostfireEffects', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true,
+      value: Object.create(ledgerPrototype)
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-ledger-field'),
+      /malformed Frostfire sourceFieldStates provenance/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledger = Object.create(null);
+    let getterCalls = 0;
+    Object.defineProperty(ledger, 'frostfireEffects', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 'absent'; }
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'ledger-field-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire provenance for frostfireEffects/);
+    assert.equal(getterCalls, 0, 'nested Frostfire provenance getter must not execute');
+  }
+
+  for (const [suffix, ledger] of [
+    ['missing-ledger-field', {}],
+    ['unavailable-ledger-field', { frostfireEffects: 'unavailable' }],
+    ['present-ledger-field', { frostfireEffects: 'present' }]
+  ]) {
+    const probe = structuredClone(baseline);
+    Object.defineProperty(probe.initialState.find(unit => unit.id === 'ally-2'),
+      'sourceFieldStates', {
+        configurable: true, enumerable: true, writable: true, value: ledger
+      });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, suffix),
+      /requires own-data absent Frostfire provenance for frostfireEffects|requires explicit absent Frostfire provenance/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledger = Object.create(null);
+    Object.defineProperty(ledger, 'frostfireEffects', {
+      configurable: true, enumerable: true, writable: true, value: 'absent'
+    });
+    let unrelatedGetterCalls = 0;
+    Object.defineProperty(ledger, 'burnTurns', {
+      configurable: true, enumerable: true,
+      get() { unrelatedGetterCalls += 1; return 'absent'; }
+    });
+    const frostfireStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects');
+    const unrelatedStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'burnTurns');
+    target.extensionState = { sentinel: 'unchanged' };
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    const targetDescriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const ledgerDescriptorsBefore = Object.getOwnPropertyDescriptors(ledger);
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'unrelated-ledger-member-accessor'),
+      /requires own enumerable string data in Frostfire sourceFieldStates for burnTurns/
+    );
+    assert.equal(unrelatedGetterCalls, 0,
+      'an unrelated accessor anywhere in sourceFieldStates must reject before the later baseline clone');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), targetDescriptorsBefore,
+      'pre-clone rejection must leave every caller unit field and descriptor unchanged');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(ledger), ledgerDescriptorsBefore,
+      'pre-clone rejection must leave every source ledger field and descriptor unchanged');
+    assert.deepEqual(target.extensionState, { sentinel: 'unchanged' },
+      'unrelated extension state must survive the rejected hypothesis unchanged');
+    assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'sourceFieldStates').value, ledger,
+      'pre-clone rejection must retain the caller ledger identity');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects'), frostfireStateDescriptor,
+      'the valid Frostfire absence marker must remain unchanged');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'burnTurns'), unrelatedStateDescriptor,
+      'the unrelated getter descriptor must remain unchanged');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledgerData = { frostfireEffects: 'absent' };
+    let ownKeysCalls = 0;
+    let frostfireDescriptorCalls = 0;
+    let ordinaryGetCalls = 0;
+    const ledger = new Proxy(ledgerData, {
+      ownKeys(object) {
+        ownKeysCalls += 1;
+        return Reflect.ownKeys(object);
+      },
+      getOwnPropertyDescriptor(object, field) {
+        if (field === 'frostfireEffects') {
+          frostfireDescriptorCalls += 1;
+          // The descriptor snapshot says absent, but a normal [[Get]] would
+          // return a contradictory value. The validator must never perform it.
+          return {
+            configurable: true, enumerable: true, writable: true,
+            value: frostfireDescriptorCalls === 1 ? 'absent' : 'present'
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(object, field);
+      },
+      get(object, field, receiver) {
+        if (field === 'frostfireEffects') {
+          ordinaryGetCalls += 1;
+          throw new Error('Frostfire source-field [[Get]] must not execute');
+        }
+        return Reflect.get(object, field, receiver);
+      }
+    });
+    const extensionState = {};
+    target.extensionState = extensionState;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    const ledgerKeysBefore = Reflect.ownKeys(ledgerData);
+    const markerBefore = Object.getOwnPropertyDescriptor(ledgerData, 'frostfireEffects');
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'stateful-proxy-ledger'),
+      /ordinary cloneable Frostfire sourceFieldStates record/
+    );
+    assert.equal(ownKeysCalls, 1,
+      'the complete sourceFieldStates key set must be captured once before cloning');
+    assert.equal(frostfireDescriptorCalls, 1,
+      'the explicit absent marker must come from the single own-data descriptor snapshot');
+    assert.equal(ordinaryGetCalls, 0,
+      'the divergent Proxy [[Get]] must never execute during admission or rejection');
+    assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'sourceFieldStates').value, ledger,
+      'the caller baseline must retain the original Proxy ledger reference');
+    assert.deepEqual(Reflect.ownKeys(ledgerData), ledgerKeysBefore,
+      'Proxy rejection must not alter the source ledger key set');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledgerData, 'frostfireEffects'), markerBefore,
+      'Proxy rejection must not alter the source marker');
+    assert.strictEqual(target.extensionState, extensionState,
+      'Proxy rejection must not replace the caller extension state');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    Object.defineProperty(target, 'frostfireEffects', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return []; }
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'own-state-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire state/);
+    assert.equal(getterCalls, 0, 'own Frostfire state getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, 'frostfireEffects', {
+      configurable: true, enumerable: true, writable: true, value: []
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'source-present-own-state'),
+      /cannot overwrite source-present Frostfire state/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'frostfireEffects', {
+      configurable: true,
+      get() { getterCalls += 1; return []; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-state-accessor'),
+      /cannot trust inherited Frostfire state/);
+    assert.equal(getterCalls, 0, 'inherited Frostfire state getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let prototypeLookupCount = 0;
+    let protectedGetCalls = 0;
+    function freshPrototype() {
+      return new Proxy({}, {
+        getPrototypeOf() {
+          prototypeLookupCount += 1;
+          return freshPrototype();
+        }
+      });
+    }
+    const hostileUnit = new Proxy(target, {
+      getPrototypeOf() {
+        prototypeLookupCount += 1;
+        return freshPrototype();
+      },
+      get(object, property, receiver) {
+        if (['frostfireEffects', 'sourceFieldStates'].includes(property)) {
+          protectedGetCalls += 1;
+          throw new Error('Frostfire provenance [[Get]] must not execute');
+        }
+        return Reflect.get(object, property, receiver);
+      }
+    });
+    probe.initialState[probe.initialState.indexOf(target)] = hostileUnit;
+    const before = JSON.stringify(probe);
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'unbounded-fresh-prototype-proxy'),
+      /unreadable or unbounded inherited Frostfire provenance for frostfireEffects/
+    );
+    assert.equal(prototypeLookupCount, 65,
+      'Frostfire inherited provenance walk must stop at the 64-prototype bound');
+    assert.equal(protectedGetCalls, 0,
+      'Frostfire provenance rejection must never use property [[Get]]');
+    assert.equal(JSON.stringify(probe), before,
+      'hostile Frostfire prototype inspection must not mutate the caller baseline');
+  }
+}
+
+
+// Burn tuple, Bleed pair and Frostfire effect keys are special state and may never be
+// reached through a nested generic extension path. Reject before cloning or
+// mutating any world, and preserve the caller's entire baseline.
+function assertNestedSpecialStatePathRejected(field, path, value, expectedMessage) {
+  const scenario = structuredClone(baseline);
+  const target = scenario.initialState.find(unit => unit.id === 'ally-2');
+  target.extensionState = {};
+  const before = structuredClone(scenario.initialState);
+  const result = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-' + field + '-nested-path-bypass-canary',
+    baselineScenario: scenario,
+    hypothesisGroups: [{
+      id: field + '-atomic-path-canary',
+      rationale: 'Special mechanic state cannot be patched through a nested generic path.',
+      evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#applyHypothesisStatePatch'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Retain the original state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'nested-special-state',
+          assumption: 'Attempt an invalid nested write to a special mechanic field.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'ally-2', path, op: 'set', value }]
+        }
+      ]
+    }]
+  });
+  assert.equal(result.scenarios.length, 1, field + ' nested-path candidate must be rejected');
+  assert.equal(result.coverage.rejectedCombinations.length, 1);
+  assert.match(result.coverage.rejectedCombinations[0].reason, new RegExp(expectedMessage));
+  assert.deepEqual(scenario.initialState, before, field + ' nested path must not mutate the caller baseline');
+  assert.deepEqual(target.extensionState, {}, field + ' nested path must not mutate a generic extension object');
+}
+assertNestedSpecialStatePathRejected(
+  'frostfire', ['extensionState', 'frostfireEffects'],
+  [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }],
+  'may only patch the exact atomic top-level Frostfire effect record');
+assertNestedSpecialStatePathRejected(
+  'burn', ['extensionState', 'burnTurns'], 1,
+  'may only patch the exact atomic top-level Burn state tuple');
+assertNestedSpecialStatePathRejected(
+  'bleed-stack', ['extensionState', 'bleedStacks'], 1,
+  'may only patch the exact atomic top-level Bleed state pair');
+assertNestedSpecialStatePathRejected(
+  'bleed-clock', ['extensionState', 'bleedTurns'], 1,
+  'may only patch the exact atomic top-level Bleed state pair');
+
+/* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
+{
+ const profiles = require('../data/unit_frostfire_profiles.json');
+ assert.deepEqual(profiles.provenance.candidateRates, [0.03,0.04,0.05,0.06,0.075,0.08,0.1,0.12,0.13,0.15]);
+ assert.deepEqual(profiles.provenance.durationTurns,[2]);
+ const options = [{"id":"rate-unobserved-baseline","assumption":"Keep the missing Frostfire result unobserved; do not convert absence to zero.","evidenceClass":"observed_context","patches":[]},{"id":"historical-candidate-rate-0p03","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.03; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":3,"totalDamage":3,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p04","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.04; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":4,"totalDamage":4,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p05","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.05; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":5,"totalDamage":5,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p06","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.06; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":6,"totalDamage":6,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p075","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.075; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":7,"totalDamage":7,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p08","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.08; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":8,"totalDamage":8,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p1","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.1; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":10,"totalDamage":10,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p12","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.12; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":12,"totalDamage":12,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p13","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.13; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":13,"totalDamage":13,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p15","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.15; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":15,"totalDamage":15,"turns":2,"turnsRemaining":2}]}]}];
+ const damageInput = 100;
+ const worlds = buildHypothesisCompletionSetR267({
+  hypothesisSetId:'r267-frostfire-historical-rate-sensitivity-not-current-loadout',
+  baselineScenario:structuredClone(baseline),
+  hypothesisGroups:[{id:'frostfire-non-aegis-application-rate',
+   rationale:'The historic profile defines floor(target_damage_dealt * unit_rate) for non-Aegis Frostfire and two owner turns. The candidate rates are cohort alternatives, not authenticated current loadout. Aegis redirected-damage denominators remain excluded.',
+   evidenceRefs:['data/unit_frostfire_profiles.json','docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md','tests/frostfire-state-boundary-r548.cjs','tests/frostfire-profile-current-loadout-gate-r549.cjs','src/core/effects.js#addFrostfire','src/core/effects.js#tickFrostfireWhenDue'],
+   options}]
+ });
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.hiddenStateSet.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(worlds.coverage.truncated,false);
+ const candidates=[{actionId:'slash-a',actorId:'paladin-1',targetId:'enemy-1',skill:{name:'Slash'}},{actionId:'slash-b',actorId:'paladin-1',targetId:'enemy-2',skill:{name:'Slash'}}];
+ const before=JSON.stringify(candidates);
+ const ranking=scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet},
+  actorId:'paladin-1',legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(JSON.stringify(candidates),before);
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.coverage.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(ranking.status,'conditional_live_analysis');
+ assert.equal(ranking.candidateSetUnchangedAcrossWorlds,true);
+ assert.equal(ranking.worldCount,11);
+ assert.equal(ranking.hiddenStateSet.complete,false);
+ assert.equal(ranking.probabilitiesAssigned,false);
+ assert.equal(ranking.recommendation.status,'conditional_live_candidate_in_incomplete_hypothesis_set');
+ assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(ranking.recommendation.hypothesisSetComplete,false);
+ assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(ranking.liveSubmissionAuthorized,false);
+
+ // The coverage-aware consumer must not promote the minimum over these eleven
+ // historical alternatives to a global worst case while the current actor
+ // Frostfire rate remains unauthenticated.
+ const coverageRanking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{
+   scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),
+   hiddenStateSet:{
+    schema:'veyra.research.hidden_state_completion_set.r267.v1',
+    complete:false,
+    probabilitiesAssigned:false,
+    evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+   },
+   coverage:{
+    truncated:false,
+    generatedScenarioCount:worlds.scenarios.length,
+    theoreticalScenarioCount:worlds.scenarios.length,
+    optionCoverageComplete:true,
+    mechanicCoverageComplete:false,
+    unmodeledMechanics:[{
+     mechanic:'Frostfire current actor rate',
+     recipientId:'ally-2',
+     disposition:'current_actor_loadout_not_authenticated',
+     rationale:'The historical cohort rates are sensitivity alternatives only; exact current actor/loadout is not authenticated.',
+     evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+    }]
+   }
+  },
+  actorId:'paladin-1',
+  legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(coverageRanking.status,'conditional_live_analysis');
+ assert.equal(coverageRanking.worldCount,11);
+ assert.equal(coverageRanking.hypothesisSet.scenarioCoverage.complete,true);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.complete,false);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
+ assert.equal(coverageRanking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
+ assert.equal(coverageRanking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(coverageRanking.recommendation.mechanicCoverageComplete,false);
+ assert.equal(coverageRanking.recommendation.modeledWorldCount,11);
+ assert.equal(coverageRanking.recommendation.conditionalModeledScore,1);
+ assert.equal(Object.hasOwn(coverageRanking.recommendation,'worstCaseScore'),false);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>Number.isFinite(row.evaluatedMinimumScore)),true);
+ assert.equal(coverageRanking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(coverageRanking.liveSubmissionAuthorized,false);
+ for(const world of worlds.scenarios){
+  const targetState=world.initialState.find(unit=>unit.id==='ally-2');
+  const unit=effects.makeCombatant({id:'ally-2',side:'ally',maxHP:10000,hp:10000,shield:0,resource:0,resourceMax:100,tokens:40,tokensMax:40});
+  if(Object.hasOwn(targetState,'frostfireEffects')) unit.frostfireEffects=structuredClone(targetState.frostfireEffects);
+  const first=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  if(!Object.hasOwn(targetState,'frostfireEffects')){assert.equal(first,undefined);continue;}
+  const rateText=world.hypothesisTrace[0].optionId.replace('historical-candidate-rate-','').replace('p','.');
+  const total=Math.floor(damageInput*Number(rateText));
+  assert.ok(first);
+  assert.equal(first.dealt,Math.round(total/2));
+  assert.equal(unit.frostfireEffects[0].remainingDamage,total-first.dealt);
+  effects.advanceOwnerTurn(unit);
+  const second=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  assert.ok(second);
+  assert.equal(second.dealt,total-first.dealt);
+  assert.equal(unit.frostfireEffects.length,0);
+ }
+ console.log('R267 Frostfire sensitivity passed: 10 historical rates remain unweighted alternatives; current loadout is not promoted; candidate set is unchanged.');
 }
 
 console.log('R267 hypothesis scenario contract passed');
