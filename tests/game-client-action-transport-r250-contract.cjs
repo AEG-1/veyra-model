@@ -8334,6 +8334,56 @@ async function main() {
     }, 'descriptor mismatch must stop before scoring and transport');
   }
 
+  // A descriptor removed after the pre-callback capture must not turn into
+  // a validly smaller inventory. Exercise the maintained transport → R244
+  // reader → Native catalog path, not only the R420 helper in isolation.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills.push({
+      id: 'live-slash-added',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    });
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        payload.me.skills.pop();
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider(...args) {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.provider(...args);
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('shadow release lock must prevent submission');
+        }
+      }
+    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'inventory.skillNames',
+    'a callback-removed skill must not silently shrink the same-response runtime inventory');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'inventory drift must stop before candidate scoring or transport');
+  }
+
   // Event-only R246 extraction must not re-read the display roster after
   // R244/R245 have already consumed their own conditional own-data snapshot.
   // In particular, role is an R246 display field but an unused R245 fallback
