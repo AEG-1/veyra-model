@@ -1286,6 +1286,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       candidateSetSha256: Learning.digest({ legal: matchId }), candidateCount: 2 };
     return [0, 1].map(candidate => ({
       schema: R419.CANDIDATE_CONTINUATION_ROW_SCHEMA, target: R419.CANDIDATE_CONTINUATION_TARGET,
+      labelSource: contract.labelSource,
       receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
       rootActionSemantics: contract.rootActionSemantics,
       targetPolicySemantics: contract.targetPolicySemantics,
