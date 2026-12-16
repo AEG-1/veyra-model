@@ -19,8 +19,8 @@ on:
   workflow_dispatch:
     inputs:
       training_run_id:
-        description: Successful main R557 v3 training workflow run ID
-        required: true
+        description: Optional latest successful main R557 v3 training workflow run ID (must equal latest)
+        required: false
         default: ""
   workflow_run:
     workflows: ["VEYRA preregistered model training and evaluation"]
@@ -28,6 +28,7 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -35,15 +36,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # PR-controlled source, build and contract tests receive a read-only token.
-  # They cannot create the global one-shot tag or mutate repository contents.
-  model-selection-contracts:
-    name: Validate R494 model-selection contracts (read-only)
+  pull-request-validation:
+    name: Read-only PR build and model-selection contracts
     if: ${{ github.event_name == 'pull_request' }}
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +55,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install exact package graph and refresh deterministic build
+      - name: Verify source manifests and deterministic build
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/refresh-source-manifests.js
@@ -67,20 +67,18 @@ jobs:
           node tests/plan07-model-selection-runner-r494.cjs
           node tests/plan07-model-selection-readiness-r494.cjs
 
-  # Only trusted main/dispatch events get a write token. The PR job above never
-  # shares this permission boundary with branch-controlled code.
-  model-selection:
-    name: Freeze and execute policy-matched R494 WPR selection
-    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+  execute-model-selection:
+    name: Trusted main-only R494 WPR model selection
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       actions: read
       contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: refs/heads/main
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -88,7 +86,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install exact package graph and refresh deterministic build
+      - name: Verify main source manifests and deterministic build
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/refresh-source-manifests.js
@@ -100,8 +98,7 @@ jobs:
           node tests/plan07-model-selection-runner-r494.cjs
           node tests/plan07-model-selection-readiness-r494.cjs
 
-      - name: Resolve successful main training artifact run
-        if: ${{ github.event_name != 'pull_request' }}
+      - name: Resolve latest successful main training workflow run
         id: training
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,32 +107,55 @@ jobs:
           WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
+          RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/447957755/runs?branch=main&per_page=100")"
+          LATEST="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$RUNS")"
+          if [[ -z "$LATEST" || "$LATEST" == "null" ]]; then
+            echo "No main R557 v3 training workflow run is available." >&2
+            exit 1
+          fi
+          LATEST_ID="$(jq -r '.id' <<<"$LATEST")"
+          LATEST_STATUS="$(jq -r '.status' <<<"$LATEST")"
+          LATEST_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$LATEST")"
+          if [[ "$LATEST_STATUS" != "completed" || "$LATEST_CONCLUSION" != "success" ]]; then
+            echo "The latest main R557 v3 training run is not successful; refusing to fall back to an older receipt." >&2
+            exit 1
+          fi
           case "$EVENT_NAME" in
-            workflow_run) RUN_ID="$WORKFLOW_RUN_ID" ;;
-            workflow_dispatch) RUN_ID="$INPUT_RUN_ID" ;;
-            push)
-              # Resolve the newest successful main training run at execution
-              # time. Never pin a historical artifact ID in the workflow.
-              RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/plan07-stage-d-training.yml/runs?branch=main&per_page=100")"
-              RUN_ID="$(jq -r '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success" and .name == "VEYRA preregistered model training and evaluation")] | sort_by(.run_number) | last | .id // empty' <<<"$RUNS")"
-              if [[ -z "$RUN_ID" ]]; then
-                echo "No successful main R557 v3 training receipt exists yet; no selection roots were accessed." >&2
+            workflow_run)
+              RUN_ID="$WORKFLOW_RUN_ID"
+              if [[ "$RUN_ID" != "$LATEST_ID" ]]; then
+                echo "A newer main training run exists; wait for its completion event instead of using a stale candidate." >&2
                 exit 1
               fi
               ;;
-            *) echo "Unsupported event for one-shot execution: $EVENT_NAME" >&2; exit 1 ;;
+            workflow_dispatch)
+              RUN_ID="$LATEST_ID"
+              if [[ -n "$INPUT_RUN_ID" && "$INPUT_RUN_ID" != "$LATEST_ID" ]]; then
+                echo "The supplied run ID is not the latest successful main training run." >&2
+                exit 1
+              fi
+              ;;
+            push)
+              RUN_ID="$LATEST_ID"
+              ;;
+            *)
+              echo "Unsupported event for one-shot execution: $EVENT_NAME" >&2
+              exit 1
+              ;;
           esac
           META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
           HEAD_BRANCH="$(jq -r '.head_branch // empty' <<<"$META")"
           CONCLUSION="$(jq -r '.conclusion // empty' <<<"$META")"
           HEAD_SHA="$(jq -r '.head_sha // empty' <<<"$META")"
-          WORKFLOW_NAME="$(jq -r '.name // empty' <<<"$META")"
-          if [[ "$HEAD_BRANCH" != "main" || "$CONCLUSION" != "success" || -z "$HEAD_SHA" ]]; then
-            echo "Training run must be a successful main-branch run with a fixed head SHA." >&2
+          WORKFLOW_ID="$(jq -r '.workflow_id' <<<"$META")"
+          if [[ "$HEAD_BRANCH" != "main" || "$CONCLUSION" != "success" \
+              || "$WORKFLOW_ID" != "447957755" || -z "$HEAD_SHA" ]]; then
+            echo "Training run identity is not a successful main R557 v3 workflow." >&2
             exit 1
           fi
-          if [[ "$WORKFLOW_NAME" != "VEYRA preregistered model training and evaluation" ]]; then
-            echo "Unexpected source workflow: $WORKFLOW_NAME" >&2
+          git fetch origin main --no-tags
+          if ! git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+            echo "Training source commit is not an ancestor of current main." >&2
             exit 1
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
@@ -144,7 +164,6 @@ jobs:
           echo "prereg_artifact=veyra-plan07-r557-v3-training-preregistration-$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Reject an already-reserved selection tag or artifact
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -162,7 +181,6 @@ jobs:
           fi
 
       - name: Download immutable training receipt and preregistration
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -183,7 +201,6 @@ jobs:
           echo "PREREG_FILE=$PREREG_FILE" >> "$GITHUB_ENV"
 
       - name: Build the exact immutable R557 training source tree
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           TRAINING_HEAD_SHA: ${{ steps.training.outputs.head_sha }}
         run: |
@@ -198,7 +215,6 @@ jobs:
           echo "VEYRA_SELECTION_SOURCE_ROOT=$TRAINING_SOURCE" >> "$GITHUB_ENV"
 
       - name: Freeze exact candidate manifest without generating roots
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
@@ -210,7 +226,6 @@ jobs:
             --plan-output "$RUNNER_TEMP/r494-model-selection-plan.json"
 
       - name: Retain immutable pre-read candidate plan
-        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-model-selection-plan-${{ github.run_id }}
@@ -219,7 +234,6 @@ jobs:
           retention-days: 30
 
       - name: Reserve the one-shot attempt before generating any selection root
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
@@ -232,7 +246,6 @@ jobs:
             --attempt-marker "$RUNNER_TEMP/r494-model-selection-attempt.json"
 
       - name: Publish the global no-repeat attempt marker
-        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-selection-attempt-r494
@@ -241,7 +254,6 @@ jobs:
           retention-days: 90
 
       - name: Create permanent one-shot reservation tag
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -251,7 +263,6 @@ jobs:
             -f sha="${{ steps.training.outputs.head_sha }}"
 
       - name: Execute only the frozen model-selection partition
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
@@ -266,7 +277,7 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/r494-model-selection.log"
 
       - name: Retain immutable model-selection receipt
-        if: ${{ success() && github.event_name != 'pull_request' }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-model-selection-r494-${{ steps.training.outputs.head_sha }}
@@ -275,7 +286,7 @@ jobs:
           retention-days: 90
 
       - name: Retain one-shot execution log
-        if: ${{ always() && github.event_name != 'pull_request' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-model-selection-log-${{ github.run_id }}
