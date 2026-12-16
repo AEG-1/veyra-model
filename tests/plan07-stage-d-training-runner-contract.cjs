@@ -23,96 +23,32 @@ const rootManifest = require('../data/plan07_simulator_root_seed_manifest_r557_v
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);
 
-// Gate 0 approval is the actual #488 comment, not metadata copied into the lock.
-const evidenceCommentId = 488123456;
-const evidenceUrl = 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-' + evidenceCommentId;
-const evidenceCreatedAt = '2026-12-10T12:00:00Z';
-const evidenceBody = [
-  'Decision: APPROVED',
-  'Scope: training_only_development',
-  'Reviewed Identity SHA-256: ' + proposedLock.identitySha256,
-  'Reviewed Stage D Protocol SHA-256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
-].join('\n');
-const validEvidenceComment = {
-  id: evidenceCommentId,
-  issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/488',
-  html_url: evidenceUrl,
-  user: { login: 'AEG-1' },
-  body: evidenceBody,
-  created_at: evidenceCreatedAt,
-  updated_at: evidenceCreatedAt
-};
-const validApproval = {
-  issueNumber: 488,
-  decision: 'APPROVED',
-  scope: 'training_only_development',
-  reviewerLogin: 'AEG-1',
-  evidenceUrl,
-  reviewedIdentitySha256: proposedLock.identitySha256,
-  reviewedProtocolSha256: proposedLock.protocolIdentity.stageDProtocolSha256,
-  approvedAt: evidenceCreatedAt
-};
-const makeEvidenceFetch = comment => async (url, options) => {
-  assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + evidenceCommentId);
-  assert.equal(options.method, 'GET');
-  assert.equal(options.headers.Authorization, 'Bearer test-read-only-token');
-  assert.equal(options.headers.Accept, 'application/vnd.github+json');
-  return { ok: true, json: async () => structuredClone(comment) };
-};
-const evidenceVerified = await Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
-  fetchImpl: makeEvidenceFetch(validEvidenceComment),
-  githubToken: 'test-read-only-token'
-});
-assert.equal(evidenceVerified.commentId, evidenceCommentId);
-assert.equal(evidenceVerified.reviewerLogin, 'AEG-1');
-await assert.rejects(
-  Runner.verifyTrainingRunApprovalEvidence({ ...validApproval, evidenceUrl: 'https://github.com/AEG-1/veyra-model/issues/488' }, proposedLock, {
-    fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: 'test-read-only-token'
-  }),
-  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
-  'an approval without an issue-comment ID must not authorize the training run'
-);
-await assert.rejects(
-  Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
-    fetchImpl: async () => ({ ok: false, status: 404 }), githubToken: 'test-read-only-token'
-  }),
-  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
-  'a missing GitHub comment must not authorize the training run'
-);
-await assert.rejects(
-  Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
-    fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: ''
-  }),
-  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
-  'approval verification requires a read-only GitHub token'
-);
-for (const [label, mutate] of [
-  ['missing comment', comment => ({ ...comment, id: evidenceCommentId + 1 })],
-  ['wrong issue', comment => ({ ...comment, issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/489' })],
-  ['wrong comment URL', comment => ({ ...comment, html_url: 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-999' })],
-  ['mismatched author', comment => ({ ...comment, user: { login: 'someone-else' } })],
-  ['no explicit approval', comment => ({ ...comment, body: comment.body.replace('APPROVED', 'REVIEWED') })],
-  ['contradictory duplicate decision', comment => ({ ...comment, body: comment.body + '\nDecision: REJECTED' })],
-  ['unlabelled identity digest', comment => ({ ...comment, body: comment.body.replace('Reviewed Identity SHA-256: ', 'Context: ') })],
-  ['wrong scope', comment => ({ ...comment, body: comment.body.replace('training_only_development', 'all_stages') })],
-  ['missing identity digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.identitySha256, '0'.repeat(64)) })],
-  ['missing protocol digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.protocolIdentity.stageDProtocolSha256, '0'.repeat(64)) })],
-  ['timestamp mismatch', comment => ({ ...comment, created_at: '2026-12-10T12:00:01Z' })],
-  ['edited approval comment', comment => ({ ...comment, updated_at: '2026-12-10T12:00:01Z' })],
-  ['known contributor author', comment => ({ ...comment, user: { login: 'replithater' } })]
-]) {
-  await assert.rejects(
-    Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
-      fetchImpl: makeEvidenceFetch(mutate(validEvidenceComment)),
-      githubToken: 'test-read-only-token'
-    }),
-    error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
-    label + ' must not authorize the training run'
-  );
-}
-assert.equal(proposedLock.status, 'draft_pending_issue_488_approval');
-assert.equal(proposedLock.executionAuthorized, false);
+// Training is automatically preregistered from exact source/provider/budget identities.
+// No owner comment, reviewer identity or GitHub approval lookup is part of the runner lock.
+assert.equal(proposedLock.schema, 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2');
+assert.equal(proposedLock.status, 'preregistered');
 assert.equal(proposedLock.approval, undefined);
+const preregisteredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-preregistered-'));
+const preregisteredPath = path.join(preregisteredDir, 'training-lock.json');
+fs.writeFileSync(preregisteredPath, JSON.stringify(proposedLock));
+const verifiedPreregistration = await Runner.validateTrainingRunLock(api, preregisteredPath);
+assert.equal(verifiedPreregistration.status, 'preregistered');
+assert.equal(verifiedPreregistration.lockSha256, proposedLock.lockSha256);
+assert.equal(verifiedPreregistration.identitySha256, proposedLock.identitySha256);
+assert.equal(verifiedPreregistration.approval, undefined);
+const stalePreregistration = { ...structuredClone(proposedLock), budgets: { ...proposedLock.budgets, selfPlay: { ...proposedLock.budgets.selfPlay, maxPairs: 13 } } };
+fs.writeFileSync(preregisteredPath, JSON.stringify(stalePreregistration));
+await assert.rejects(Runner.validateTrainingRunLock(api, preregisteredPath),
+  error => error?.code === 'STAGE_D_LOCK_IDENTITY_MISMATCH',
+  'a preregistration with a changed budget must be rejected before data access');
+fs.writeFileSync(preregisteredPath, JSON.stringify({ ...proposedLock, lockSha256: '0'.repeat(64) }));
+await assert.rejects(Runner.validateTrainingRunLock(api, preregisteredPath),
+  error => error?.code === 'STAGE_D_LOCK_DIGEST_MISMATCH',
+  'a preregistration with a forged digest must be rejected');
+await assert.rejects(Runner.validateTrainingRunLock(api, path.join(preregisteredDir, 'missing.json')),
+  error => error?.code === 'STAGE_D_LOCK_MISSING',
+  'a missing preregistration must be reported');
+fs.rmSync(preregisteredDir, { recursive: true, force: true });
 assert.equal(proposedLock.frozenScope, 'training_only_development');
 assert.equal(proposedLock.r557.rootGeneratorVersion, rootManifest.rootGeneratorVersion);
 assert.equal(proposedLock.r557.rootGeneratorId, rootManifest.rootGeneratorId,
@@ -133,14 +69,6 @@ assert.equal(proposedLock.dataAccess.productionActivation, false);
 assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
 
-assert.equal(Runner.isTrainingLockDecisionAuthority('AEG-1'), true,
-  'the repository owner can freeze the exact Gate 0 training-only lock');
-assert.equal(Runner.isTrainingLockDecisionAuthority('aeg-1'), true,
-  'the owner login check is case-insensitive');
-for (const login of ['WerewuIf', 'replithater', 'dusk-wolf', 'independent-reviewer', ' aeg-1 ']) {
-  assert.equal(Runner.isTrainingLockDecisionAuthority(login), false,
-    login + ' cannot substitute for the repository owner Gate 0 decision');
-}
 for (const login of ['WerewuIf', 'replithater', 'dusk-wolf', 'AEG-1']) {
   assert.equal(Runner.isProjectReviewerLogin(login), true,
     login + ' is a member of the active project team and may peer-review an unassigned workstream');
@@ -152,16 +80,16 @@ for (const login of ['independent-reviewer', 'outsider', ' dusk-wolf ']) {
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
 assert.equal(proposedLock.budgets.candidateWpr, undefined,
-  'the current Gate 0 draft does not authorize an additional candidate-vs-baseline tournament');
+  'the current preregistration does not include an additional candidate-vs-baseline tournament');
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
 assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
 assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);
 assert.throws(() => Runner.parseArgs(['--max-pairs', '1']),
   error => error?.code === 'STAGE_D_ARGUMENT_INVALID',
-  'runtime pair-budget overrides must not diverge from the frozen lock');
+  'runtime pair-budget overrides must not diverge from the preregistered identity');
 assert.throws(() => Runner.parseArgs(['--max-plies', '80']),
   error => error?.code === 'STAGE_D_ARGUMENT_INVALID',
-  'runtime ply-budget overrides must not diverge from the frozen lock');
+  'runtime ply-budget overrides must not diverge from the preregistered identity');
 
 const skillBook = require('../data/skill_book.json');
 const candidateBinding = Runner.createCandidateCoverageBinding(api);
@@ -1003,32 +931,17 @@ await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, missingRec
   error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
   'an absent peer-reviewed coverage receipt must not authorize Stage D');
 
-// Exercise the second production gate even when protected main intentionally
-// has no frozen lock file. The fixture is synthetic and only stubs the exact
-// read-only #488 approval comment; the absent #489 receipt must stop both
-// production entry points before prepareTrainingRunInputsInternal can build
-// an R557 root bundle.
-const dualGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r488-r489-dual-gate-'));
-const dualGateLockPath = path.join(dualGateDir, 'approved-training-lock.json');
-const syntheticApprovedLock = {
-  ...structuredClone(proposedLock),
-  status: 'frozen',
-  executionAuthorized: true,
-  approval: validApproval
-};
-delete syntheticApprovedLock.lockSha256;
-const LearningForLockDigest = require('../training/pipeline/engine_selfplay_learning.js');
-syntheticApprovedLock.lockSha256 = LearningForLockDigest.digest(syntheticApprovedLock);
-fs.writeFileSync(dualGateLockPath, JSON.stringify(syntheticApprovedLock));
+// The exact preregistration is machine-generated and checked without an owner
+// comment or GitHub read. R509 candidate coverage remains a separate technical
+// evidence requirement and is tested independently below.
+const dualGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-r489-separate-'));
+const dualGateLockPath = path.join(dualGateDir, 'preregistered-training-lock.json');
+fs.writeFileSync(dualGateLockPath, JSON.stringify(proposedLock));
 
 const originalGlobalFetch = globalThis.fetch;
 const originalGithubToken = process.env.GITHUB_TOKEN;
-let gate0ApprovalCommentReads = 0;
+let unexpectedGithubReads = 0;
 let rootProviderInitializations = 0;
-// The maintained API is frozen and exports this function as a
-// non-configurable, non-writable own property. Shadow it on an inheriting
-// test wrapper instead of Proxy-wrapping the frozen property (which violates
-// the Proxy get invariant).
 const rootGuardApi = Object.create(api);
 Object.defineProperty(rootGuardApi, 'createVeyraOfflineSelfPlayNativeLegalActionProviderR501', {
   configurable: true,
@@ -1037,31 +950,28 @@ Object.defineProperty(rootGuardApi, 'createVeyraOfflineSelfPlayNativeLegalAction
     return Reflect.apply(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501, api, args);
   }
 });
-const fetchGate0Approval = makeEvidenceFetch(validEvidenceComment);
-globalThis.fetch = async (url, options) => {
-  gate0ApprovalCommentReads += 1;
-  return fetchGate0Approval(url, options);
+globalThis.fetch = async () => {
+  unexpectedGithubReads += 1;
+  throw new Error('training preregistration must not require owner approval or a GitHub comment lookup');
 };
-process.env.GITHUB_TOKEN = 'test-read-only-token';
+delete process.env.GITHUB_TOKEN;
 try {
-  const verifiedSyntheticLock = await Runner.validateTrainingRunLock(rootGuardApi, dualGateLockPath);
-  assert.equal(verifiedSyntheticLock.status, 'frozen');
-  assert.equal(verifiedSyntheticLock.executionAuthorized, true);
-  assert.equal(gate0ApprovalCommentReads, 1,
-    'the synthetic frozen lock must verify its exact repository-owner #488 decision comment');
-  const lockValidationProviderCount = rootProviderInitializations;
-  assert.equal(lockValidationProviderCount, 1,
-    'the approved-lock identity check constructs exactly one provider for its frozen identity');
+  const verifiedLock = await Runner.validateTrainingRunLock(rootGuardApi, dualGateLockPath);
+  assert.equal(verifiedLock.status, 'preregistered');
+  assert.equal(verifiedLock.approval, undefined);
+  assert.equal(unexpectedGithubReads, 0,
+    'validating the exact protocol identity never fetches or requires an owner decision comment');
+  const lockProviderCount = rootProviderInitializations;
+  assert.equal(lockProviderCount, 1,
+    'preregistration identity is derived from one canonical provider instance');
 
   await assert.rejects(
     Runner.prepareTrainingRunInputs(rootGuardApi, dualGateLockPath, missingReceiptPath),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'an owner-approved #488 lock alone must not reach production root preparation without #489'
-  );
-  assert.equal(gate0ApprovalCommentReads, 2,
-    'prepareTrainingRunInputs must verify Gate 0 before failing at the separate #489 receipt gate');
-  assert.equal(rootProviderInitializations, lockValidationProviderCount + 1,
-    'prepareTrainingRunInputs may reconstruct the lock identity but must not initialize any cell providers or build R557 roots before #489 passes');
+    'missing R509 coverage must block the affected training claim independently of owner approval');
+  assert.equal(unexpectedGithubReads, 0);
+  assert.equal(rootProviderInitializations, lockProviderCount + 1,
+    'the runner may reconstruct the identity but must not prepare R557 roots before candidate coverage passes');
 
   const providerCountBeforeDirectRun = rootProviderInitializations;
   await assert.rejects(
@@ -1070,12 +980,10 @@ try {
       candidateCoverageReceiptPath: missingReceiptPath
     }),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'direct runTrainingRun must independently enforce #489 after a valid #488 approval'
-  );
-  assert.equal(gate0ApprovalCommentReads, 3,
-    'runTrainingRun must also verify Gate 0 before failing at the separate #489 receipt gate');
+    'direct training entry must independently enforce the technical R509 evidence requirement');
+  assert.equal(unexpectedGithubReads, 0);
   assert.equal(rootProviderInitializations, providerCountBeforeDirectRun + 1,
-    'runTrainingRun must not invoke the internal R557 root preparer or initialize per-cell providers before #489 passes');
+    'direct training must not prepare roots before the R509 evidence check passes');
 } finally {
   globalThis.fetch = originalGlobalFetch;
   if (originalGithubToken == null) delete process.env.GITHUB_TOKEN;
@@ -1086,26 +994,25 @@ try {
 if (!fs.existsSync(lockPath)) {
   await assert.rejects(Runner.validateTrainingRunLock(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'the identity proposal must not authorize training by itself');
+    'training requires the exact automatically generated preregistration');
   await assert.rejects(Runner.prepareTrainingRunInputs(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'root production must fail closed until the frozen identity lock is committed');
+    'root production must fail closed until the preregistration is available');
   await assert.rejects(Runner.runTrainingRun(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'the execution entrypoint must fail at Gate 0 before any root preparation');
+    'the execution entrypoint must fail before root preparation when no preregistration exists');
   console.log('VEYRA_TRAINING_LOCK_BEGIN');
   console.log(JSON.stringify(proposedLock));
   console.log('VEYRA_TRAINING_LOCK_END');
 } else {
   const approvedLock = await Runner.validateTrainingRunLock(api);
-  assert.equal(approvedLock.status, 'frozen');
-  assert.equal(approvedLock.executionAuthorized, true);
-  assert.equal(approvedLock.approval.issueNumber, 488);
-  assert.equal(approvedLock.approval.reviewedIdentitySha256, proposedLock.identitySha256);
+  assert.equal(approvedLock.status, 'preregistered');
+  assert.equal(approvedLock.approval, undefined);
+  assert.equal(approvedLock.identitySha256, proposedLock.identitySha256);
   await assert.rejects(
     Runner.prepareTrainingRunInputs(api, lockPath, missingReceiptPath),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'even an accepted Gate 0 lock is insufficient without a separately accepted R489 receipt'
+    'a valid preregistration is insufficient without the separate R509 technical evidence receipt'
   );
   await assert.rejects(
     Runner.runTrainingRun(api, { lockPath, candidateCoverageReceiptPath: missingReceiptPath }),
