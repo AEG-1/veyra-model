@@ -626,6 +626,7 @@ function sourceDependencies() {
     'training/pipeline/engine_selfplay_learning.js',
     'training/pipeline/engine_simulator_root_source.js',
     'training/wpr/engine_selfplay_wpr_population.js',
+    'training/wpr/policy_win_features.js',
     'training/opponents/game_ai_behavior_policy_r376.js',
     'training/opponents/engine_hybrid_policy_r377.js',
     'src/core/turn_scheduler.js',
