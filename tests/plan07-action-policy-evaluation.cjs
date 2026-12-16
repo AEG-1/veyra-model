@@ -1586,6 +1586,12 @@ try {
   assert.ok(registeredPublicStateFeatureProvider
     && /^[a-f0-9]{64}$/.test(registeredPublicStateFeatureProvider.sourceSha256),
     'the exact shared provider source digest must come from the Engine registry');
+  const providerEntry = require('../build/module-registry.json').modules.find(row =>
+    row.id === 'src/strategy/public_state_win_feature_provider.js');
+  assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
+    'the shared public-state provider must be pinned by the Engine module registry');
+  assert.equal(registeredPublicStateFeatureProvider.sourceSha256, providerEntry.sha256,
+    'the R273 rollout resolver must use the exact shared module registry digest');
   const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: registeredPublicStateFeatureProvider.sourceSha256
   });
