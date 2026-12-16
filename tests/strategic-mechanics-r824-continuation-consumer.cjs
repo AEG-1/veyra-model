@@ -227,13 +227,13 @@ const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
     options: [
       {
         id: 'three-targets',
-        assumption: 'All three currently living opponents remain in this supported target set.',
+        assumption: 'The two non-responder opponents remain in this supported owner target set.',
         evidenceClass: 'simulator_assumption',
         patches: []
       },
       {
         id: 'two-targets',
-        assumption: 'The third target is excluded by this synthetic mechanics-world candidate gate.',
+        assumption: 'The third target is additionally excluded by this synthetic mechanics-world candidate gate.',
         evidenceClass: 'simulator_assumption',
         patches: []
       }
@@ -246,8 +246,14 @@ assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
 function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   const optionId = scenario.hypothesisTrace[0]?.optionId;
+  // Keep the durable responder (enemy-paladin-1) out of the owner's
+  // selectable root subset in every mechanics world. It remains alive and
+  // scheduled as an opponent actor; only the owner candidate provider excludes
+  // its target option. The second mechanics world additionally excludes
+  // enemy-paladin-3, producing distinct two-candidate and one-candidate sets.
   const excludedTargetIds = optionId === 'two-targets'
-    ? ['enemy-paladin-3'] : [];
+    ? ['enemy-paladin-1', 'enemy-paladin-3']
+    : ['enemy-paladin-1'];
   const legalActionsProvider = createLegalActionsProvider({ excludedTargetIds });
   const stateWorlds = [];
   for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
