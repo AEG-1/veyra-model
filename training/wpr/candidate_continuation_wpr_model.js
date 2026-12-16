@@ -5,6 +5,7 @@ const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
 const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
+const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
@@ -1799,6 +1800,43 @@ function predictCandidateContinuationWpr({ model, calibration, features } = {}) 
   });
 }
 
+function validateCandidateContinuationRuntimeReceipt(receipt, expectedBindings = {}) {
+  // Keep receipt authenticity with the exact Node-only R824 module that issued
+  // the WeakMap-branded object. The shared/browser WPR inference façade must
+  // not reconstruct or own this simulator capability.
+  const authenticatedReceipt = R824.validateSimulatorCreatedContinuationReceipt(
+    receipt, expectedBindings
+  );
+  if (authenticatedReceipt !== receipt) {
+    fail('R824 receipt validation must preserve the original same-process object identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
+  }
+  if (authenticatedReceipt.schema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
+      || authenticatedReceipt.syntheticOnly !== false) {
+    fail('candidate-continuation prediction requires a non-synthetic simulator-issued R824 v3 receipt',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVIDENCE_INELIGIBLE');
+  }
+  const continuation = authenticatedReceipt.continuation;
+  return Object.freeze({
+    receiptSchema: authenticatedReceipt.schema,
+    syntheticOnly: authenticatedReceipt.syntheticOnly,
+    continuationPolicyIdentity: authenticatedReceipt.rolloutConfiguration?.continuationPolicyIdentity,
+    simulatorIdentity: authenticatedReceipt.simulatorIdentity,
+    rolloutConfigurationSha256: authenticatedReceipt.rolloutConfigurationSha256,
+    utilityEvaluatorIdentity: authenticatedReceipt.utilityEvaluatorIdentity,
+    rootDecisionPointIdentity: authenticatedReceipt.rootDecisionPointIdentity,
+    sourceWorldIdentity: authenticatedReceipt.sourceWorldIdentity,
+    continuationDecisionPointIdentity: continuation?.decisionPointIdentity,
+    continuationCursor: continuation?.cursor,
+    continuationObservationSha256: continuation?.observationSha256,
+    continuationObservation: continuation?.observation,
+    candidateHandle: authenticatedReceipt.rootCandidate?.candidateHandle,
+    rootActionSha256: authenticatedReceipt.rootCandidate?.actionSha256,
+    verifiedRootActionSha256: authenticatedReceipt.rootCandidate?.verifiedRootActionSha256,
+    receiptSha256: authenticatedReceipt.receiptSha256
+  });
+}
+
 function createCandidateContinuationWprEvaluator(input = {}) {
   exactKeys(input, [
     'model', 'calibration', 'featureProvider', 'featureProviderIdentity',
@@ -1812,9 +1850,9 @@ function createCandidateContinuationWprEvaluator(input = {}) {
     featureProviderIdentitySha256,
     id = null
   } = input;
-  // WPR inference owns the same-process R824 receipt capability. Reusing its
-  // maintained validator avoids a caller-supplied validator callback and keeps
-  // the training evaluator from loading the Node-only opponent-policy producer.
+  // This is a Node-only training evaluator. It deliberately shares the exact
+  // producer module instance with R824 receipt issuance so its private WeakMap
+  // brand is preserved; browser/shared WPR inference remains R824-independent.
   const WprInference = __require('src/strategy/wpr_model_inference.js');
   const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
   const immutableModel = WprInference.immutableSnapshot(model);
@@ -1858,16 +1896,9 @@ function createCandidateContinuationWprEvaluator(input = {}) {
     if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
       throw new TypeError('candidate-continuation evaluator input must contain exact receipt and expectedBindings fields');
     }
-    const validated = WprInference.validateCandidateContinuationReceipt({
-      receipt: input.receipt,
-      expectedBindings: input.expectedBindings
-    });
-    if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
-        || validated.syntheticOnly) {
-      const error = new TypeError('candidate-continuation prediction requires a non-synthetic simulator-issued R824 v3 receipt');
-      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVIDENCE_INELIGIBLE';
-      throw error;
-    }
+    const validated = validateCandidateContinuationRuntimeReceipt(
+      input.receipt, input.expectedBindings
+    );
     if (sha(immutableModel.policyIdentity) !== sha(validated.continuationPolicyIdentity)
         || sha(immutableModel.opponentPolicyIdentity) !== sha(validated.opponentPolicyIdentity)
         || !EngineSimulatorIdentity.sameSimulatorIdentity(immutableModel.simulatorIdentity,
@@ -1973,6 +2004,7 @@ module.exports = Object.freeze({
   applyCandidateContinuationWprCalibration,
   fitCandidateContinuationWprCalibration,
   validateCandidateContinuationWprCalibration,
+  validateCandidateContinuationRuntimeReceipt,
   predictCandidateContinuationWpr,
   createCandidateContinuationWprEvaluator
 });
