@@ -360,9 +360,27 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       eventKey: 'native-rider-outcome-own-data-contract'
     });
   }
+  function snapshotOwnDescriptorShape(value) {
+    if (value === null || typeof value !== 'object') return value;
+    const array = Array.isArray(value);
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const output = array ? [] : {};
+    for (const key of Reflect.ownKeys(descriptors)) {
+      if (array && key === 'length') continue;
+      if (typeof key !== 'string') continue;
+      const descriptor = descriptors[key];
+      if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        output[key] = snapshotOwnDescriptorShape(descriptor.value);
+      } else {
+        output[key] = { __descriptorShape: 'accessor' };
+      }
+    }
+    return output;
+  }
+
   function assertNativeOutcomeRejected(label, action, expectedReason, getterCount, actor, defender) {
     const roster = [actor, defender];
-    const before = structuredClone(roster);
+    const before = snapshotOwnDescriptorShape(roster);
     assert.throws(() => nativeTransition(roster, action, {
       rng: new api.triggers.RandomStream(55814),
       eventKey: 'native-rider-outcome-own-data-contract'
