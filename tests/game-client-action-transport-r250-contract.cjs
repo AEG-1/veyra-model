@@ -5840,6 +5840,9 @@ async function main() {
       }
     }];
     let liveCandidateArray = null;
+    let liveBaselineCandidateArray = null;
+    let liveProviderCallCount = 0;
+    const liveProviderBindings = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5855,6 +5858,14 @@ async function main() {
         }),
       legalActionsProvider(roster, actorId, context) {
         liveCandidateArray = provider(roster, actorId, context);
+        if (liveProviderCallCount === 0) liveBaselineCandidateArray = liveCandidateArray;
+        liveProviderCallCount += 1;
+        liveProviderBindings.push({
+          decisionKey: liveCandidateArray._nativeDecisionMetadata.decisionKey,
+          providerId: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerId,
+          providerConfigSha256: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerConfigSha256,
+          skillNames: liveCandidateArray._nativeDecisionMetadata.runtimeInventory.skillNames.slice()
+        });
         return liveCandidateArray;
       },
       hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
@@ -5906,8 +5917,16 @@ async function main() {
     assert.equal(liveResult.decision.chosenDecisionBasis,
       'live_hypothesis_conditional_modeled_world_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
-    assert.strictEqual(liveResult.chosenAction, liveCandidateArray[2],
-      'conditional modeled-world choice maps back to the original verified candidate array');
+    assert.equal(liveProviderCallCount, 4,
+      'the maintained Native provider runs once for the baseline and independently for each of the three mechanics worlds');
+    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, 4,
+      'each Native enumeration receives a distinct decision binding rather than reusing the baseline echo');
+    assert.ok(liveProviderBindings.every(row => row.providerId === liveProviderBindings[0].providerId
+      && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
+      && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
+    'every mechanics world retains the exact same source-bound owner inventory and provider configuration');
+    assert.strictEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
+      'a robust common candidate maps back to the original verified baseline action');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
@@ -6003,8 +6022,9 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        capturedPoisonLegalActions = provider(roster, actorId, context);
-        return capturedPoisonLegalActions;
+        const generated = provider(roster, actorId, context);
+        if (capturedPoisonLegalActions == null) capturedPoisonLegalActions = generated;
+        return generated;
       },
       hypothesisAnalysisProvider(options) {
         try {
