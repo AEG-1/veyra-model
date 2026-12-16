@@ -1513,6 +1513,8 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
       skillDispositionCount: Array.isArray(dispositions) ? dispositions.length : null,
       duplicateDispositionNames,
       missingInventoryDispositions,
+      unrecognizedRuntimeSkillNames: Array.isArray(runtimeInventory.unrecognizedSkillNames)
+        ? runtimeInventory.unrecognizedSkillNames.map(String) : [],
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
       partialCandidateSkillNames,
