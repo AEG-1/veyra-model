@@ -595,6 +595,33 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
   };
 }
 
+function indexSnapshotUnitsByKey(units) {
+  const occurrences = new Map();
+  for (const [unitIndex, unit] of units.entries()) {
+    const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
+    if (!key) continue;
+    const rows = occurrences.get(key) || [];
+    rows.push({ unit, unitIndex });
+    occurrences.set(key, rows);
+  }
+  const unique = new Map();
+  const ambiguous = new Map();
+  for (const [unitKey, rows] of occurrences.entries()) {
+    if (rows.length === 1) unique.set(unitKey, rows[0]);
+    else ambiguous.set(unitKey, rows);
+  }
+  return { unique, ambiguous };
+}
+
+function snapshotIdentityRows(rows) {
+  return rows.map(({ unit, unitIndex }) => ({
+    unitIndex,
+    side: unit?.side == null ? null : String(unit.side),
+    sourcePlayerMapKey: typeof unit?.sourcePlayerMapKey === 'string'
+      ? unit.sourcePlayerMapKey : null
+  }));
+}
+
 function buildTokenBalanceReconciliation(bundle) {
   const snapshots = tokenSnapshotRows(bundle);
   const byFamily = new Map();
@@ -605,6 +632,7 @@ function buildTokenBalanceReconciliation(bundle) {
   }
   const transitions = [];
   const pairGaps = [];
+  const actorIdentityAmbiguities = [];
   let sourceSnapshotPairCount = 0;
   let reconciledSnapshotPairCount = 0;
   for (const [sourceFamily, rows] of byFamily.entries()) {
@@ -630,16 +658,35 @@ function buildTokenBalanceReconciliation(bundle) {
         continue;
       }
       reconciledSnapshotPairCount += 1;
-      const beforeByKey = new Map();
-      const afterByKey = new Map();
-      for (const [unitIndex, unit] of before.units.entries()) {
-        const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
-        if (key && !beforeByKey.has(key)) beforeByKey.set(key, { unit, unitIndex });
+      const beforeIndex = indexSnapshotUnitsByKey(before.units);
+      const afterIndex = indexSnapshotUnitsByKey(after.units);
+      const ambiguousKeys = new Set([
+        ...beforeIndex.ambiguous.keys(), ...afterIndex.ambiguous.keys()
+      ]);
+      for (const unitKey of [...ambiguousKeys].sort()) {
+        const beforeRows = beforeIndex.ambiguous.get(unitKey) || [];
+        const afterRows = afterIndex.ambiguous.get(unitKey) || [];
+        actorIdentityAmbiguities.push({
+          pairId,
+          sourceFamily,
+          unitKey,
+          status: 'duplicate_actor_key_within_snapshot',
+          before: {
+            occurrenceCount: beforeRows.length,
+            sourceRows: snapshotIdentityRows(beforeRows)
+          },
+          after: {
+            occurrenceCount: afterRows.length,
+            sourceRows: snapshotIdentityRows(afterRows)
+          },
+          balanceDeltaReported: false,
+          costAttributionReported: false
+        });
       }
-      for (const [unitIndex, unit] of after.units.entries()) {
-        const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
-        if (key && !afterByKey.has(key)) afterByKey.set(key, { unit, unitIndex });
-      }
+      // A duplicated unit key is excluded only for that actor in this pair.
+      // Unique actors in the same snapshots remain independently reconcilable.
+      const beforeByKey = beforeIndex.unique;
+      const afterByKey = afterIndex.unique;
       for (const [unitKey, beforeEntry] of beforeByKey.entries()) {
         const afterEntry = afterByKey.get(unitKey);
         if (!afterEntry) continue;
@@ -703,12 +750,14 @@ function buildTokenBalanceReconciliation(bundle) {
     status: 'observation_only',
     transitions,
     pairGaps,
+    actorIdentityAmbiguities,
     counts: {
       sourceSnapshots: snapshots.length,
       sourceSnapshotPairs: sourceSnapshotPairCount,
       reconciledSnapshotPairs: reconciledSnapshotPairCount,
       rejectedSnapshotPairs: pairGaps.length,
       actorTransitions: transitions.length,
+      actorIdentityAmbiguityCount: actorIdentityAmbiguities.length,
       observedBalanceDeltas: transitions.filter(row => row.observedBalanceDelta != null).length,
       costTotalsEstablished: transitions.filter(row => row.costEvidence.reportedSkillCostTotal != null).length,
       residualsEstablished: transitions.filter(row => row.netResidualAfterObservedCosts != null).length
@@ -716,6 +765,7 @@ function buildTokenBalanceReconciliation(bundle) {
     semantics: {
       snapshotBalances: 'actor_bound_time_indexed_observations_only',
       snapshotPairCounts: 'adjacent_time_valid_source_snapshot_pairs; actorTransitions_is_a_separate_unit_level_count',
+      duplicateActorKeys: 'a duplicated unitKey within either snapshot is reported and excluded for that actor only; other uniquely keyed actors remain reconcilable',
       balanceDelta: 'after_balance_minus_before_balance',
       reportedSkillCostTotal: 'sum_of_observed_skill_cost_fields_over_a_complete_cursor_certified_event_interval_not_proven_token_debit',
       residual: 'balance_delta_plus_observed_skill_cost_total; unattributed_only_not_refund_proc_gain_regeneration_or_other_mechanic',
@@ -897,6 +947,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
       turnSnapshotTicks: snapshots.turnTicks.length,
       rawSnapshotTicks: snapshots.rawSnapshotTicks.length,
       tokenSnapshotPairs: tokenBalanceReconciliation.counts.reconciledSnapshotPairs,
+      ambiguousTokenActorIdentities: tokenBalanceReconciliation.counts.actorIdentityAmbiguityCount,
       observedTokenBalanceDeltas: tokenBalanceReconciliation.counts.observedBalanceDeltas,
       tokenCostTotalsEstablished: tokenBalanceReconciliation.counts.costTotalsEstablished,
       unattributedTokenResiduals: tokenBalanceReconciliation.counts.residualsEstablished,
@@ -984,6 +1035,8 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
       unitProfiles: ledgers.reduce((sum, ledger) => sum + ledger.counts.unitProfiles, 0),
       matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length,
       tokenSnapshotPairs: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenSnapshotPairs || 0), 0),
+      ambiguousTokenActorIdentities: ledgers.reduce((sum, ledger) =>
+        sum + Number(ledger.counts.ambiguousTokenActorIdentities || 0), 0),
       observedTokenBalanceDeltas: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.observedTokenBalanceDeltas || 0), 0),
       tokenCostTotalsEstablished: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenCostTotalsEstablished || 0), 0),
       unattributedTokenResiduals: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.unattributedTokenResiduals || 0), 0)

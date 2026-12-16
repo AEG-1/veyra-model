@@ -399,6 +399,51 @@ function build(records) {
   assert.equal(bravo.netResidualAfterObservedCosts, null);
 }
 
+// A duplicate actor key in either raw snapshot makes that actor's balance
+// attribution ambiguous. The affected actor is withheld, but unrelated unique
+// roster keys in the same source pair remain usable.
+{
+  const first = rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 });
+  first.d.state.teams.ally.players_by_num['3'] = {
+    key: 'ally:1', username: 'Duplicate Alpha', hp: 100, tokens: 40
+  };
+  const records = [
+    manifest(),
+    first,
+    rawSnapshot('final', 300, 0, { alpha: 37, bravo: 40 })
+  ];
+  const { ledger } = build(records);
+  const reconciliation = ledger.tokenBalanceReconciliation;
+  assert.equal(reconciliation.transitions.some(row => row.unitKey === 'ally:1'), false,
+    'a duplicate actor key cannot silently select the first raw roster slot');
+  assert.equal(reconciliation.transitions.some(row => row.unitKey === 'ally:2'), true,
+    'other actors with unique identities remain reconcilable');
+  assert.equal(reconciliation.transitions.some(row => row.unitKey === 'enemy:1'), true);
+  assert.equal(reconciliation.counts.actorIdentityAmbiguityCount, 1);
+  assert.equal(reconciliation.actorIdentityAmbiguities.length, 1);
+  assert.deepEqual(reconciliation.actorIdentityAmbiguities[0], {
+    pairId: reconciliation.actorIdentityAmbiguities[0].pairId,
+    sourceFamily: 'raw',
+    unitKey: 'ally:1',
+    status: 'duplicate_actor_key_within_snapshot',
+    before: {
+      occurrenceCount: 2,
+      sourceRows: [
+        { unitIndex: 0, side: 'ally', sourcePlayerMapKey: '1' },
+        { unitIndex: 2, side: 'ally', sourcePlayerMapKey: '3' }
+      ]
+    },
+    after: { occurrenceCount: 0, sourceRows: [] },
+    balanceDeltaReported: false,
+    costAttributionReported: false
+  });
+  assert.equal(ledger.counts.ambiguousTokenActorIdentities, 1);
+  const aggregate = CaptureTickReconciler.buildCaptureObservationTickLedgerSetResearch430([
+    { matchId: '7001', records }
+  ]);
+  assert.equal(aggregate.counts.ambiguousTokenActorIdentities, 1);
+}
+
 // A raw sidecar naming another player in the same team is also invalid, even
 // when both players currently have the same balance and the projected numeric
 // value therefore cannot reveal the wrong slot by itself.
