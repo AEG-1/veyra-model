@@ -742,6 +742,153 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
+// Frostfire alternatives are admitted only as a complete top-level application
+// record on a missing source field. The Engine's own one-target status shape is
+// preserved; partial counters, extra fields and accessors are never normalized.
+{
+  const frostfireBaseline = structuredClone(baselineState);
+  const frostfireGroups = [{
+    id: 'frostfire-application-state',
+    rationale: 'Historical rates support bounded application alternatives, but the current actor/loadout remains unauthenticated.',
+    evidenceRefs: ['data/unit_frostfire_profiles.json', 'src/core/effects.js#addFrostfire'],
+    options: [
+      {
+        id: 'baseline-unobserved',
+        assumption: 'Keep the current Frostfire effect field unobserved.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'historical-application',
+        assumption: 'Simulator sensitivity: apply one historical-candidate Frostfire effect for two owner turns.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'recipient',
+          path: ['frostfireEffects'],
+          op: 'set',
+          value: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+        }]
+      }
+    ]
+  }];
+  const frostfireSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: frostfireBaseline,
+    sourceCursor,
+    hypothesisGroups: frostfireGroups
+  });
+  assert.equal(frostfireSet.coverage.generatedScenarioCount, 2);
+  assert.equal(frostfireSet.coverage.truncated, false);
+  assert.equal(frostfireSet.hiddenStateSet.complete, false);
+  assert.equal(frostfireSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.equal(Object.hasOwn(frostfireBaseline[1], 'frostfireEffects'), false,
+    'Frostfire alternatives must not mutate the observed source roster');
+  assert.deepEqual(frostfireSet.scenarios.map(row => {
+    const recipient = row.initialState.find(unit => unit.id === 'recipient');
+    return Object.hasOwn(recipient, 'frostfireEffects') ? recipient.frostfireEffects : 'source-baseline-unchanged';
+  }), [
+    'source-baseline-unchanged',
+    [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+  ]);
+
+  for (const explicitValue of [[], null, 'malformed']) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient').frostfireEffects = explicitValue;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: sourceRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an explicit empty, null or malformed Frostfire source field must never be overwritten');
+  }
+  const sourceStateRoster = structuredClone(baselineState);
+  sourceStateRoster.find(unit => unit.id === 'recipient').sourceFieldStates = {
+    frostfireEffects: 'array_empty'
+  };
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sourceStateRoster, sourceCursor, hypothesisGroups: frostfireGroups
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'a sourceFieldStates entry other than absent also blocks a Frostfire patch');
+
+  const invalidValues = [
+    [], [{ remainingDamage: 1, totalDamage: 2, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 0, totalDamage: 0, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1.5, totalDamage: 1.5, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 0, turnsRemaining: 0 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 2, extra: true }],
+    [{ remainingDamage: Number.MAX_SAFE_INTEGER + 1, totalDamage: Number.MAX_SAFE_INTEGER + 1, turns: 2, turnsRemaining: 2 }]
+  ];
+  for (const value of invalidValues) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: frostfireBaseline, sourceCursor,
+      hypothesisGroups: [{
+        ...frostfireGroups[0],
+        options: [frostfireGroups[0].options[0], {
+          ...frostfireGroups[0].options[1],
+          patches: [{ unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value }]
+        }]
+      }]
+    }), TypeError, 'malformed Frostfire application state must be rejected');
+  }
+
+  let getterCalls = 0;
+  const accessorEffect = { totalDamage: 10, turns: 2, turnsRemaining: 2 };
+  Object.defineProperty(accessorEffect, 'remainingDamage', {
+    enumerable: true,
+    get() { getterCalls += 1; return 10; }
+  });
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [accessorEffect]
+        }]
+      }]
+    }]
+  }), TypeError, 'Frostfire status accessors must be rejected');
+  assert.equal(getterCalls, 0, 'Frostfire hypothesis validation must never execute caller accessors');
+
+  const sparseEffects = [];
+  sparseEffects.length = 1;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: sparseEffects
+        }]
+      }]
+    }]
+  }), TypeError, 'sparse Frostfire status arrays must be rejected');
+
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set',
+          value: [{ remainingDamage: 10, totalDamage: 10, turns: 2 }]
+        }]
+      }]
+    }]
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+  'Frostfire remains a top-level atomic patch only');
+}
+
 // Per-world Native dispositions retain the reason a baseline candidate was
 // excluded from a mechanics world. This avoids reducing target-specific
 // unavailability to an unexplained missing action.

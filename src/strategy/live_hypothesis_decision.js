@@ -207,6 +207,73 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Frostfire hypothesis patches may only set the atomic top-level frostfireEffects record');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Frostfire hypothesis patch requires an existing recipient');
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const sourcePresent = Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'frostfireEffects')
+      && sourceFieldStates.frostfireEffects !== 'absent');
+  if (sourcePresent) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Frostfire hypothesis may not overwrite a source-present frostfireEffects field');
+  }
+
+  let arrayKeys;
+  let lengthDescriptor;
+  let slotDescriptor;
+  let effectRecord;
+  let recordKeys;
+  let recordDescriptors;
+  try {
+    if (!Array.isArray(value)) throw new TypeError('Frostfire patch value must be an array');
+    arrayKeys = Reflect.ownKeys(value);
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    slotDescriptor = Object.getOwnPropertyDescriptor(value, '0');
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || lengthDescriptor.value !== 1 || arrayKeys.length !== 2
+        || !arrayKeys.includes('0') || !arrayKeys.includes('length')
+        || !slotDescriptor || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
+      throw new TypeError('Frostfire patch must contain exactly one dense own-data effect record');
+    }
+    effectRecord = slotDescriptor.value;
+    if (!effectRecord || typeof effectRecord !== 'object' || Array.isArray(effectRecord)) {
+      throw new TypeError('Frostfire effect must be an own-data record');
+    }
+    recordKeys = Reflect.ownKeys(effectRecord);
+    recordDescriptors = Object.getOwnPropertyDescriptors(effectRecord);
+  } catch (_reflectionError) {
+    throw new TypeError('Frostfire patch must be safely readable own-data state');
+  }
+
+  const expectedKeys = ['remainingDamage', 'totalDamage', 'turns', 'turnsRemaining'];
+  if (recordKeys.length !== expectedKeys.length
+      || recordKeys.some(key => typeof key !== 'string')
+      || recordKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+    throw new TypeError('Frostfire effect requires exactly remainingDamage, totalDamage, turns and turnsRemaining');
+  }
+  const effect = {};
+  for (const key of expectedKeys) {
+    const descriptor = recordDescriptors[key];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('Frostfire effect fields must be own data properties');
+    }
+    effect[key] = descriptor.value;
+  }
+  if (!Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 1
+      || !Number.isSafeInteger(effect.totalDamage) || effect.totalDamage < 1
+      || !Number.isSafeInteger(effect.turns) || effect.turns < 1
+      || !Number.isSafeInteger(effect.turnsRemaining) || effect.turnsRemaining < 1
+      || effect.remainingDamage !== effect.totalDamage
+      || effect.turnsRemaining !== effect.turns) {
+    throw new TypeError('Frostfire application state requires matching positive safe-integer damage and duration counters');
+  }
+}
+
 function validateHypothesisPatch(patch) {
   if (Array.isArray(patch.path) && patch.path.length === 2
       && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
@@ -219,8 +286,9 @@ function validateHypothesisPatch(patch) {
   }
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
+  if (patch.path[0] === 'frostfireEffects') return validateFrostfireEffectsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections, missing poisonTurns, or a paired missing Bleed state');
+    'live hypothesis patches permit only aegisProtections, missing poisonTurns, a paired missing Bleed state, or a missing atomic Frostfire effect');
 }
 
 function buildLiveHypothesisSet({
