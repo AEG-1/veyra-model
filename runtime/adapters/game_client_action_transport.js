@@ -2261,6 +2261,10 @@ async function runGameClientEngineTurn({
         status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED',
         stage: hypothesisAnalysisStage,
+        // Bounded diagnostic detail is useful when a synchronous scorer fails
+        // after all per-world candidate sets have already been captured.
+        errorType: typeof error?.name === 'string' ? error.name.slice(0, 64) : 'Error',
+        errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 240) : null,
       };
       if (worldCandidateAnalysisEnabled) {
         chosen = null;
