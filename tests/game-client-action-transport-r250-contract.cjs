@@ -6116,7 +6116,7 @@ async function main() {
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
-    payload.last_log_id = 15;
+    payload.last_log_id = 16;
     payload.new_logs = [{
       id: 14,
       datetime: 'private-event-datetime',
@@ -6147,6 +6147,20 @@ async function main() {
           privateFormulaField: 'PRIVATE_UNKNOWN_FORMULA'
         }
       }
+    }, {
+      id: 16,
+      datetime: 'private-taunt-event-datetime',
+      content: 'private-taunt-event-content',
+      details: {
+        kind: 'passive',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_TAUNT_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_TAUNT_LOGGED_TARGET' },
+        skill: { name: 'PRIVATE_TAUNT_SKILL' },
+        formula: {
+          effect: 'Taunt',
+          privateFormulaField: 'PRIVATE_TAUNT_FORMULA'
+        }
+      }
     }];
     let capturedPoisonEventEvidence = null;
     let capturedPoisonOptions = null;
@@ -6160,7 +6174,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 15,
+      lastLogId: 16,
       sinceLogId: 13,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
@@ -6290,9 +6304,10 @@ async function main() {
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
       row.mechanic, row.recipientId, row.disposition, row.eventLogIds
-    ]), [[
-      'Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]
-    ]]);
+    ]), [
+      ['Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
+      ['Taunt', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]]
+    ]);
     assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario =>
       scenario.initialState.find(unit => unit.id === 'game-client:ally:2')?.poisonTurns), [0, 3],
     'the same-response event creates explicit expired and active-at-event-duration sensitivity worlds');
@@ -6327,7 +6342,7 @@ async function main() {
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
-    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 2);
+    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 3);
     const poisonEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 14);
     assert.deepEqual({
       source: poisonEvent.source,
@@ -6368,6 +6383,26 @@ async function main() {
     assert.equal(Object.hasOwn(poisonEvent.effectSource, 'value'), false);
     assert.equal(Object.hasOwn(poisonEvent.durationFullTurnsSource, 'value'), false);
     assert.deepEqual(poisonEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    const tauntEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 16);
+    assert.ok(tauntEvent, 'same-response Taunt passive evidence must reach the R245 hypothesis callback');
+    assert.equal(tauntEvent.kind, 'passive');
+    assert.equal(tauntEvent.effect, 'Taunt');
+    assert.deepEqual(tauntEvent.effectSource, {
+      status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.deepEqual(tauntEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(tauntEvent.target, { key: 'ally:2', side: 'ally' });
+    assert.equal(Object.hasOwn(tauntEvent, 'formula'), false);
+    assert.equal(Object.hasOwn(tauntEvent, 'rawDetails'), false);
+    const tauntProjectionText = JSON.stringify(tauntEvent);
+    for (const secret of [
+      'PRIVATE_TAUNT_ACTOR', 'PRIVATE_TAUNT_LOGGED_TARGET', 'PRIVATE_TAUNT_SKILL',
+      'PRIVATE_TAUNT_FORMULA', 'private-taunt-event-content', 'private-taunt-event-datetime'
+    ]) {
+      assert.equal(tauntProjectionText.includes(secret), false,
+        'the Taunt event projection must not retain ' + secret);
+    }
     assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
     assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
     assert.equal(Object.hasOwn(poisonEvent, 'rawDetails'), false);
