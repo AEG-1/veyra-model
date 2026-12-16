@@ -957,7 +957,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(disposition.evidence.tokenReadiness.requiredTokens, 6);
   assert.equal(disposition.evidence.tokenReadiness.currentTokens, 0);
   const evidence = disposition.evidence.tokenReadiness.evidence;
-  assert.deepEqual(evidence, ['data/skill_cost_reference_2026-11-06.json']);
+  assert.deepEqual(evidence, [
+    'data/skill_book.json',
+    'data/skill_cost_reference_2026-11-06.json'
+  ]);
   for (const relativePath of evidence) {
     assert.equal(fs.existsSync(path.resolve(__dirname, '..', relativePath)), true,
       relativePath + ' must exist in the tracked repository');
