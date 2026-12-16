@@ -2864,9 +2864,11 @@ for (let worldIndex = 0; worldIndex < r382Worlds.length; worldIndex += 1) {
   if (worldIndex === 0) {
     const firstStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
     firstStunnedAlly.hp = 220000;
+    firstStunnedAlly.alive = true;
     firstStunnedAlly.stunTurns = 2;
     const lowerHealthStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-4');
     lowerHealthStunnedAlly.hp = 180000;
+    lowerHealthStunnedAlly.alive = true;
     lowerHealthStunnedAlly.stunTurns = 3;
   }
 }
