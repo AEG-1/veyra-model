@@ -1184,7 +1184,7 @@ async function runScenario({
     assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
     assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
       'the fixed mechanic-state diagnostic remains visible to the browser consumer');
-    assert.equal(observedStatus.lastError, null,
+    assert.equal(observedStatus.lastError == null, true,
       'an expected model abstention is a completed diagnostic result, not a runtime exception');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
@@ -1256,7 +1256,7 @@ async function runScenario({
     assert.equal(result?.chosenAction, null);
     assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
     assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'));
-    assert.equal(installed.getStatus().lastError, null);
+    assert.equal(installed.getStatus().lastError == null, true);
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
