@@ -83,6 +83,8 @@ function makeRow(cluster, {
       const comparisonCount = branchAudits.length;
       return {
         schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+        primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+        independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
         expectedComparisonCount: comparisonCount,
         comparisonsAttempted: comparisonCount,
         matchedCount: comparisonCount,
