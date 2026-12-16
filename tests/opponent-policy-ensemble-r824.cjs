@@ -2423,7 +2423,7 @@ try {
     error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
   );
   assert.throws(
-    () => WprInference.validateCandidateContinuationReceipt({ receipt: callerCreatedFrozenReceipt, expectedBindings: {} }),
+    () => WprInference.evaluateCandidateContinuation({ receipt: callerCreatedFrozenReceipt, expectedBindings: {} }),
     error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
   );
   assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
