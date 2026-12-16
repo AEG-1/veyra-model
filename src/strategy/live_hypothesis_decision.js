@@ -676,13 +676,13 @@ function scoreLiveCandidatesAcrossHypotheses({
   const rankedCandidates = [...perCandidate.entries()].map(([key, row]) => {
     const availableWorldCount = row.availabilityByWorld.filter(world =>
       world.status !== 'not_available').length;
-    const unresolvedOutcomeWorldCount = row.availabilityByWorld.filter(world =>
+    const outcomeUnresolvedWorldCount = row.availabilityByWorld.filter(world =>
       world.status === 'outcome_unresolved').length;
     const availabilityStatus = availableWorldCount === hypothesisSet.scenarios.length
       ? 'always_available'
       : availableWorldCount > 0 ? 'conditionally_available' : 'not_available_in_enumerated_worlds';
     const allAvailableOutcomesUnresolved = availableWorldCount > 0
-      && unresolvedOutcomeWorldCount === availableWorldCount;
+      && outcomeUnresolvedWorldCount === availableWorldCount;
     const status = row.scores.length > 0 ? 'ranked'
       : allAvailableOutcomesUnresolved ? 'outcome_unresolved' : 'not_scored';
     const scoreMin = row.scores.length ? Math.min(...row.scores) : null;
@@ -691,7 +691,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
     const presentInEveryWorld = availabilityStatus === 'always_available'
       && row.scores.length === hypothesisSet.scenarios.length
-      && unresolvedOutcomeWorldCount === 0;
+      && outcomeUnresolvedWorldCount === 0;
     return {
       candidateHandle: row.handle,
       status,
