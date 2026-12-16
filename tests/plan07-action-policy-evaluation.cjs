@@ -78,6 +78,9 @@ function makeRow(cluster, {
     terminal: true,
     candidateOutcomesComplete: true,
     candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+    enumeratedCandidateIdentities: actions.map(action => ({
+      actionId: action.actionId, skillName: action.actionId
+    })),
     candidateOutcomeCoverage: {
       schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
       enumeratedCandidateCount: actions.length,
@@ -173,6 +176,9 @@ function trainModel(
     row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
     row.candidateOutcomeCoverage.globalOptimalActionLabelEligible = false;
     row.globalOptimalActionLabelEligible = false;
+    row.enumeratedCandidateIdentities.push({
+      actionId: excludedActionId, skillName: 'Judgment Seal'
+    });
     row.excludedCandidateOutcomes = [{
       actionId: excludedActionId,
       skillName: 'Judgment Seal',
@@ -200,6 +206,69 @@ function trainModel(
   assert.equal(model.globalOptimalActionLabels, false);
   assert.equal(model.excludedCandidateOutcomeCount, rows.length);
   assert.equal(model.incompleteCandidateOutcomeRowCount, rows.length);
+
+  const missingIdentityManifest = rows.map(row => {
+    const copy = structuredClone(row);
+    delete copy.enumeratedCandidateIdentities;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missingIdentityManifest,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an excluded candidate requires the exact enumerated identity manifest');
+
+  const mismatchedExcludedSkill = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].skillName = 'Forged Skill';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: mismatchedExcludedSkill,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded skill names must match their source enumerated action IDs');
+
+  const foreignExcludedIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    const excludedId = copy.excludedCandidateOutcomes[0].actionId;
+    const identity = copy.enumeratedCandidateIdentities.find(candidate =>
+      candidate.actionId === excludedId);
+    identity.actionId = 'different-enumerated-action';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'scored and excluded IDs must exactly partition the enumerated candidate manifest');
+
+  const duplicateIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.enumeratedCandidateIdentities.push({ ...copy.enumeratedCandidateIdentities[0] });
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'enumerated candidate manifests cannot duplicate action identities');
 
   const malformed = rows.map(row => ({
     ...row,
@@ -445,6 +514,8 @@ function trainModel(
         scenarioId: remapScenarioId(entry.scenarioId)
       }))
     }));
+    const originalScoredActionIds = copy.actions.map(action => action.actionId);
+    const originalSkillByActionId = new Map(copy.enumeratedCandidateIdentities.map(identity => [identity.actionId, identity.skillName]));
     copy.actions = copy.actions.map((action, index) => ({
       ...action,
       actionId: index === 0 ? 'a' : 'a\\u0000b',
@@ -452,6 +523,15 @@ function trainModel(
         ...sample, scenarioId: scenarioIds[sampleIndex]
       }))
     }));
+    copy.enumeratedCandidateIdentities = [
+      ...copy.actions.map((action, index) => ({
+        actionId: action.actionId,
+        skillName: originalSkillByActionId.get(originalScoredActionIds[index])
+      })),
+      ...copy.excludedCandidateOutcomes.map(excluded => ({
+        actionId: excluded.actionId, skillName: excluded.skillName
+      }))
+    ];
     const audit = copy.terminalUtilityEvaluatorAgreement;
     audit.branchAudits = copy.actions.flatMap(action => action.scenarioUtilities.map(sample =>
       matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
@@ -494,6 +574,10 @@ function trainModel(
   'unresolved candidate details must reconcile to the independent terminal comparison audit');
 
   const nonSkillRows = rows.map(row => ({
+    ...row,
+    enumeratedCandidateIdentities: row.enumeratedCandidateIdentities.map(identity =>
+      identity.actionId === row.excludedCandidateOutcomes[0].actionId
+        ? { ...identity, skillName: null } : identity),
     ...row,
     excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
       ...excluded,
