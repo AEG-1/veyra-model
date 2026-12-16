@@ -23,6 +23,18 @@ assert.deepEqual(Runner.CANDIDATE_LAMBDAS, [0.003, 0.01, 0.03]);
 assert.equal(Runner.MIN_DECISIVE_ROLLOUTS, 20);
 assert.equal(Runner.MIN_DECISIVE_CLUSTERS, 5);
 
+const policyAIdentity = {
+  policyId: 'engine-first',
+  policyVersion: 'v1',
+  policyConfigSha256: 'a'.repeat(64)
+};
+const policyAKey = 'engine-first@v1:' + 'a'.repeat(64);
+assert.equal(Runner.validateModelPolicyKey(policyAKey, policyAIdentity), true);
+assert.throws(() => Runner.validateModelPolicyKey(
+  'defense-ai@v1:' + 'b'.repeat(64), policyAIdentity
+), error => error.code === 'R494_MODEL_SELECTION_POLICY_KEY_MISMATCH',
+'WPR map keys must bind exactly to the model policy identity before shortlist grouping');
+
 const outcomeRows = Array.from({ length: 24 }, (_, index) => ({
   outcome: index < 12 ? 'ally' : index < 20 ? 'enemy' : 'draw',
   initialStateCluster: 'selection-root-' + (index % 6)
