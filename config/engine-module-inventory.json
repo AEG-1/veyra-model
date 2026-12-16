@@ -412,6 +412,16 @@
       "type": "js"
     },
     {
+      "id": "training/wpr/candidate_continuation_training_rows.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_wpr_model.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js"
