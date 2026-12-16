@@ -574,16 +574,21 @@ function compose(enginePolicy, gameManagedPolicy) {
     };
   };
 
+  // Keep the first Engine Power Slash / teammate Slash response cycle
+  // survivable so each forced owner candidate reaches its later natural
+  // decision and the continuation receipt's feature cutoff. The hybrid
+  // Power Slash remains a decisive higher-damage option and all policies
+  // still reach a terminal result within the declared 32-ply horizon.
   const worlds = [
     {
       worldId: 'r824-r377-hybrid-standard',
-      scenario: scenario('r824-r377-hybrid-standard', 180000),
+      scenario: scenario('r824-r377-hybrid-standard', 40000),
       evidenceRef: 'fixture://r824/r377-hybrid/standard-response-state',
       evidenceSha256: 'a'.repeat(64)
     },
     {
       worldId: 'r824-r377-hybrid-higher-opponent-attack',
-      scenario: scenario('r824-r377-hybrid-higher-opponent-attack', 190000),
+      scenario: scenario('r824-r377-hybrid-higher-opponent-attack', 42000),
       evidenceRef: 'fixture://r824/r377-hybrid/higher-opponent-attack-state',
       evidenceSha256: 'b'.repeat(64)
     }
