@@ -1575,20 +1575,26 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     });
     const frostfireStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects');
     const unrelatedStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'burnTurns');
+    target.extensionState = { sentinel: 'unchanged' };
     Object.defineProperty(target, 'sourceFieldStates', {
       configurable: true, enumerable: true, writable: true, value: ledger
     });
-    const ledgerKeysBefore = Reflect.ownKeys(ledger);
+    const targetDescriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const ledgerDescriptorsBefore = Object.getOwnPropertyDescriptors(ledger);
     assert.throws(
       () => buildFrostfireProvenanceProbe(probe, 'unrelated-ledger-member-accessor'),
       /requires own enumerable string data in Frostfire sourceFieldStates for burnTurns/
     );
     assert.equal(unrelatedGetterCalls, 0,
       'an unrelated accessor anywhere in sourceFieldStates must reject before the later baseline clone');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), targetDescriptorsBefore,
+      'pre-clone rejection must leave every caller unit field and descriptor unchanged');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(ledger), ledgerDescriptorsBefore,
+      'pre-clone rejection must leave every source ledger field and descriptor unchanged');
+    assert.deepEqual(target.extensionState, { sentinel: 'unchanged' },
+      'unrelated extension state must survive the rejected hypothesis unchanged');
     assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'sourceFieldStates').value, ledger,
       'pre-clone rejection must retain the caller ledger identity');
-    assert.deepEqual(Reflect.ownKeys(ledger), ledgerKeysBefore,
-      'pre-clone rejection must not add or remove ledger members');
     assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects'), frostfireStateDescriptor,
       'the valid Frostfire absence marker must remain unchanged');
     assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'burnTurns'), unrelatedStateDescriptor,
