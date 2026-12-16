@@ -6259,10 +6259,16 @@ async function main() {
       lastLogId: 16,
       sinceLogId: 13,
       expectedTurnNo: 4,
-      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
-        gameClientState.buildGameClientNativeEngineInput({
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) => {
+        const input = gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
-        }),
+        });
+        // The transport must already have captured/frozen R246 before this
+        // callback. Mutating the raw first event now must not rewrite the
+        // source event later delivered to the hypothesis consumer.
+        state.new_logs[0].details.formula.effect = 'Taunt';
+        return input;
+      },
       legalActionsProvider(roster, actorId, context) {
         const generated = provider(roster, actorId, context);
         if (capturedPoisonLegalActions == null) capturedPoisonLegalActions = generated;
@@ -6373,6 +6379,8 @@ async function main() {
       }
     });
     assert.equal(poisonTransportResult.status, 'shadow_only');
+    assert.equal(poisonPayload.new_logs[0].details.formula.effect, 'Taunt',
+      'the Engine callback demonstrably mutated the raw same-response Poison log');
     assert.ok(capturedPoisonEventEvidence);
     assert.ok(capturedPoisonHypothesisSet,
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
