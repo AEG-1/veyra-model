@@ -34,6 +34,7 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
   };
 }
 
+async function main() {
 // Missing or malformed adapters are visibly unavailable. No call is made and
 // enabling the feature cannot accidentally fall back to a guessed endpoint.
 {
@@ -347,3 +348,9 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
 }
 
 console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
+
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
