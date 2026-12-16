@@ -24,13 +24,18 @@ const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lo
   const row = {
     branchId: 'branch-terminal-contract',
     terminalEventId: 'branch-terminal-contract:terminal',
-    finalStateHash
+    finalStateHash,
+    winnerSide: null,
+    draw: null,
+    outcomeKnown: false
   };
   const terminalEvent = {
     eventId: row.terminalEventId,
     type: 'terminal',
     branchId: row.branchId,
     finalStateHash,
+    winnerSide: null,
+    draw: null,
     outcomeKnown: false
   };
   const trace = {
@@ -44,6 +49,25 @@ const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lo
   );
   assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, terminalEvent),
     error => error?.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+
+  // Unknownness is not a generic fallback: missing or non-null terminal
+  // outcome fields remain malformed trace evidence, not candidate exclusions.
+  for (const malformedUnknown of [
+    { ...terminalEvent, winnerSide: undefined },
+    { ...terminalEvent, draw: undefined },
+    { ...terminalEvent, draw: false }
+  ]) {
+    assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, malformedUnknown),
+      error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+  }
+  for (const malformedSummary of [
+    { ...row, winnerSide: undefined },
+    { ...row, draw: undefined },
+    { ...row, winnerSide: 'ally' }
+  ]) {
+    assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(malformedSummary, terminalEvent),
+      error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+  }
 
   assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
     ...trace,
