@@ -1201,8 +1201,7 @@ function generateActionValueRows({
             terminalUtilityRunAudit.matchedCount++;
             scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: primaryUtility });
           } catch (error) {
-            const unresolved = error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
-              || terminalEvent?.outcomeKnown === false;
+            const unresolved = error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
             if (unresolved) {
               rootTerminalAudit.unresolvedCount++;
               terminalUtilityRunAudit.unresolvedCount++;
