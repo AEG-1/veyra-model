@@ -19,8 +19,8 @@ const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePa
 const bundle = R419.createCandidateContinuationFeatureProvider({ sourceSha256 });
 assert.equal(bundle.schema, Features.FEATURE_SCHEMA);
 assert.equal(Features.FEATURE_SCHEMA, 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7');
-assert.equal(bundle.identity.version, '6.0.0');
-assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.version, '6.0.0',
+assert.equal(bundle.identity.version, '7.0.0');
+assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.version, '7.0.0',
   'training and browser runtime pin the same v7 feature provider contract');
 assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
 assert.match(Features.FEATURE_CONFIG.normalizations.publicEffects,
@@ -699,5 +699,17 @@ badRoster.units[1].side = 'ally';
 badRoster.units[1].ref = 'ally:1';
 assert.throws(() => bundle.featureProvider(badRoster, contextFor(badRoster)),
   /duplicate structural references/);
+
+// The independently callable feature boundary must bind the continuation
+// actor back to the original root actor, not merely agree with a substituted
+// continuation-point/cursor pair.
+const mismatchedRootActorContext = contextFor(observation);
+mismatchedRootActorContext.rootDecisionPointIdentity = {
+  ...rootDecisionPointIdentity,
+  actorId: 'different-root-actor'
+};
+assert.throws(() => bundle.featureProvider(observation, mismatchedRootActorContext),
+  error => error.code === 'WPR_CONTINUATION_FEATURE_ACTOR_IDENTITY_MISMATCH',
+  'a continuation observation cannot be rebound to a different root actor');
 
 process.stdout.write('R419 candidate-continuation public sequence feature provider contract passed\n');
