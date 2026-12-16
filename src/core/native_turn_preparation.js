@@ -872,6 +872,11 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || null, reason: error.reason || 'invalid_value'
       });
   }
+  if (!['ally', 'enemy'].includes(actorState.side)) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt owner side must be exactly ally or enemy before owner-start work',
+      { actorId: String(actorState.id), field: 'side', reason: 'invalid_value' });
+  }
   if (actorState.combatClass !== 'Inquisitor') {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       `Witch Hunt is only integrated for an explicitly identified Inquisitor owner; received ${actorState.combatClass || 'unknown class'}`,
@@ -898,12 +903,38 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || 'slotVacant', reason: error.reason || 'invalid_value'
       });
   }
-  if (actorState.slotVacant || typeof actorState.side !== 'string'
-      || !actorState.side.trim() || realRoster.length !== 2) {
+  if (!['ally', 'enemy'].includes(actorState.side)) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
-      'Witch Hunt is capture-backed only for exactly one real combatant per side; vacant initiative positions do not count as participants', {
-        actorId: String(actorState.id), field: 'roster/side',
-        rosterSize: realRoster.length, paddedRosterSize: roster.length, side: actorState.side
+      'Witch Hunt owner side must be exactly ally or enemy before owner-start work',
+      { actorId: String(actorState.id), field: 'side', reason: 'invalid_value', side: actorState.side });
+  }
+  if (actorState.slotVacant || realRoster.length !== 2 || !realRoster.includes(actor)) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt is capture-backed only for exactly one owner and one other real combatant; vacant initiative positions do not count as participants', {
+        actorId: String(actorState.id), field: 'roster',
+        rosterSize: realRoster.length, paddedRosterSize: roster.length
+      });
+  }
+  const targetUnits = realRoster.filter(unit => unit !== actor);
+  if (targetUnits.length !== 1) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      'Witch Hunt requires exactly one non-owner participant', {
+        actorId: String(actorState.id), field: 'roster'
+      });
+  }
+  let targetAlive;
+  try {
+    targetAlive = effects.inspectWitchHuntAlive(targetUnits[0]);
+  } catch (error) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      'Witch Hunt target alive state must be an own data value before side or class inspection', {
+        field: error.field || 'alive', reason: error.reason || 'invalid_value'
+      });
+  }
+  if (targetAlive !== true) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      'Witch Hunt requires a live opposing target before participant side/class inspection', {
+        actorId: String(actorState.id), field: 'alive', reason: 'invalid_value'
       });
   }
   let participantStates;
@@ -918,9 +949,20 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || null, reason: error.reason || 'invalid_value'
       });
   }
+  const invalidSideParticipant = participantStates.find(row =>
+    !['ally', 'enemy'].includes(row.state.side));
+  if (invalidSideParticipant) {
+    const isOwner = invalidSideParticipant.unit === actor;
+    fail(isOwner ? 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED'
+      : 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+    isOwner
+      ? 'Witch Hunt owner side must be exactly ally or enemy before owner-start work'
+      : 'Witch Hunt target side must be exactly ally or enemy before owner-start work',
+    { field: 'side', reason: 'invalid_value' });
+  }
   const allies = participantStates.filter(row => row.state.side === actorState.side);
-  const enemies = participantStates.filter(row =>
-    typeof row.state.side === 'string' && row.state.side !== actorState.side);
+  const opposingSide = actorState.side === 'ally' ? 'enemy' : 'ally';
+  const enemies = participantStates.filter(row => row.state.side === opposingSide);
   if (allies.length !== 1 || allies[0].unit !== actor || enemies.length !== 1) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       'Witch Hunt target eligibility is only established for one owner versus one opposing combatant', {
