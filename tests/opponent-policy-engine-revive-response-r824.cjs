@@ -15,7 +15,8 @@ const skillRules = global.__require('src/core/skill_rules.js');
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-revive-root-paladin';
 const REVIVER_ID = 'r824-revive-opponent-cleric';
-const FALLEN_ID = 'r824-revive-fallen-ally';
+const LOWER_VALUE_FALLEN_ID = 'r824-revive-fallen-ally-a';
+const FALLEN_ID = 'r824-revive-fallen-ally-z';
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic R824 native Revive response fixture; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
 
@@ -70,8 +71,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
     const allyId = position === 1
       ? ROOT_ID : 'r824-revive-ally-paladin-' + position;
     const enemyId = position === 1
-      ? REVIVER_ID : position === 5
-        ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
+      ? REVIVER_ID : position === 4
+        ? LOWER_VALUE_FALLEN_ID : position === 5
+          ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
     const ally = makeCombatant({
       id: allyId,
       side: 'ally',
@@ -86,14 +88,16 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
       // Keep the Reviver alive through the restored actor's still-unpassed
-      // slot and the wrap's next root response. The captured trace shows up to
-      // 25k root damage + four 15k ally responses + 25k wrap damage (110k).
-      hp: position === 5 ? 0 : position === 1 ? 140000 : 30000,
-      maxHP: position === 5 ? 1000000 : position === 1 ? 140000 : 100000,
+      // slot and the wrap's next root response. With position 4 also defeated,
+      // the captured path has up to 25k root damage + three 15k ally responses
+      // + 25k wrap damage (95k).
+      hp: position >= 4 ? 0 : position === 1 ? 140000 : 30000,
+      maxHP: position === 5 ? 1000000 : position === 4 ? 250000
+        : position === 1 ? 140000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
-    if (position === 5) {
+    if (position >= 4) {
       enemy.alive = false;
       enemy.hp = 0;
       enemy.shield = 0;
@@ -310,6 +314,18 @@ assert.ok(paladinSupportProbe.coverage.declaredNativeActionNames.every(name => n
 assert.ok(paladinSupportProbe.actions.every(action => action.skill !== 'Revive'),
   'a defeated same-side ally must not cause a non-Cleric actor to receive an undeclared Revive action');
 
+const reviveProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  REVIVER_ID,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_revive_target_preflight', ply: 0 }
+);
+const reviveProbeCandidates = reviveProbe.actions.filter(action => action.skill === 'Revive');
+assert.deepEqual(
+  reviveProbeCandidates.map(action => String(action.targetId)),
+  [LOWER_VALUE_FALLEN_ID, FALLEN_ID],
+  'the Engine provider must expose both fallen same-side recipients in stable structural identity order'
+);
+
 const rootProvided = legalActionsProvider(
   structuredClone(scenarios[0].initialState),
   ROOT_ID,
@@ -317,15 +333,14 @@ const rootProvided = legalActionsProvider(
 );
 assert.equal(rootProvided.complete, true);
 assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
-assert.equal(rootProvided.actions.length, 4);
+assert.equal(rootProvided.actions.length, 3);
 assert.ok(rootProvided.actions.every(action => action.skill === 'Slash'));
 assert.deepEqual(
   rootProvided.actions.map(action => String(action.targetId)).sort(),
   [
     REVIVER_ID,
     'r824-revive-enemy-paladin-2',
-    'r824-revive-enemy-paladin-3',
-    'r824-revive-enemy-paladin-4'
+    'r824-revive-enemy-paladin-3'
   ].sort()
 );
 const rootCandidates = runner.validateActionSet(
@@ -333,7 +348,7 @@ const rootCandidates = runner.validateActionSet(
   ROOT_ID,
   rootProvided
 );
-assert.equal(rootCandidates.length, 4);
+assert.equal(rootCandidates.length, 3);
 assert.ok(rootCandidates.every(action => action.skill === 'Slash'
   && action.tokenTransition === undefined));
 
@@ -368,12 +383,13 @@ const beliefProviderIdentity = {
 };
 
 const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
-  id: 'r824-opponent-cleric-revive-response',
-  version: 'r376-native-revive-response-v1',
+  id: 'r824-opponent-cleric-revive-highest-max-hp',
+  version: 'r376-native-revive-response-v2',
   seed: 82471,
   defaultProfile: {
     rotationSlots: ['Revive', 'Power Slash'],
-    targetType: 'st_low'
+    targetType: 'st_low',
+    reviveTargetRule: 'highest_max_hp'
   }
 });
 const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
@@ -438,13 +454,13 @@ assert.deepEqual(evaluation.evaluation.coverage, {
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.equal(capturedRuns.length, 4);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === 4
+  cell.candidateOutcomes.length === 3
     && cell.candidateOutcomes.every((row, index) =>
       row.complete === true
         && row.terminal === true
         && row.candidateHandle === 'candidate:' + String(index)
     )
-), 'all world-policy cells must complete the same four verified controlled-actor candidates');
+), 'all world-policy cells must complete the same three verified controlled-actor candidates');
 
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
@@ -458,7 +474,7 @@ for (const cell of evaluation.evaluation.worldCells) {
   assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
   const comparison = run.comparison;
   assert.equal(comparison.metadata.syntheticOnly, true);
-  assert.equal(comparison.traces.length, 4);
+  assert.equal(comparison.traces.length, 3);
   assert.equal(comparison.decisions.length, 1);
   assert.deepEqual(
     comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
@@ -487,9 +503,19 @@ for (const cell of evaluation.evaluation.worldCells) {
 
     if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
       assert.ok(reviveEvent,
-        'the R376 Revive rotation must select the declared native support candidate when a dead same-side target exists');
-      assert.equal(reviveEvent.targetId, FALLEN_ID);
+        'the R376 highest-maxHP Revive profile must select a declared native support candidate when a dead same-side target exists');
+      assert.equal(reviveEvent.targetId, FALLEN_ID,
+        'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
+      const lowerValueRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === LOWER_VALUE_FALLEN_ID);
+      const lowerValueRecipientAfter = reviveEvent.stateAfterSnapshot.find(unit =>
+        String(unit.id) === LOWER_VALUE_FALLEN_ID);
+      assert.equal(lowerValueRecipientBefore.alive, false);
+      assert.equal(lowerValueRecipientBefore.hp, 0);
+      assert.equal(lowerValueRecipientAfter.alive, false);
+      assert.equal(lowerValueRecipientAfter.hp, 0,
+        'the non-selected fallen candidate must remain untouched by the Revive action');
       assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
       assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
       assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
@@ -610,8 +636,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 16);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
+assert.equal(receipts.length, 12);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 // R376 only applies its historical Taunt target preference when the
@@ -875,6 +902,273 @@ function selectR376TauntTarget(targetOnePublic) {
     'the R376 target selector must not invoke a public wrapper getter');
 }
 
+const reviveTargetChoiceInput = {
+  ply: 0,
+  observation: {
+    perspective: { actorRef: 'self:1' },
+    units: [
+      {
+        ref: 'self:1',
+        side: 'self',
+        public: { alive: true, hp: 100, maxHP: 100, class: 'Cleric' }
+      },
+      {
+        ref: 'self:4',
+        side: 'self',
+        public: { alive: false, hp: 0, maxHP: 250000, class: 'Paladin' }
+      },
+      {
+        ref: 'self:5',
+        side: 'self',
+        public: { alive: false, hp: 0, maxHP: 1000000, class: 'Paladin' }
+      }
+    ]
+  },
+  candidates: [
+    { handle: 'candidate:0', skill: 'Revive', kind: 'revive', target: 'self:4' },
+    { handle: 'candidate:1', skill: 'Revive', kind: 'revive', target: 'self:5' }
+  ]
+};
+const firstLegalRevivePolicy = GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-revive-target-first-legal-control',
+  version: 'r376-revive-target-choice-test-v1',
+  defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'first_legal' }
+});
+const highestMaxHpRevivePolicy = GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-revive-target-highest-max-hp',
+  version: 'r376-revive-target-choice-test-v1',
+  defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+});
+assert.notEqual(
+  highestMaxHpRevivePolicy.configSha256,
+  firstLegalRevivePolicy.configSha256,
+  'the explicit Revive recipient alternative must have its own immutable policy identity'
+);
+assert.equal(firstLegalRevivePolicy.selectAction(structuredClone(reviveTargetChoiceInput)), 'candidate:0',
+  'first_legal must preserve the ordered baseline recipient');
+assert.equal(highestMaxHpRevivePolicy.selectAction(structuredClone(reviveTargetChoiceInput)), 'candidate:1',
+  'highest_max_hp must choose the legal fallen ally that receives the greatest catalogued revived HP and shield');
+
+const reversedReviveInput = structuredClone(reviveTargetChoiceInput);
+reversedReviveInput.candidates.reverse();
+reversedReviveInput.candidates.forEach((candidate, index) => {
+  candidate.handle = 'candidate:' + String(index);
+});
+assert.equal(highestMaxHpRevivePolicy.selectAction(reversedReviveInput), 'candidate:0',
+  'highest_max_hp must remain bound to the same target when provider enumeration order is reversed');
+
+const tiedReviveInput = structuredClone(reversedReviveInput);
+tiedReviveInput.observation.units.find(unit => unit.ref === 'self:4').public.maxHP = 1000000;
+assert.equal(highestMaxHpRevivePolicy.selectAction(tiedReviveInput), 'candidate:1',
+  'equal maxHP recipients must use the stable lower-slot tie break, not provider order');
+
+const reviveStateBeforeIncompleteObservation = highestMaxHpRevivePolicy.snapshotState();
+const incompleteReviveInput = structuredClone(reviveTargetChoiceInput);
+incompleteReviveInput.observation.units.find(unit => unit.ref === 'self:5').public.maxHP = null;
+assert.throws(
+  () => highestMaxHpRevivePolicy.selectAction(incompleteReviveInput),
+  error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+  'a max-value Revive policy must not coerce or guess a missing public maxHP'
+);
+assert.deepEqual(
+  highestMaxHpRevivePolicy.snapshotState(),
+  reviveStateBeforeIncompleteObservation,
+  'an incomplete Revive observation must not advance the actor rotation or policy state'
+);
+assert.throws(
+  () => GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-invalid-rule',
+    version: 'r376-revive-target-choice-test-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_attack' }
+  }),
+  error => error?.code === 'R376_REVIVE_TARGET_RULE_INVALID',
+  'unsupported Revive target rules must be rejected during immutable policy construction'
+);
+
+const actorScopedRevivePolicy = GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-revive-target-actor-scoped-description',
+  version: 'r376-revive-target-choice-test-v1',
+  profiles: {
+    'self:1': { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  },
+  defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'first_legal' }
+});
+assert.equal(actorScopedRevivePolicy.describe().defaultReviveTargetRule, 'first_legal');
+assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
+  'self:1': 'highest_max_hp'
+}, 'the policy description must expose actor-specific Revive overrides rather than misreport the default');
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let wrapperGetterCalls = 0;
+  const accessorUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(accessorUnit, 'public', {
+    enumerable: true,
+    get() {
+      wrapperGetterCalls += 1;
+      return target.public;
+    }
+  });
+  input.observation.units[targetIndex] = accessorUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-public-wrapper-accessor',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'an accessor-backed public wrapper must not qualify as a known Revive recipient'
+  );
+  assert.equal(wrapperGetterCalls, 0,
+    'Revive triage must inspect the public wrapper descriptor instead of invoking its getter');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'an accessor-backed public wrapper must not advance or create policy state');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  const detachedUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(detachedUnit, 'public', {
+    value: target.public,
+    enumerable: false
+  });
+  input.observation.units[targetIndex] = detachedUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-nonenumerable-public-wrapper',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.equal(policy.selectAction(input), 'candidate:1',
+    'a non-enumerable own-data public wrapper may establish ordinary HP/alive fields, matching R376 attack-target semantics');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let nestedGetterCalls = 0;
+  const publicState = { alive: false };
+  Object.defineProperty(publicState, 'hp', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 0;
+    }
+  });
+  Object.defineProperty(publicState, 'maxHP', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 1000000;
+    }
+  });
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: publicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-nested-accessors',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'accessor-backed HP/maxHP must remain unknown instead of influencing Revive recipient ranking'
+  );
+  assert.equal(nestedGetterCalls, 0,
+    'Revive triage must read nested HP/maxHP only through own data descriptors');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'nested accessor rejection must leave Revive policy state unchanged');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let descriptorTrapCalls = 0;
+  const publicState = new Proxy({
+    alive: false,
+    hp: 0,
+    maxHP: 1000000
+  }, {
+    getOwnPropertyDescriptor(source, key) {
+      if (key === 'maxHP') {
+        descriptorTrapCalls += 1;
+        throw new Error('synthetic Revive maxHP descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(source, key);
+    }
+  });
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: publicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-throwing-descriptor',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'a throwing maxHP descriptor must remain unknown behind the typed Revive observation boundary'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    'Revive triage must inspect the maxHP descriptor exactly once');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'a throwing Revive recipient descriptor must not advance policy state');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  const inheritedPublicState = Object.create({ maxHP: 1000000 });
+  inheritedPublicState.alive = false;
+  inheritedPublicState.hp = 0;
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: inheritedPublicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-inherited-max-hp',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'an inherited maxHP value must remain unknown and cannot rank a Revive recipient'
+  );
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  input.observation.units.find(unit => unit.ref === 'self:5').public.maxHP = '1000000';
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-coercible-max-hp',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'a numeric string must not be coerced into observed Revive recipient maxHP'
+  );
+}
+
 console.log(
-  'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, the maintained R173 scheduler reaches that restored actor at its still-unpassed natural initiative slot, and the Reviver then continues with Power Slash on its next turn; synthetic-only.'
+  'R824 native Revive response integration passed: the Engine executes highest-maxHP Revive against two legal fallen recipients; direct selector coverage proves first-legal baseline, order-invariant choice, stable tie-breaking, malformed-knownness rejection and transactional state rollback; all Engine cells retain complete candidate-specific receipts; synthetic-only.'
 );
