@@ -918,9 +918,20 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || null, reason: error.reason || 'invalid_value'
       });
   }
+  const invalidSideParticipant = participantStates.find(row =>
+    !['ally', 'enemy'].includes(row.state.side));
+  if (invalidSideParticipant) {
+    const isOwner = invalidSideParticipant.unit === actor;
+    fail(isOwner ? 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED'
+      : 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+    isOwner
+      ? 'Witch Hunt owner side must be exactly ally or enemy before owner-start work'
+      : 'Witch Hunt target side must be exactly ally or enemy before owner-start work',
+    { field: 'side', reason: 'invalid_value' });
+  }
   const allies = participantStates.filter(row => row.state.side === actorState.side);
-  const enemies = participantStates.filter(row =>
-    typeof row.state.side === 'string' && row.state.side !== actorState.side);
+  const opposingSide = actorState.side === 'ally' ? 'enemy' : 'ally';
+  const enemies = participantStates.filter(row => row.state.side === opposingSide);
   if (allies.length !== 1 || allies[0].unit !== actor || enemies.length !== 1) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       'Witch Hunt target eligibility is only established for one owner versus one opposing combatant', {

@@ -98,6 +98,37 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   assert.equal(invalid.hp, 1000);
 }
 
+// The native consumer must reject noncanonical participant sides before
+// owner-start Poison or Zeal can mutate the owner. The Effects helper's
+// lower-level check is too late to protect this caller by itself.
+for (const invalidSide of ['spectator', 'neutral', 'unknown-side']) {
+  const owner = makeZealOwner('witch-native-invalid-owner-side');
+  const target = makeTarget('witch-native-valid-target-side', { witchMarks: 3 });
+  owner.side = invalidSide;
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED'
+      && error.field === 'side' && error.reason === 'invalid_value');
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+  assert.equal(target.hp, 1000);
+}
+
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
+  const owner = makeZealOwner('witch-native-valid-owner-side');
+  const target = makeTarget('witch-native-invalid-target-side', { witchMarks: 3 });
+  target.side = invalidSide;
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED'
+      && error.field === 'side' && error.reason === 'invalid_value');
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+  assert.equal(target.hp, 1000);
+}
+
 // Own accessors are rejected by descriptor without executing the getter.
 {
   const owner = makeOwner();
