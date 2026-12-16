@@ -2530,15 +2530,15 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
 // Give the controlled actor enough synthetic health to survive the
 // first opponent reply and reach its next turn even when a target is eliminated.
 // The own legal-action set is re-preflighted and must remain execution-identical.
-function makeR824ResponsePolicyHypothesisSet(id, baselineState) {
+function makeR824ResponsePolicyHypothesisSet(id, matchId, baselineState) {
   return LiveHypothesis.buildLiveHypothesisSet({
-    matchId: 824,
+    matchId,
     turnNo: 1,
     actorId,
     baselineState,
     sourceCursor: {
-      sinceLogId: 824100,
-      lastLogId: 824101,
+      sinceLogId: matchId * 10,
+      lastLogId: matchId * 10 + 1,
       status: 'contiguous_response_batch_only'
     },
     hypothesisGroups: [{
@@ -2808,6 +2808,7 @@ assert.notEqual(
 
 const r381ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
   'r381-token-policy-consumer',
+  824381,
   r381Worlds[0].scenario.initialState
 );
 const r381StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
@@ -2992,6 +2993,7 @@ for (const cell of r382EngineComparison.evaluation.worldCells) {
 }
 const r382ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
   'r382-r383-status-policy-consumer',
+  824382,
   r382Worlds[0].scenario.initialState
 );
 const r382StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
