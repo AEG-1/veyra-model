@@ -16,6 +16,7 @@ const policyRuntime = require('../src/strategy/policy_runtime.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const WprInference = global.__require('src/strategy/wpr_model_inference.js');
 
 // Actor-observable roster construction must not execute enumerable
 // mechanic-state accessors or promote inherited values into current knowledge.
