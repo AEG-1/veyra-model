@@ -36,6 +36,7 @@ function combatant(id, side) {
     retaliationCritChance: 0,
     retaliationCritMultiplier: 2,
     evadeChance: 0,
+    armorPenBuff: 0,
     miracleThreadHealCut: 0,
     oathShieldCooldown: 0
   });
