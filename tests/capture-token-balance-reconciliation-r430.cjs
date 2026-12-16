@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const CaptureObservationAdapter = require('../research/capture/capture_observation_adapter.js');
 const CaptureTickReconciler = require('../research/capture/capture_tick_reconciler.js');
+const CaptureTurnCycleObserver = require('../research/capture/capture_turn_cycle_observer.js');
 
 function manifest(matchId = '7001') {
   return {
@@ -158,6 +159,10 @@ function build(records) {
     'unattributed_residual_not_yet_refund_proc_or_gain');
   assert.equal(alpha.costEvidence.actorActionRows[0].costSemantics,
     'observed_skill_cost_field_not_proven_token_debit');
+  const turnCycleBundle = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(records);
+  assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.transitions.length, 3,
+    'R439 retains the R430 token reconciliation within its capture turn-cycle bundle');
+  assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.qualification.decisionEligible, false);
 }
 
 // A missing cost on an action prevents a total; it is not silently treated as
