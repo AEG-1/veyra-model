@@ -219,8 +219,16 @@ Object.defineProperty(accessorManaShield,'flatBonus',{enumerable:true,get(){mana
 const accessorManaExchange=makeStatusProcExchange();
 const accessorManaResult=accessorManaExchange.run([accessorManaShield]);
 assert.equal(manaGetterCalls,0,'Mana Shield helper inputs must be snapshotted without getter execution');
-assert.equal(accessorManaResult.procs[0].applied.status,'unknown_shield_flat_bonus',
-  'an accessor-backed flatBonus retains the existing unknown-input disposition');
+assert.equal(accessorManaResult.procs[0].status,'unknown_probability');
+assert.equal(accessorManaResult.procs[0].triggered,null);
+assert.equal(accessorManaResult.procs[0].reason,'actor_trigger_profile_required_no_sample');
+assert.equal(accessorManaResult.procs[0].recipientId,null);
+assert.equal(Object.hasOwn(accessorManaResult.procs[0],'probability'),false);
+assert.deepEqual(accessorManaResult.procs[0].applied,{
+  status:'trigger_eligibility_unknown_no_sample',
+  reason:'actor_trigger_profile_required_no_sample',
+  sampled:false
+},'Mana Shield trigger uncertainty takes precedence over validating its amount payload');
 assert.equal(accessorManaExchange.defender.shield,0);
 
 const elementAccessorExchange=makeStatusProcExchange();
