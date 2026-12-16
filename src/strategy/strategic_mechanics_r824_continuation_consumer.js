@@ -483,10 +483,9 @@ function candidateDispositionMetadata(preflight) {
   const nativeActionDispositionReport = declaredNativeActionNames.map(skillName => {
     const excluded = excludedNativeBySkill.get(String(skillName));
     const unresolved = unresolvedNativeBySkill.get(String(skillName));
-    // Only consume per-skill target partitions attached to validated native
-    // unresolved/exclusion rows. The maintained provider does not define a
-    // separate top-level nativeActionTargetCoverage contract.
-    const explicitTargetCoverage = unresolved?.targetCoverage || excluded?.targetCoverage || null;
+    // Only consume target partitions attached to validated native
+    // unresolved rows. Ordinary exclusions do not establish target legality.
+    const explicitTargetCoverage = unresolved?.targetCoverage || null;
     const candidateTargets = nativeCandidateTargetsBySkill.get(String(skillName));
     const eligibleNativeTargetIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
       ? explicitTargetCoverage.eligibleUnitIds.map(String)
