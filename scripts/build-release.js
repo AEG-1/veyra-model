@@ -337,6 +337,29 @@ function readCurrentEngineManifest(root = ROOT) {
  * is intentionally not consulted: it is historical and cannot authorize a
  * current userscript build.
  */
+function isFinalModelAcceptance(value) {
+  if (!isRecord(value)
+      || value.decision !== 'ACCEPTED'
+      || typeof value.decidedBy !== 'string'
+      || value.decidedBy.toLowerCase() !== APPROVED_OWNER_LOGIN.toLowerCase()
+      || !isSha256(value.modelIdentitySha256)
+      || !isSha256(value.qualificationDossierSha256)
+      || !isSha256(value.releasePackageIdentitySha256)
+      || !isIsoTimestamp(value.decidedAt)) return false;
+  let evidence;
+  try {
+    evidence = new URL(value.evidenceUrl);
+  } catch {
+    return false;
+  }
+  return evidence.protocol === 'https:'
+    && evidence.hostname === 'github.com'
+    && evidence.username === '' && evidence.password === ''
+    && evidence.search === ''
+    && evidence.pathname === '/AEG-1/veyra-model/issues/492'
+    && /^#issuecomment-\d+$/.test(evidence.hash);
+}
+
 function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.existsSync } = {}) {
   const blockers = [];
   const add = (code, detail) => blockers.push({ code, detail });
@@ -356,12 +379,12 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
   if (manifest.product?.deploymentSurface !== 'browser_userscript') {
     add('userscriptProductContractMissing', 'the Plan 07 manifest does not identify the browser userscript deployment surface');
   }
-  if (manifest.product?.releaseActivationAuthorized !== true
-      || manifest.release?.productionActivationEnabled !== true) {
-    add('ownerActivationAuthorizationMissing', 'production activation is not explicitly authorized in the Plan 07 manifest');
+  if (manifest.release?.finalModelAcceptanceRequired !== true) {
+    add('finalModelAcceptanceContractMissing', 'the release manifest must require one exact final model decision');
   }
-  if (manifest.release?.productionSubmissionEnabled !== true) {
-    add('productionSubmissionDisabled', 'production action submission remains disabled');
+  if (!isFinalModelAcceptance(manifest.product?.modelAcceptance)) {
+    add('finalModelAcceptanceMissing',
+      'the owner has not ACCEPTED this exact qualified model/package; RETURN FOR MORE TRAINING leaves release blocked');
   }
 
   const capture = manifest.currentClientCapture;
@@ -413,8 +436,8 @@ function main({ root = ROOT, stderr = process.stderr } = {}) {
     return 2;
   }
 
-  // Readiness alone never activates production. The final package assembler
-  // and release-candidate validation are deliberately separate deliverables.
+  // The single final model-acceptance decision is recorded against the exact
+  // qualified model/package. The deterministic package verifier still runs independently.
   stderr.write('Plan 07 preconditions are recorded, but the exact userscript package assembler and release-candidate validation are not implemented. No release artifact was written.\n');
   return 3;
 }
@@ -431,6 +454,7 @@ module.exports = Object.freeze({
   VERIFIED_CAPTURE_SCHEMA,
   VERIFIED_CAPTURE_SCOPE,
   isVerifiedCurrentClientCapture,
+  isFinalModelAcceptance,
   isApprovedAlternativeCaptureSource,
   hasEquivalentReadOnlyCaptureEvidence,
   hasApprovedManualDevToolsEvidence,

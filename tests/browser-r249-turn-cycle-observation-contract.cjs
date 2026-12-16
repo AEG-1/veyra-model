@@ -231,7 +231,9 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   const status = host.getStatus();
   assert.equal(status.requestSent, false);
   assert.equal(status.productionSubmissionEnabled, false);
-  assert.equal(status.activationAuthorized, false);
+  assert.equal(status.modelAccepted, false);
+  assert.equal(Object.hasOwn(status, 'activationAuthorized'), false,
+    'read-only Shadow exposes the model-acceptance state without a separate activation approval field');
   assert.equal(status.turnCycleObservation.status, 'accepted');
   assert.deepEqual(status.turnCycleObservation, observation,
     'a second host status read preserves the same immutable sanitized R439 summary');

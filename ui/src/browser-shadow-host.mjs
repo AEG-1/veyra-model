@@ -543,7 +543,7 @@ export function createVeyraBrowserShadowHost({
   if (engineApi.productionSubmissionStatus?.enabled !== false
       || engineApi.productionSubmissionStatus?.code !== 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
       || engineApi.production?.submissionEnabled !== false
-      || engineApi.production?.activationAuthorized !== false) {
+      || engineApi.production?.modelAccepted !== false) {
     fail('VEYRA_BROWSER_PRODUCTION_LOCK_REQUIRED', 'browser shadow host requires the canonical production submission lock to remain engaged');
   }
   if (typeof getStartContext !== 'function') fail('VEYRA_BROWSER_START_CONTEXT_REQUIRED', 'getStartContext must explicitly supply the pinned account/match context');
@@ -1361,7 +1361,7 @@ export function createVeyraBrowserShadowHost({
         shadowAvailable: true,
         shadowRunning: running,
         productionSubmissionEnabled: false,
-        activationAuthorized: false,
+        modelAccepted: false,
         killSwitchEngaged: lastKillSwitchEngaged,
         requestSent: false,
         pollCount,

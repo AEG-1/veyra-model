@@ -92,7 +92,9 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.ok(installed, label + ': the real userscript bootstrap installed its controller');
   assert.equal(installed.getStatus().shadowAvailable, true);
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.getStatus().modelAccepted, false);
+  assert.equal(Object.hasOwn(installed.getStatus(), 'activationAuthorized'), false,
+    label + ': read-only Shadow has a model-acceptance lock and no separate activation approval');
 
   const panelHost = body.children[0].children[0];
   const pinControls = panelHost.children[2];
@@ -117,7 +119,8 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(status.shadowRunning, false, label + ': the rejected session never starts');
   assert.equal(status.requestSent, false, label + ': no action request is sent');
   assert.equal(status.productionSubmissionEnabled, false);
-  assert.equal(status.activationAuthorized, false);
+  assert.equal(status.modelAccepted, false);
+  assert.equal(Object.hasOwn(status, 'activationAuthorized'), false);
   assert.equal(fetchCalls.length, 0, label + ': page validation happens before any state GET');
   assert.equal(JSON.stringify(status).includes('synthetic-account-123'), false,
     label + ': the account pin is not copied into diagnostics');

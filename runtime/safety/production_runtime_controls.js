@@ -14,7 +14,7 @@
     'restore_previous_engine_policy_wpr_and_config_hash_set',
     'verify_previous_hashes',
     'run_offline_health_and_shadow_smoke_tests',
-    'keep_live_action_submission_disabled_pending_R461_authorization'
+    'keep_live_action_submission_disabled_until_final_model_acceptance_and_runtime_checks'
   ]);
   const SHA256_RE = /^[a-f0-9]{64}$/i;
   const ENDPOINTS = Object.freeze({
@@ -148,7 +148,7 @@
     return deepFreeze(normalized);
   }
   
-  function createKillSwitchR459({ initialReason = 'R459_GATE_P_STAGED; live action submission not authorized' } = {}) {
+  function createKillSwitchR459({ initialReason = 'R459_GATE_P_STAGED; production submission remains disabled' } = {}) {
     let engaged = true;
     let reason = String(initialReason);
     let sequence = 1;
@@ -159,14 +159,14 @@
       return snapshot();
     }
     function disengage() {
-      const error = new Error('R459 has no kill-switch release operation; only the separate R461 Gate E decision can authorize activation');
+      const error = new Error('R459 has no kill-switch release operation; this module cannot enable production submission');
       error.code = 'R459_KILL_SWITCH_RELEASE_NOT_IMPLEMENTED';
       error.requestSent = false;
       throw error;
     }
     function snapshot() {
       return Object.freeze({ engaged, reason, sequence, canSubmit: false,
-        releaseAuthority: 'R461_GATE_E_ONLY', schema: 'veyra.r459_kill_switch_state.v1' });
+        modelAcceptanceRequired: true, schema: 'veyra.r459_kill_switch_state.v1' });
     }
     return Object.freeze({ engage, disengage, snapshot, allowsSubmission: () => false });
   }
@@ -198,7 +198,7 @@
       status: 'rollback_target_pinned',
       candidate: current,
       rollbackTarget,
-      activationEnabled: false,
+      productionSubmissionEnabled: false,
       rollbackProcedure: [...REQUIRED_ROLLBACK_PROCEDURE]
     });
   }
@@ -207,7 +207,7 @@
     try {
       assertRecord(manifest, 'rollbackManifest');
       if (manifest.schema !== ROLLBACK_SCHEMA || manifest.status !== 'rollback_target_pinned'
-          || manifest.activationEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
+          || manifest.productionSubmissionEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
           || manifest.rollbackProcedure.length !== REQUIRED_ROLLBACK_PROCEDURE.length
           || !manifest.rollbackProcedure.every((step, index) => step === REQUIRED_ROLLBACK_PROCEDURE[index])) {
         return false;
@@ -438,8 +438,8 @@
       normalizedConfig,
       productionReady: ready,
       liveActionSubmissionEnabled: false,
-      activationAuthorized: false,
-      activationGate: 'R461_GATE_E_ONLY',
+      modelAccepted: false,
+      modelAcceptanceRequired: true,
       datasetOpened: false,
       note: 'Gate P readiness requires the qualified frozen Gate A, synthetic Stage 1, and six-population Gate C receipts. Gate B Stage 2 remains deferred until Gate D admission. This control plane can never authorize live action submission.'
     });
@@ -465,7 +465,7 @@
       liveActionSubmissionEnabled: false,
       networkRequestsMade: false,
       datasetOpened: false,
-      activationAuthorized: false
+      modelAccepted: false
     });
   }
   
@@ -572,7 +572,7 @@
       assert(!verifyRollbackManifestR459(sameReleaseDifferentKeyOrder),
         'identical release identities must remain identical regardless of object key insertion order');
     });
-    run('readiness can stage a package but never authorize activation', () => {
+    run('readiness can stage a package but cannot substitute for final model acceptance', () => {
       const hash = char => char.repeat(64);
       const manifest = createRollbackManifestR459({
         candidate: { version: 'R459', engineSha256: hash('a'), policySha256: hash('b'), wprSha256: hash('c'), configSha256: hash('d') },
@@ -597,7 +597,7 @@
       const ready = inspectReadinessR459({ config: valid, releaseLock, killSwitch,
         artifacts, offlineTestReceipts: receipts, rollbackManifest: manifest, offlineFreezeInspection });
       assert(ready.productionReady && ready.status === 'production_package_staged_inactive', 'qualified offline package checks should reach staged-inactive state');
-      assert(ready.liveActionSubmissionEnabled === false && ready.activationAuthorized === false,
+      assert(ready.liveActionSubmissionEnabled === false && ready.modelAccepted === false,
         'Gate P must never authorize live action submission');
       const missingGateC = structuredClone(offlineFreezeInspection);
       missingGateC.offlineQualification.gateC.qualifiedPopulationCount = 5;
@@ -616,7 +616,7 @@
     });
     return Object.freeze({ schema: 'veyra.r459_control_self_test.v1', passed: checks.length > 0 && checks.every(row => row.passed),
       checks, checkCount: checks.length, passedCount: checks.filter(row => row.passed).length,
-      productionSubmissionEnabled: false, activationAuthorized: false });
+      productionSubmissionEnabled: false, modelAccepted: false });
   }
   
   module.exports = {

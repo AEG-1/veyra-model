@@ -11,29 +11,53 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
-assert.ok(agentInstructions.includes('`PLAN.md` defines the product finish line and release authority'));
-assert.ok(agentInstructions.includes('the live priority/ownership index'));
-assert.ok(agentInstructions.includes('Every contributor researches and implements'));
-assert.ok(agentInstructions.includes('There is no minimum task size'));
-assert.ok(agentInstructions.includes('Product priorities describe the larger outcomes; task scope describes the concrete slice'));
-assert.ok(agentInstructions.includes('take ownership of an unowned major gap and drive it end-to-end'));
-assert.ok(agentInstructions.includes('There are no exclusive silos or fixed role boundaries'));
-assert.ok(agentInstructions.includes('Do not wait for the Tech Lead, owner, reviewer, another agent or a new assignment'));
-assert.ok(agentInstructions.includes('An absent or inactive contributor is not a dependency'));
-assert.ok(agentInstructions.includes('Group related code, mechanics, data/contracts and tests into a capability-level change'));
-assert.ok(agentInstructions.includes('not a quota or a reason to make work artificially small'));
-assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
-assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
-assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
-assert.ok(agentInstructions.includes('The retention job keeps the latest 12 comments overall and the latest 3 per contributor'));
-assert.ok(agentInstructions.includes('<!-- veyra-dispatch-keep -->'),
-  'the maintained #492 status snapshot retains its marker');
-assert.ok(agentInstructions.includes('The keep marker is reserved for that #492 snapshot'));
-assert.ok(agentInstructions.includes('link the exact comment from that body'),
-  'durable task-thread evidence is retained through canonical body links, not marker accumulation');
-assert.ok(!agentInstructions.includes('raw player/account IDs'));
-assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
+assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
+assert.ok(agentInstructions.includes('PLAN.md defines product acceptance and release authority'));
+assert.ok(agentInstructions.includes('#492 is the stable priority/ownership index'));
+assert.ok(agentInstructions.includes('Do not preload full issue histories'));
+assert.ok(agentInstructions.includes('Missing server proof for an inferred mechanic is not a reason to stop'));
+assert.ok(agentInstructions.includes('implement bounded alternatives from the same starting state'));
+assert.ok(agentInstructions.includes('each world may derive its own candidate set, availability and consequences'));
+assert.ok(agentInstructions.includes('Compare candidate possibilities across worlds'));
+assert.ok(agentInstructions.includes('one accountable owner and one canonical PR per deliverable'));
+assert.ok(agentInstructions.includes('Never create a [VALIDATION ONLY] carrier PR just to run CI'));
+assert.ok(agentInstructions.includes('Never create a [RESTACK ONLY] PR just to merge a parent into a child'));
+assert.ok(agentInstructions.includes('Do not copy the commit diary, file inventory, head SHA or repeated CI run list'));
+assert.ok(agentInstructions.includes('Issue bodies are stable contracts'));
+assert.ok(agentInstructions.includes('#492 is a stable dispatch map, not a scratchpad'));
+assert.ok(agentInstructions.includes('discovers **all open repository issues and PRs dynamically**'));
+assert.ok(agentInstructions.includes('six per open issue, two per contributor'));
+assert.ok(agentInstructions.includes('prune PR conversation comments, formal reviews or inline review threads'));
+assert.ok(agentInstructions.includes('both <!-- veyra-current-state --> and <!-- veyra-dispatch-keep -->'));
+assert.ok(agentInstructions.includes('Verify actual connector permissions'));
+assert.ok(agentInstructions.includes('A skipped check is not a pass'));
+assert.ok(!agentInstructions.includes('issues/148'));
+assert.ok(agentInstructions.includes('Avoid artificial one-file, one-field, one-skill or checklist PRs'));
+assert.ok(agentInstructions.includes('Routine implementation progress belongs in commits and PR checks'));
+assert.ok(agentInstructions.includes('PR discussions remain intact for the lifetime of the PR and become a closed archive afterward'));
+
+const exactHeadValidationWorkflows = [
+  '.github/workflows/engine-validation.yml',
+  '.github/workflows/plan07-stage-d-training.yml',
+  '.github/workflows/repository-consumer-audit.yml',
+  '.github/workflows/shadow-userscript-artifact.yml',
+  '.github/workflows/plan07-r489-candidate-coverage-draft.yml'
+];
+for (const relativePath of exactHeadValidationWorkflows) {
+  const workflow = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8');
+  const lines = workflow.split(/\r?\n/);
+  const onIndex = lines.findIndex(line => /^on:\s*$/.test(line));
+  assert.ok(onIndex >= 0, relativePath + ' must declare workflow triggers');
+  const pullRequestIndex = lines.findIndex((line, index) =>
+    index > onIndex && /^  pull_request:\s*$/.test(line));
+  assert.ok(pullRequestIndex >= 0, relativePath + ' must validate pull requests');
+  const nextEventIndex = lines.findIndex((line, index) =>
+    index > pullRequestIndex && /^  [A-Za-z][A-Za-z0-9_-]*:\s*$/.test(line));
+  const pullRequestBlock = lines.slice(pullRequestIndex + 1,
+    nextEventIndex < 0 ? lines.length : nextEventIndex).join('\n');
+  assert.doesNotMatch(pullRequestBlock, /^    branches:/m,
+    relativePath + ' must validate a stacked child against its actual base, not force a main-target carrier PR');
+}
 
 const retiredActivePaths = [
   'research/capture/capture_observation_adapter_research247.js',
@@ -90,11 +114,27 @@ assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must no
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
 assert.ok(operatingPlan.includes('**Live action eligibility:** stale/mismatched/malformed/ambiguous state'));
-assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit that action'));
+assert.ok(operatingPlan.includes('Missing game-mechanic semantics are not a blanket stop'),
+  'hypothesis-derived candidate generation and legality inference must remain part of live decision-making');
+assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'),
+  'the policy may submit an inferred candidate when operational runtime safeguards pass');
+assert.ok(operatingPlan.includes('actual required server permission flags'),
+  'actual platform permissions remain an independent live-write safeguard');
+assert.ok(operatingPlan.includes('Each world starts from the same current state but may derive its **own candidate set**'),
+  'hypothesis worlds may generate different candidate sets');
+assert.ok(agentInstructions.includes('**Hypothesis-driven candidates:**'));
+assert.ok(agentInstructions.includes('**Operational authority remains separate:**'));
 assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
 assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
-assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
-assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
+assert.ok(operatingPlan.includes('Hypothesis worlds may generate additional candidate actions and conditional legality/eligibility'),
+  'the Plan must permit inferred candidates to influence live decisions without mislabelling their evidence status');
+assert.ok(operatingPlan.includes('The sole owner decision is final model acceptance'));
+assert.ok(!operatingPlan.includes('No unattended matchmaking'));
+assert.ok(!operatingPlan.includes('After the user explicitly starts a match/run'));
+assert.ok(operatingPlan.includes('no separate activation approval'));
+assert.ok(operatingPlan.includes('may autonomously enter matchmaking and start new matches without per-match user intervention once unattended mode is enabled'));
+assert.ok(operatingPlan.includes('Machine-enforced execution order (not owner checkpoints)'));
+assert.ok(operatingPlan.includes('This baseline is frozen after the present owner-directed amendment'));
 
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(!operatingPlan.includes('- [ ] ') && !operatingPlan.includes('- [x] '), 'the Plan must not embed live completion-status markers');
@@ -144,8 +184,7 @@ const expectedRoles = [
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
   ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
   ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
-  ['work/STATUS.md', 'operational_state', 'operational_state'],
-  ['ui/package.json', 'package_configuration', 'build_configuration']
+  ['work/CURRENT_ENGINE.json', 'operational_state', 'operational_state']
 ];
 for (const [filePath, role, authority] of expectedRoles) {
   const row = report.classifications.find(item => item.path === filePath);
@@ -240,10 +279,9 @@ for (const file of ['training/models/r455/README.md', 'ui/README.md']) {
     file + ' must be classified as documentation, not an orphan candidate'
   );
 }
-assert.equal(
-  report.classifications.find(item => item.path === 'ui/package.json')?.classification,
-  'package_configuration'
-);
+assert.ok(!report.trackedFiles.includes('work/STATUS.md'), 'there is one current dispatch source: #492');
+assert.ok(!report.trackedFiles.includes('ui/package.json'), 'the .mjs UI needs no nested package metadata');
+assert.ok(fs.existsSync(path.join(repositoryRoot, 'work/CURRENT_ENGINE.json')));
 assert.ok(!report.trackedFiles.includes('ui/src/panel.css'), 'unused UI stylesheet must not return');
 assert.equal(report.scope.versionSuffixesAreNotHistoricalProof, true);
 assert.equal(report.scope.noFilesDeletedOrModified, true);

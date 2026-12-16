@@ -22,10 +22,18 @@
       "team_party"
     ],
     "scope": "all_currently_supported_classes_and_relevant_action_families",
-    "autonomy": "autonomous_own_turn_action_selection_and_submission_after_explicit_user_start",
+    "autonomy": "unattended_matchmaking_when_enabled_and_autonomous_own_turn_actions_only_for_authenticated_owner_on_fresh_authorized_turn",
     "winProbabilityPrediction": "essential_core_capability",
     "qualityObjective": "improve_decision_and_match_outcomes_against_strong_reproducible_baselines",
-    "releaseActivationAuthorized": false
+    "modelAcceptance": {
+      "decision": "PENDING",
+      "decidedBy": null,
+      "modelIdentitySha256": null,
+      "qualificationDossierSha256": null,
+      "releasePackageIdentitySha256": null,
+      "evidenceUrl": null,
+      "decidedAt": null
+    }
   },
   "engine": {
     "forwardArchitecture": "maintained_modular_browser_engine",
@@ -315,31 +323,11 @@
     "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
     "exclusiveAssignments": false
   },
-  "activeWork": {
-    "sharedBacklog": 492,
-    "sourceOfTruth": "live GitHub ownership and canonical issue/PR state",
-    "allThreadsOpenToAllAgents": true
-  },
-  "automation": {
-    "codeChangeValidation": "run relevant source/build/test jobs only when relevant paths change",
-    "docsOnly": "light repository preflight only; skip expensive engine, privacy and data jobs",
-    "planHashing": "not used",
-    "sourceHashes": "retain only for immutable source/data, registered module integrity and final release outputs",
-    "rerunPolicy": "never rerun successful unchanged inputs; retry failed jobs/partitions only",
-    "privacyScan": "run when privacy tooling or a new relevant data artifact changes, not on documentation-only PRs",
-    "machineTimeoutAppliesToAgents": false,
-    "preferredJobDurationMinutes": 15,
-    "jobDurationPolicy": "Prefer short jobs when naturally partitionable; longer runs are valid when splitting adds overhead or risks semantic correctness",
-    "runningJobsBlockIndependentWork": false,
-    "agentBehaviorWhileJobsRun": "continue independent implementation, research, tests, reviews and integration; reuse artifacts; retry only corrected failed work"
-  },
   "release": {
-    "productionSubmissionEnabled": false,
-    "productionActivationEnabled": false,
     "releaseRequiresExactPackageValidation": true,
-    "ownerReleaseAuthorizationRequired": true,
     "killSwitchRequired": true,
-    "rollbackArtifactRequired": true
+    "rollbackArtifactRequired": true,
+    "finalModelAcceptanceRequired": true
   },
   "completion": {
     "state": "in_progress",

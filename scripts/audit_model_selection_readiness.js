@@ -62,28 +62,42 @@ function sourceMarkersAppearInOrder(source, markers) {
 function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
   const run = section(trainingRunner, 'async function runTrainingRun(', 'function LearningDigest(', 'Stage 1 runner');
-  const lock = section(trainingRunner, 'function createTrainingRunLock(', 'async function validateTrainingRunLock(', 'Stage D Gate 0 lock');
+  const lock = section(trainingRunner, 'function createTrainingRunLock(', 'async function validateTrainingRunLock(', 'Stage D preregistration lock');
   const prepare = section(trainingRunner, 'async function prepareTrainingRunInputs(', 'function prepareTrainingRunInputsForIntegrationTest(', 'production Stage 1 input preparation');
-  const candidateCoverageGateBeforeRootPreparation =
-    sourceMarkersAppearInOrder(run, [
+  const coverageLoader = section(trainingRunner,
+    'async function loadCandidateCoverageForDevelopment(', 'function buildTrainingOnlyRootBundle(',
+    'R489 coverage disposition loader');
+  const internalPreparation = section(trainingRunner,
+    'function prepareTrainingRunInputsInternal(', 'function prepareTrainingRunInputsForIntegrationTest(',
+    'Stage D input preparation guard');
+  const coverageLoaderFailClosed = coverageLoader.includes('if (!fs.existsSync(receiptPath)) return null;')
+    && coverageLoader.includes('return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);')
+    && internalPreparation.includes('if (!allowKnownSubsetDiagnostic)')
+    && internalPreparation.includes('else if (candidateCoverage != null)')
+    && internalPreparation.includes('STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED')
+    && internalPreparation.includes('STAGE_D_CANDIDATE_COVERAGE_DIAGNOSTIC_MIXED_WITH_ACCEPTANCE');
+  const candidateCoverageGateBeforeRootPreparation = coverageLoaderFailClosed
+    && sourceMarkersAppearInOrder(run, [
       'validateTrainingRunLock(',
-      'validateCandidateCoverageReceiptR489(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
-    ]) &&
-    sourceMarkersAppearInOrder(prepare, [
+      'loadCandidateCoverageForDevelopment(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
+    ])
+    && run.includes('allowKnownSubsetDiagnostic: !candidateCoverage')
+    && sourceMarkersAppearInOrder(prepare, [
       'validateTrainingRunLock(',
-      'validateCandidateCoverageReceiptR489(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
-    ]);
+      'loadCandidateCoverageForDevelopment(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
+    ])
+    && prepare.includes('allowKnownSubsetDiagnostic: !candidateCoverage');
   if (!candidateCoverageGateBeforeRootPreparation) {
-    fail('both production Stage 1 entry paths must verify #488 and #489 before root preparation',
+    fail('both production Stage 1 entry paths must resolve #488 and #489 coverage disposition before root preparation; absent R509 is explicitly diagnostic-only and invalid R509 fails closed',
       'R494_AUDIT_CANDIDATE_COVERAGE_ENTRY_GATE_MISSING');
   }
   const action = section(learningModule, 'function trainActionValueModel(', 'function validateActionValueModel(', 'R369 action trainer');
   const wpr = section(learningModule, 'function trainWpr(', 'function predictWpr(', 'R369 WPR trainer');
   for (const [source, marker, label] of [
-    [run, 'validateTrainingRunLock(', 'Gate 0 lock'],
-    [run, 'prepareTrainingRunInputsInternal(api, candidateCoverage)', 'training-only root preparation'],
+    [run, 'validateTrainingRunLock(', 'automatic Stage D preregistration'],
+    [run, 'prepareTrainingRunInputsInternal(api, candidateCoverage, {', 'training-only root preparation'],
     [cell, 'policies: { A: cell.policies.policyA, B: cell.policies.policyB }', 'baseline matchup'],
     [cell, 'Object.entries(tournament.rolloutsByPolicy || {})', 'WPR policy loop'],
     [cell, "candidateSetMode: 'known_subset_diagnostic'", 'diagnostic action model'],
@@ -115,14 +129,14 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     && sourceMarkersAppearInOrder(run, [
       'validateTrainingRunLock(',
       'validateLockedCandidateWprBudget(trainingLock)',
-      'validateCandidateCoverageReceiptR489(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'loadCandidateCoverageForDevelopment(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
     && sourceMarkersAppearInOrder(prepare, [
       'validateTrainingRunLock(',
       'validateLockedCandidateWprBudget(trainingLock)',
-      'validateCandidateCoverageReceiptR489(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+      'loadCandidateCoverageForDevelopment(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ]);
   const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
@@ -150,6 +164,11 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     trainingRunExecuted: false,
     candidateGenerationExecuted: false,
     candidateCoverageGateBeforeRootPreparation: true,
+    candidateCoverageAbsentUsesKnownSubsetDiagnostic: coverageLoader.includes('if (!fs.existsSync(receiptPath)) return null;')
+      && run.includes('allowKnownSubsetDiagnostic: !candidateCoverage')
+      && prepare.includes('allowKnownSubsetDiagnostic: !candidateCoverage'),
+    candidateCoverageInvalidReceiptFailsClosed: coverageLoader.includes('return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);')
+      && internalPreparation.includes('STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED'),
     actionValueFitCallsPerCell: actionFits,
     wprFitCallSitesInsidePolicyLoop: wprFits,
     actionModelPromotedToPolicyInStage1CellRunner: actionPromotion,
@@ -157,7 +176,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     candidateWprBudgetAccessBound,
     candidateWprBudgetNormalizedForExecution: candidateBudgetGuard.includes('return trainingModules().CandidateWpr.validateCandidateWprBudget(')
       && candidateBudgetGuard.includes('budget, trainingLock?.r557?.trainingRootCount'),
-    candidateWprBudgetPresentInGate0Lock: candidateWprBudgetFrozen,
+    candidateWprBudgetPresentInTrainingLock: candidateWprBudgetFrozen,
     candidateWprBudgetPath: 'budgets.candidateWpr',
     candidateWprBudgetFormulaBound: candidateWprModule.includes('2 * budget.maxPairs * budget.maxPlies')
       && candidateWprModule.includes('2 * expectedRowsPerPolicy'),
@@ -166,7 +185,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     trainerOptionsPersisted: review,
     blockers,
-    nextRequiredChange: 'The single diagnostic candidate/candidate-keyed WPR composition now exists in source, but the separate candidateWpr per-cell budget is not in the approved Gate 0 lock. Keep it NOT_RUN until a reviewed Gate 0 amendment freezes the exact pair/match/rollout ceilings; one-fit-per-cell, known-subset candidate coverage, no comparable shortlist and no accepted #489 receipt remain.'
+    nextRequiredChange: 'The diagnostic candidate/candidate-keyed WPR composition exists, but the separate candidateWpr tournament has no preregistered per-cell budget and must remain NOT_RUN. A versioned protocol amendment must freeze the exact pair/match/rollout ceilings before that tournament can execute. One-fit-per-cell, known-subset action coverage, no comparable shortlist and no accepted full-domain #489 receipt remain qualification blockers; these do not block mechanics discovery, WPR, Engine work or conditional simulation.'
   };
 }
 function auditRepository(repoRoot = ROOT) {

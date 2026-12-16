@@ -1,8 +1,8 @@
-name: VEYRA shadow userscript artifact
+name: VEYRA browser userscript with embedded UI (read-only Shadow)
 
 on:
   pull_request:
-    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
+
     paths:
       - '.github/workflows/shadow-userscript-artifact.yml'
       - 'build/**'
@@ -55,7 +55,7 @@ concurrency:
 
 jobs:
   build-shadow-userscript:
-    name: Build and verify read-only shadow userscript
+    name: Build and verify browser decision kernel, browser host and embedded UI
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -74,14 +74,14 @@ jobs:
         run: npm run build:refresh
       - name: Verify generated build outputs
         run: npm run build:verify
-      - name: Run the complete browser-userscript test group
+      - name: Run the full compiled userscript and embedded UI test group
         env:
           VEYRA_SOURCE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npm run test:browser-userscript
-      - name: Retain installable userscript and provenance manifest
+      - name: Retain installable browser UI userscript and component provenance
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-shadow-userscript-${{ github.sha }}
+          name: veyra-browser-userscript-embedded-ui-${{ github.sha }}
           path: |
             dist/veyra-shadow-controller-r508.user.js
             dist/veyra-shadow-controller-r508.user.js.manifest.json

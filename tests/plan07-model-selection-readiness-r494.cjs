@@ -11,7 +11,11 @@ assert.equal(report.selectionRootsGenerated, false);
 assert.equal(report.trainingRunExecuted, false);
 assert.equal(report.candidateGenerationExecuted, false);
 assert.equal(report.candidateCoverageGateBeforeRootPreparation, true,
-  'both production entry paths must verify the #489 receipt before any R557 root preparation');
+  'both production entry paths must resolve #488 plus the R509 disposition before root preparation');
+assert.equal(report.candidateCoverageAbsentUsesKnownSubsetDiagnostic, true,
+  'an absent R509 receipt permits only explicit known-subset diagnostic development');
+assert.equal(report.candidateCoverageInvalidReceiptFailsClosed, true,
+  'a present invalid or mixed R509 receipt must not be silently treated as absent');
 assert.equal(report.actionValueFitCallsPerCell, 1);
 assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
 assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, true);
@@ -19,8 +23,8 @@ assert.equal(report.candidatePolicyWprPairImplemented, true);
 assert.equal(report.candidateWprBudgetAccessBound, true);
 assert.equal(report.candidateWprBudgetNormalizedForExecution, true,
   'the runner must pass only the R274 validator normalized immutable budget projection to execution');
-assert.equal(report.candidateWprBudgetPresentInGate0Lock, false,
-  'the current Gate 0 lock deliberately has no additional candidate-vs-baseline tournament budget');
+assert.equal(report.candidateWprBudgetPresentInTrainingLock, false,
+  'the current automatically generated training preregistration has no additional candidate-vs-baseline tournament budget');
 assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
 assert.equal(report.candidateWprBudgetFormulaBound, true);
 assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);

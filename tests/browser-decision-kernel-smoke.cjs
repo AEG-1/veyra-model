@@ -17,7 +17,9 @@ assert.equal(api.buildInfo.includesTrainingPipeline, false);
 assert.equal(api.buildInfo.includesTrainingReceipt, false);
 assert.equal(api.buildInfo.includesWprReceipt, false);
 assert.equal(api.production.submissionEnabled, false);
-assert.equal(api.production.activationAuthorized, false);
+assert.equal(api.production.modelAccepted, false);
+assert.equal(Object.hasOwn(api.production, 'activationAuthorized'), false,
+  'the final owner model ACCEPT/RETURN decision is the only owner gate; there is no separate activation approval');
 assert.equal(typeof api.engine.resolveAttack, 'function');
 assert.equal(typeof api.nativeActions.createNativeLegalActionProvider, 'function');
 assert.equal(typeof api.availability.createCurrentViewerAvailabilityEvidenceProviderR385, 'function');

@@ -1,23 +1,25 @@
-# VEYRA UI layer
+# Browser userscript and embedded UI
 
-The UI is a separate presentation component under `ui/src/`. It mounts against an injected client interface and must not derive legal actions from visible cards or buttons. The current source provides a small status/control panel; it is not a verified recreation of the game's original visual interface.
+The browser build is one installable userscript. It embeds all three maintained browser components:
 
-The panel creates its styles inside its own Shadow DOM from `ui/src/panel.mjs`, so its presentation does not depend on a separately loaded stylesheet.
+1. The generated browser decision kernel (`dist/veyra-player-decision-kernel-r508.js`).
+2. The same-origin browser host (`ui/src/browser-shadow-host.mjs`).
+3. The status/control panel (`ui/src/panel.mjs`, `mountVeyraStatusPanel`), whose UI is isolated in its own Shadow DOM.
 
-Start and Tick remain disabled unless the injected client explicitly reports both production submission and activation authorization. Stop remains available when the client exposes it. The browser shadow host can derive the Engine-local roster IDs and one-to-one battle-key map from the normalized R244 state response when no custom page adapter is supplied. It preserves absent/null source states and does not infer a token maximum or missing combat-profile values. A target-page bootstrap is still required to pin the page account, match and side; this bridge alone is not a verified current-client adapter.
-
-A final userscript remains blocked until the current Plan 07 acceptance and release requirements in `PLAN.md` are met and the owner explicitly authorizes release. This UI module alone does not authorize a release.
-
-## Shadow-only development userscript
-
-The repository can build a development userscript that mounts this panel and the maintained browser decision kernel without enabling gameplay submission:
+Build it with:
 
 ```sh
 npm run build:userscript:shadow
 ```
 
-The generated file is `dist/veyra-shadow-controller-r508.user.js`. Import that file into a browser userscript manager for a development session. It matches only `https://demonicscans.org/pvp_battle.php`.
+The installable artifact is `dist/veyra-shadow-controller-r508.user.js`. Its adjacent manifest records the exact source provenance and declares the embedded decision kernel, browser host and panel. The CI artifact named `veyra-browser-userscript-embedded-ui-<commit>` contains both files.
 
-The panel does not read account context or make a request on installation. When **Start shadow** is explicitly clicked, it asks for the authenticated account ID and side. R245 compares those pins with the same-response account, turn, side and roster. The browser host permits only a fresh, same-origin battle-state GET; it does not send action requests or start/join matches. Stop prevents future polls and discards stale in-flight results before reconciliation or diagnostics; an already-issued same-origin GET may finish, but its result is ignored.
+The separate `dist/veyra-headless-runtime-r508.cjs` is a Node.js runtime used by development/training and tests; it is not the browser UI and is not what the userscript installs. UI source files are `.mjs`, so a nested `ui/package.json` is unnecessary.
 
-This is a shadow preview, not a verified current-client adapter or production release. A cursor gap, account/side mismatch, unknown input or unsupported action scope must remain not-ready/fail-closed. Production Start and Tick remain disabled; do not treat this development artifact as authorization to submit actions.
+## Read-only Shadow mode
+
+The visible panel is part of the compiled userscript, not an optional separately loaded page. It provides explicit account/side pins, status, Start shadow and Stop controls. Installation alone does not read account context or make a request. Start shadow begins a same-origin battle-state GET; Stop invalidates the session, aborts in-flight reads where possible and ignores stale results.
+
+Shadow mode previews decisions only. It never submits actions or starts/joins matches. The target-page adapter, authenticated own-turn checks, server permissions, request/acknowledgement semantics and reconciliation must be independently established before any live submission can be enabled. The owner makes one final ACCEPT / RETURN FOR MORE TRAINING decision against the fully evaluated model/package; no separate activation approval follows acceptance.
+
+Do not interpret a successful browser build, Shadow session or synthetic transport test as model qualification or live-action authorization. Unknown or unsupported inputs remain not-ready and fail closed at the affected action boundary.

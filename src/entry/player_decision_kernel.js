@@ -56,6 +56,6 @@ module.exports = Object.freeze({
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
   runGameClientEngineTurn,
   productionSubmissionStatus: gameClientTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK,
-  production: Object.freeze({ submissionEnabled: false, activationAuthorized: false,
+  production: Object.freeze({ submissionEnabled: false, modelAccepted: false,
     qualificationStatus: 'NOT_QUALIFIED_PLAN07_LOCKED' })
 });
