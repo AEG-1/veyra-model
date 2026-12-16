@@ -290,21 +290,25 @@ function createRolloutContextProvider({
       const worldState = structuredClone(initialState);
       if (scaleFixture) {
         // The controlled actor must get another real owner turn in every root
-        // candidate branch. Keep one reachable opponent durable, while making
-        // non-root combatants too weak to erase all four reachable targets in
-        // the opening initiative cycle. Root actions remain full-strength and
-        // can eliminate the durable opponent within the unchanged 32-ply horizon.
-        const rootActor = worldState.find(unit => String(unit.id) === actorId);
+        // candidate branch. Keep one reachable opponent durable and reduce only
+        // enemy attack power so the controlled side remains byte-for-byte equal
+        // across mechanics worlds. The root and ally attack channels are never
+        // rewritten: R824 binds the same fresh owner snapshot to every world.
         const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
-        if (!rootActor || !durableTarget) {
+        const baselineRootActor = initialState.find(unit => String(unit.id) === actorId);
+        if (!baselineRootActor || !durableTarget) {
           throw new Error('R824 scale fixture is missing its root actor or durable target');
-        }
-        rootActor.attackCore = 260000;
-        for (const unit of worldState) {
-          if (String(unit.id) !== actorId) unit.attackCore = 1000;
         }
         durableTarget.hp = 380000;
         durableTarget.maxHP = 380000;
+        for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
+          enemy.attackCore = 1000;
+        }
+        assert.deepEqual(
+          Runner.hashJson(worldState.filter(unit => unit.side === baselineRootActor.side)),
+          Runner.hashJson(initialState.filter(unit => unit.side === baselineRootActor.side)),
+          'the scale fixture may vary opponent mechanics/state but must preserve the complete controlled-side root'
+        );
       }
       for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
         enemy.attackEquipment = stateWorldCount > 1
@@ -734,8 +738,8 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
         unitId: 'enemy-paladin-1',
         hp: 380000,
         maxHP: 380000,
-        controlledActorAttackCore: 260000,
-        nonRootAttackCore: 1000
+        opponentAttackCore: 1000,
+        controlledSideStatePreserved: true
       }
     },
     dimensions: {
