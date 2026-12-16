@@ -40,6 +40,14 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - scripts/audit_model_selection_readiness.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/strategic-public-history-branch-contract.cjs
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -91,6 +99,14 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - scripts/audit_model_selection_readiness.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/strategic-public-history-branch-contract.cjs
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
