@@ -416,6 +416,12 @@
   const installed = Object.freeze({
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
+    startUnattendedMatchmaking() {
+      return !destroyed && host.startUnattendedMatchmaking() === true;
+    },
+    stopUnattendedMatchmaking() {
+      return host.stopUnattendedMatchmaking() === true;
+    },
     destroy() {
       if (destroyed) return false;
       destroyed = true;
