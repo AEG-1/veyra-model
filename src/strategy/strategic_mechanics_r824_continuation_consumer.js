@@ -466,8 +466,6 @@ function candidateDispositionMetadata(preflight) {
     ? coverage.excludedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
   const unresolvedNativeBySkill = new Map((Array.isArray(coverage.unresolvedNativeActions)
     ? coverage.unresolvedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
-  const nativeTargetCoverageBySkill = new Map((Array.isArray(coverage.nativeActionTargetCoverage)
-    ? coverage.nativeActionTargetCoverage : []).map(row => [String(row?.skillName ?? ''), row]));
   const nativeCandidateTargetsBySkill = new Map();
   for (const action of (Array.isArray(preflight.legalActions) ? preflight.legalActions : [])) {
     const skillName = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
@@ -485,8 +483,10 @@ function candidateDispositionMetadata(preflight) {
   const nativeActionDispositionReport = declaredNativeActionNames.map(skillName => {
     const excluded = excludedNativeBySkill.get(String(skillName));
     const unresolved = unresolvedNativeBySkill.get(String(skillName));
-    const explicitTargetCoverage = nativeTargetCoverageBySkill.get(String(skillName))
-      || unresolved?.targetCoverage || excluded?.targetCoverage || null;
+    // Only consume per-skill target partitions attached to validated native
+    // unresolved/exclusion rows. The maintained provider does not define a
+    // separate top-level nativeActionTargetCoverage contract.
+    const explicitTargetCoverage = unresolved?.targetCoverage || excluded?.targetCoverage || null;
     const candidateTargets = nativeCandidateTargetsBySkill.get(String(skillName));
     const eligibleNativeTargetIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
       ? explicitTargetCoverage.eligibleUnitIds.map(String)
