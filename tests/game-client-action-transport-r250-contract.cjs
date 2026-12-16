@@ -8698,9 +8698,28 @@ async function main() {
         assert.equal(Object.isFrozen(normalizedState), true,
           'the transport-bound pre-callback normalization remains frozen');
         // Native status values live in the R244 private sidecar, not the public
-        // display projection. The observable contract is that the later frozen
-        // same-payload instance cannot replace the registered snapshot; the
-        // accepted Engine roster below then proves the original values/states.
+        // display projection. A distinct parsed poll built from the callback-
+        // mutated contents demonstrates what an untrusted late snapshot would
+        // observe, without reading or widening the private sidecar.
+        const latePollPayload = structuredClone(payload);
+        const latePollEngineInput = gameClientState.buildGameClientNativeEngineInput({
+          payload: latePollPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+        });
+        const latePollActor = latePollEngineInput.roster.find(unit =>
+          unit.id === latePollEngineInput.actorId);
+        const latePollEnemyId = Object.keys(latePollEngineInput.nativeIdToBattleKey)
+          .find(id => latePollEngineInput.nativeIdToBattleKey[id] === 'enemy:1');
+        const latePollEnemy = latePollEngineInput.roster.find(unit => unit.id === latePollEnemyId);
+        assert.equal(latePollActor.poisonTurns, 2);
+        assert.equal(latePollEnemy.poisonTurns, 9);
+        assert.equal(latePollEnemy.poisoned, false);
+        assert.equal(latePollEnemy.bleedStacks, 0);
+        assert.equal(latePollEnemy.bleedTurns, 0);
+        assert.equal(latePollEnemy.burnTurns, 0);
+        assert.equal(latePollEnemy.burnDamagePenaltyActive, false);
+        assert.equal(latePollEnemy.burnActionPending, true);
+        // The same-payload later normalized instance remains ineligible for
+        // this transport's Engine roster, even though it is frozen.
         assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
           payload, pageUserId: 'u-1', myBattleSide: 'ally', normalizedState: lateNormalizedState
         }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
