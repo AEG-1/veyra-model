@@ -17,6 +17,14 @@ on:
       - tests/offline-action-domain-matrix-r509.cjs
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
+      - tests/candidate-continuation-feature-provider-r419.cjs
+      - tests/strategic-multiworld-r824-consumer-r558.cjs
+      - tests/strategic-observable-hypothesis-scenario-r267.cjs
+      - tests/candidate-continuation-model-selection-r419.cjs
+      - tests/engine-selfplay-wpr-root-matrix-r419.cjs
+      - tests/wpr-model-inference-contract.cjs
+      - tests/strategic-multiworld-quality-r558.cjs
+      - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/live-combat-stat-observation-r246-contract.cjs
       - tests/opponent-runtime-state-belief-contract.cjs
@@ -32,6 +40,14 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - scripts/audit_model_selection_readiness.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/strategic-public-history-branch-contract.cjs
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -60,6 +76,14 @@ on:
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/strategic-mechanics-r824-continuation-consumer.cjs
+      - tests/candidate-continuation-feature-provider-r419.cjs
+      - tests/strategic-multiworld-r824-consumer-r558.cjs
+      - tests/strategic-observable-hypothesis-scenario-r267.cjs
+      - tests/candidate-continuation-model-selection-r419.cjs
+      - tests/engine-selfplay-wpr-root-matrix-r419.cjs
+      - tests/wpr-model-inference-contract.cjs
+      - tests/strategic-multiworld-quality-r558.cjs
+      - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/live-combat-stat-observation-r246-contract.cjs
       - tests/opponent-runtime-state-belief-contract.cjs
@@ -75,6 +99,14 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - scripts/audit_model_selection_readiness.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/strategic-public-history-branch-contract.cjs
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json

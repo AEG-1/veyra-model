@@ -2850,6 +2850,112 @@ assert.equal(baseline.initialState[0].side, 'ally',
   assert.equal(liveRanking.liveSubmissionAuthorized, false);
   assert.equal(liveRanking.recommendation.status,
     'conditional_live_candidate_in_incomplete_hypothesis_set');
+
+  // The policy-runtime compatibility bridge adapts the source-bound R267
+  // provider envelope into the current candidateSetProvider contract.
+  const rootVerifiedActions = [legalActions[1]];
+  const providerIdentity = {
+    schema: 'veyra.live_mechanics_world_candidate_provider_identity.r267.v1',
+    id: 'r267-policy-runtime-adapter-contract',
+    version: '1.0.0',
+    configSha256: 'f'.repeat(64)
+  };
+  const providerCalls = [];
+  const makeProviderResult = ({ actions, complete = true, identity = providerIdentity }) => ({
+    schema: 'veyra.live_mechanics_world_candidate_set.r267.v1',
+    candidateDomain: 'maintained_engine_supported_subset',
+    complete,
+    evidence: 'Synthetic policy-runtime adapter contract; no source-world completeness is asserted.',
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['fixture://r267/policy-runtime-candidate-provider'],
+    providerIdentity: identity,
+    coverage: {
+      completenessScope: 'maintained_engine_supported_subset',
+      enumerationStatus: complete ? 'complete' : 'incomplete',
+      unresolvedMechanics: complete ? [] : ['candidate-enumeration-tail']
+    },
+    actions
+  });
+  const adaptedWorlds = policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ initialState, actorId: providerActorId, scenario, worldIndex }) => {
+      assert.equal(providerActorId, actorId);
+      assert.deepEqual(initialState.map(unit => unit.id).sort(), ['assassin-1', 'paladin-1']);
+      const activePoisonWorld = scenario.hypothesisTrace.some(row => row.optionId === 'active');
+      const actions = activePoisonWorld ? [legalActions[1], legalActions[0]] : [legalActions[1]];
+      providerCalls.push({ worldIndex, actionCount: actions.length });
+      return makeProviderResult({ actions });
+    }
+  });
+  assert.deepEqual(providerCalls.map(row => row.actionCount), [1, 1, 2],
+    'the legacy provider is called independently once per mechanics world');
+  assert.equal(adaptedWorlds.candidateSetSource, 'source_bound_native_provider_per_mechanics_world');
+  assert.equal(adaptedWorlds.candidateSetCoverage.complete, true);
+  assert.deepEqual(adaptedWorlds.candidateSetCoverage.allWorlds.map(row => row.candidateCount), [1, 1, 2]);
+  assert.equal(adaptedWorlds.rankedCandidates.length, 2,
+    'the current scorer retains candidates introduced in only one declared mechanics world');
+  assert.equal(adaptedWorlds.probabilitiesAssigned, false);
+  assert.equal(adaptedWorlds.liveSubmissionAuthorized, false);
+
+  const incompleteAdaptedWorlds = policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ scenario }) => {
+      const incomplete = scenario.hypothesisTrace.some(row => row.optionId === 'expired');
+      return makeProviderResult({ actions: [legalActions[1]], complete: !incomplete });
+    }
+  });
+  assert.equal(incompleteAdaptedWorlds.candidateSetCoverage.complete, false);
+  assert.equal(incompleteAdaptedWorlds.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
+  assert.equal(incompleteAdaptedWorlds.recommendation.candidateHandle, null);
+  assert.equal(incompleteAdaptedWorlds.liveSubmissionAuthorized, false);
+
+  assert.throws(() => policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ worldIndex }) => makeProviderResult({
+      actions: [legalActions[1]],
+      identity: worldIndex === 1
+        ? { ...providerIdentity, configSha256: 'e'.repeat(64) }
+        : providerIdentity
+    })
+  }), error => error.code === 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_PROVIDER_MISMATCH',
+  'provider identity cannot drift between mechanics worlds');
+
+  assert.throws(() => policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ initialState }) => {
+      initialState[0].hp += 1;
+      return makeProviderResult({ actions: [legalActions[1]] });
+    }
+  }), error => error.code === 'LIVE_HYPOTHESIS_WORLD_PROVIDER_MUTATED_STATE',
+  'candidate enumeration must not mutate the materialized mechanics world');
+
+  assert.throws(() => policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: () => makeProviderResult({
+      actions: [{ ...legalActions[1], actorId: 'different-actor' }]
+    })
+  }), error => error.code === 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_ACTOR_MISMATCH',
+  'the provider cannot substitute another decision actor');
 }
 
 

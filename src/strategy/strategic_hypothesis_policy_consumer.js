@@ -375,6 +375,16 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
   const firstPolicyWorld = worldPolicyEvaluations.find(row => row.modelVersion) || null;
   const firstQualifiedWorld = worldPolicyEvaluations.find(row =>
     row.evaluatorQualification === POLICY_QUALIFICATION) || null;
+  // The lower-level R267 union labels any callback as source-bound. This
+  // adapter accepts a generic caller callback for synthetic/conditional
+  // analysis, but does not authenticate the callback's provider identity or
+  // evidence. Correct that attribution at the public Strategic Move boundary.
+  const rankingWithProviderDisposition = {
+    ...ranking,
+    candidateSetSource: candidateSetProvider
+      ? 'caller_supplied_per_mechanics_world_provider_not_source_authenticated'
+      : ranking.candidateSetSource
+  };
   return {
     schema: RESULT_SCHEMA,
     status: 'conditional_mechanics_hypothesis_analysis',
@@ -399,7 +409,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       weights: { ...normalized.weights },
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
-    ranking,
+    ranking: rankingWithProviderDisposition,
     candidateProvider: {
       mode: candidateSetProvider
         ? 'caller_supplied_per_mechanics_world_provider'

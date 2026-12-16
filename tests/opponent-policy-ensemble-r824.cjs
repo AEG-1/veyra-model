@@ -9,6 +9,7 @@ const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const ContinuationReceiptCapability = global.__require('src/strategy/candidate_continuation_receipt_capability.js');
 const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
@@ -1629,6 +1630,15 @@ assert.throws(
   error => error?.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
   'the maintained R824 verifier must reject receipt-shaped objects not issued by its private producer'
 );
+assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
+  ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
+  'R824 and browser WPR must share the same producer-only capability registry');
+assert.throws(() => ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer(),
+  error => error.code === 'R824_CONTINUATION_RECEIPT_ISSUER_ALREADY_CLAIMED',
+  'the R824 receipt issuer can be claimed only once by the rollout producer');
+assert.throws(() => ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer(),
+  error => error.code === 'R824_CANDIDATE_SET_BINDING_RECEIPT_ISSUER_ALREADY_CLAIMED',
+  'the R824 candidate-set receipt issuer can be claimed only once by the rollout producer');
 const DIGEST = value => String(value).repeat(64);
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -2177,6 +2187,24 @@ try {
     decisionPointIdentity
   }), candidateSetBinding,
   'the binding validator must recompute the exact ordered identities from caller-supplied verified actions');
+  const copiedCandidateSetBindingEnvelope = {
+    ...bindingEnvelope,
+    receipt: structuredClone(bindingEnvelope.receipt)
+  };
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt(
+      copiedCandidateSetBindingEnvelope.receipt
+    ),
+    error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
+    'a copied candidate-set receipt has no producer-issued same-process capability'
+  );
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(copiedCandidateSetBindingEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the producer validator must normalize a copied-sidecar capability failure to its public binding error'
+  );
   const reorderedCellBindingEnvelope = {
     ...bindingEnvelope,
     output: {
@@ -2382,6 +2410,27 @@ try {
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
+  const callerCreatedFrozenReceiptPayload = { ...authenticReceipt };
+  delete callerCreatedFrozenReceiptPayload.receiptSha256;
+  const callerCreatedFrozenReceipt = Object.freeze({
+    ...callerCreatedFrozenReceiptPayload,
+    receiptSha256: runner.hashJson(callerCreatedFrozenReceiptPayload)
+  });
+  assert.equal(Object.isFrozen(callerCreatedFrozenReceipt), true);
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(callerCreatedFrozenReceipt), false);
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(callerCreatedFrozenReceipt),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
+  );
+  assert.throws(
+    () => WprInference.evaluateCandidateContinuation({ receipt: callerCreatedFrozenReceipt, expectedBindings: {} }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
+  );
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt({ ...authenticReceipt }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
+  );
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt({
     ...authenticReceipt
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED');
@@ -3009,6 +3058,20 @@ cellResultCacheMaxBytes: 1048576
   }),
   error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
   'substituting a candidate action must invalidate the exact decision-point candidate-set digest');
+  const metadataSubstitutedRootActions = rootActions.map((action, index) => index === 0
+    ? { ...action, actionId: action.actionId + ':metadata-substituted' } : action);
+  assert.equal(
+    runner.counterfactualActionExecutionKey(metadataSubstitutedRootActions[0]),
+    runner.counterfactualActionExecutionKey(rootActions[0]),
+    'metadata-only substitution preserves normalized execution identity'
+  );
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds, opponentPolicies: policies, legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: metadataSubstitutedRootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity, beliefProviderIdentity, decisionPointIdentity, maxCells: 2
+  }), error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
+  'metadata-only substitution fails the raw ordered root-action digest');
   const duplicateRootActions = [rootActions[0], structuredClone(rootActions[0])];
   const duplicateCandidateSetSha256 = runner.hashJson(duplicateRootActions);
   const duplicateDecisionPointIdentity = {
@@ -3674,6 +3737,7 @@ cellResultCacheMaxBytes: 1048576
     maxCandidates: 2,
     maxCells: 1
   };
+  omitFixtureCell = false;
   for (const [label, corruptRankedRow] of [
     ['ranked actionKey', row => ({ ...row, actionKey: DIGEST('9') })],
     ['nested rootAction.actionKey', row => ({

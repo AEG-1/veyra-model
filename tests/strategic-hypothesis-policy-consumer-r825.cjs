@@ -138,7 +138,11 @@ assert.deepEqual(result.policy.luckSampling, {
 assert.equal(result.probabilitiesAssigned, false);
 assert.equal(result.liveSubmissionAuthorized, false);
 assert.equal(result.ranking.status, 'conditional_live_analysis');
-assert.equal(result.ranking.candidateSetSource, 'source_bound_native_provider_per_mechanics_world');
+assert.equal(result.ranking.candidateSetSource,
+  'caller_supplied_per_mechanics_world_provider_not_source_authenticated',
+  'the public adapter must not promote a generic callback to source-bound provenance');
+assert.equal(result.candidateProvider.mode, 'caller_supplied_per_mechanics_world_provider');
+assert.equal(result.candidateProvider.provenanceAuthenticatedByAdapter, false);
 assert.equal(result.ranking.candidateSetCoverage.complete, true);
 assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
 assert.deepEqual(providerCalls, [

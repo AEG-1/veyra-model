@@ -218,7 +218,7 @@ assert.equal(healAudit.summary.independentlyCompleteSkillCount, 0);
 assert.equal(healAudit.summary.quarantinedSkillCount, 1);
 assert.deepEqual(healAudit.quarantinedSkills, [{
   skillName: 'Heal',
-  reason: 'heal_target_type_manifest_missing_or_invalid'
+  reason: 'independent_target_or_rider_domain_not_yet_implemented'
 }]);
 assert.equal(healAudit.perSkill[0].status, 'quarantined');
 assert.equal(healAudit.perSkill[0].matched, null);

@@ -88,6 +88,47 @@ assert.match(proposedLock.r557.seedManifestSha256, /^[a-f0-9]{64}$/);
 assert.equal(proposedLock.r557.trainingRootCount, 12);
 assert.equal(proposedLock.r557.trainingSeedIds.length, 12);
 assert.equal(proposedLock.cells.length, 6);
+// R419 candidate-continuation WPR is source-bound in preregistration even while
+// authenticated R824 receipt intake remains unavailable. Binding both producer
+// and consumer code now prevents unreviewed implementation drift before training.
+const R419_LOCKED_SOURCE_PATHS = Object.freeze([
+  'src/strategy/engine_simulator_identity.js',
+  'data/r173_simulator_identity.json',
+  'src/strategy/strategic_policy.js',
+  'src/strategy/wpr_model_inference.js',
+  'src/strategy/candidate_continuation_receipt_capability.js',
+  'src/strategy/candidate_continuation_receipt_verifier.js',
+  'src/strategy/candidate_continuation_feature_provider.js',
+  'training/wpr/candidate_continuation_training_rows.js',
+  'training/wpr/candidate_continuation_wpr_model.js',
+  'training/evaluation/strategic_multiworld_quality.js',
+  'tests/wpr-model-inference-contract.cjs',
+  'tests/candidate-continuation-feature-provider-r419.cjs',
+  'tests/strategic-multiworld-r824-consumer-r558.cjs',
+  'tests/candidate-continuation-model-selection-r419.cjs',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+  'tests/strategic-multiworld-quality-r558.cjs',
+  'tests/strategic-multiworld-quality-r558-scale-probe.cjs'
+]);
+for (const sourcePath of R419_LOCKED_SOURCE_PATHS) {
+  assert.match(proposedLock.sourceSha256[sourcePath] || '', /^[a-f0-9]{64}$/,
+    sourcePath + ' must be covered by the exact preregistered source identity');
+}
+const R267_LOCKED_SOURCE_PATHS = Object.freeze([
+  'src/strategy/live_hypothesis_decision.js',
+  'src/strategy/policy_runtime.js',
+  'tests/strategic-observable-hypothesis-scenario-r267.cjs',
+]);
+for (const sourcePath of R267_LOCKED_SOURCE_PATHS) {
+  assert.match(proposedLock.sourceSha256[sourcePath] || '', /^[a-f0-9]{64}$/,
+    sourcePath + ' must be covered by exact Stage D preregistration');
+}
+const r173SimulatorIdentityManifest = require('../data/r173_simulator_identity.json');
+assert.equal(
+  proposedLock.sourceSha256['src/strategy/strategic_counterfactual_runner.js'],
+  r173SimulatorIdentityManifest.sourceSha256,
+  'the preregistered counterfactual runner bytes must match the R173 simulator identity manifest'
+);
 assert.equal(proposedLock.dataAccess.training, true);
 assert.equal(proposedLock.dataAccess.modelSelection, false);
 assert.equal(proposedLock.dataAccess.calibration, false);

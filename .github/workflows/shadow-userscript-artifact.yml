@@ -27,6 +27,7 @@ on:
       - 'tests/browser-shadow-host-matchmaking-integration.cjs'
       - 'ui/**'
       - 'runtime/**'
+      - 'training/**'
   push:
     branches: [main]
     paths:
@@ -51,6 +52,7 @@ on:
       - 'tests/userscript-shadow-build-smoke.cjs'
       - 'ui/**'
       - 'runtime/**'
+      - 'training/**'
 
 permissions:
   contents: read

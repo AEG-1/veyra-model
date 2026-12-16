@@ -94,4 +94,6 @@ function predictActionValue(model,features) {
   return predictActionUtility(model,features);
 }
 
-module.exports = Object.freeze({ validateActionValueModel, predictActionValue, predictActionUtility });
+module.exports = Object.freeze({
+  validateActionValueModel, predictActionValue, predictActionUtility
+});

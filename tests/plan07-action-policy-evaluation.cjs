@@ -1435,9 +1435,28 @@ function assertR273PolicyPerspectiveLabels() {
       };
     }
   };
+  // This test isolates policy-perspective labelling from the maintained R173
+  // implementation. Supply a matching explicitly synthetic identity provider;
+  // the production identity module correctly rejects a fake runner that does
+  // not match data/r173_simulator_identity.json.
+  const fakeSimulatorIdentity = Object.freeze({
+    id: 'synthetic-r273-seat-swap-test',
+    version: fakeCounterfactual.SIMULATION_VERSION,
+    configSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-configuration.v1',
+      scope: 'seat-swapped-policy-perspective-contract'
+    }),
+    sourceSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-source-fixture.v1',
+      runner: 'fakeCounterfactual'
+    })
+  });
   global.__nativeRequire = require;
   global.__require = moduleId => {
     if (moduleId === 'src/strategy/strategic_counterfactual_runner.js') return fakeCounterfactual;
+    if (moduleId === 'src/strategy/engine_simulator_identity.js') {
+      return { getSimulatorIdentity: () => fakeSimulatorIdentity };
+    }
     if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
     if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
     if (moduleId === 'src/strategy/strategic_value_observation.js') {
@@ -2164,24 +2183,35 @@ try {
   assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
     /supported balanced 1v1 or 5v5 roster/);
 
-  const providerRegistry = require('../build/module-registry.json');
-  const providerEntry = providerRegistry.modules.find(row =>
-    row.id === 'training/wpr/policy_win_features.js');
+  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
+  const registeredPublicStateFeatureProvider =
+    R273.resolveRegisteredRolloutFeatureProvider('veyra-public-state-win-features');
+  assert.strictEqual(
+    R273.resolveRegisteredRolloutFeatureProvider('veyra-public-state-win-features').provider,
+    registeredPublicStateFeatureProvider.provider,
+    'repeated registry resolution must preserve the exact registered callback identity'
+  );
+  assert.ok(registeredPublicStateFeatureProvider
+    && /^[a-f0-9]{64}$/.test(registeredPublicStateFeatureProvider.sourceSha256),
+    'the exact shared provider source digest must come from the Engine registry');
+  const providerEntry = require('../build/module-registry.json').modules.find(row =>
+    row.id === 'src/strategy/public_state_win_feature_provider.js');
   assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
-    'the feature provider source digest must be pinned by the module registry');
+    'the shared public-state provider must be pinned by the Engine module registry');
+  assert.equal(registeredPublicStateFeatureProvider.sourceSha256, providerEntry.sha256,
+    'the R273 rollout resolver must use the exact shared module registry digest');
   const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
-    sourceSha256: providerEntry.sha256
+    sourceSha256: registeredPublicStateFeatureProvider.sourceSha256
   });
   assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
   assert.equal(providerIdentity.version, '1.0.0');
   assert.equal(providerIdentity.configSha256,
     Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
-  assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(providerIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
 
   // Exercise the existing R273 feature-provider adapter with a synthetic
   // match/decision record. This calls the pure row builder only: no simulator
   // match is run, no rollout artifact is written, and no model is trained.
-  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
   const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner.js').SIMULATION_VERSION;
 
   // Research274 candidate-composition boundary: the action-value model remains
@@ -3221,7 +3251,7 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: mismatchedSourceIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(mismatchedSourceIdentity),
     pairId: 'synthetic-public-state-feature-bad-source'
@@ -3244,25 +3274,30 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
   });
+  assert.equal(rolloutRows.length, 1);
+  assert.equal(rolloutRows[0].simulatorVersion, 'synthetic-public-state-feature-simulator-v1');
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentity'), false);
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentitySha256'), false,
+    'a foreign synthetic simulator fixture remains version-only instead of claiming the maintained R173 identity');
   // Verify the maintained R369 orchestration binding selects the exact
   // R273-registered provider export and propagates its module-file SHA into
   // both the training and held-out evaluation callback slots.
   const EngineLearningPipeline = require('../training/pipeline/engine_learning_pipeline.js');
   const r369ProviderBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
-    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    provider: registeredPublicStateFeatureProvider.provider,
     providerId: providerIdentity.id,
     providerVersion: providerIdentity.version,
     providerConfigSha256: providerIdentity.configSha256
   });
   assert.equal(r369ProviderBinding.sourceAttested, true);
-  assert.strictEqual(r369ProviderBinding.provider, PublicStateWinFeatures.buildPublicStateWinFeatures);
-  assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
-  assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
+  assert.strictEqual(r369ProviderBinding.provider, registeredPublicStateFeatureProvider.provider);
+  assert.equal(r369ProviderBinding.identity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
+  assert.equal(r369ProviderBinding.binding.implementationSha256, registeredPublicStateFeatureProvider.sourceSha256);
   assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
   assert.deepEqual(r369ProviderBinding.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
 
@@ -3305,7 +3340,7 @@ try {
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0].features, publicFeatures);
     assert.equal(rows[0].rolloutFeatureProviderIdentitySha256, r369ProviderBinding.identitySha256);
-    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   }
 
   assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
@@ -3337,7 +3372,7 @@ try {
     providerConfigSha256: 'd'.repeat(64)
   });
   assert.equal(genericResearchBinding.sourceAttested, false);
-  assert.notEqual(genericResearchBinding.identity.sourceSha256, providerEntry.sha256);
+  assert.notEqual(genericResearchBinding.identity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   const genericTrainingCallback =
     EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
   const genericEvaluationCallback =
@@ -3359,7 +3394,7 @@ try {
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.version, providerIdentity.version);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.configSha256, providerIdentity.configSha256);
-  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, registeredPublicStateFeatureProvider.sourceSha256);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentitySha256, R273.sha256(providerIdentity));
   assert.equal(rolloutRows[0].stateFeaturesSha256, Learning.digest(publicFeatures));
   assert.equal(rolloutRows[0].decisionPly, 7);
@@ -3377,7 +3412,7 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
@@ -3396,7 +3431,7 @@ try {
     match: drawMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-draw-pair'

@@ -10,14 +10,15 @@ let counterfactualModule = null;
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const RootSource = __require("training/pipeline/engine_simulator_root_source.js");
+const EngineSimulatorIdentity = __require("src/strategy/engine_simulator_identity.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   'veyra-public-state-win-features': Object.freeze({
-    moduleId: 'training/wpr/policy_win_features.js',
+    moduleId: 'src/strategy/public_state_win_feature_provider.js',
     exportName: 'buildPublicStateWinFeatures',
     version: '1.0.0',
-    sourceSha256: '6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b'
+    sourceSha256: '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87'
   })
 });
 
@@ -27,7 +28,7 @@ const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS = Object.freeze({
     exportName: 'buildCandidateContinuationFeatures',
     version: '7.0.0',
     schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7',
-    sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
+    sourceSha256: '6c12493688ed6026f6ed83b801e2ab140fd7d1f597af4b72c1a10e12bc189673'
   })
 });
 
@@ -121,8 +122,12 @@ function requireDigest(value, label) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) throw new TypeError(`${label} must be a SHA-256 digest`);
   return value.toLowerCase();
 }
+const resolvedRegisteredRolloutFeatureProviders = new Map();
+
 function resolveRegisteredRolloutFeatureProvider(providerId) {
   const id = requireText(providerId, 'rolloutFeatureProviderId');
+  const cached = resolvedRegisteredRolloutFeatureProviders.get(id);
+  if (cached) return cached;
   const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[id];
   if (!registered) return null;
   const providerModule = __require(registered.moduleId);
@@ -135,7 +140,7 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
       || !providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
     throw new TypeError('registered public-state rollout feature provider module/export/config differs from its static registry');
   }
-  return Object.freeze({
+  const resolved = Object.freeze({
     id,
     moduleId: registered.moduleId,
     exportName: registered.exportName,
@@ -145,8 +150,13 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
   });
+  // Some Engine test/build hosts provide a module resolver that returns a
+  // fresh module instance for each lookup. Cache the exact registered export
+  // so a callback returned to a caller remains referentially identical when
+  // normalizeRolloutFeatureProviderIdentity resolves the registry again.
+  resolvedRegisteredRolloutFeatureProviders.set(id, resolved);
+  return resolved;
 }
-
 
 function resolveRegisteredCandidateContinuationFeatureProvider(
   providerId = 'veyra-candidate-continuation-public-sequence-features'
@@ -512,6 +522,14 @@ function buildRollouts({
     throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
   }
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
+  const maintainedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  // Keep foreign/synthetic simulator fixtures on the legacy v6 version-only
+  // path. A full-identity v7 row is emitted only when the match's own simulator
+  // version exactly identifies the maintained R173 implementation.
+  const simulatorIdentity = match.row.simulatorVersion === maintainedSimulatorIdentity.version
+    ? maintainedSimulatorIdentity : null;
+  const simulatorIdentitySha256 = simulatorIdentity
+    ? Learning.digest(simulatorIdentity) : null;
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -591,6 +609,10 @@ function buildRollouts({
       initialStateSnapshot: structuredClone(initialState),
       terminalStateSha256: match.row.finalStateHash,
       simulatorVersion: match.row.simulatorVersion,
+      ...(simulatorIdentity ? {
+        simulatorIdentity: clone(simulatorIdentity),
+        simulatorIdentitySha256
+      } : {}),
       deterministicNoLuck: true
     };
   });
