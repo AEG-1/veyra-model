@@ -1,0 +1,184 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Runner = require('../scripts/run_stage_d_calibration_r557_v4.js');
+
+process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
+const Stack = Runner.loadModules();
+const manifest = Stack.RootSource.getSeedManifest('r557.4');
+const partition = name => manifest.seeds.filter(row => row.splitPartition === name);
+const trainingSeeds = partition('training');
+const selectionSeeds = partition('model_selection');
+
+assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
+assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
+assert.equal(Runner.RECEIPT_SCHEMA, 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1');
+assert.equal(Runner.CALIBRATION_ONCE_TAG, 'veyra-plan07-r557-v4-model-calibration-r495-once');
+assert.deepEqual([Runner.TRAINING_ROOT_COUNT, Runner.MODEL_SELECTION_ROOT_COUNT,
+  Runner.CALIBRATION_ROOT_COUNT, Runner.FINAL_TEST_ROOT_COUNT], [20, 12, 12, 12]);
+assert.equal(Runner.CROSSFIT_FOLD_PROTOCOL.id, 'r557_v4_balanced_independent_source_root_crossfit_v1');
+
+const trainingClusters = Array.from({ length: 20 }, (_, i) => 'training-root-' + String(i).padStart(2, '0'));
+const selectionClusters = Array.from({ length: 12 }, (_, i) => 'selection-root-' + String(i).padStart(2, '0'));
+const training = {
+  source: {
+    rootClusterManifest: {
+      splitPartitionScope: 'training',
+      splitManifest: {
+        trainingClusters,
+        modelSelectionClusters: [],
+        calibrationClusters: [],
+        finalTestClusters: []
+      }
+    }
+  }
+};
+const splitSelection = {
+  trainingClusters: [],
+  modelSelectionClusters: selectionClusters,
+  calibrationClusters: [],
+  finalTestClusters: []
+};
+const selectionReceipt = {
+  modelSelectionSeedCount: 12,
+  modelSelectionPartitionAccessed: true,
+  calibrationPartitionAccessed: false,
+  finalTestPartitionAccessed: false,
+  rootClusterManifest: {
+    splitPartitionScope: 'model_selection',
+    splitManifest: splitSelection
+  }
+};
+const upstream = Runner.validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
+assert.equal(upstream.trainingClusters.length, 20);
+assert.equal(upstream.selectionClusters.length, 12);
+assert.equal(new Set([...upstream.trainingClusters, ...upstream.selectionClusters]).size, 32);
+
+assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training, {
+  ...selectionReceipt,
+  rootClusterManifest: {
+    ...selectionReceipt.rootClusterManifest,
+    splitManifest: {
+      ...splitSelection,
+      modelSelectionClusters: [trainingClusters[0], ...selectionClusters.slice(1)]
+    }
+  }
+}, Stack), error => error.code === 'R495_V4_ROOT_PARTITION_OVERLAP');
+
+let generationCalls = 0;
+const guardedRootSource = {
+  ...Stack.RootSource,
+  generateSourceRoot() { generationCalls += 1; throw new Error('calibration source root must not be generated in preflight'); },
+  generatePopulationRoot() { generationCalls += 1; throw new Error('calibration population root must not be generated in preflight'); }
+};
+const guardedStack = { ...Stack, RootSource: guardedRootSource };
+const lock = {
+  r557: {
+    rootGeneratorVersion: 'r557.4',
+    seedManifestSha256: Stack.RootSource.getSeedManifestSha256('r557.4'),
+    trainingSeedIds: trainingSeeds.map(row => row.seedId)
+  }
+};
+const selectionPlan = {
+  modelSelectionSeeds: selectionSeeds.map(row => ({ seedId: row.seedId, seed: row.seed }))
+};
+const calibrationSeeds = Runner.validateCalibrationSeedInventory(
+  manifest, lock, training, selectionPlan, selectionReceipt, guardedStack
+);
+assert.equal(calibrationSeeds.length, 12);
+assert.ok(calibrationSeeds.every(row => row.splitPartition === 'calibration'));
+assert.deepEqual(calibrationSeeds.map(row => row.seedId),
+  partition('calibration').map(row => row.seedId).sort());
+assert.equal(generationCalls, 0, 'pre-read validation cannot invoke either root generator');
+
+assert.throws(() => Runner.validateCalibrationSeedInventory(manifest, lock, training,
+  { modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
+  error => error.code === 'R495_V4_SELECTION_SEED_MISMATCH');
+assert.equal(generationCalls, 0);
+assert.throws(() => Runner.makeCalibrationRootBundle([], [], training, selectionReceipt, guardedStack),
+  error => error.code === 'R495_V4_CALIBRATION_PARTITION_INVALID');
+assert.equal(generationCalls, 0, 'invalid calibration partition must fail before any root generation');
+
+function deterministicAssignments(clusters) {
+  const ordered = clusters.map(cluster => ({
+    cluster,
+    key: Stack.Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
+  })).sort((a, b) => a.key.localeCompare(b.key));
+  const folds = new Map(ordered.map((row, index) => [
+    row.cluster, index % Math.min(5, Math.floor(clusters.length / 5))
+  ]));
+  return clusters.slice().sort().map(cluster => ({ cluster, foldIndex: folds.get(cluster) }));
+}
+for (const clusterCount of [24, 25, 27, 30, 32]) {
+  const clusters = Array.from({ length: clusterCount }, (_, i) =>
+    'combined-root-' + String(i).padStart(2, '0'));
+  const assignments = deterministicAssignments(clusters);
+  const foldCount = Math.min(5, Math.floor(clusterCount / 5));
+  const receipt = {
+    foldCount,
+    modelBinding: { foldCount, foldAssignments: assignments },
+    foldAssignments: assignments
+  };
+  const validated = Runner.validateFoldAssignments(receipt,
+    clusters.map(initialStateCluster => ({ initialStateCluster })), Stack);
+  assert.deepEqual(validated, assignments);
+  const counts = Array(foldCount).fill(0);
+  for (const row of assignments) counts[row.foldIndex] += 1;
+  assert.ok(Math.max(...counts) - Math.min(...counts) <= 1);
+  assert.ok(counts.every(count => count >= 5));
+}
+const foldClusters = Array.from({ length: 24 }, (_, i) => 'fold-root-' + i);
+const validAssignments = deterministicAssignments(foldClusters);
+assert.throws(() => Runner.validateFoldAssignments({
+  foldCount: 4,
+  modelBinding: { foldCount: 4, foldAssignments: validAssignments },
+  foldAssignments: validAssignments.map((row, i) => i ? row : { ...row, foldIndex: 3 - row.foldIndex })
+}, foldClusters.map(initialStateCluster => ({ initialStateCluster })), Stack),
+error => error.code === 'R495_V4_FOLD_ASSIGNMENT_INVALID');
+
+const metricRows = [];
+for (let cluster = 0; cluster < 12; cluster += 1) {
+  for (let index = 0; index < 10; index += 1) {
+    const y = index % 2;
+    const p = [0.1, 0.2, 0.5, 0.9][(cluster + index) % 4];
+    metricRows.push({ cluster: 'metric-root-' + cluster, y, p });
+  }
+}
+const metrics = Runner.summarizeBinaryPredictionRows(metricRows);
+for (const key of ['brier', 'brierSkillScore', 'logLoss', 'logLossSkillScore',
+  'ece', 'adaptiveEce', 'calibrationIntercept', 'calibrationSlope',
+  'rocAuc', 'precisionRecallAuc']) {
+  assert.equal(typeof metrics[key], 'number', key + ' should be reported');
+}
+assert.equal(metrics.count, 120);
+assert.equal(metrics.positives + metrics.negatives, metrics.count);
+assert.ok(metrics.reliabilityBins.length === 10);
+assert.ok(metrics.adaptiveReliabilityBins.length >= 1);
+for (let i = 1; i < metrics.adaptiveReliabilityBins.length; i += 1) {
+  assert.ok(metrics.adaptiveReliabilityBins[i - 1].upperProbability
+    < metrics.adaptiveReliabilityBins[i].lowerProbability,
+  'adaptive ECE must never split equal predicted probabilities across bins');
+}
+const bootstrapA = Runner.clusterBootstrapIntervals(metricRows, 80);
+const bootstrapB = Runner.clusterBootstrapIntervals(metricRows, 80);
+assert.deepEqual(bootstrapA, bootstrapB, 'cluster bootstrap must be deterministic');
+assert.equal(bootstrapA.requestedReplicates, 80);
+assert.ok(bootstrapA.validReplicates >= 64);
+assert.ok(Object.hasOwn(bootstrapA.intervals, 'adaptiveEce'));
+assert.ok(Object.hasOwn(bootstrapA.intervals, 'precisionRecallAuc'));
+
+assert.throws(() => Runner.parseArgs([]), error => error.code === 'R495_V4_ARGUMENT_INVALID');
+assert.throws(() => Runner.parseArgs([
+  '--prepare-plan', '--training', 'training.json', '--training', 'other.json',
+  '--preregistration', 'lock.json', '--selection-plan', 'selection-plan.json',
+  '--selection-receipt', 'selection-receipt.json', '--plan-output', 'plan.json'
+]), error => error.code === 'R495_V4_ARGUMENT_INVALID');
+const parsed = Runner.parseArgs([
+  '--prepare-plan', '--training', 'training.json', '--preregistration', 'lock.json',
+  '--selection-plan', 'selection-plan.json', '--selection-receipt', 'selection-receipt.json',
+  '--plan-output', 'plan.json'
+]);
+assert.equal(parsed.preparePlan, true);
+assert.equal(parsed.planOutput, 'plan.json');
+
+process.stdout.write('R557.4 cross-fit calibration contracts passed\n');
