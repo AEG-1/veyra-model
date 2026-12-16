@@ -259,7 +259,7 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     'actionId', 'agreement', 'branchId', 'finalStateSha256', 'terminalEventId',
     'independentUtility', 'independentWinnerSide', 'primaryDraw',
     'primaryOutcomeKnown', 'primaryUtility', 'primaryWinnerSide', 'scenarioId'
-  ];
+  ].sort();
   const winnerSides = new Set(['ally', 'enemy', 'draw']);
   const validUtility = value => Number.isFinite(value)
     && (value === 0 || value === 0.5 || value === 1);
