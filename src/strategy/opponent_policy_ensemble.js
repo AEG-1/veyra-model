@@ -1744,14 +1744,21 @@ function createCandidateContinuationReceipt({
   }
   const receiptVerifiedRootAction = clone(verifiedRootAction);
   const receiptVerifiedRootActionSha256 = R173.hashJson(receiptVerifiedRootAction);
-  if (rankedRow.actionKey !== rootActionKey
-      || rankedRow.executedRootActionId !== String(rootAction.actionId)) {
+  const executedRootActionId = typeof rankedRow?.executedRootActionId === 'string'
+    && rankedRow.executedRootActionId.trim()
+    ? rankedRow.executedRootActionId : null;
+  // R173 re-enumerates each forced root branch from its own simulation context.
+  // Action IDs are decision-bound and may legitimately differ from the
+  // independently verified preflight ID; the execution-payload key is the
+  // stable identity across that boundary. Bind the actual event to the
+  // re-enumerated executed ID, not to the earlier transient ID.
+  if (rankedRow.actionKey !== rootActionKey || executedRootActionId == null) {
     throw continuationReceiptError('R824_ROOT_ACTION_EXECUTION_MISMATCH',
-      'R173 forced-root branch does not bind the exact ordered candidate action');
+      'R173 forced-root branch does not bind the exact ordered candidate action payload');
   }
 
   const rootEvent = events[rootEventIndex];
-  if (String(rootEvent.actionId) !== String(rootAction.actionId)
+  if (String(rootEvent.actionId) !== executedRootActionId
       || String(rootEvent.skill) !== String(rootAction.skill)
       || (rootAction.targetId != null
         && String(rootEvent.targetId) !== String(rootAction.targetId))) {
