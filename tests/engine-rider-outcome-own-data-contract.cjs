@@ -300,6 +300,20 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     'a previously validated snapshot must be reused by identity');
   assert.deepEqual(reads, readsAfterSnapshot,
     'reusing a branded snapshot must not reflect any caller-owned Proxy again');
+
+  const forged = Object.freeze(Object.assign(Object.create(null), {
+    aegisProtection: Object.freeze({
+      protectorId: 'native-aegis-protector',
+      recipientIds: Object.freeze(['native-aegis-recipient'])
+    })
+  }));
+  const detachedForged = snapshotRiderOutcomes(forged);
+  assert.notStrictEqual(detachedForged, forged,
+    'a frozen caller object must not forge the private Engine snapshot capability');
+  assert.deepEqual(detachedForged, forged,
+    'unbranded but otherwise valid own-data records retain their semantic contents');
+  assert.equal(Object.isFrozen(detachedForged), true,
+    'the canonical snapshot remains immutable regardless of caller input mutability');
 }
 
 console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
