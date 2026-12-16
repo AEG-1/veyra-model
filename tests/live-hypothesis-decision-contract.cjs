@@ -212,6 +212,54 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
     'unsupported non-null outcome states fail closed before entering the scorer');
 }
 
+// Preserve a current Engine candidate when its outcome is not rankable in
+// one mechanics world. The candidate stays present, but it contributes no score
+// in that world and any unresolved outcome withholds global selection.
+{
+  const engineUnscorableRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ worldIndex, legalActions: candidates }) {
+      return {
+        rankedActions: candidates.map((action, candidateIndex) => {
+          const engineCannotScore = worldIndex === 1 && candidateIndex === 0;
+          return {
+            action,
+            rankingEligible: !engineCannotScore,
+            decisionScore: engineCannotScore ? null
+              : (worldIndex === 2 && candidateIndex === 0 ? 0.1 : (candidateIndex === 0 ? 0.8 : 0.4)),
+            ...(engineCannotScore ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['recipient.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const unresolved = engineUnscorableRanking.rankedCandidates.find(row =>
+    row.candidateHandle === 'candidate:0');
+  assert.equal(unresolved.status, 'outcome_unresolved');
+  assert.equal(unresolved.worldCount, 2);
+  assert.deepEqual(unresolved.scoreRange, { min: 0.1, max: 0.8 });
+  assert.deepEqual(unresolved.availability.unresolvedOutcomeWorlds, [{
+    worldIndex: 1,
+    disposition: 'engine_unscorable',
+    reasonCode: 'incomplete_mechanic_state_abstention',
+    unresolvedInputs: ['recipient.poisonTurns'],
+    decisionBasis: 'incomplete_mechanic_state_abstention'
+  }]);
+  const world = engineUnscorableRanking.candidateSetCoverage.allWorlds[1];
+  assert.equal(world.scoreableCandidateCount, 2);
+  assert.equal(world.scoredCandidateCount, 1);
+  assert.equal(world.engineUnscorableCandidateCount, 1);
+  assert.equal(world.outcomeUnresolvedCandidateCount, 0);
+  assert.equal(engineUnscorableRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(engineUnscorableRanking.recommendation.candidateHandle, null);
+  assert.equal(engineUnscorableRanking.liveSubmissionAuthorized, false);
+}
+
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
@@ -692,6 +740,154 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
+// Per-world Native dispositions retain the reason a baseline candidate was
+// excluded from a mechanics world. This avoids reducing target-specific
+// unavailability to an unexplained missing action.
+{
+  const [slash, powerSlash] = legalActions;
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const slashExcluded = worldIndex === 1;
+      const actions = slashExcluded ? [powerSlash] : [slash, powerSlash];
+      return {
+        legalActions: actions,
+        complete: true,
+        metadata: {
+          skillDispositionReport: [
+            {
+              skillName: 'Slash',
+              status: 'legal_candidates',
+              reasonCode: null,
+              legalActionCount: slashExcluded ? 0 : 1,
+              targetCoverage: {
+                evaluatedUnitIds: slashExcluded ? ['recipient', 'enemy'] : ['enemy'],
+                eligibleUnitIds: slashExcluded ? ['recipient'] : ['enemy'],
+                excludedUnits: slashExcluded ? [{
+                  unitId: 'enemy',
+                  reasonCode: 'target_excluded_by_world_mechanics',
+                  reason: 'this mechanics world makes the target ineligible'
+                }] : []
+              }
+            },
+            {
+              skillName: 'Power Slash',
+              status: 'legal_candidates',
+              reasonCode: null,
+              legalActionCount: 1,
+              targetCoverage: {
+                evaluatedUnitIds: ['enemy'],
+                eligibleUnitIds: ['enemy'],
+                excludedUnits: []
+              }
+            }
+          ]
+        }
+      };
+    },
+    scoreScenario({ legalActions: candidates, worldIndex }) {
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: worldIndex === 1 ? 0.9 : (index === 0 ? 0.8 : 0.4)
+        }))
+      };
+    }
+  });
+  const slashRow = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(slashRow.status, 'conditionally_available_or_unscored');
+  assert.equal(slashRow.availabilityByWorld[1].status, 'not_available');
+  assert.equal(slashRow.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+  assert.equal(slashRow.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+  assert.equal(
+    slashRow.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+    'target_excluded_by_world_mechanics'
+  );
+  assert.equal(slashRow.availabilityByWorld[0].candidateDisposition.legalityStatus,
+    'verified_current_viewer_provider');
+}
+
+// A complete Native candidate set may contain zero actions in one mechanics
+// world. Preserve that as a real per-world availability result; it must not
+// be rejected as malformed inventory or treated as free candidate coverage.
+{
+  const [slash] = legalActions;
+  let scoredWorldCount = 0;
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const noCandidates = worldIndex !== 1;
+      const actions = noCandidates ? [] : [slash];
+      return {
+        legalActions: actions,
+        complete: true,
+        metadata: {
+          skillDispositionReport: noCandidates
+            ? ['Slash', 'Power Slash'].map(skillName => ({
+              skillName,
+              status: 'excluded',
+              reasonCode: 'no_legal_candidate_in_this_world',
+              legalActionCount: 0,
+              targetCoverage: {
+                evaluatedUnitIds: [],
+                eligibleUnitIds: [],
+                excludedUnits: []
+              }
+            }))
+            : [{
+              skillName: 'Slash',
+              status: 'legal_candidates',
+              reasonCode: null,
+              legalActionCount: 1,
+              targetCoverage: {
+                evaluatedUnitIds: ['enemy'],
+                eligibleUnitIds: ['enemy'],
+                excludedUnits: []
+              }
+            }, {
+              skillName: 'Power Slash',
+              status: 'excluded',
+              reasonCode: 'no_legal_candidate_in_this_world',
+              legalActionCount: 0,
+              targetCoverage: {
+                evaluatedUnitIds: [],
+                eligibleUnitIds: [],
+                excludedUnits: []
+              }
+            }]
+        }
+      };
+    },
+    scoreScenario({ legalActions: candidates }) {
+      scoredWorldCount += 1;
+      return {
+        rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+      };
+    }
+  });
+  assert.equal(scoredWorldCount, 1,
+    'an empty but complete world has no candidate to pass to the policy scorer');
+  assert.deepEqual(
+    ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
+    [0, 1, 0]
+  );
+  assert.equal(ranking.candidateSetCoverage.complete, true);
+  assert.equal(ranking.recommendation.status, 'withheld_world_specific_candidate_availability');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+  const slashRow = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(slashRow.availability.presentWorldCount, 1);
+  assert.deepEqual(slashRow.availabilityByWorld.map(world => world.status),
+    ['not_available', 'available', 'not_available']);
+  assert.equal(ranking.probabilitiesAssigned, false);
+}
+
 // The stochastic mechanics entry point must reject unresolved legal outcomes
 // before invoking value-context, action-transition, or cooperative-yield code.
 async function verifyStochasticUnresolvedOutcomeBoundary() {
@@ -741,6 +937,46 @@ async function verifyStochasticUnresolvedOutcomeBoundary() {
     'unresolved Heal never enters a stochastic action-transition callback');
   assert.equal(yieldCalls, 0,
     'unresolved Heal is rejected before stochastic scenario execution yields');
+}
+
+// Transport execution identity is deliberately narrower than the
+// semantic candidate contract. Root and per-world actions may reuse a request
+// tuple only when their actual mechanics contract is identical.
+{
+  const baselineAction = {
+    actionId: 'baseline-action',
+    actorId: 'actor',
+    skill: { name: 'Slash', cost: 3, costEvidence: { source: 'root' } },
+    targetId: 'enemy',
+    mode: 'attack',
+    legalityEvidence: { decisionKey: 'root-key' },
+    resourceTransition: { resource: 'stamina', amount: 3 }
+  };
+  const sameContractWorldAction = {
+    ...baselineAction,
+    actionId: 'world-action',
+    skill: { ...baselineAction.skill, costEvidence: { source: 'world' } },
+    legalityEvidence: { decisionKey: 'world-key' }
+  };
+  const driftedWorldAction = {
+    ...sameContractWorldAction,
+    skill: { ...sameContractWorldAction.skill, cost: 4 }
+  };
+  assert.equal(
+    LiveHypothesis.candidateExecutionIdentity(baselineAction),
+    LiveHypothesis.candidateExecutionIdentity(driftedWorldAction),
+    'different mechanics contracts may share one transport execution identity'
+  );
+  assert.equal(
+    LiveHypothesis.candidateContractIdentity(baselineAction),
+    LiveHypothesis.candidateContractIdentity(sameContractWorldAction),
+    'invocation-bound evidence does not change semantic candidate identity'
+  );
+  assert.notEqual(
+    LiveHypothesis.candidateContractIdentity(baselineAction),
+    LiveHypothesis.candidateContractIdentity(driftedWorldAction),
+    'a changed skill cost remains part of the semantic candidate contract'
+  );
 }
 
 verifyStochasticUnresolvedOutcomeBoundary().then(() => {
