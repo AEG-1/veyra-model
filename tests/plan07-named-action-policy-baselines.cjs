@@ -15,6 +15,59 @@ const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
 
 const digest = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 
+{
+  // Exercise the actual producer-side branch trace validator. A foreign
+  // terminal event ID must be rejected even when the branch ID and final-state
+  // digest are otherwise valid; otherwise candidate-local exclusion could be
+  // authorized by a different branch's terminal receipt.
+  const finalState = [
+    { id: 'terminal-trace-ally', side: 'ally', alive: true, hp: 100 },
+    { id: 'terminal-trace-enemy', side: 'enemy', alive: false, hp: 0 }
+  ];
+  const branchId = 'terminal-trace-producer-contract';
+  const finalStateHash = SelfPlay.sha256(finalState);
+  const row = {
+    branchId,
+    terminalEventId: branchId + ':terminal',
+    finalStateHash
+  };
+  const validTrace = {
+    branchId,
+    finalState,
+    events: [{
+      eventId: branchId + ':terminal',
+      branchId,
+      type: 'terminal',
+      finalStateHash,
+      outcomeKnown: false,
+      winnerSide: null,
+      draw: null
+    }]
+  };
+  assert.equal(
+    SelfPlay.validatePrimaryActionTerminalTrace(row, validTrace).eventId,
+    branchId + ':terminal'
+  );
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: [{
+      ...validTrace.events[0],
+      eventId: 'foreign-branch:terminal'
+    }]
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a foreign terminal event ID is rejected despite matching branch and final-state digest');
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: [{ ...validTrace.events[0], type: 'status' }]
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a non-terminal final event cannot authorize candidate-local exclusion');
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: []
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a missing final event remains a malformed branch receipt');
+}
+
 function selectorInput(actorRef = 'self:1') {
   return {
     schema: 'r266_actor_observable_selector_input_v1',
@@ -175,8 +228,10 @@ const trackedGameAiDescriptor = {
   };
   const fixtureSelectorInput = selectorInput();
   let fixtureOutcomeMode = 'normal';
-  const finalRosterFor = winnerSide => {
-    if (fixtureOutcomeMode === 'simultaneous') {
+  const finalRosterFor = (winnerSide, candidateIndex) => {
+    const unresolvedBranch = fixtureOutcomeMode === 'simultaneous'
+      || (fixtureOutcomeMode === 'one_unresolved_candidate' && candidateIndex === 1);
+    if (unresolvedBranch) {
       return [
         { id: 'native-ally', side: 'ally', alive: false, hp: 0, maxHP: 100 },
         { id: 'native-enemy', side: 'enemy', alive: false, hp: 0, maxHP: 100 }
@@ -203,16 +258,18 @@ const trackedGameAiDescriptor = {
     runCounterfactualActionComparison({ scenarios, actorObservablePolicyId, actorObservablePolicyVersion,
       actorObservablePolicyConfigHash }) {
       const traces = [];
+      const rows = [];
       const decisions = scenarios.map(scenario => {
         const rankedActions = [
           { actionKey: 'r273-oracle-slash', candidateIndex: 0 },
           { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1 }
         ].map(candidate => {
           const expectedWinner = candidate.candidateIndex === 0 ? 'ally' : 'enemy';
-          const finalState = finalRosterFor(expectedWinner);
+          const finalState = finalRosterFor(expectedWinner, candidate.candidateIndex);
           const branchId = `fixture:${scenario.scenarioId}:${candidate.actionKey}`;
           const finalStateHash = EngineLearning.digest(finalState);
-          const unresolved = fixtureOutcomeMode === 'simultaneous';
+          const unresolved = fixtureOutcomeMode === 'simultaneous'
+            || (fixtureOutcomeMode === 'one_unresolved_candidate' && candidate.candidateIndex === 1);
           const primaryWinnerSide = unresolved ? null
             : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
           const primaryDraw = unresolved ? null : false;
@@ -230,6 +287,7 @@ const trackedGameAiDescriptor = {
             branchId,
             finalState: structuredClone(finalState),
             events: [{
+              eventId: branchId + ':terminal',
               type: 'terminal',
               finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
                 ? 'f'.repeat(64) : finalStateHash,
@@ -237,6 +295,11 @@ const trackedGameAiDescriptor = {
               draw: eventDraw,
               outcomeKnown: eventOutcomeKnown
             }]
+          });
+          rows.push({
+            branchId,
+            terminalEventId: branchId + ':terminal',
+            finalStateHash
           });
           const rankedRow = {
             ...candidate,
@@ -287,7 +350,8 @@ const trackedGameAiDescriptor = {
           }
         },
         decisions,
-        traces
+        traces,
+        rows
       };
     }
   };
@@ -378,20 +442,77 @@ const trackedGameAiDescriptor = {
     assert.equal(simultaneous.rows.length, 0,
       'simultaneous elimination is not silently accepted as a draw');
     assert.equal(simultaneous.blocked.length, 1);
+    // The initial fixture has living combatants and a real candidate root;
+    // the simultaneous-elimination tuple is produced at the end of each
+    // candidate/paired-seed branch. Keep those comparisons visible as
+    // unresolved outcomes and exclude candidates when none remain scoreable.
     assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
     assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
       expectedComparisonCount: 4,
-      comparisonsAttempted: 1,
+      comparisonsAttempted: 4,
       matchedCount: 0,
       rejectedCount: 0,
-      unresolvedCount: 1,
+      unresolvedCount: 4,
       disposition: 'root_quarantined_unresolved_outcome'
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
-    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 1);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 4,
+      'the run summary counts unresolved candidate/scenario comparisons, not just unresolved candidates');
+
+    // Candidate-local unknownness is allowed only when one specific
+    // candidate reaches a structurally valid terminal event with the explicit
+    // unknown tuple. Its scoreable sibling remains available across both
+    // paired scenarios and the excluded branch receipt remains auditable.
+    fixtureOutcomeMode = 'one_unresolved_candidate';
+    const partial = runFixture();
+    assert.equal(partial.blocked.length, 0);
+    assert.equal(partial.rows.length, 1);
+    const partialRow = partial.rows[0];
+    assert.deepEqual(partialRow.actions.map(action => action.actionId), [
+      'r273-oracle-slash'
+    ]);
+    assert.equal(partialRow.candidateOutcomesComplete, true);
+    assert.equal(partialRow.candidateOutcomeScope,
+      'complete_terminal_pairs_for_emitted_candidates_only');
+    assert.deepEqual(partialRow.candidateOutcomeCoverage, {
+      schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+      enumeratedCandidateCount: 2,
+      scoredCandidateCount: 1,
+      excludedUnresolvedCandidateCount: 1,
+      pairedScenarioCount: 2,
+      emittedCandidateOutcomesComplete: true,
+      allEnumeratedCandidateOutcomesComplete: false,
+      globalOptimalActionLabelEligible: false,
+      qualificationEligible: false
+    });
+    assert.equal(partialRow.globalOptimalActionLabelEligible, false);
+    assert.equal(partialRow.excludedCandidateOutcomes.length, 1);
+    const excluded = partialRow.excludedCandidateOutcomes[0];
+    assert.equal(excluded.actionId, 'r273-oracle-judgment-bash');
+    assert.equal(excluded.skillName, 'Judgment Bash');
+    assert.equal(excluded.status, 'excluded_unresolved_terminal_outcome');
+    assert.equal(excluded.reasonCode, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+    assert.equal(excluded.unresolvedScenarioIds.length, 2);
+    assert.ok(excluded.unresolvedScenarioIds.every(entry =>
+      entry.terminalEventType === 'terminal'
+      && entry.terminalEventId === entry.branchId + ':terminal'
+      && /^[a-f0-9]{64}$/.test(entry.finalStateSha256)
+      && entry.outcomeKnown === false
+      && entry.winnerSide === null
+      && entry.draw === null));
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.expectedComparisonCount, 4);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.comparisonsAttempted, 4);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.matchedCount, 2);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.rejectedCount, 0);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.unresolvedCount, 2);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.allBranchesAgree, false);
+    assert.equal(partialRow.terminalUtilityEvaluatorAgreement.disposition,
+      'scoreable_candidate_subset_only_unresolved_candidates_excluded');
+    assert.equal(partial.metadata.terminalUtilityAuditSummary.rootsAccepted, 1);
+    assert.equal(partial.metadata.terminalUtilityAuditSummary.rootsRejected, 0);
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
