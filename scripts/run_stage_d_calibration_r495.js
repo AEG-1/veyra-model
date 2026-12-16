@@ -1334,11 +1334,17 @@ function summarizeBlockedMatches(blockedMatches) {
     if (!isRecord(row)) {
       fail('self-play blocked-match diagnostic must be an object', 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
     }
+    const requiredTextFields = ['scenarioId', 'initialStateCluster', 'code', 'message'];
+    if (requiredTextFields.some(key =>
+      typeof row[key] !== 'string' || row[key].trim().length === 0)) {
+      fail('self-play blocked-match diagnostic is missing a required identity or reason field',
+        'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+    }
     return {
-      scenarioId: requireText(row.scenarioId, 'blockedMatch.scenarioId'),
-      initialStateCluster: requireText(row.initialStateCluster, 'blockedMatch.initialStateCluster'),
-      code: requireText(row.code, 'blockedMatch.code'),
-      message: requireText(row.message, 'blockedMatch.message')
+      scenarioId: row.scenarioId,
+      initialStateCluster: row.initialStateCluster,
+      code: row.code,
+      message: row.message
     };
   }).sort((left, right) =>
     left.code.localeCompare(right.code)
