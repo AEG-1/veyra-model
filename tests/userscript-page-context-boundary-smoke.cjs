@@ -119,7 +119,8 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(status.shadowRunning, false, label + ': the rejected session never starts');
   assert.equal(status.requestSent, false, label + ': no action request is sent');
   assert.equal(status.productionSubmissionEnabled, false);
-  assert.equal(status.activationAuthorized, false);
+  assert.equal(status.modelAccepted, false);
+  assert.equal(Object.hasOwn(status, 'activationAuthorized'), false);
   assert.equal(fetchCalls.length, 0, label + ': page validation happens before any state GET');
   assert.equal(JSON.stringify(status).includes('synthetic-account-123'), false,
     label + ': the account pin is not copied into diagnostics');
