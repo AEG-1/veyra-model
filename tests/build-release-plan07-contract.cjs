@@ -11,6 +11,7 @@ const {
   VERIFIED_CAPTURE_SCOPE,
   collectPlan07ReleaseBlockers,
   isVerifiedCurrentClientCapture,
+  isFinalModelAcceptance,
   isApprovedAlternativeCaptureSource,
   hasEquivalentReadOnlyCaptureEvidence,
   readCurrentEngineManifest,
