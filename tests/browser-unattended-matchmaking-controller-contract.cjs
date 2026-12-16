@@ -7,11 +7,12 @@ async function drainMicrotasks() {
   for (let index = 0; index < 16; index += 1) await Promise.resolve();
 }
 
-function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
+function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], reflectApplyImpl = Reflect.apply) {
   const timers = [];
   const controller = createUnattendedMatchmakingController({
     adapter,
     AbortControllerImpl: AbortController,
+    reflectApplyImpl: typeof reflectApplyImpl === 'function' ? reflectApplyImpl : Reflect.apply,
     createRequestId: () => requestIds.shift() || 'request-fallback',
     pollIntervalMs: 2000,
     setTimeoutImpl(callback, delay) {
@@ -129,6 +130,37 @@ async function main() {
   assert.equal(h.controller.stop(), true);
   assert.equal(h.controller.getStatus().enabled, false);
   assert.equal(h.controller.getStatus().status, 'disabled');
+}
+
+// Adapter calls use the function captured by the userscript bootstrap,
+// not a later page replacement of the mutable Reflect.apply global. The
+// receiver is also fixed to the admitted adapter object.
+{
+  const nativeApply = Reflect.apply;
+  let capturedApplyCalls = 0;
+  const adapter = {
+    async readStatus() {
+      assert.strictEqual(this, adapter);
+      return { status: 'idle' };
+    },
+    async joinQueue() {
+      assert.strictEqual(this, adapter);
+      return { status: 'queued' };
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile() { throw new Error('not expected'); }
+  };
+  const capturedApply = (method, receiver, args) => {
+    capturedApplyCalls += 1;
+    return nativeApply(method, receiver, args);
+  };
+  const h = harness(adapter, ['captured-apply-request'], capturedApply);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.equal(capturedApplyCalls, 2,
+    'readStatus and joinQueue both use the bootstrap-captured Reflect.apply');
+  h.controller.stop();
 }
 
 // Repeated ambiguous reconciliation retains the original operation
@@ -291,6 +323,7 @@ async function main() {
   const controller = createUnattendedMatchmakingController({
     adapter,
     AbortControllerImpl: AbortController,
+    reflectApplyImpl: typeof reflectApplyImpl === 'function' ? reflectApplyImpl : Reflect.apply,
     createRequestId: () => 'same-request-id',
     pollIntervalMs: 2000,
     setTimeoutImpl(callback, delay) {
