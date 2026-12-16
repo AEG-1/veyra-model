@@ -126,8 +126,12 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
       globalOptimalActionLabelEligible: row.globalOptimalActionLabelEligible ?? null
     });
   }
-  if (candidateSetMode === 'complete_catalog_only' && row.candidateSetComplete !== true) {
-    fail('partial legal-action sets cannot generate global optimal-move training/evaluation labels','SELFPLAY_CANDIDATE_SET_INCOMPLETE', {
+  if (candidateSetMode === 'complete_catalog_only'
+      && (row.candidateSetComplete !== true
+        || outcomeCoverage.allEnumeratedCandidateOutcomesComplete !== true
+        || outcomeCoverage.excludedUnresolvedCandidateCount !== 0
+        || row.globalOptimalActionLabelEligible !== true)) {
+    fail('partial candidate sets or unresolved terminal action outcomes cannot generate global optimal-move training/evaluation labels','SELFPLAY_CANDIDATE_SET_INCOMPLETE', {
       candidateSetScope: row.candidateSetScope, unresolvedSkillNames: row.unresolvedSkillNames || [],
       unresolvedNativeActionNames: row.unresolvedNativeActionNames || [],
       partiallyRestrictedSkillNames: row.partiallyRestrictedSkillNames || []
