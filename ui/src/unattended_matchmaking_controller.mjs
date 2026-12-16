@@ -157,8 +157,15 @@ export function createUnattendedMatchmakingController({
     if (!enabled || generation !== expectedGeneration || !abortController?.signal) return null;
     const method = methods[name];
     if (!method) return null;
-    const sessionSignal = abortController.signal;
     const previousPending = pending;
+    let operationController;
+    try { operationController = new AbortControllerImpl(); } catch (_) { operationController = null; }
+    if (!operationController || !operationController.signal || typeof operationController.abort !== 'function') {
+      status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
+      lastErrorCode = 'MATCHMAKING_ABORT_CONTROLLER_UNAVAILABLE';
+      if (pending) lastRequestOutcome = 'ambiguous';
+      return null;
+    }
     const actionOperation = name === 'joinQueue' ? 'join'
       : name === 'startMatch' ? 'start' : null;
     if (actionOperation && typeof args.requestId === 'string') {
@@ -179,11 +186,15 @@ export function createUnattendedMatchmakingController({
     const timeoutToken = Object.freeze({ kind: 'timeout' });
     const timeoutPromise = new Promise(resolve => { resolveTimeout = resolve; });
     try {
-      timeoutHandle = setTimeoutImpl(() => resolveTimeout(timeoutToken), requestTimeoutMs);
+      timeoutHandle = setTimeoutImpl(() => {
+        try { operationController.abort(); } catch (_) { /* timeout still releases invoke */ }
+        resolveTimeout(timeoutToken);
+      }, requestTimeoutMs);
       if (timeoutHandle == null) throw new Error('request timeout scheduler returned no handle');
-      timeoutRecord = { handle: timeoutHandle, resolve: resolveTimeout };
+      timeoutRecord = { handle: timeoutHandle, resolve: resolveTimeout, controller: operationController };
       activeInvocationTimeouts.add(timeoutRecord);
     } catch (_) {
+      try { operationController.abort(); } catch (_) { /* no adapter call was made */ }
       // No adapter method has been called yet, so a new action request is
       // known not to have been sent. Existing pending operations stay pending.
       if (actionOperation) pending = previousPending;
@@ -195,7 +206,7 @@ export function createUnattendedMatchmakingController({
 
     try {
       const operationPromise = Promise.resolve(
-        reflectApplyImpl(method, adapter, [{ ...args, signal: sessionSignal }])
+        reflectApplyImpl(method, adapter, [{ ...args, signal: operationController.signal }])
       ).then(
         value => ({ kind: 'value', value }),
         () => ({ kind: 'error' })
@@ -470,6 +481,7 @@ export function createUnattendedMatchmakingController({
     // request identity remains pending and must be reconciled before a new write.
     inFlightGeneration = null;
     for (const invocation of activeInvocationTimeouts) {
+      try { invocation.controller?.abort(); } catch (_) { /* cancellation still releases invoke */ }
       try { invocation.resolve(Object.freeze({ kind: 'cancelled' })); } catch (_) {}
     }
     const controller = abortController;
