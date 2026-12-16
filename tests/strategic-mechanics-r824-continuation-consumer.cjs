@@ -579,7 +579,7 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   const afterMemory = process.memoryUsage();
   const expectedCellsPerMechanicsWorld = stateWorldCount * policyCount;
   const expectedCellCount = scaleHypothesisSet.scenarios.length * expectedCellsPerMechanicsWorld;
-  const expectedCandidateCounts = [5, 10, 10, 15];
+  const expectedCandidateCounts = [15, 10, 10, 5];
   assert.equal(result.worldPolicyEvaluations.length, scaleHypothesisSet.scenarios.length);
   assert.equal(result.probabilitiesAssigned, false);
   assert.equal(result.liveSubmissionAuthorized, false);
@@ -618,10 +618,11 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
     assert.equal(performanceReport.workload.continuationReceiptUnavailableCount, 0);
     assert.equal(performanceReport.workload.horizonPlies, 32);
     assert.equal(performanceReport.schedule.exhausted, true);
-    assert.equal(performanceReport.cells.length, expectedCellsPerMechanicsWorld);
-    assert.ok(performanceReport.cells.every(cell => cell.status === 'complete'
+    const cellDiagnostics = world.producerDiagnostics.cells;
+    assert.equal(cellDiagnostics.length, expectedCellsPerMechanicsWorld);
+    assert.ok(cellDiagnostics.every(cell => cell.status === 'complete'
       && Number.isFinite(cell.durationMs) && cell.durationMs >= 0));
-    cellLatenciesMs.push(...performanceReport.cells.map(cell => cell.durationMs));
+    cellLatenciesMs.push(...cellDiagnostics.map(cell => cell.durationMs));
     completedCellCount += performanceReport.workload.completedCellCount;
     omittedCellCount += performanceReport.workload.omittedCellCount;
     expectedReceiptCount += coverage.expectedReceiptCount;
