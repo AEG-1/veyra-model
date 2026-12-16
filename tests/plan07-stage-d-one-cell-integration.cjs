@@ -21,8 +21,13 @@ const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lo
 {
   const finalState = { matchId: 'terminal-contract-fixture', turnNo: 7, winnerSide: null };
   const finalStateHash = Runner.digest(finalState);
-  const row = { branchId: 'branch-terminal-contract', finalStateHash };
+  const row = {
+    branchId: 'branch-terminal-contract',
+    terminalEventId: 'branch-terminal-contract:terminal',
+    finalStateHash
+  };
   const terminalEvent = {
+    eventId: row.terminalEventId,
     type: 'terminal',
     branchId: row.branchId,
     finalStateHash,
@@ -45,6 +50,16 @@ const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lo
     events: [{ ...terminalEvent, type: 'status' }]
   }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
   'an ordinary last event cannot be downgraded to an excluded unresolved terminal outcome');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, eventId: 'foreign-branch:terminal' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a terminal event from a foreign branch cannot pass on a coincidentally identical final-state digest');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace({
+    ...row,
+    terminalEventId: 'foreign-branch:terminal'
+  }, trace, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the branch row terminalEventId must agree with the terminal trace event identity');
   assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
     ...trace,
     events: []

@@ -914,9 +914,12 @@ function validatePrimaryActionTerminalTrace(row, trace, actionKey = 'candidate')
     reject('terminal trace is missing, malformed, or not bound to the candidate branch');
   }
   const terminalEvent = trace.events[trace.events.length - 1];
+  const expectedTerminalEventId = trace.branchId + ':terminal';
   if (!terminalEvent || terminalEvent.type !== 'terminal'
-      || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)) {
-    reject('last branch event is missing, non-terminal, or bound to a different branch');
+      || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)
+      || terminalEvent.eventId !== expectedTerminalEventId
+      || row.terminalEventId !== expectedTerminalEventId) {
+    reject('last branch event is missing, non-terminal, or not the registered terminal event for this exact branch');
   }
   const terminalFinalStateSha256 = getCounterfactual().hashJson(trace.finalState);
   if (!/^[a-f0-9]{64}$/i.test(row.finalStateHash || '')
