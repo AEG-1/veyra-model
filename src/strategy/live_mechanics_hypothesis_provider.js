@@ -701,10 +701,12 @@ const seenAegisLogIds = new Set();
  
 /**
  * Keep a bounded match-scoped Aegis evidence ledger for one auto-player
- * lifetime. Poison and Bleed application/refresh observations remain explicitly
- * unmodeled until a source-backed lifecycle reducer bounds their prior clocks.
- * Only typed identities/cursors survive in the Aegis session; no raw response
- * bodies, player names, account fields or full log content are retained.
+ * lifetime. Poison and Bleed application/refresh rows remain in unmodeled
+ * mechanic coverage even when a single event with explicit source absence
+ * yields bounded simulator sensitivity worlds; only a source-backed lifecycle
+ * reducer can establish the current clock and refresh chronology. Only typed
+ * identities/cursors survive in the Aegis session; no raw response bodies,
+ * player names, account fields or full log content are retained.
  */
 function createLiveMechanicsHypothesisSession({
   decisionModule,
