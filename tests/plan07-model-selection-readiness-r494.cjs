@@ -33,6 +33,8 @@ assert.equal(report.wprModelSelectionRunnerImplemented, true,
   'finite policy-matched WPR lambda selection is implemented without cross-policy ranking');
 assert.equal(report.wprSelectionPlanFrozenBeforeRootGeneration, true);
 assert.equal(report.wprSelectionUsesPolicyMatchedRollouts, true);
+assert.equal(report.wprSelectionRejectsStaleTrainingSource, true,
+  'main-source drift after training must fail before one-shot reservation');
 assert.equal(report.wprSelectionPreservesCalibrationAndFinalTestPartitions, true);
 assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: true,
