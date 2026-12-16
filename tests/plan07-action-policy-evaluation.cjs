@@ -563,11 +563,8 @@ function trainModel(
     row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
     row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
     const terminalAudit = row.terminalUtilityEvaluatorAgreement;
-    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => ({
-      actionId: action.actionId,
-      scenarioId: sample.scenarioId,
-      agreement: true
-    })));
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
     terminalAudit.expectedComparisonCount = branchAudits.length;
     terminalAudit.comparisonsAttempted = branchAudits.length;
     terminalAudit.matchedCount = branchAudits.length;
