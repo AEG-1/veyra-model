@@ -924,6 +924,31 @@ assert.deepEqual(repeatedPoison.coverage.unmodeledMechanics.map(row => [
   'rogue-1', [41, 42], ['live-response:7001:log:41', 'live-response:7001:log:42']
 ]], 'repeated Poison rows stay bound to their source actor and complete event set without invented refresh order');
 
+// Repeated Bleed rows are subject to the same refresh-order ambiguity as Poison.
+// Preserve all source-linked observations, but do not choose one duration or
+// synthesize a stack count from row order.
+const repeatedBleedEvidence = {
+  ...bleedEvidence,
+  cursor: { ...bleedEvidence.cursor, lastLogId: 43 },
+  logRows: [42, 43].map(logId => ({
+    logId, kind: 'status', hasDetails: true, hasFormula: true
+  })),
+  effectObservations: [
+    bleedObservation,
+    { ...bleedObservation, logId: 43, durationFullTurns: 5 }
+  ]
+};
+const repeatedBleed = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: repeatedBleedEvidence
+});
+assert.equal(repeatedBleed.coverage.hypothesisGroupCount, 0);
+assert.equal(repeatedBleed.coverage.generatedScenarioCount, 1);
+assert.deepEqual(repeatedBleed.coverage.unmodeledMechanics.map(row => [
+  row.sourceActorId, row.eventLogIds, row.evidenceRefs
+]), [[
+  'rogue-1', [42, 43], ['live-response:7001:log:42', 'live-response:7001:log:43']
+]], 'repeated Bleed rows remain source-bound without inventing refresh order or retaining an arbitrary duration');
+
 // A partial source projection is not the same as explicit absence. An own
 // legacy poisoned flag with a missing counter remains unmodeled and is never
 // overwritten by a speculative poisonTurns patch.
@@ -937,6 +962,23 @@ assert.equal(partialPoison.coverage.hypothesisGroupCount, 0);
 assert.equal(partialPoison.coverage.generatedScenarioCount, 1);
 assert.equal(partialPoison.coverage.unmodeledMechanics[0].disposition,
   'unbounded_application_or_refresh_clock');
+
+// Bleed stacks and duration are an atomic Engine state pair. A present stack
+// count with an absent clock is not explicit absence and cannot be completed
+// with event duration (or vice versa).
+const partialBleedRoster = structuredClone(roster);
+partialBleedRoster[1].bleedStacks = 1;
+partialBleedRoster[1].sourceFieldStates.bleedStacks = 'number_positive';
+const partialBleed = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: partialBleedRoster, eventEvidence: bleedEvidence
+});
+assert.equal(partialBleed.coverage.hypothesisGroupCount, 0);
+assert.equal(partialBleed.coverage.generatedScenarioCount, 1);
+assert.equal(partialBleed.coverage.unmodeledMechanics[0].mechanic, 'Bleed');
+assert.equal(partialBleed.coverage.unmodeledMechanics[0].disposition,
+  'unbounded_application_or_refresh_clock');
+assert.equal(partialBleed.scenarios[0].initialState.find(unit => unit.id === 'warrior-2').bleedTurns,
+  undefined, 'an absent Bleed clock must not be filled from an event while its stack partner is present');
 
 // Bleed clocks outside the live hypothesis patch boundary are retained as
 // unmodeled evidence instead of being clamped to the maximum supported clock.
