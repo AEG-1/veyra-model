@@ -45,6 +45,10 @@ assert.deepEqual(active, [
 ], 'all open issues and PRs are included; closed archives remain untouched');
 assert.throws(() => retention.normalizeActiveIssues({ number: 1 }), /must be an array/);
 assert.throws(() => retention.normalizeActiveIssues([{ number: '1', state: 'open' }]), /invalid issue row/);
+assert.deepEqual(retention.retentionTargets(active), [
+  { number: 10, body: 'issue body', isPullRequest: false }
+], 'retention covers every open issue but never deletes active PR discussion');
+assert.throws(() => retention.retentionTargets({}), /must be an array/);
 
 async function testOpenIssuePagination() {
   const originalFetch = global.fetch;
@@ -200,6 +204,8 @@ assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'2'/);
 assert.doesNotMatch(workflow, /push:|pull_request:/,
   'ordinary source pushes and PR events never launch destructive retention directly');
 
+assert.ok(source.includes('thread => !thread.isPullRequest'),
+  'PR conversation comments are retained intact');
 assert.ok(source.includes("'/issues?state=open&sort=created&direction=asc&per_page='"),
   'the full open issue and pull-request set is discovered dynamically in stable order');
 assert.ok(!source.includes('RETENTION_ISSUE_NUMBERS'));
