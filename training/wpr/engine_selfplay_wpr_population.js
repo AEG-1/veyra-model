@@ -2336,7 +2336,7 @@
         'WPR_CONTINUATION_ROWS_REQUIRED');
       const contract = domain.contract, base = domain.basePopulation;
       const fields = [
-        'schema', 'target', 'receiptSchema', 'rootActionSemantics', 'targetPolicySemantics',
+        'schema', 'target', 'labelSource', 'receiptSchema', 'rootActionSemantics', 'targetPolicySemantics',
         'policyIdentitySource', 'receiptSha256', 'syntheticOnly',
         'terminalOutcome', 'terminalOutcomeSide', 'terminalOutcomeIdentity', 'terminalStateSha256',
         'sourceMatchIdSha256', 'sourceMatchClusterId', 'populationContractSha256',
@@ -2371,6 +2371,7 @@
         continuationExactFields(row, fields, label);
         if (row.schema !== CANDIDATE_CONTINUATION_ROW_SCHEMA
             || row.target !== CANDIDATE_CONTINUATION_TARGET
+            || row.labelSource !== contract.labelSource
             || row.receiptSchema !== CANDIDATE_CONTINUATION_RECEIPT_SCHEMA
             || row.rootActionSemantics !== contract.rootActionSemantics
             || row.targetPolicySemantics !== contract.targetPolicySemantics

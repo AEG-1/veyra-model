@@ -224,6 +224,7 @@ function createCandidateContinuationTrainingRow({
   const row = WprInference.immutableSnapshot({
     schema: 'veyra.wpr.candidate_continuation_training_row.r419.v3',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+    labelSource: populationContract.labelSource,
     receiptSchema: validated.receiptSchema,
     rootActionSemantics: populationContract.rootActionSemantics,
     targetPolicySemantics: populationContract.targetPolicySemantics,

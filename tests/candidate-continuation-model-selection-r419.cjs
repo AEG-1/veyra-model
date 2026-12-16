@@ -345,6 +345,7 @@ const authenticSyntheticContinuationReceipt =
 assert.ok(authenticSyntheticContinuationReceipt,
   'the maintained R824 simulator fixture must issue a same-actor continuation receipt');
 assert.equal(authenticSyntheticContinuationReceipt.syntheticOnly, true);
+assert.equal(authenticSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(R824Ensemble.isSimulatorCreatedContinuationReceipt(authenticSyntheticContinuationReceipt), true);
 
 const r824ContinuationIdentity =
@@ -394,6 +395,19 @@ const r824ReceiptPopulation = R419Population.validateCandidateContinuationPopula
   rolloutConfigurationSha256: authenticSyntheticContinuationReceipt.rolloutConfigurationSha256,
   minimumIndependentMatchClusters: 5
 });
+assert.equal(r824ReceiptPopulation.contract.labelSource,
+  'r824_same_process_simulator_terminal_state_outcome');
+assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: authenticSyntheticContinuationReceipt,
+  expectedBindings: {},
+  receiptValidator: R824Ensemble.validateSimulatorCreatedContinuationReceipt,
+  populationContract: r824ReceiptPopulation.contract,
+  featureProvider: () => ({}),
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
+'the row-admission path rejects a caller-injected feature provider before synthetic evidence admission');
 assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
   receipt: authenticSyntheticContinuationReceipt,
   expectedBindings: {},
@@ -405,6 +419,17 @@ assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainin
   featureNames: registeredContinuationProvider.featureNames
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
 'authentic same-process R824 receipts remain ineligible when their world is synthetic');
+assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: authenticSyntheticContinuationReceipt,
+  expectedBindings: { candidateHandle: 'candidate:forged' },
+  receiptValidator: R824Ensemble.validateSimulatorCreatedContinuationReceipt,
+  populationContract: r824ReceiptPopulation.contract,
+  featureProvider: registeredContinuationProvider.provider,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'the row-admission path rejects candidate substitution before the synthetic-evidence gate');
 
 const featureNames = ['signal'];
 
