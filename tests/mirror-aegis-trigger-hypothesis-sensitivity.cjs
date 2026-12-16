@@ -292,6 +292,128 @@ for (const hypothesis of triggerHypotheses) {
       'the defender retaliation must still deal its ordinary positive damage');
   }
 }
+// An active Aegis link on the counter recipient only constrains worlds
+// that actually apply a counter. No-trigger controls must preserve the ordinary
+// attack/retaliation, while a true-trigger control still fails closed.
+function makeRecipientAegisCase(label, {
+  triggerRule,
+  evaded = false,
+  targetShield = 0,
+  shouldTrigger = false
+}) {
+  const actor = structuredClone(initialState.actor);
+  const mirror = structuredClone(initialState.mirror);
+  const protector = structuredClone(initialState.actor);
+  protector.id = 'recipient-aegis-protector:' + label;
+  protector.class = 'Paladin';
+  actor.aegisProtections = [{
+    protectorId: protector.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }];
+  if (evaded) {
+    mirror.class = null;
+    mirror.evadeChance = 1;
+  }
+  mirror.shield = targetShield;
+  return { actor, mirror, protector, triggerRule, evaded, shouldTrigger };
+}
+function runRecipientAegisNoTrigger(label, fixture) {
+  const { actor, mirror, protector, triggerRule, evaded, shouldTrigger } = fixture;
+  assert.equal(shouldTrigger, false);
+  const activeLinkBefore = structuredClone(actor.aegisProtections);
+  const result = api.engine.resolveAttack({
+    attacker: actor,
+    defender: mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-recipient-link-no-trigger-' + label,
+    procConfig: [],
+    combatants: [actor, mirror, protector],
+    resourceTransition: null,
+    riderOutcomes: {
+      mirrorAegisCounter: {
+        schema: 'veyra.mirror_aegis.counter_hypothesis.v1',
+        hypothesisId: 'recipient-link-no-trigger:' + label,
+        evidenceClass: 'simulator_assumption',
+        assumption: 'An active recipient Aegis link is irrelevant when the selected trigger observation is zero.',
+        triggerRule,
+        applicationPhase: 'after_primary_hit',
+        counterOwnerId: mirror.id,
+        counterRecipientId: actor.id,
+        balancedDamageBase: 25,
+        outgoingMultiplier: 1,
+        targetDamageTakenMultiplier: 1
+      }
+    }
+  });
+  assert.equal(result.damage.evasion.triggered, evaded);
+  const event = result.riderEvents.find(row => row.effect === 'mirror_aegis_counter_hypothesis');
+  assert.ok(event, label + ': preserve the explicit no-trigger hypothesis receipt');
+  assert.equal(event.triggered, false);
+  assert.equal(event.counter, null);
+  assert.equal(result.damage.target.dealt, 0,
+    label + ': no target HP damage is expected in this no-trigger fixture');
+  if (evaded) {
+    assert.deepEqual(event.triggerObservation, { input: 0, blocked: 0, dealt: 0 });
+  } else {
+    assert.ok(event.triggerObservation.input > 0);
+    assert.ok(event.triggerObservation.blocked > 0);
+    assert.equal(event.triggerObservation.dealt, 0,
+      'the HP-only hypothesis must not fire on fully shield-absorbed contact');
+  }
+  assert.ok(result.damage.retaliation.dealt > 0,
+    label + ': normal defender retaliation must remain available');
+  assert.notEqual(result.damage.retaliation.ignored, true);
+  assert.deepEqual(actor.aegisProtections, activeLinkBefore,
+    'the unrelated recipient Aegis link must remain unchanged');
+}
+runRecipientAegisNoTrigger('known-evade', makeRecipientAegisCase('known-evade', {
+  triggerRule: 'positive_hp_damage',
+  evaded: true
+}));
+runRecipientAegisNoTrigger('fully-absorbed-hp-only', makeRecipientAegisCase('fully-absorbed-hp-only', {
+  triggerRule: 'positive_hp_damage',
+  targetShield: 1000000
+}));
+{
+  const fixture = makeRecipientAegisCase('triggered-overlap', {
+    triggerRule: 'positive_hp_damage',
+    shouldTrigger: true
+  });
+  const before = structuredClone([fixture.actor, fixture.mirror, fixture.protector]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker: fixture.actor,
+    defender: fixture.mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-recipient-link-triggered-overlap',
+    procConfig: [],
+    combatants: [fixture.actor, fixture.mirror, fixture.protector],
+    resourceTransition: null,
+    riderOutcomes: {
+      mirrorAegisCounter: {
+        schema: 'veyra.mirror_aegis.counter_hypothesis.v1',
+        hypothesisId: 'recipient-link-triggered-overlap',
+        evidenceClass: 'simulator_assumption',
+        assumption: 'A true counter may not overlap an existing recipient Aegis link.',
+        triggerRule: 'positive_hp_damage',
+        applicationPhase: 'after_primary_hit',
+        counterOwnerId: fixture.mirror.id,
+        counterRecipientId: fixture.actor.id,
+        balancedDamageBase: 25,
+        outgoingMultiplier: 1,
+        targetDamageTakenMultiplier: 1
+      }
+    }
+  }), error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_AEGIS_OVERLAP_UNRESOLVED');
+  assert.deepEqual([fixture.actor, fixture.mirror, fixture.protector], before,
+    'a true-trigger recipient Aegis overlap must still fail atomically');
+}
+
 for (const world of worlds) {
   assert.equal(world.hypothesisOnly, true);
   assert.equal(world.probability, null,

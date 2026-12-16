@@ -2080,8 +2080,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       : triggerRule === 'positive_shield_absorption'
         ? triggerObservation.blocked > 0
         : triggerObservation.dealt > 0;
-    const recipientAegisLinks = validateAegisProtectionState(attackerRead)
-      .filter(link => link.actionsRemaining > 0);
+    // Recipient-side protection is only an overlap when this hypothesis
+    // actually applies counter damage. A no-trigger world must preserve the
+    // ordinary exchange even when the attacker has an unrelated active Aegis
+    // link; target-side Aegis still blocks unresolved trigger attribution.
+    const recipientAegisLinks = triggerWillFire
+      ? validateAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
+      : [];
     if (incomingAegis || aegisLifecycleUncertainty.length > 0 || recipientAegisLinks.length > 0) {
       const error = new Error('Mirror Aegis counter hypothesis requires a direct hit without unresolved Aegis interception or recipient protection');
       error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_AEGIS_OVERLAP_UNRESOLVED';
