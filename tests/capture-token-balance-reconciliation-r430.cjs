@@ -372,6 +372,34 @@ function build(records) {
   assert.equal(alpha.netResidualAfterObservedCosts, null);
 }
 
+// A nonempty actor key that is absent from either snapshot is unresolved,
+// not a successful empty actor-action set. It blocks every actor total for
+// this cursor interval rather than allowing vacuous per-actor attribution.
+{
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:999', 'ally', 'Slash', 3),
+    rawSnapshot('final', 300, 1, { alpha: 39, bravo: 40 })
+  ]);
+  const reconciliation = ledger.tokenBalanceReconciliation;
+  const alpha = reconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  const bravo = reconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:2');
+  assert.equal(alpha.costEvidence.coverage.allActionActorsResolved, false);
+  assert.equal(alpha.costEvidence.coverage.unresolvedActorActionCount, 1);
+  assert.equal(alpha.costEvidence.actionRows[0].actorKey, 'ally:999');
+  assert.equal(alpha.costEvidence.actionRows[0].actorIdentityStatus,
+    'actor_identity_not_unique_in_snapshot_pair');
+  assert.equal(alpha.costEvidence.actorActionRows.length, 0);
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null,
+    'an unmatched foreign actor key cannot be omitted from a supposedly complete zero-action total');
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+  assert.equal(bravo.costEvidence.reportedSkillCostTotal, null,
+    'an unresolved interval action also blocks sibling actor attribution');
+}
+
 // A cursor gap keeps visible observations but withholds complete action-cost
 // attribution and any net residual.
 {
