@@ -323,6 +323,11 @@ function runWorkload({
   const expectedCandidateOutcomes = selectedCandidateSets.reduce(
     (total, row) => total + row.legalActions.length * selectedPolicies.length, 0
   );
+  const distinctCandidateCounts = [...new Set(
+    selectedCandidateSets.map(row => row.legalActions.length)
+  )].sort((left, right) => left - right);
+  assert.deepEqual(distinctCandidateCounts, [3, 6],
+    'the measured workload must contain distinct, complete candidate counts for both mechanics worlds');
   const settings = {
     worlds: selectedWorlds,
     opponentPolicies: selectedPolicies,
@@ -363,7 +368,8 @@ function runWorkload({
       totalMs: page.diagnostics.performance.latencyMs.total,
       cpuUserMs: page.diagnostics.performance.resources.cpuUserMs,
       cpuSystemMs: page.diagnostics.performance.resources.cpuSystemMs,
-      rssDeltaBytes: page.diagnostics.performance.resources.rssDeltaBytes
+      rssDeltaBytes: page.diagnostics.performance.resources.rssDeltaBytes,
+      candidateSetCountsVary: page.diagnostics.performance.workload.candidateSetCountsVary
     });
     assert.ok(pageStats[pageStats.length - 1].branchBudgetUsed <= settings.maxTotalBranches);
     assert.equal(pageStats[pageStats.length - 1].branchBudgetDeferredCellCount, 0,
@@ -389,6 +395,10 @@ function runWorkload({
   'each world-policy pair must appear exactly once across all resumed pages');
   assert.equal(allCellDiagnostics.length, expectedCellCount);
   assert.ok(allCellDiagnostics.every(cell => cell.status === 'complete'));
+  assert.equal(pageStats.reduce((total, row) => total + row.completedCellCount, 0),
+    expectedCellCount);
+  assert.ok(pageStats.every(row => row.candidateSetCountsVary === true),
+    'the maintained R824 producer must report the actual per-world candidate-count variation');
 
   const candidateOutcomeCount = allCells.reduce(
     (total, cell) => total + cell.candidateOutcomes.length, 0
@@ -458,7 +468,8 @@ function runWorkload({
   const totalBranchBudgetUsed = pageStats.reduce((total, row) => total + row.branchBudgetUsed, 0);
   assert.ok(cellDurations.every(value => Number.isFinite(value) && value >= 0));
   assert.ok(Number.isFinite(elapsedMs) && elapsedMs > 0);
-  assert.ok(totalBranchBudgetUsed > 0 && totalBranchBudgetUsed <= expectedCandidateOutcomes);
+  assert.equal(totalBranchBudgetUsed, expectedCandidateOutcomes,
+    'the aggregate branch accounting must equal the candidate outcomes actually evaluated');
   assert.ok(Number.isFinite(totalCpuUserMs) && Number.isFinite(totalCpuSystemMs));
   assert.ok(Number.isFinite(maxPerPageRssDeltaBytes));
 
@@ -501,8 +512,7 @@ function runWorkload({
       cpuTotalMs: totalCpuUserMs + totalCpuSystemMs,
       maxPerPageRssDeltaBytes
     },
-    candidateSetCountsVary: finalEvaluation.candidateSetCoverage.candidateCountByWorld
-      ? true : true
+    candidateSetCountsVary: distinctCandidateCounts.length > 1
   };
   process.stdout.write('R824 full-dimension ' + label + ' capacity profile: '
     + JSON.stringify(metrics) + '\n');
