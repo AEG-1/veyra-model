@@ -145,6 +145,8 @@ assert.throws(
   error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
   'R376 must reject accessor-backed target weights without invoking the getter'
 );
+assert.equal(accessorGetterCalls, 0,
+  'R376 policy restore must not execute an accessor-backed targetPosterior getter');
 
 // R380 support triage is a distinct, explicitly configured policy family. It
 // consumes only the same-side, public-health observations and Heal candidates
