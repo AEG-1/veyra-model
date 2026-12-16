@@ -742,6 +742,7 @@ function compose(enginePolicy, gameManagedPolicy) {
   };
 
   const engineComponentInstances = [];
+  const engineComponentAudits = [];
   const engineComponentConfigSha256 = r824Runner.hashJson({
     selector: 'prefer_engine_generated_Power_Slash_then_first_current_candidate',
     legalBoundary: 'current_actor_observable_candidate_handles_only'
@@ -753,7 +754,9 @@ function compose(enginePolicy, gameManagedPolicy) {
     rosterSize: 5,
     enginePolicyFactory: () => {
       const state = { selections: 0 };
+      const audit = { snapshotCalls: 0, restoreCalls: 0, selectionHistory: [] };
       engineComponentInstances.push(state);
+      engineComponentAudits.push(audit);
       return {
         id: 'r377-engine-power-slash-component',
         version: 'r377-engine-power-slash-component-v1',
@@ -762,13 +765,21 @@ function compose(enginePolicy, gameManagedPolicy) {
           if (!Array.isArray(input?.candidates) || input.candidates.length === 0) {
             throw new TypeError('R377 Engine component requires the current candidate set');
           }
+          audit.selectionHistory.push({
+            ply: input.ply,
+            selectionsBefore: state.selections
+          });
           const selected = input.candidates.find(candidate => candidate.skill === 'Power Slash')
             || input.candidates[0];
           state.selections += 1;
           return selected.handle;
         },
-        snapshotState: () => ({ selections: state.selections }),
+        snapshotState() {
+          audit.snapshotCalls += 1;
+          return { selections: state.selections };
+        },
         restoreState(snapshot) {
+          audit.restoreCalls += 1;
           state.selections = snapshot.selections;
         }
       };
@@ -927,9 +938,21 @@ function compose(enginePolicy, gameManagedPolicy) {
   assert.ok(engineComponentInstances.length >= 3,
     'descriptor identity and distinct world cells must each obtain a component policy instance');
   const simulationEngineInstances = engineComponentInstances.slice(1);
+  const simulationEngineAudits = engineComponentAudits.slice(1);
   assert.ok(simulationEngineInstances.length >= 2);
   assert.ok(simulationEngineInstances.every(state => state.selections > 0),
     'each world-local Engine component must execute independently through the hybrid response path');
+  assert.equal(simulationEngineAudits.length, simulationEngineInstances.length);
+  assert.ok(simulationEngineAudits.every(audit =>
+    audit.snapshotCalls > 0 && audit.restoreCalls > 0),
+  'the R377 Engine component must participate in the maintained runner snapshot/restore boundary');
+  const firstEnemyTurnSelections = simulationEngineAudits.flatMap(audit =>
+    audit.selectionHistory.filter(row => row.ply === 1)
+  );
+  assert.ok(firstEnemyTurnSelections.length >= 2,
+    'each paired forced-root response comparison must record its first natural enemy decision');
+  assert.ok(firstEnemyTurnSelections.every(row => row.selectionsBefore === 0),
+    'the R377 Engine component must restore its baseline before each candidate branch; no first-response state may leak across owner choices');
 
   const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
