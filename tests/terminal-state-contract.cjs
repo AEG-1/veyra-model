@@ -279,6 +279,88 @@ for (const slotVacant of ['true', 1, null]) {
   );
 }
 
+// Terminal adjudication is a read-only own-data boundary. Accessors must
+// never execute, inherited values are not observations, and a sparse roster
+// cannot silently omit an initiative row.
+{
+  let getterReads = 0;
+  const row = { alive: true, hp: 10 };
+  Object.defineProperty(row, 'side', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal side getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    row, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'side');
+  assert.equal(getterReads, 0);
+}
+{
+  const inherited = Object.assign(Object.create({ side: 'ally' }), {
+    alive: true, hp: 10
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    inherited, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+}
+{
+  let getterReads = 0;
+  const input = { combatants: activeRoster };
+  Object.defineProperty(input, 'matchEnded', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal flag getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState(input),
+    error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+      && error.field === 'matchEnded');
+  assert.equal(getterReads, 0);
+}
+{
+  let getterReads = 0;
+  const rows = [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'enemy', alive: true, hp: 10 }
+  ];
+  Object.defineProperty(rows, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal roster slot getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: rows }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+  assert.equal(getterReads, 0);
+}
+{
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    { side: 'ally', alive: true, hp: 10 },
+    ,
+    { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+}
+{
+  let reflectionCalls = 0;
+  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+    getPrototypeOf() {
+      reflectionCalls += 1;
+      throw new Error('terminal reflection trap');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    proxy, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+  assert.equal(reflectionCalls, 1,
+    'Proxy reflection cannot be generically suppressed, but failure is normalized');
+}
+
 // Captured terminal outcomes remain independently authoritative.
 assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
 
