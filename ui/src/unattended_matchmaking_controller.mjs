@@ -21,6 +21,7 @@
 export function createUnattendedMatchmakingController({
   adapter = null,
   AbortControllerImpl = globalThis.AbortController,
+  reflectApplyImpl = null,
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
   createRequestId = null,
@@ -62,6 +63,7 @@ export function createUnattendedMatchmakingController({
     && typeof AbortControllerImpl === 'function'
     && typeof setTimeoutImpl === 'function'
     && typeof clearTimeoutImpl === 'function'
+    && typeof reflectApplyImpl === 'function'
     && typeof createRequestId === 'function'
     && Number.isSafeInteger(pollIntervalMs)
     && pollIntervalMs >= MIN_POLL_INTERVAL_MS
@@ -161,7 +163,7 @@ export function createUnattendedMatchmakingController({
       lastRequestOutcome = 'pending';
     }
     try {
-      const value = await Reflect.apply(method, adapter, [{ ...args, signal: abortController.signal }]);
+      const value = await reflectApplyImpl(method, adapter, [{ ...args, signal: abortController.signal }]);
       if (!enabled || generation !== expectedGeneration) return null;
       const result = readAdapterResult(value, { requireMatchId: true });
       if (!result) {
