@@ -80,6 +80,24 @@ const seedRuntime = {
     generatePopulationRoot() { rootGenerationCalls++; throw new Error('root generation must not run in preflight'); }
   }
 };
+const overlappingTraining = {
+  source: {
+    ...training.source,
+    rootClusterManifest: {
+      ...training.source.rootClusterManifest,
+      splitManifest: {
+        ...training.source.rootClusterManifest.splitManifest,
+        trainingClusters: selectionReceipt.rootClusterManifest.splitManifest.modelSelectionClusters.slice()
+      }
+    }
+  }
+};
+assert.throws(() => Runner.validateCalibrationSeedInventory(
+  manifest, lock, overlappingTraining, selectionPlan, selectionReceipt, seedRuntime
+), error => error.code === 'R495_ROOT_PARTITION_OVERLAP');
+assert.equal(rootGenerationCalls, 0,
+  'a known training/model-selection overlap must fail before any root generation');
+
 const calibrationSeeds = Runner.validateCalibrationSeedInventory(
   manifest, lock, training, selectionPlan, selectionReceipt, seedRuntime
 );
@@ -164,6 +182,28 @@ const rootPopulationContract = {
   contract: { populationId: 'engine_vs_defense_ai', matchMode: '1v1' },
   sha256: repeat('d')
 };
+const trainingSelectionOverlap = {
+  source: {
+    rootClusterManifest: {
+      rootClusterManifestSha256: repeat('b'),
+      splitManifest: {
+        trainingClusters: rootSelectionReceipt.rootClusterManifest.splitManifest.modelSelectionClusters.slice()
+      }
+    }
+  }
+};
+assert.throws(() => Runner.makeCalibrationRootBundle(calibrationSeeds, [{
+  key: 'engine_vs_defense_ai::1v1',
+  populationId: 'engine_vs_defense_ai',
+  matchMode: '1v1',
+  populationContract: rootPopulationContract
+}], trainingSelectionOverlap, rootSelectionReceipt, rootStack),
+error => error.code === 'R495_ROOT_PARTITION_OVERLAP');
+assert.equal(generatedSourceSeeds.length, 0,
+  'root-bundle overlap validation must run before calibration source-root generation');
+assert.equal(generatedPopulationSeeds.length, 0,
+  'root-bundle overlap validation must run before calibration population-root generation');
+
 const rootBundle = Runner.makeCalibrationRootBundle(calibrationSeeds, [{
   key: 'engine_vs_defense_ai::1v1',
   populationId: 'engine_vs_defense_ai',
@@ -229,6 +269,38 @@ assert.throws(() => Runner.validateFoldAssignments({
   modelBinding: { foldCount: 4, foldAssignments: assignments.slice(1) }
 }, clusters.map(initialStateCluster => ({ initialStateCluster })), { Learning }),
 error => error.code === 'R495_FOLD_MATRIX_INVALID');
+
+const blockedDiagnostics = Runner.summarizeBlockedMatches([
+  {
+    scenarioId: 'scenario-z',
+    initialStateCluster: 'root-z',
+    code: 'ENGINE_SELF_PLAY_BLOCKED',
+    message: 'Judgment Seal owner-expiry remains unresolved'
+  },
+  {
+    scenarioId: 'scenario-a',
+    initialStateCluster: 'root-a',
+    code: 'SHIELD_PREEXISTING_STATE_UNRESOLVED',
+    message: 'pre-existing shield ownership is unknown'
+  },
+  {
+    scenarioId: 'scenario-b',
+    initialStateCluster: 'root-b',
+    code: 'ENGINE_SELF_PLAY_BLOCKED',
+    message: 'terminal outcome is not established'
+  }
+]);
+assert.equal(blockedDiagnostics.count, 3);
+assert.deepEqual(blockedDiagnostics.reasonCounts, {
+  ENGINE_SELF_PLAY_BLOCKED: 2,
+  SHIELD_PREEXISTING_STATE_UNRESOLVED: 1
+});
+assert.deepEqual(blockedDiagnostics.entries.map(row => row.scenarioId),
+  ['scenario-b', 'scenario-z', 'scenario-a']);
+assert.equal(blockedDiagnostics.entries[1].message,
+  'Judgment Seal owner-expiry remains unresolved');
+assert.throws(() => Runner.summarizeBlockedMatches([{ scenarioId: 'missing-fields' }]),
+  error => error.code === 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
 
 const providerIdentity = {
   schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
