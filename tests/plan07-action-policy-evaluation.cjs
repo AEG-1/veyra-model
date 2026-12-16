@@ -380,7 +380,7 @@ function trainModel(
     continuationPolicyConfigSha256: CONTINUATION.configSha256,
     candidateSetMode: 'known_subset_diagnostic'
   });
-  assert.equal(delimiterCollisionModel.trainingRootCount, rows.length,
+  assert.equal(delimiterCollisionModel.trainingInitialStateClusters.length, rows.length,
     'candidate/scenario pair identities are collision-safe for arbitrary string IDs');
 
   const auditMismatch = rows.map(row => {
