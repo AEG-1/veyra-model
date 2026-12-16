@@ -165,8 +165,7 @@ const expectedRoles = [
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
   ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
   ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
-  ['work/STATUS.md', 'operational_state', 'operational_state'],
-  ['ui/package.json', 'package_configuration', 'build_configuration']
+  ['work/CURRENT_ENGINE.json', 'operational_state', 'operational_state']
 ];
 for (const [filePath, role, authority] of expectedRoles) {
   const row = report.classifications.find(item => item.path === filePath);
@@ -261,10 +260,9 @@ for (const file of ['training/models/r455/README.md', 'ui/README.md']) {
     file + ' must be classified as documentation, not an orphan candidate'
   );
 }
-assert.equal(
-  report.classifications.find(item => item.path === 'ui/package.json')?.classification,
-  'package_configuration'
-);
+assert.ok(!report.trackedFiles.includes('work/STATUS.md'), 'there is one current dispatch source: #492');
+assert.ok(!report.trackedFiles.includes('ui/package.json'), 'the .mjs UI needs no nested package metadata');
+assert.ok(fs.existsSync(path.join(repositoryRoot, 'work/CURRENT_ENGINE.json')));
 assert.ok(!report.trackedFiles.includes('ui/src/panel.css'), 'unused UI stylesheet must not return');
 assert.equal(report.scope.versionSuffixesAreNotHistoricalProof, true);
 assert.equal(report.scope.noFilesDeletedOrModified, true);
