@@ -470,6 +470,9 @@ assert.equal(Learning.validateActionValueModel(priorMetadataActionModel), true,
 {
   const legacyRankingBudgetModel = {
     ...model,
+    // This historical v6 shape predates the outcome-subset counters.
+    incompleteCandidateOutcomeRowCount: undefined,
+    excludedCandidateOutcomeCount: undefined,
     rankingPairBudget: {
       potentialPairComparisonCount: model.rankingPairBudget.potentialPairComparisonCount,
       pairEpochOperations: model.rankingPairBudget.pairEpochOperations
