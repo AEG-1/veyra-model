@@ -100,8 +100,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
     'tests/userscript-page-context-boundary-smoke.cjs',
-    '    'tests/browser-unattended-matchmaking-controller-contract.cjs'',
-    '    'tests/browser-shadow-host-matchmaking-integration.cjs''
+    'tests/browser-unattended-matchmaking-controller-contract.cjs',
+    'tests/browser-shadow-host-matchmaking-integration.cjs'
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
