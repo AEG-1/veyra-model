@@ -97,6 +97,7 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
 
 function createLegalActionsProvider({
   enableRootPowerSlash = false,
+  excludeRootTargetId = null,
   markUnresolvedTargetId = null
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
@@ -122,14 +123,19 @@ function createLegalActionsProvider({
       .map(unit => String(unit.id))
       .sort();
     const isRootActor = String(currentActorId) === actorId;
-    const eligibleTargetIds = allLivingTargetIds;
+    const eligibleTargetIds = allLivingTargetIds.filter(targetId =>
+      !(isRootActor && excludeRootTargetId != null && targetId === excludeRootTargetId));
     const eligibleSet = new Set(eligibleTargetIds);
     const excludedUnits = roster
       .filter(unit => !eligibleSet.has(String(unit.id)))
       .map(unit => ({
         unitId: String(unit.id),
-        reasonCode: 'TEST_TARGET_NOT_LIVING',
-        reason: 'The target is defeated, vacant or on the same side.',
+        reasonCode: isRootActor && String(unit.id) === excludeRootTargetId
+          ? 'TEST_MECHANICS_WORLD_TARGET_REACH_GATE'
+          : 'TEST_TARGET_NOT_LIVING',
+        reason: isRootActor && String(unit.id) === excludeRootTargetId
+          ? 'This synthetic mechanics world restricts the controlled root actor target reach.'
+          : 'The target is defeated, vacant or on the same side.',
         evidence: FIXTURE_EVIDENCE
       }));
     const actionSkill = isRootActor ? rootSkill : responseSkill;
@@ -272,10 +278,29 @@ function createRolloutContextProvider({
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
       ? scenario.hypothesisTrace.map(row => row.optionId) : [];
     const enableRootPowerSlash = hypothesisOptions.includes('power-slash-available');
-    const legalActionsProvider = createLegalActionsProvider({ enableRootPowerSlash });
+    const excludeRootTargetId = hypothesisOptions.includes('root-target-5-restricted')
+      ? 'enemy-paladin-5' : null;
+    const legalActionsProvider = createLegalActionsProvider({
+      enableRootPowerSlash,
+      excludeRootTargetId
+    });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
       const worldState = structuredClone(initialState);
+      // The controlled actor must get another real owner turn in every root
+      // candidate branch. Keep one reachable opponent durable, while making
+      // non-root combatants too weak to erase all four reachable targets in
+      // the opening initiative cycle. Root actions remain full-strength and
+      // can eliminate the durable opponent within the unchanged 32-ply horizon.
+      const rootActor = worldState.find(unit => String(unit.id) === actorId);
+      const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
+      if (!rootActor || !durableTarget) throw new Error('R824 scale fixture is missing its root actor or durable target');
+      rootActor.attackCore = 100000;
+      for (const unit of worldState) {
+        if (String(unit.id) !== actorId) unit.attackCore = 1000;
+      }
+      durableTarget.hp = 380000;
+      durableTarget.maxHP = 380000;
       for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
         enemy.attackEquipment = stateWorldCount > 1
           ? Math.round(stateIndex * 350 / (stateWorldCount - 1)) : 0;
@@ -477,12 +502,62 @@ assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOppone
 // over a fully enumerated synthetic 5v5 fixture, not precomputed utility rows.
 const { performance } = require('node:perf_hooks');
 
-// Reuse the exact two mechanics worlds and candidate-provider contract
-// already proven by the preceding focused R824 integration test. Scale only
-// the actor-state and response-policy axes; no extra candidate family or
-// target gate is introduced by the benchmark.
-const scaleHypothesisSet = hypothesisSet;
-assert.equal(scaleHypothesisSet.scenarios.length, 2);
+// Keep the original focused two-world consumer proof above, then exercise a
+// second independent root-reach dimension at integrated representative scale.
+// The Cartesian product preserves all four mechanics worlds and their exact
+// 10/8/5/4 root candidate denominators.
+const scaleHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 824,
+  turnNo: 5,
+  actorId,
+  baselineState: baseScenario.initialState,
+  sourceCursor: {
+    sinceLogId: 200,
+    lastLogId: 201,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [
+    {
+      id: 'scale-root-power-slash-availability',
+      rationale: 'A bounded synthetic mechanics alternative controls the additional root Power Slash candidate family.',
+      evidenceRefs: ['fixture://r824/scale/power-slash'],
+      options: [
+        {
+          id: 'power-slash-available',
+          assumption: 'The root actor has the conditional Power Slash candidate family.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'power-slash-unavailable',
+          assumption: 'The root actor does not have the conditional Power Slash candidate family.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    },
+    {
+      id: 'scale-root-target-reach',
+      rationale: 'An independent synthetic mechanics alternative controls whether the root actor can reach the fifth opponent while keeping all ten actors in the state.',
+      evidenceRefs: ['fixture://r824/scale/root-target-reach'],
+      options: [
+        {
+          id: 'root-target-5-reachable',
+          assumption: 'The controlled root actor can target the fifth opposing unit.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'root-target-5-restricted',
+          assumption: 'A root-specific reach gate excludes the fifth opposing unit from the controlled actor candidate set.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }
+  ]
+});
+assert.equal(scaleHypothesisSet.scenarios.length, 4);
 assert.equal(scaleHypothesisSet.coverage.truncated, false);
 assert.equal(scaleHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
@@ -525,7 +600,7 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   const afterMemory = process.memoryUsage();
   const expectedCellsPerMechanicsWorld = stateWorldCount * policyCount;
   const expectedCellCount = scaleHypothesisSet.scenarios.length * expectedCellsPerMechanicsWorld;
-  const expectedCandidateCounts = [10, 5];
+  const expectedCandidateCounts = [10, 8, 5, 4];
   assert.equal(result.worldPolicyEvaluations.length, scaleHypothesisSet.scenarios.length);
   assert.equal(result.probabilitiesAssigned, false);
   assert.equal(result.liveSubmissionAuthorized, false);
@@ -620,9 +695,19 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
     syntheticOnly: true,
     horizonPlies: 32,
     mechanics: {
-      candidateVaryingDimension: 'root Power Slash availability across the two existing mechanics hypotheses',
+      independentDimensions: [
+        'root Power Slash candidate availability',
+        'root target-5 reach eligibility'
+      ],
       candidateFamilies: ['Slash', 'Power Slash'],
-      terminalReceiptCompletenessRequired: true
+      terminalReceiptCompletenessRequired: true,
+      durableReachableOpponent: {
+        unitId: 'enemy-paladin-1',
+        hp: 380000,
+        maxHP: 380000,
+        controlledActorAttackCore: 100000,
+        nonRootAttackCore: 1000
+      }
     },
     dimensions: {
       mechanicsWorldCount: scaleHypothesisSet.scenarios.length,
@@ -674,14 +759,16 @@ const representativeScale = runIntegratedR824ScaleBenchmark({
 });
 const stressScale = runIntegratedR824ScaleBenchmark({
   label: 'stress',
-  stateWorldCount: 16,
+  stateWorldCount: 8,
   policyCount: 8
 });
-assert.equal(representativeScale.dimensions.mechanicsWorldCount, 2);
-assert.equal(representativeScale.dimensions.completedCells, 32);
-assert.equal(representativeScale.coverage.issuedContinuationReceiptCount, 240);
-assert.equal(stressScale.dimensions.mechanicsWorldCount, 2);
+assert.equal(representativeScale.dimensions.mechanicsWorldCount, 4);
+assert.equal(representativeScale.dimensions.completedCells, 64);
+assert.equal(representativeScale.coverage.expectedContinuationReceiptCount, 432);
+assert.equal(representativeScale.coverage.issuedContinuationReceiptCount, 432);
+assert.equal(stressScale.dimensions.mechanicsWorldCount, 4);
 assert.equal(stressScale.dimensions.completedCells, 256);
-assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1920);
+assert.equal(stressScale.coverage.expectedContinuationReceiptCount, 1728);
+assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
