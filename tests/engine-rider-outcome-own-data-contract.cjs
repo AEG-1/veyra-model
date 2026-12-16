@@ -310,8 +310,12 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   const detachedForged = snapshotRiderOutcomes(forged);
   assert.notStrictEqual(detachedForged, forged,
     'a frozen caller object must not forge the private Engine snapshot capability');
-  assert.deepEqual(detachedForged, forged,
-    'unbranded but otherwise valid own-data records retain their semantic contents');
+  assert.equal(detachedForged.aegisProtection.protectorId, 'native-aegis-protector',
+    'unbranded but otherwise valid own-data records retain nested semantic values');
+  assert.deepEqual(detachedForged.aegisProtection.recipientIds, ['native-aegis-recipient'],
+    'unbranded but otherwise valid own-data records retain nested array contents');
+  assert.equal(Object.getPrototypeOf(detachedForged.aegisProtection), null,
+    'every copied record is normalized to a null-prototype object');
   assert.equal(Object.isFrozen(detachedForged), true,
     'the canonical snapshot remains immutable regardless of caller input mutability');
 }
