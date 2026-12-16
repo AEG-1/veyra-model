@@ -599,4 +599,107 @@ assert.equal(recoveryPanel.destroy(), false);
     'teardown remains idempotent after a cleanup failure');
 }
 
+// The unattended matchmaking controls are independent of gameplay-write
+// qualification, but remain disabled without a typed page adapter. A supported
+// adapter can be enabled once and then managed from the same embedded panel.
+{
+  const matchmakingRoot = new Element('root');
+  let matchmakingEnabled = false;
+  let matchmakingStarts = 0;
+  let matchmakingStops = 0;
+  const matchmakingClient = {
+    getStatus() {
+      return {
+        status: 'shadow_stopped',
+        shadowAvailable: true,
+        productionSubmissionEnabled: false,
+        modelAccepted: false,
+        matchmaking: {
+          status: matchmakingEnabled ? 'checking_queue' : 'disabled',
+          adapterAvailable: true,
+          enabled: matchmakingEnabled,
+          queueState: 'not_observed',
+          pendingOperation: null,
+          requestOutcome: 'not_sent',
+          lastErrorCode: null
+        }
+      };
+    },
+    startUnattendedMatchmaking() {
+      matchmakingStarts += 1;
+      matchmakingEnabled = true;
+      return true;
+    },
+    stopUnattendedMatchmaking() {
+      matchmakingStops += 1;
+      matchmakingEnabled = false;
+      return true;
+    }
+  };
+  const matchmakingPanel = context.mountVeyraStatusPanel({
+    root: matchmakingRoot,
+    client: matchmakingClient,
+    documentRef: doc,
+    setIntervalImpl: null,
+    clearIntervalImpl: null
+  });
+  const matchmakingHost = matchmakingRoot.children[0];
+  const matchmakingStatus = JSON.parse(matchmakingHost.children[3].textContent);
+  const matchmakingButtons = Object.fromEntries(
+    matchmakingHost.children[4].children.map(button => [button.textContent, button])
+  );
+  assert.deepEqual(matchmakingStatus.matchmaking, {
+    status: 'disabled',
+    adapterAvailable: true,
+    enabled: false,
+    queueState: 'not_observed',
+    pendingOperation: null,
+    requestOutcome: 'not_sent',
+    lastErrorCode: null
+  });
+  assert.equal(matchmakingButtons['Enable unattended matchmaking'].disabled, false);
+  assert.equal(matchmakingButtons['Disable unattended matchmaking'].disabled, true);
+  matchmakingButtons['Enable unattended matchmaking'].click();
+  assert.equal(matchmakingStarts, 1);
+  assert.equal(matchmakingButtons['Enable unattended matchmaking'].disabled, true);
+  assert.equal(matchmakingButtons['Disable unattended matchmaking'].disabled, false);
+  matchmakingButtons['Disable unattended matchmaking'].click();
+  assert.equal(matchmakingStops, 1);
+  assert.equal(matchmakingButtons['Enable unattended matchmaking'].disabled, false);
+  assert.equal(matchmakingButtons['Disable unattended matchmaking'].disabled, true);
+  assert.equal(matchmakingPanel.destroy(), true);
+
+  const unavailableRoot = new Element('root');
+  const unavailablePanel = context.mountVeyraStatusPanel({
+    root: unavailableRoot,
+    client: {
+      getStatus: () => ({
+        status: 'shadow_stopped',
+        shadowAvailable: true,
+        productionSubmissionEnabled: false,
+        modelAccepted: false,
+        matchmaking: {
+          status: 'adapter_unavailable',
+          adapterAvailable: false,
+          enabled: false,
+          queueState: 'not_observed',
+          pendingOperation: null,
+          requestOutcome: 'not_sent',
+          lastErrorCode: null
+        }
+      })
+    },
+    documentRef: doc,
+    setIntervalImpl: null,
+    clearIntervalImpl: null
+  });
+  const unavailableButtons = Object.fromEntries(
+    unavailableRoot.children[0].children[4].children.map(button => [button.textContent, button])
+  );
+  assert.equal(unavailableButtons['Enable unattended matchmaking'].disabled, true,
+    'the installed shadow page cannot initiate matchmaking without an approved adapter');
+  assert.equal(unavailableButtons['Disable unattended matchmaking'].disabled, true);
+  unavailablePanel.destroy();
+}
+
 console.log('UI panel smoke passed; live status refresh cleans up on destroy; production remains locked');
