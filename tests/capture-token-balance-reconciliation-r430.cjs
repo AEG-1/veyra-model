@@ -165,6 +165,64 @@ function build(records) {
   assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.qualification.decisionEligible, false);
 }
 
+// A missing cost on a different, fully actor-resolved action must not
+// suppress this actor's complete cost total. Each transition qualifies only
+// its own actor's action costs, while an unresolved actor still blocks all
+// actor attribution.
+{
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:1', 'ally', 'Slash', 3),
+    action(2, 'ally:2', 'ally', 'Fireball', 'absent'),
+    rawSnapshot('final', 300, 2, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  const bravo = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:2');
+  assert.equal(alpha.costEvidence.coverage.allActionActorsResolved, true);
+  assert.equal(alpha.costEvidence.coverage.allActionCostsObserved, false);
+  assert.equal(alpha.costEvidence.coverage.actorActionCostsObserved, true);
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, 3,
+    'another actor missing a cost cannot invalidate the known own-actor action total');
+  assert.equal(alpha.netResidualAfterObservedCosts, 0);
+  assert.equal(bravo.costEvidence.coverage.actorActionCostsObserved, false);
+  assert.equal(bravo.costEvidence.reportedSkillCostTotal, null,
+    'the actor with the missing cost remains unqualified');
+}
+
+// Typed non-value snapshot states remain distinct after R430 reconciliation,
+// not just in the R247 adapter projection.
+{
+  let getterCalls = 0;
+  const first = rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 });
+  const firstAlpha = first.d.state.teams.ally.players_by_num['1'];
+  const firstBravo = first.d.state.teams.ally.players_by_num['2'];
+  delete firstAlpha.tokens;
+  delete firstBravo.tokens;
+  Object.defineProperty(firstBravo, 'tokens', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 40; }
+  });
+  const final = rawSnapshot('final', 200, 0, { alpha: null, bravo: 'not-a-number' });
+  const { ledger } = build([manifest(), first, final]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  const bravo = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:2');
+  assert.equal(alpha.beforeBalance.status, 'absent');
+  assert.equal(alpha.afterBalance.status, 'explicit_null');
+  assert.equal(alpha.observedBalanceDelta, null);
+  assert.equal(bravo.beforeBalance.status, 'accessor');
+  assert.equal(bravo.afterBalance.status, 'malformed');
+  assert.equal(bravo.beforeBalance.rawType, 'accessor');
+  assert.equal(bravo.afterBalance.rawType, 'string');
+  assert.equal(bravo.observedBalanceDelta, null);
+  assert.equal(getterCalls, 0, 'raw token accessors remain unexecuted end to end');
+}
+
 // A missing cost on an action prevents a total; it is not silently treated as
 // free. The observed balance delta remains independently reportable.
 {

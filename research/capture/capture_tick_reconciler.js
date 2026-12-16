@@ -268,6 +268,18 @@ const TOKEN_ACTION_KINDS = new Set([
 const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
   'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
 ]);
+const TOKEN_NONVALUE_OBSERVATION_STATUSES = new Set([
+  'absent', 'accessor', 'reflection_failure', 'explicit_null', 'malformed'
+]);
+const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
+  absent: 'absent',
+  accessor: 'accessor',
+  reflection_failure: 'unreadable',
+  explicit_null: 'null'
+});
+const TOKEN_MALFORMED_RAW_TYPES = new Set([
+  'number', 'string', 'boolean', 'array', 'object', 'function', 'symbol', 'bigint', 'undefined'
+]);
 
 function ownDataValue(record, key) {
   if (!isRecord(record)) return { status: 'missing_container', value: undefined };
@@ -329,22 +341,46 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
     const source = observationRead.value;
     const statusRead = ownDataValue(source, 'status');
     const rawRead = ownDataValue(source, 'rawValue');
+    const rawTypeRead = ownDataValue(source, 'rawType');
     const normalizedRead = ownDataValue(source, 'normalizedValue');
     const pathRead = ownDataValue(source, 'sourcePath');
     const status = statusRead.status === 'present' && typeof statusRead.value === 'string'
       ? statusRead.value : 'malformed_observation_metadata';
+    const rawValue = rawRead.status === 'present' ? clone(rawRead.value) : null;
+    const rawType = rawTypeRead.status === 'present' && typeof rawTypeRead.value === 'string'
+      ? rawTypeRead.value : null;
     const candidateValue = normalizedRead.status === 'present'
       && Number.isSafeInteger(normalizedRead.value) && normalizedRead.value >= 0
       ? normalizedRead.value : null;
-    const statusValueConsistent = status === 'numeric_zero' || status === 'numeric_string_zero'
-      ? candidateValue === 0
-      : status === 'numeric_positive' || status === 'numeric_string_positive'
-        ? candidateValue != null && candidateValue > 0 : false;
-    const normalizedValue = statusValueConsistent ? candidateValue : null;
+    const normalizedIsNull = normalizedRead.status === 'present'
+      && normalizedRead.value === null;
+    const validStatusConsistent = status === 'numeric_zero'
+      ? rawType === 'number' && rawValue === 0 && candidateValue === 0
+      : status === 'numeric_positive'
+        ? rawType === 'number' && Number.isSafeInteger(rawValue)
+          && rawValue > 0 && candidateValue === rawValue
+        : status === 'numeric_string_zero'
+          ? rawType === 'string' && typeof rawValue === 'string'
+            && /^\\d+$/.test(rawValue.trim()) && Number(rawValue.trim()) === 0
+            && candidateValue === 0
+          : status === 'numeric_string_positive'
+            ? rawType === 'string' && typeof rawValue === 'string'
+              && /^\\d+$/.test(rawValue.trim())
+              && Number.isSafeInteger(Number(rawValue.trim()))
+              && Number(rawValue.trim()) > 0 && candidateValue === Number(rawValue.trim())
+            : false;
+    const knownNonvalueStatusConsistent = TOKEN_NONVALUE_OBSERVATION_STATUSES.has(status)
+      && normalizedIsNull
+      && (status === 'malformed'
+        ? TOKEN_MALFORMED_RAW_TYPES.has(rawType)
+        : rawType === TOKEN_NONVALUE_RAW_TYPES[status]
+          && rawValue === null);
+    const metadataConsistent = validStatusConsistent || knownNonvalueStatusConsistent;
     return {
-      status: statusValueConsistent ? status : 'malformed_observation_metadata',
-      rawValue: rawRead.status === 'present' ? clone(rawRead.value) : null,
-      normalizedValue: TOKEN_VALID_OBSERVATION_STATUSES.has(status) ? normalizedValue : null,
+      status: metadataConsistent ? status : 'malformed_observation_metadata',
+      rawValue,
+      rawType,
+      normalizedValue: validStatusConsistent ? candidateValue : null,
       sourcePath: pathRead.status === 'present' && typeof pathRead.value === 'string'
         ? pathRead.value : sourcePath,
       sourceFamily,
@@ -353,8 +389,13 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
   }
   const raw = ownDataValue(unit, 'tokens');
   const normalized = normalizeObservedNonnegativeInteger(raw);
+  const rawType = raw.status === 'present'
+    ? raw.value === null ? 'null'
+      : Array.isArray(raw.value) ? 'array' : typeof raw.value
+    : raw.status === 'reflection_failure' ? 'unreadable' : raw.status;
   return {
     ...normalized,
+    rawType,
     sourcePath,
     sourceFamily,
     snapshotIndex,
@@ -498,13 +539,13 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
   const allActionActorsResolved = unresolvedActorRows.length === 0;
   const allActionCostsObserved = actionRows.every(row =>
     TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+  const actorActionCostsObserved = actorRows.every(row =>
+    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
   const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
   const reportedSkillCostTotal = intervalComplete && allActionActorsResolved
-      && allActionCostsObserved && actorSideIdentityMatches
+      && actorActionCostsObserved && actorSideIdentityMatches
     ? actorRows.reduce((sum, row) => sum + row.observedTokenCost, 0)
     : null;
-  const actorCostObserved = actorRows.every(row =>
-    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
   return {
     status: intervalComplete ? 'cursor_interval_observed'
       : Number.isSafeInteger(beforeCursor) && Number.isSafeInteger(afterCursor)
@@ -521,6 +562,7 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
       unresolvedActorActionCount: unresolvedActorRows.length,
       allActionActorsResolved,
       allActionCostsObserved,
+      actorActionCostsObserved,
       actorSideIdentityMatches,
       actorSideMismatchCount: actorSideMismatches.length
     },
@@ -530,7 +572,7 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
     reportedSkillCostTotalStatus: reportedSkillCostTotal == null
       ? 'not_established_from_complete_actor_action_interval'
       : 'sum_of_observed_skill_cost_fields_not_proven_token_debit',
-    actorActionCostsObserved: actorCostObserved,
+    actorActionCostsObserved,
     actorSideIdentityMatches
   };
 }
