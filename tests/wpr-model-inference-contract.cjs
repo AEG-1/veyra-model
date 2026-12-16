@@ -2334,7 +2334,7 @@ const projectionSession = inference.createDiagnosticWprBeliefProjectionEvaluator
   simulatorIdentity
 });
 assert.equal(projectionSession.schema,
-  'veyra.wpr.population_bound_world_evaluator_session.r558.v1');
+  'veyra.wpr.diagnostic_world_evaluator_session.r558.v1');
 assert.equal(projectionSession.modelBundleCount, 2);
 const sessionPredictionBeforeMutation = projectionSession.evaluate(beliefProjection);
 assert.equal(sessionPredictionBeforeMutation.expectedCellCount, 4);
