@@ -1170,7 +1170,7 @@ function exerciseLegacyInstallMarkerBlocksDuplicateRuntime() {
       'Object.defineProperty(globalThis, ' + JSON.stringify(marker) + ', {',
       '  value: prior, configurable: true, enumerable: false, writable: false',
       '});'
-    ].join('\\n'), context);
+    ].join('\n'), context);
     const previous = context[marker];
     vm.runInContext(bundle, context, { timeout: 30000 });
     assert.equal(context.__VEYRA_UPGRADE_COUNTS.destroyGetter, 0,
