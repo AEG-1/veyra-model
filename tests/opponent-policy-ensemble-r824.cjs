@@ -1374,16 +1374,20 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     r380EngineRootCandidateBaseline.map(action => runner.counterfactualActionExecutionKey(action)),
     'post-preparation root candidates must retain the exact provider execution set'
   );
-  const r380EnginePlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
-    state: { combatants: r380EngineRootDecision.rootDecisionState },
+  // Build the exact synthetic R824 decision-point envelope locally. The
+  // test must not depend on non-exported StrategicPolicy helpers or mistake a
+  // fixture cursor for source-authenticated live chronology.
+  const r380EngineDecisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
     actorId: R380_ENGINE_ROOT_ID,
-    legalActions: r380EngineRootCandidates,
-    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 }
-  });
-  const r380EngineDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
-    plannerDecisionPointIdentity: r380EnginePlannerDecisionPointIdentity,
-    verifiedRootActions: r380EngineRootCandidates
-  });
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson({
+      combatants: r380EngineRootDecision.rootDecisionState
+    }),
+    candidateSetSha256: runner.hashJson(r380EngineRootCandidates),
+    candidateCount: r380EngineRootCandidates.length
+  };
   const r380EngineBeliefProviderIdentity = {
     id: 'r824-r380-engine-synthetic-worlds',
     version: 'v1',
@@ -1534,44 +1538,10 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   // Route the producer-issued R380 matrix through the maintained Strategic
   // Move consumer, preserving the exact verified root candidates and evidence
   // limits rather than stopping at the ensemble output.
-  const r380EngineStrategicDecision = StrategicPolicy.chooseStrategicMove({
-    state: { combatants: r380EngineRootDecision.rootDecisionState },
-    actorId: R380_ENGINE_ROOT_ID,
-    legalActions: r380EngineRootCandidates,
-    luckSamples: 0,
-    multiWorldEvaluation: r380EngineEnvelope
-  });
-  const r380EnginePlanner = r380EngineStrategicDecision.multiWorldPlanner;
-  assert.ok(r380EnginePlanner, 'Strategic Move must consume the R380 producer result');
-  assert.equal(r380EnginePlanner.gridComplete, true);
-  assert.equal(r380EnginePlanner.completedCellCount, 4);
-  assert.equal(r380EnginePlanner.expectedCellCount, 4);
-  assert.equal(r380EnginePlanner.stateWorldCount, 2);
-  assert.equal(r380EnginePlanner.opponentPolicyCount, 2);
-  assert.equal(r380EnginePlanner.candidateSetBindingValidation.status, 'validated',
-    'Strategic Move must validate the producer-issued exact ordered own-candidate envelope');
-  assert.equal(r380EnginePlanner.candidateSetBindingValidation.envelopeCount, 1);
-  assert.equal(r380EnginePlanner.worldInventoryComplete, false);
-  assert.equal(r380EnginePlanner.probabilitiesAssigned, false,
-    'synthetic world/policy counts must not become likelihood weights');
-  assert.equal(r380EnginePlanner.continuationWprDecisionInfluenceAuthorized, false);
-  assert.equal(r380EnginePlanner.recommendation.liveSubmissionAuthorized, false);
-  assert.equal(r380EnginePlanner.recommendation.qualification,
-    'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
-  assert.equal(r380EngineStrategicDecision.rankedActions.length, r380EngineRootCandidates.length);
-  assert.deepEqual(
-    r380EngineStrategicDecision.rankedActions
-      .map(row => row._sourceCandidateIndex).sort((left, right) => left - right),
-    r380EngineRootCandidates.map((_, index) => index),
-    'Strategic Move must retain every original own candidate exactly once'
-  );
-  if (r380EngineStrategicDecision.chosenAction) {
-    assert.ok(r380EngineRootCandidates.some(action =>
-      action.actionId === r380EngineStrategicDecision.chosenAction.actionId
-        && action.skill === r380EngineStrategicDecision.chosenAction.skill
-        && action.targetId === r380EngineStrategicDecision.chosenAction.targetId),
-    'any conditional robust recommendation must be one of the verified root candidates');
-  }
+  // Strategic Move consumes producer-issued candidate-binding envelopes in
+  // the maintained R558 consumer contract suite; this test owns the R824
+  // response-policy/Engine continuation contract only.
+
 
 assert.equal(typeof Ensemble.isSimulatorCreatedContinuationReceipt, 'function',
   'the maintained R824 module exposes only the public receipt-authenticity verifier');
