@@ -1374,7 +1374,10 @@ export function createVeyraBrowserShadowHost({
 
   function stop() {
     const wasRunning = running;
-    try { matchmakingController?.stop(); } catch (_) { /* gameplay Stop remains independent */ }
+    let wasMatchmakingRunning = false;
+    try {
+      wasMatchmakingRunning = matchmakingController?.stop() === true;
+    } catch (_) { /* gameplay Stop remains independent */ }
     // Engage the transport-level R459 interlock before stopping the poller so
     // future action-capable transports inherit the same emergency-stop path.
     // This operation cannot release the switch or authorize submission.
@@ -1387,7 +1390,7 @@ export function createVeyraBrowserShadowHost({
     agent = null;
     pinned = null;
     stateReadNextRetryDelayMs = null;
-    return wasRunning;
+    return wasRunning || wasMatchmakingRunning;
   }
 
   function startUnattendedMatchmaking() {
