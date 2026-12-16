@@ -238,6 +238,76 @@ for (const [label, createDescriptor] of [
     label + ' descriptor creation must not execute targetPosterior accessors');
 }
 
+// R380-R383 public descriptor factories must snapshot the outer options
+// object and nested configuration before reading any caller-controlled field.
+// This mirrors the strict R376 own-data boundary above.
+let responsePolicyOptionGetterCalls = 0;
+function responsePolicyAccessorOption(key, value) {
+  const options = {};
+  Object.defineProperty(options, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      responsePolicyOptionGetterCalls += 1;
+      return value;
+    }
+  });
+  return options;
+}
+for (const [label, createDescriptor] of [
+  ['R380', options => Ensemble.createR380SupportTriagePolicyDescriptor(options)],
+  ['R381', options => Ensemble.createR381TokenConservationPolicyDescriptor(options)],
+  ['R382', options => Ensemble.createR382StunFocusPolicyDescriptor(options)],
+  ['R383', options => Ensemble.createR383StunAvoidancePolicyDescriptor(options)]
+]) {
+  const beforeCalls = responsePolicyOptionGetterCalls;
+  assert.throws(
+    () => createDescriptor(responsePolicyAccessorOption('id', 'r824-' + label.toLowerCase() + '-accessor-options')),
+    error => error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID',
+    label + ' must reject an accessor-backed outer descriptor option'
+  );
+  assert.equal(responsePolicyOptionGetterCalls, beforeCalls,
+    label + ' must not execute an outer descriptor-option getter');
+}
+for (const [label, createDescriptor] of [
+  ['R380', options => Ensemble.createR380SupportTriagePolicyDescriptor(options)],
+  ['R382', options => Ensemble.createR382StunFocusPolicyDescriptor(options)],
+  ['R383', options => Ensemble.createR383StunAvoidancePolicyDescriptor(options)]
+]) {
+  let configurationGetterCalls = 0;
+  const configuration = {};
+  Object.defineProperty(configuration, 'stunAwareTargetPreference', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      configurationGetterCalls += 1;
+      return true;
+    }
+  });
+  const beforeCalls = responsePolicyOptionGetterCalls;
+  assert.throws(
+    () => createDescriptor({
+      id: 'r824-' + label.toLowerCase() + '-configuration-accessor',
+      configuration
+    }),
+    error => error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID',
+    label + ' must reject an accessor-backed nested configuration option'
+  );
+  assert.equal(configurationGetterCalls, 0,
+    label + ' must not execute a nested configuration getter');
+  assert.equal(responsePolicyOptionGetterCalls, beforeCalls,
+    label + ' option snapshotting must not execute other outer getters');
+}
+{
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => Ensemble.createR380SupportTriagePolicyDescriptor(revoked.proxy),
+    error => error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID',
+    'R380 must normalize revoked-proxy option inspection into a typed descriptor error'
+  );
+}
+
 const wrapperProxy = new Proxy({ st_low: 1 }, {
   get(target, key) {
     descriptorTrapValueReads += 1;
