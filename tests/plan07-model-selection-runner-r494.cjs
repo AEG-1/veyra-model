@@ -127,7 +127,15 @@ const cell = {
   matchMode: '5v5',
   populationContract: { sha256: '5'.repeat(64) }
 };
+const expectedPolicyIdentity = {
+  id: 'engine-first',
+  version: 'v1',
+  configSha256: 'a'.repeat(64)
+};
 const validRollout = {
+  policyId: expectedPolicyIdentity.id,
+  policyVersion: expectedPolicyIdentity.version,
+  policyConfigSha256: expectedPolicyIdentity.configSha256,
   initialStateCluster: 'selection-root-1',
   initialStateSha256: '1'.repeat(64),
   sourceRootIdentitySha256: '2'.repeat(64),
@@ -137,14 +145,38 @@ const validRollout = {
   matchMode: '5v5',
   populationContractSha256: '5'.repeat(64)
 };
+const rolloutValidatorStack = { Learning: { validateRollout() {} } };
 assert.equal(Runner.validateEvaluationRollouts([validRollout], rootRows, cell,
-  new Set(['training-root']), { Learning: { validateRollout() {} } }), true);
+  new Set(['training-root']), rolloutValidatorStack, expectedPolicyIdentity), true);
 assert.throws(() => Runner.validateEvaluationRollouts([{
   ...validRollout,
   initialStateCluster: 'training-root'
-}], rootRows, cell, new Set(['training-root']), {
-  Learning: { validateRollout() {} }
-}), error => error.code === 'R494_MODEL_SELECTION_ROLLOUT_PROVENANCE_MISMATCH');
+}], rootRows, cell, new Set(['training-root']), rolloutValidatorStack,
+expectedPolicyIdentity), error => error.code === 'R494_MODEL_SELECTION_ROLLOUT_PROVENANCE_MISMATCH');
+
+for (const [field, value] of [
+  ['policyId', 'defense-ai'],
+  ['policyVersion', 'v2'],
+  ['policyConfigSha256', 'b'.repeat(64)]
+]) {
+  assert.throws(() => Runner.validateEvaluationRollouts([{
+    ...validRollout,
+    [field]: value
+  }], rootRows, cell, new Set(['training-root']), rolloutValidatorStack,
+  expectedPolicyIdentity), error => error.code === 'R494_MODEL_SELECTION_POLICY_PROVENANCE_MISMATCH',
+  `rollout ${field} must match the exact policy identity before sample-floor handling`);
+}
+assert.throws(() => Runner.validateEvaluationRollouts([{
+  ...validRollout,
+  policyConfigSha256: undefined
+}], rootRows, cell, new Set(['training-root']), rolloutValidatorStack,
+expectedPolicyIdentity), error => error.code === 'R494_MODEL_SELECTION_POLICY_PROVENANCE_MISMATCH',
+'rollout rows without a policy config digest cannot enter a selection group');
+
+assert.throws(() => Runner.validateEvaluationRollouts([validRollout], rootRows, cell,
+  new Set(['training-root']), rolloutValidatorStack, null),
+error => error.code === 'R494_MODEL_SELECTION_POLICY_IDENTITY_INVALID',
+'an expected policy identity is mandatory even when the group is under-sampled');
 
 const selectionSeeds = [];
 for (const splitPartition of ['training', 'model_selection', 'calibration', 'final_test']) {
