@@ -155,6 +155,31 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   });
 }
 
+// These strategy rows intentionally combine test-only mechanic operands with
+// a real R244 roster projection. Strip its source sidecar from the copied row
+// so synthetic values cannot masquerade as source-observed values.
+function makeSyntheticStrategyCombatant(unit) {
+  const synthetic = { ...unit };
+  delete synthetic.sourceFieldStates;
+  return {
+    ...synthetic,
+    shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+    resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+    chaosMarks: 0,
+    stunTurns: 0,
+    attackCore: 100,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    critChance: 0,
+    retaliationCritChance: 0,
+    evadeChance: 0
+  };
+}
+
 async function main() {
   const resolve = actionTransport.resolveGameClientResponseMatchIdentity;
 
@@ -5480,23 +5505,9 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const strategyRoster = bridge.roster.map(unit => ({
-      ...unit,
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
-      stunTurns: 0,
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0,
-      critChance: 0,
-      retaliationCritChance: 0,
-      evadeChance: 0
-    }));
+    const strategyRoster = bridge.roster.map(makeSyntheticStrategyCombatant);
+    assert.ok(strategyRoster.every(unit => !Object.hasOwn(unit, 'sourceFieldStates')),
+      'synthetic strategy rows must not retain the R244 source-state sidecar');
     let unresolvedHealResolverCalls = 0;
     const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
       state: { combatants: strategyRoster },
@@ -5579,23 +5590,9 @@ async function main() {
     assert.deepEqual(evidenceOnlyDisposition.outcomeUnresolvedInputs, ['healMultiplierSourceEvidence']);
     assert.deepEqual(evidenceOnlyDisposition.envelopeRejections, []);
 
-    const evidenceOnlyStrategyRoster = evidenceOnlyRoster.map(unit => ({
-      ...unit,
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
-      stunTurns: 0,
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0,
-      critChance: 0,
-      retaliationCritChance: 0,
-      evadeChance: 0
-    }));
+    const evidenceOnlyStrategyRoster = evidenceOnlyRoster.map(makeSyntheticStrategyCombatant);
+    assert.ok(evidenceOnlyStrategyRoster.every(unit => !Object.hasOwn(unit, 'sourceFieldStates')),
+      'synthetic evidence-only strategy rows must not retain the R244 source-state sidecar');
     let evidenceOnlyResolverCalls = 0;
     const evidenceOnlyDecision = StrategicPolicyRuntime.chooseMechanicsMove({
       state: { combatants: evidenceOnlyStrategyRoster },
@@ -5638,23 +5635,9 @@ async function main() {
         // The R244 response fixture deliberately omits these combat-stat
         // channels. Supply the same test-only deterministic mechanics inputs
         // used by the direct chooser assertion; they are not source evidence.
-        input.roster = input.roster.map(unit => ({
-          ...unit,
-          shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-          resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-          chaosMarks: 0,
-          stunTurns: 0,
-          attackCore: 100,
-          attackEquipment: 0,
-          petAttackContribution: 0,
-          defenseCore: 100,
-          defenseEquipment: 0,
-          petDefenseContribution: 0,
-          petDefenseRaw: 0,
-          critChance: 0,
-          retaliationCritChance: 0,
-          evadeChance: 0
-        }));
+        input.roster = input.roster.map(makeSyntheticStrategyCombatant);
+        assert.ok(input.roster.every(unit => !Object.hasOwn(unit, 'sourceFieldStates')),
+          'synthetic transport strategy rows must not retain the R244 source-state sidecar');
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
         Object.assign(actor, {
           healMultiplier: 1.25,
