@@ -394,6 +394,16 @@ const wrongCandidateDescriptorGroup = wrongCandidateDescriptorShortlist.candidat
     && group.descriptor.policyKey === lineagePolicyKey);
 wrongCandidateDescriptorGroup.candidates[0].descriptor.featureNamesSha256 =
   runtime.Learning.digest('forged feature names identity');
+wrongCandidateDescriptorGroup.descriptor.candidateSetSha256 = runtime.Learning.digest(
+  wrongCandidateDescriptorGroup.candidates.map(candidate => candidate.descriptor)
+);
+const wrongCandidateGroupCore = { ...wrongCandidateDescriptorGroup.descriptor };
+delete wrongCandidateGroupCore.groupSha256;
+wrongCandidateDescriptorGroup.descriptor.groupSha256 = runtime.Learning.digest(wrongCandidateGroupCore);
+wrongCandidateDescriptorShortlist.candidateManifestSha256 = runtime.Learning.digest(
+  wrongCandidateDescriptorShortlist.candidateGroups
+    .map(group => group.descriptor)
+);
 assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, wrongCandidateDescriptorShortlist, runtime
 ), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
