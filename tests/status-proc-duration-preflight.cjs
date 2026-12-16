@@ -8,7 +8,10 @@ function fighter(id, side) {
     id, side, maxHP: 100000, hp: 100000, shield: 0,
     tokens: 0, tokensMax: 20,
     attackCore: 100, attackEquipment: 20,
+    petAttackContribution: 0,
     defenseCore: 50, defenseEquipment: 10,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
     critChance: 0, critMultiplier: 1,
     retaliationCritChance: 0, retaliationCritMultiplier: 1,
     evadeChance: 0, class: 'Warrior', chaosMarks: 0
