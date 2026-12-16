@@ -1,0 +1,336 @@
+{
+  "schema": "veyra.current_engine_manifest.v1",
+  "status": "locked_plan07_execution_baseline",
+  "updatedAt": "2026-12-13",
+  "plan": {
+    "id": "VEYRA-OPERATING-PLAN-07",
+    "path": "PLAN.md",
+    "state": "locked_execution_baseline",
+    "version": 7,
+    "predecessor": {
+      "id": "VEYRA-OPERATING-PLAN-06",
+      "state": "historical_only",
+      "path": "history/PLAN_06_LOCKED.md"
+    },
+    "priorPlan07Archive": "history/PLAN_07_PRE_RESET_2026-12-07.md"
+  },
+  "product": {
+    "deploymentSurface": "browser_userscript",
+    "controlledActor": "owner_account_on_its_fresh_authorized_turn_only",
+    "modes": [
+      "solo",
+      "team_party"
+    ],
+    "scope": "all_currently_supported_classes_and_relevant_action_families",
+    "autonomy": "unattended_matchmaking_when_enabled_and_autonomous_own_turn_actions_only_for_authenticated_owner_on_fresh_authorized_turn",
+    "winProbabilityPrediction": "essential_core_capability",
+    "qualityObjective": "improve_decision_and_match_outcomes_against_strong_reproducible_baselines",
+    "modelAcceptance": {
+      "decision": "PENDING",
+      "decidedBy": null,
+      "modelIdentitySha256": null,
+      "qualificationDossierSha256": null,
+      "releasePackageIdentitySha256": null,
+      "evidenceUrl": null,
+      "decidedAt": null
+    }
+  },
+  "engine": {
+    "forwardArchitecture": "maintained_modular_browser_engine",
+    "historicalReference": "R508",
+    "legacySource": {
+      "version": "R508",
+      "path": "Veyra_Headless_Automator_R508.cjs",
+      "bytes": 12785202,
+      "sha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+      "parent": {
+        "version": "R507",
+        "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
+      }
+    },
+    "registeredModules": 80,
+    "moduleRegistry": "build/module-registry.json",
+    "sourceVerificationCommand": "npm run verify:source",
+    "outputs": {
+      "mechanicsKernel": {
+        "path": "dist/veyra-engine-kernel-r508.cjs",
+        "bytes": 545966,
+        "sha256": "1d723885ebf19497342dbd4efb20ea3ec8df1219a241450d6d2dbb8c67a59951"
+      },
+      "browserDecisionKernel": {
+        "path": "dist/veyra-player-decision-kernel-r508.js",
+        "bytes": 1730114,
+        "sha256": "c1517d2052dedf22035b416603bae51bf883af4d2f48a0c7476c25319e2f598f",
+        "format": "browser_iife",
+        "nodeBuiltins": false,
+        "trainingPipelineIncluded": false,
+        "trainingReceiptIncluded": false,
+        "wprReceiptIncluded": false,
+        "completeUserscript": false
+      },
+      "headlessRuntime": {
+        "path": "dist/veyra-headless-runtime-r508.cjs",
+        "bytes": 2285658,
+        "sha256": "3e853adc4dcc98b96cf32a5dd7b17b67e2e36becf579aa602e8ea85a92c2531f",
+        "format": "node_commonjs",
+        "trainingPipelineIncluded": true,
+        "offlineSelfPlayIncluded": true
+      }
+    }
+  },
+  "historicalData": {
+    "sourceArchive": "ezyZip.zip",
+    "sourceArchiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+    "parquetArtifactId": 16062205690,
+    "parquetSourceRunId": 47816824681,
+    "rows": 7581330,
+    "familyCounts": {
+      "logs": 7016751,
+      "matches": 29756,
+      "turns": 492520,
+      "raw": 42296,
+      "misc": 7
+    },
+    "sourceLineageVerificationRunId": 47826188036,
+    "conversionPolicy": "reuse existing verified conversion; do not reconvert unchanged source/parser"
+  },
+  "currentClientCapture": {
+    "status": "verified_alternative",
+    "alternativeSource": {
+      "ownerApproval": {
+        "approved": true,
+        "approverLogin": "AEG-1",
+        "approvalReference": "https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7574598486",
+        "approvedAt": "2026-12-10T04:04:00.000Z"
+      },
+      "sourceIdentity": {
+        "reference": "https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json",
+        "path": "docs/evidence/current-client/manual-devtools-2026-12-08.json",
+        "version": "2026-12-08T18:37:41.284Z",
+        "sha256": "5092060c26ed362aba617894bd3528b1aba3aebcd83c28d5b6b5e3b547b5fc0a"
+      },
+      "evidence": {
+        "schema": "veyra.phase1.devtools_sanitized_capture.v1",
+        "generatedAt": "2026-12-08T18:37:41.284Z",
+        "origin": "https://demonicscans.org",
+        "authorizationScope": "manual_logged_in_browser_devtools_get_only",
+        "matchContextFoundInMemory": true,
+        "pages": [
+          {
+            "kind": "pvp_lobby",
+            "reached": true,
+            "httpStatus": 200,
+            "httpSuccess": true,
+            "finalPageKind": "pvp_lobby",
+            "redirectedToSignIn": false,
+            "domCounts": {
+              "forms": 17,
+              "scripts": 12,
+              "buttons": 66,
+              "inputs": 67
+            }
+          },
+          {
+            "kind": "battle_page",
+            "reached": true,
+            "httpStatus": 200,
+            "httpSuccess": true,
+            "finalPageKind": "battle_page",
+            "redirectedToSignIn": false,
+            "domCounts": {
+              "forms": 1,
+              "scripts": 12,
+              "buttons": 42,
+              "inputs": 11
+            }
+          }
+        ],
+        "inlineScriptSignals": {
+          "pvp_lobby": {
+            "stateEndpoint": false,
+            "actionEndpoint": false,
+            "logCursor": false,
+            "turnUserIdentity": false,
+            "partyLeaderFlag": false,
+            "teamControlPermission": false,
+            "currentActorSkills": false,
+            "costDescriptor": true,
+            "webSocketApi": false,
+            "webTransportApi": false,
+            "webRtcApi": false,
+            "eventSourceApi": false,
+            "sendBeaconApi": false
+          },
+          "battle_page": {
+            "stateEndpoint": true,
+            "actionEndpoint": true,
+            "logCursor": true,
+            "turnUserIdentity": true,
+            "partyLeaderFlag": false,
+            "teamControlPermission": true,
+            "currentActorSkills": true,
+            "costDescriptor": true,
+            "webSocketApi": false,
+            "webTransportApi": false,
+            "webRtcApi": false,
+            "eventSourceApi": false,
+            "sendBeaconApi": false
+          }
+        },
+        "scripts": [
+          {
+            "index": 1,
+            "contentType": "javascript",
+            "bytes": 2819,
+            "sha256": "2549ee5fc8e3143025cd77fd042efc02b5e5ffd3f5d62007114dad175b5ab9d1",
+            "signals": {
+              "stateEndpoint": false,
+              "actionEndpoint": false,
+              "logCursor": false,
+              "turnUserIdentity": false,
+              "partyLeaderFlag": false,
+              "teamControlPermission": false,
+              "currentActorSkills": false,
+              "costDescriptor": false,
+              "webSocketApi": false,
+              "webTransportApi": false,
+              "webRtcApi": false,
+              "eventSourceApi": false,
+              "sendBeaconApi": false
+            }
+          }
+        ],
+        "stateResponses": [
+          {
+            "method": "GET",
+            "status": 200,
+            "contentType": "json",
+            "parseableJson": true,
+            "shape": [
+              "$.*:boolean",
+              "$.match:object",
+              "$.match.*:number",
+              "$.match.*:boolean",
+              "$.match.*:string",
+              "$.me:object",
+              "$.me.user_id:number",
+              "$.me.*:boolean",
+              "$.me.alive:boolean",
+              "$.me.*:number",
+              "$.me.*:string",
+              "$.me.skills:array",
+              "$.me.skills[].id:string",
+              "$.me.skills[].*:number",
+              "$.me.skills[].name:string",
+              "$.me.skills[].type:string",
+              "$.me.skills[].cost:number",
+              "$.me.skills[].cost:class=explicit_zero",
+              "$.me.skills[].target:string",
+              "$.me.skills[].*:string",
+              "$.me.skills[].cost:class=nonzero_number",
+              "$.me.skills[].resource_cost:number",
+              "$.me.skills[].resource_cost:class=explicit_zero",
+              "$.me.skills[].resource_cost:class=nonzero_number",
+              "$.turn:object",
+              "$.turn.*:string",
+              "$.turn.user_id:number",
+              "$.turn.*:number",
+              "$.turn.side:string",
+              "$.teams:object",
+              "$.teams.*:object",
+              "$.teams.*.*:object",
+              "$.teams.*.*.*:object",
+              "$.teams.*.*.*.*:string",
+              "$.teams.*.*.*.user_id:number",
+              "$.teams.*.*.*.*:number",
+              "$.teams.*.*.*.hp:number",
+              "$.teams.*.*.*.alive:boolean",
+              "$.teams.*.*.*.effects:array",
+              "$.teams.*.*.*.effects[].*:string",
+              "$.teams.*.*.*.effects[].kind:string",
+              "$.teams.*.*.*.effects[].*:number",
+              "$.teams.*.*.*.effects[]:empty",
+              "$.*:array",
+              "$.*[]:number",
+              "$.new_logs:array",
+              "$.new_logs[].id:number",
+              "$.new_logs[].*:string",
+              "$.new_logs[].*:null",
+              "$.new_logs[].*:object",
+              "$.new_logs[].*.kind:string",
+              "$.new_logs[].*.*:object",
+              "$.new_logs[].*.*.*:string",
+              "$.new_logs[].*.*.name:string",
+              "$.new_logs[].*.skill:object",
+              "$.new_logs[].*.skill.name:string",
+              "$.new_logs[].*.*.resource:string",
+              "$.new_logs[].*.*.resource:class=nonempty_string",
+              "$.new_logs[].*.*.*:number",
+              "$.new_logs[].*.*:boolean",
+              "$.new_logs[].*.*.side:string",
+              "$.new_logs[].*.target:object",
+              "$.new_logs[].*.target.*:string",
+              "$.new_logs[].*.target.name:string",
+              "$.new_logs[].*.target.side:string",
+              "$.new_logs[].*.target.*:number",
+              "$.new_logs[].*.skill.id:number",
+              "$.new_logs[].*.skill.*:string",
+              "$.new_logs[].*.skill.*:number",
+              "$.new_logs[].*.skill.cost:number",
+              "$.new_logs[].*.skill.cost:class=nonzero_number",
+              "$.new_logs[].*.*.*:boolean",
+              "$.new_logs[].*.*.*:array",
+              "$.new_logs[].*.*.*[]:string",
+              "$.new_logs[].*.*.effect:string",
+              "$.new_logs[].*.*.*[]:empty",
+              "$.new_logs[].*.skill.cost:class=explicit_zero",
+              "$:node_sample_truncated",
+              "$.new_logs[]:sample_truncated_after_100"
+            ]
+          }
+        ],
+        "retainedData": {
+          "pageHtml": false,
+          "inlineScriptBodies": false,
+          "responseBodies": false,
+          "cookies": false,
+          "authorizationHeaders": false,
+          "csrfValues": false,
+          "requestBodies": false,
+          "rawHar": false,
+          "screenshots": false,
+          "sourceExcerpts": false,
+          "externalAssetPaths": false,
+          "accountOrMatchIdentifiers": false
+        },
+        "sourceReference": "https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json",
+        "sourceVersion": "2026-12-08T18:37:41.284Z",
+        "sourceSha256": "5092060c26ed362aba617894bd3528b1aba3aebcd83c28d5b6b5e3b547b5fc0a"
+      }
+    },
+    "disposition": "owner-approved manual GET-only page/script/state-shape evidence; live credentialed Actions capture retired",
+    "unresolved": "Action POST payload/headers, CSRF handling, action response/acceptance, post-action transition, party-leader semantics and unallowlisted/advanced skill metadata remain unknown and fail closed."
+  },
+  "privacy": {
+    "canonicalReceiptArtifactId": 16092340933,
+    "rawParquetPublication": "not_authorized",
+    "internalAggregateAnalysis": "permitted_with_minimization_and_no_raw_values_in_public_outputs"
+  },
+  "team": {
+    "type": "persistent_collaborative_research_and_engineering_agents",
+    "sharedBacklogIssue": 492,
+    "collaboration": "all contributors may work across all areas; Tech Lead coordinates and integrates but is not a gate",
+    "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
+    "exclusiveAssignments": false
+  },
+  "release": {
+    "releaseRequiresExactPackageValidation": true,
+    "killSwitchRequired": true,
+    "rollbackArtifactRequired": true,
+    "finalModelAcceptanceRequired": true
+  },
+  "completion": {
+    "state": "in_progress",
+    "governingChecklist": "PLAN.md §10"
+  }
+}

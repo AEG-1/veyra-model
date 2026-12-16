@@ -1,0 +1,458 @@
+
+'use strict';
+
+const RESOURCE_KEYS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
+const RESOURCE_MAX_KEYS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
+const CAPTURED_ACTION_GAIN = 25;
+
+const RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_resource_name']);
+const RESOURCE_ALIAS_KEYS = Symbol('resourceAliasKeys');
+const INQUISITOR_OWNER_TURN_ZEAL_GAIN = 25;
+
+function resourceOwnerTurnError(message, code, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  return error;
+}
+
+/**
+ * Validate and preview the capture-backed Inquisitor owner-turn Zeal gain.
+ *
+ * This is deliberately separate from applyAdvancedResourceAction(): captured
+ * owner-turn logs show a +25 Zeal gain after owner-start DOTs and before the
+ * Witch Marks tick, with no full-meter consumption at this phase. The
+ * currently integrated scope is only the bounded 1v1 Inquisitor Witch Hunt
+ * lifecycle; it is not a universal class/resource scheduler.
+ */
+function previewInquisitorZealOwnerTurnGain(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    throw resourceOwnerTurnError('unit must be a combatant object', 'RESOURCE_OWNER_TURN_INPUT_INVALID');
+  }
+  const names = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS)
+    .filter(entry => entry.present && entry.value != null)
+    .map(entry => entry.value);
+  if (!names.length || names.some(name => name !== 'Zeal')) {
+    throw resourceOwnerTurnError('Inquisitor owner-turn gain requires an explicit Zeal resource name',
+      'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: names });
+  }
+  let state;
+  try {
+    state = readAdvancedResource(unit);
+  } catch (error) {
+    throw resourceOwnerTurnError('Inquisitor Zeal state is invalid or inconsistent',
+      'RESOURCE_OWNER_TURN_INPUT_INVALID', { causeCode: error.code || null, cause: error.message });
+  }
+  const resourceAliasKeys = state[RESOURCE_ALIAS_KEYS];
+  const resourceFields = resourceAliasKeys.resource.map(entry => entry.key);
+  const maxFields = resourceAliasKeys.max.map(entry => entry.key);
+  if (!resourceFields.length || !maxFields.length) {
+    throw resourceOwnerTurnError('Inquisitor owner-turn gain requires explicit current resource and maximum fields',
+      'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceFields, maxFields });
+  }
+  if (!Number.isInteger(state.value) || state.max !== 100 || ![25, 75].includes(state.value)) {
+    throw resourceOwnerTurnError('Captured Inquisitor Zeal owner-turn gain requires a captured pre-gain value of 25 or 75 with max 100',
+      'RESOURCE_OWNER_TURN_INPUT_INVALID', { resource: state.value, max: state.max, supportedBeforeValues: [25, 75] });
+  }
+  const after = Math.min(state.max, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN);
+  const transition = {
+    status: 'previewed', resource: 'Zeal', before: state.value, after, max: state.max,
+    requestedGain: INQUISITOR_OWNER_TURN_ZEAL_GAIN,
+    appliedGain: after - state.value,
+    overflow: Math.max(0, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN - state.max),
+    consumedBeforeGain: false
+  };
+  Object.defineProperty(transition, RESOURCE_ALIAS_KEYS, {
+    value: resourceAliasKeys
+  });
+  return transition;
+}
+
+function applyInquisitorZealOwnerTurnGain(unit) {
+  const transition = previewInquisitorZealOwnerTurnGain(unit);
+  writeAdvancedResource(unit, transition.after, transition.max, transition[RESOURCE_ALIAS_KEYS]);
+  return { ...transition, status: 'applied' };
+}
+
+function finiteNonnegative(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new TypeError(`${label} must be a finite nonnegative number`);
+  }
+  return value;
+}
+
+function unknownResourceField(field) {
+  const error = new RangeError(`Combatant ${field} is not backed by an own data property`);
+  error.code = 'RESOURCE_STATE_UNKNOWN';
+  error.unknownFields = [field];
+  error.unknownResourceFields = RESOURCE_KEYS.includes(field) ? [field] : [];
+  error.unknownResourceMaxFields = RESOURCE_MAX_KEYS.includes(field) ? [field] : [];
+  throw error;
+}
+
+// Resource values are source observations, not arbitrary JavaScript property
+// lookups. Read descriptors once so inherited values and accessors cannot be
+// mistaken for numeric state or execute caller-controlled code during a read.
+function readOwnResourceField(record, key, field = key) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    unknownResourceField(field);
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = key in record;
+    } catch (_reflectionError) {
+      unknownResourceField(field);
+    }
+    if (inherited) unknownResourceField(field);
+    return { present: false, value: undefined, descriptor: null };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    unknownResourceField(field);
+  }
+  return { present: true, value: descriptor.value, descriptor };
+}
+
+function readOwnResourceAliases(unit, keys) {
+  return keys.map(key => ({ key, ...readOwnResourceField(unit, key) }));
+}
+
+function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false) {
+  const states = statesEntry.value;
+  // Simulator-owned actors have no browser wire provenance and retain the
+  // established in-memory numeric contract. R244 current-viewer actors carry
+  // explicit source states, including absence and coercible non-number types.
+  if (!statesEntry.present || !states || typeof states !== 'object' || Array.isArray(states)) return;
+  const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField);
+  if (!stateEntry.present) return;
+  if (allowedStates.includes(stateEntry.value)) return;
+  const error = new RangeError(`Combatant ${nativeField} is not backed by an explicit JSON-number source value`);
+  error.code = 'RESOURCE_STATE_UNKNOWN';
+  error.unknownFields = [nativeField];
+  error.unknownResourceFields = maxField ? [] : [nativeField];
+  error.unknownResourceMaxFields = maxField ? [nativeField] : [];
+  error.sourceFieldStates = { [sourceField]: stateEntry.value };
+  throw error;
+}
+
+/** Read one canonical resource value without guessing when aliases conflict. */
+function readAdvancedResource(unit, { max: maxOverride } = {}) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('unit must be a combatant object');
+  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
+  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
+  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
+  // Null and undefined are explicit unknown observations when the caller
+  // supplied the alias. Only a truly absent field may use the legacy default.
+  // Own data descriptors are read exactly once; inherited and accessor-backed
+  // aliases fail closed without invoking their getters.
+  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
+  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
+  const unknownResourceFields = resourceEntries
+    .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
+  const unknownResourceMaxFields = maxEntries
+    .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
+  if (unknownResourceFields.length || unknownResourceMaxFields.length) {
+    const unknownFields = [...unknownResourceFields, ...unknownResourceMaxFields];
+    const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
+    error.code = 'RESOURCE_STATE_UNKNOWN';
+    error.unknownFields = unknownFields;
+    error.unknownResourceFields = unknownResourceFields;
+    error.unknownResourceMaxFields = unknownResourceMaxFields;
+    throw error;
+  }
+  const present = resourceEntries.filter(entry => entry.present && entry.value != null);
+  const values = present.map(entry => finiteNonnegative(entry.value, `unit.${entry.key}`));
+  if (values.some(value => value !== values[0])) {
+    const error = new RangeError('Combatant resource aliases disagree');
+    error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
+    error.resourceFields = Object.fromEntries(present.map((entry, i) => [entry.key, values[i]]));
+    throw error;
+  }
+  const value = values.length ? values[0] : 0;
+  // Validate every populated maximum alias just as we validate the current
+  // resource aliases. Choosing the first value silently hides conflicting
+  // maxima and can misclassify a full resource meter.
+  const maxPresent = maxEntries.filter(entry => entry.present && entry.value != null);
+  const maxValues = maxPresent.map(entry => finiteNonnegative(entry.value, `unit.${entry.key}`));
+  if (maxValues.some(value => value !== maxValues[0])) {
+    const error = new RangeError('Combatant resource maximum aliases disagree');
+    error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
+    error.resourceMaxFields = Object.fromEntries(maxPresent.map((entry, i) => [entry.key, maxValues[i]]));
+    throw error;
+  }
+  const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;
+  const storedMax = maxField ? maxField.value : 100;
+  const max = maxOverride == null ? storedMax : finiteNonnegative(maxOverride, 'max');
+  if (max <= 0) throw new RangeError('resource maximum must be greater than zero');
+  if (maxField && maxOverride != null && storedMax !== max) {
+    throw resourceMismatch('Captured resource maximum differs from the stored maximum', { storedMax, capturedMax: max });
+  }
+  if (value > max) throw new RangeError(`resource ${value} exceeds its maximum ${max}`);
+  const state = { value, max, sourceKey: present[0]?.key || 'resource' };
+  Object.defineProperty(state, RESOURCE_ALIAS_KEYS, {
+    value: Object.freeze({
+      resource: Object.freeze(present.map(entry => Object.freeze({
+        key: entry.key, descriptor: entry.descriptor
+      }))),
+      max: Object.freeze(maxPresent.map(entry => Object.freeze({
+        key: entry.key, descriptor: entry.descriptor
+      })))
+    })
+  });
+  return state;
+}
+
+function writeAdvancedResource(unit, value, max, aliasKeys) {
+  // Use the exact descriptors captured during preflight. Assignment through a
+  // Proxy can internally re-read its target descriptor, so define the captured
+  // own data descriptor directly instead of invoking [[Set]] a second time.
+  const operations = [];
+  const collectAliases = (canonicalKey, entries, nextValue) => {
+    const captured = entries || [];
+    const canonical = captured.find(entry => entry.key === canonicalKey);
+    operations.push({
+      key: canonicalKey,
+      descriptor: canonical?.descriptor || null,
+      nextValue
+    });
+    for (const entry of captured) {
+      if (entry.key !== canonicalKey) {
+        operations.push({ key: entry.key, descriptor: entry.descriptor, nextValue });
+      }
+    }
+  };
+  collectAliases('resource', aliasKeys?.resource, value);
+  collectAliases('resourceMax', aliasKeys?.max, max);
+
+  // Validate every destination before the first write. A non-writable alias
+  // discovered late must not leave the canonical resource partially updated.
+  for (const { key, descriptor, nextValue } of operations) {
+    if (descriptor && !descriptor.configurable && !descriptor.writable
+        && !Object.is(descriptor.value, nextValue)) {
+      throw new TypeError(`Combatant ${key} resource field is not writable`);
+    }
+  }
+  if (operations.some(operation => !operation.descriptor)) {
+    let extensible;
+    try {
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      throw new TypeError('Combatant resource fields cannot be safely created');
+    }
+    if (!extensible) {
+      throw new TypeError('Combatant resource fields cannot be created on a non-extensible record');
+    }
+  }
+  for (const { key, descriptor, nextValue } of operations) {
+    Object.defineProperty(unit, key, descriptor
+      ? { ...descriptor, value: nextValue }
+      : { value: nextValue, writable: true, enumerable: true, configurable: true });
+  }
+}
+
+function resourceMismatch(message, details = {}) {
+  const error = new Error(message);
+  error.code = 'RESOURCE_TRANSITION_MISMATCH';
+  Object.assign(error, details);
+  return error;
+}
+
+/**
+ * Resolve one action-level resource transition.
+ *
+ * Captures show a full meter consumed before the action's +25 gain. This is
+ * intentionally action-generic: callers may use it after an attack, heal,
+ * support action, or any other action that emitted a resource transition.
+ * It does not run at turn start, on death, or merely because backlash text is
+ * present. The caller invokes it exactly once when that action is confirmed.
+ */
+function applyAdvancedResourceAction(unit, { gain = 25, max = null, consumeAtMax = true, gainOnlyIfAlive = true } = {}) {
+  const state = readAdvancedResource(unit, { max });
+  finiteNonnegative(gain, 'gain');
+  if (typeof consumeAtMax !== 'boolean') throw new TypeError('consumeAtMax must be boolean');
+  if (typeof gainOnlyIfAlive !== 'boolean') throw new TypeError('gainOnlyIfAlive must be boolean');
+  const consumedBeforeGain = consumeAtMax && state.value === state.max;
+  const beforeGain = consumedBeforeGain ? 0 : state.value;
+  // The terminal-capture residuals support the observed sequence: full meter
+  // is consumed for the action, but a unit killed during that action receives
+  // no post-action gain. Partial meter remains intact on death.
+  const gainAllowed = !gainOnlyIfAlive || unit.alive !== false;
+  const appliedRequest = gainAllowed ? gain : 0;
+  const after = Math.min(state.max, beforeGain + appliedRequest);
+  const appliedGain = after - beforeGain;
+  const overflow = Math.max(0, beforeGain + appliedRequest - state.max);
+  writeAdvancedResource(unit, after, state.max, state[RESOURCE_ALIAS_KEYS]);
+  return {
+    status: 'applied', beforeAction: state.value, beforeGain, max: state.max,
+    consumedBeforeGain, requestedGain: gain, gainAllowed, appliedGain, overflow, after
+  };
+}
+
+/**
+ * Replay a captured advanced_resource formula row against the independently
+ * held current state. `formula.before` is the value after optional consumption
+ * and immediately before the captured gain (not necessarily the prior action
+ * state). Mismatches throw; they are never corrected or normalized away.
+ */
+function applyCapturedAdvancedResourceTransition(unit, formula) {
+  if (!formula || typeof formula !== 'object') throw new TypeError('captured resource formula is required');
+  const required = ['before', 'after', 'max', 'consumed_before_gain'];
+  const missing = required.filter(key => formula[key] == null);
+  if (missing.length) throw new TypeError(`captured resource formula missing: ${missing.join(', ')}`);
+  const state = readAdvancedResource(unit, { max: formula.max });
+  const before = finiteNonnegative(formula.before, 'formula.before');
+  const after = finiteNonnegative(formula.after, 'formula.after');
+  const max = finiteNonnegative(formula.max, 'formula.max');
+  const consumedRaw = formula.consumed_before_gain;
+  const consumed = consumedRaw === true || consumedRaw === 1;
+  if (!(consumedRaw === false || consumedRaw === true || consumedRaw === 0 || consumedRaw === 1)) {
+    throw new TypeError('formula.consumed_before_gain must be boolean or 0/1');
+  }
+  if (max !== state.max) throw resourceMismatch('Captured resource maximum differs from current state', { currentMax: state.max, capturedMax: max });
+  if (consumed && state.value !== max) {
+    throw resourceMismatch('Capture says full resource was consumed, but independent state was not full', { current: state.value, max, consumedBeforeGain: true });
+  }
+  const expectedBeforeGain = consumed ? 0 : state.value;
+  if (expectedBeforeGain !== before) {
+    throw resourceMismatch('Captured pre-gain resource does not match independently replayed state', {
+      current: state.value, expectedBeforeGain, capturedBefore: before, consumedBeforeGain: consumed
+    });
+  }
+  if (after > max || after < before) throw resourceMismatch('Captured resource after-value is outside the valid gain range', { before, after, max });
+  const expectedAfter = Math.min(max, before + CAPTURED_ACTION_GAIN);
+  if (after !== expectedAfter) {
+    throw resourceMismatch('Captured resource gain differs from the established +25 action transition', {
+      before, after, max, expectedAfter, expectedGain: CAPTURED_ACTION_GAIN, capturedGain: after - before
+    });
+  }
+  const gain = after - before;
+  writeAdvancedResource(unit, after, max, state[RESOURCE_ALIAS_KEYS]);
+  return {
+    status: 'replayed', beforeAction: state.value, beforeGain: before, max,
+    consumedBeforeGain: consumed, requestedGain: CAPTURED_ACTION_GAIN, appliedGain: gain,
+    overflow: Math.max(0, before + CAPTURED_ACTION_GAIN - max), after
+  };
+}
+
+const CAPTURED_RESOURCE_FORMULA_FIELDS = Object.freeze([
+  'before', 'after', 'max', 'consumed_before_gain'
+]);
+
+function invalidResourceTransitionInput(field) {
+  const error = new TypeError('resourceTransition ' + field + ' must be an own data property');
+  error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+  error.field = field;
+  throw error;
+}
+
+function readOwnResourceTransitionField(record, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    // Proxy reflection traps can execute here, but their exceptions are
+    // normalized without reading caller-controlled error properties.
+    invalidResourceTransitionInput(path);
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in record;
+    } catch (_reflectionError) {
+      // The `in` operator can also invoke a Proxy has trap.
+      invalidResourceTransitionInput(path);
+    }
+    if (inherited) invalidResourceTransitionInput(path);
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    invalidResourceTransitionInput(path);
+  }
+  return { present: true, value: descriptor.value };
+}
+
+/**
+ * Freeze the exact event-time operands consumed by the Engine resource reducer.
+ * resolveAttack previews and later commits the same transition. Retaining a
+ * caller-owned accessor or nested formula record would let those two reads
+ * disagree after the exchange has mutated participants.
+ */
+function snapshotResourceTransition(transition) {
+  if (transition == null) return transition;
+  if (typeof transition !== 'object' || Array.isArray(transition)) {
+    throw new TypeError('resourceTransition must be an object');
+  }
+
+  const snapshot = Object.create(null);
+  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula');
+  if (formulaEntry.present) {
+    let formula = formulaEntry.value;
+    // A truthy formula selects the captured replay path. The ordinary action
+    // fields are not consumed by that path, so leave them untouched (including
+    // any accessors) just as applyResourceTransition() did before this boundary.
+    // A truthy non-record is retained for the existing pre-mutation semantic
+    // TypeError; object formulas are copied only across consumed operands.
+    if (formula && typeof formula === 'object') {
+      const formulaSnapshot = Object.create(null);
+      for (const formulaField of CAPTURED_RESOURCE_FORMULA_FIELDS) {
+        const formulaFieldEntry = readOwnResourceTransitionField(
+          formula, formulaField, 'formula.' + formulaField);
+        if (formulaFieldEntry.present) {
+          Object.defineProperty(formulaSnapshot, formulaField, {
+            value: formulaFieldEntry.value,
+            enumerable: true,
+            writable: false,
+            configurable: false
+          });
+        }
+      }
+      formula = Object.freeze(formulaSnapshot);
+    }
+    Object.defineProperty(snapshot, 'formula', {
+      value: formula,
+      enumerable: true,
+      writable: false,
+      configurable: false
+    });
+    if (formula) return Object.freeze(snapshot);
+  }
+
+  // Missing/falsy formula selects applyAdvancedResourceAction(), which only
+  // consumes these four operands and retains its existing destructuring
+  // defaults for absent/undefined values.
+  for (const field of ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive']) {
+    const entry = readOwnResourceTransitionField(transition, field, field);
+    if (entry.present) {
+      Object.defineProperty(snapshot, field, {
+        value: entry.value,
+        enumerable: true,
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+  return Object.freeze(snapshot);
+}
+
+function applyResourceTransition(unit, transition) {
+  if (transition == null) return null;
+  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
+    throw new TypeError('resourceTransition must be an object');
+  }
+  if (transition.formula) return applyCapturedAdvancedResourceTransition(unit, transition.formula);
+  return applyAdvancedResourceAction(unit, transition);
+}
+
+module.exports = {
+  readAdvancedResource,
+  previewInquisitorZealOwnerTurnGain,
+  applyInquisitorZealOwnerTurnGain,
+  applyAdvancedResourceAction,
+  applyCapturedAdvancedResourceTransition,
+  snapshotResourceTransition,
+  applyResourceTransition
+};
+

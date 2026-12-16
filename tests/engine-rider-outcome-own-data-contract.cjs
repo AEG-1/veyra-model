@@ -1,0 +1,829 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { getSkill } = global.__require('src/core/skill_rules.js');
+
+function fighter(id, side) {
+  return api.effects.makeCombatant({
+    id, side, maxHP: 100000, hp: 100000, shield: 0,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, class: 'Warrior', chaosMarks: 0
+  });
+}
+
+function runAttack(riderOutcomes, skillName = 'Slash') {
+  const attacker = fighter('rider-outcome-attacker', 'ally');
+  const defender = fighter('rider-outcome-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  try {
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: skillName },
+      eventKey: 'rider-outcome-own-data-contract',
+      rng: new api.triggers.RandomStream(55481),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes
+    });
+    return { attacker, defender, before, result, error: null };
+  } catch (error) {
+    return { attacker, defender, before, result: null, error };
+  }
+}
+
+function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
+  const result = runAttack(riderOutcomes);
+  assert.ok(result.error, label + ': malformed outcome graph must be rejected');
+  assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    label + ': all unsafe object shapes use the fixed rider-outcome contract code');
+  assert.equal(result.error.message,
+    'riderOutcomes must be a bounded JSON-like own-data record/array graph',
+    label + ': caller-controlled values are not reflected in the rejection message');
+  assert.equal(readCount(), 0, label + ': accessors must never be invoked');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    label + ': rejection must occur before any exchange participant mutates');
+}
+
+{
+  let getterReads = 0;
+  const outcomes = {};
+  Object.defineProperty(outcomes, 'radiantGuardReduction', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private top-level rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('own top-level accessor', outcomes, () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'aegisProtection', {
+    get() {
+      getterReads += 1;
+      throw new Error('private inherited rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('inherited supported outcome', Object.create(prototype), () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const nested = { reductionPct: 30 };
+  Object.defineProperty(nested, 'recipientId', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private nested rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const recipientIds = new Array(1);
+  Object.defineProperty(recipientIds, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private recipient array getter');
+    }
+  });
+  expectSnapshotRejection('nested array-slot accessor', {
+    divineBarrierShield: { recipientIds }
+  }, () => getterReads);
+}
+
+{
+  expectSnapshotRejection('sparse recipient array', {
+    divineBarrierShield: { recipientIds: new Array(1) }
+  });
+}
+
+{
+  const outcomes = {};
+  Object.defineProperty(outcomes, 'aegisProtection', {
+    configurable: true,
+    enumerable: false,
+    value: null
+  });
+  expectSnapshotRejection('non-enumerable hidden outcome', outcomes);
+}
+
+{
+  const outcomes = { radiantGuardReduction: { recipientId: 'ally-1', reductionPct: 30 } };
+  outcomes[Symbol('private-outcome')] = true;
+  expectSnapshotRejection('symbol outcome key', outcomes);
+}
+
+{
+  const outcomes = {};
+  outcomes.radiantGuardReduction = outcomes;
+  expectSnapshotRejection('cyclic outcome graph', outcomes);
+}
+
+{
+  let nested = { value: true };
+  for (let index = 0; index < 10; index += 1) nested = { next: nested };
+  expectSnapshotRejection('excessive nesting', { futureOutcome: nested });
+}
+
+{
+  expectSnapshotRejection('over-limit individual string value', {
+    futureOutcome: { value: 'x'.repeat(8193) }
+  });
+}
+{
+  expectSnapshotRejection('over-limit cumulative string data', {
+    futureOutcome: {
+      first: 'a'.repeat(6000),
+      second: 'b'.repeat(6000),
+      third: 'c'.repeat(6000)
+    }
+  });
+}
+{
+  const oversizedKey = 'k'.repeat(257);
+  expectSnapshotRejection('over-limit property key', {
+    futureOutcome: { [oversizedKey]: true }
+  });
+}
+
+{
+  expectSnapshotRejection('nested undefined value', {
+    futureOutcome: { amount: undefined }
+  });
+  for (const [label, value] of [
+    ['NaN', NaN],
+    ['positive infinity', Infinity],
+    ['negative infinity', -Infinity]
+  ]) {
+    expectSnapshotRejection('non-finite numeric value: ' + label, {
+      futureOutcome: { amount: value }
+    });
+  }
+}
+
+// Reflection on a Proxy can execute traps; that behavior cannot be made
+// getter-free. A thrown reflection trap must nevertheless collapse to the
+// same fixed input error, before any exchange participant mutates.
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    getPrototypeOf() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled prototype trap');
+    }
+  });
+  expectSnapshotRejection('proxy prototype reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1,
+    'prototype reflection traps are not generically suppressible or detectable');
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    ownKeys() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled ownKeys trap');
+    }
+  });
+  expectSnapshotRejection('proxy ownKeys reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({ radiantGuardReduction: null }, {
+    getOwnPropertyDescriptor(target, key) {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled descriptor trap');
+    }
+  });
+  expectSnapshotRejection('proxy descriptor reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+
+// Deeply frozen ordinary records and arrays are valid snapshot inputs. The
+// immutable graph reaches the existing semantic key validator unchanged.
+{
+  const nestedRows = Object.freeze([Object.freeze({ flag: true })]);
+  const nestedOutcome = Object.freeze({ nestedRows });
+  const outcomes = Object.freeze({ futureOutcome: nestedOutcome });
+  const before = structuredClone(outcomes);
+  const result = runAttack(outcomes);
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED',
+    'a well-formed frozen graph reaches the existing unsupported-outcome validator');
+  assert.deepEqual(outcomes, before,
+    'snapshotting leaves caller-owned frozen records and arrays unchanged');
+  assert.strictEqual(outcomes.futureOutcome, nestedOutcome);
+  assert.strictEqual(outcomes.futureOutcome.nestedRows, nestedRows);
+}
+
+{
+  expectSnapshotRejection('top-level array', []);
+  expectSnapshotRejection('null outcome container', null);
+  expectSnapshotRejection('primitive outcome container', 'private-outcome');
+}
+
+{
+  const outcomes = Object.freeze(Object.create(null));
+  const result = runAttack(outcomes);
+  assert.equal(result.error, null,
+    'a frozen null-prototype own-data record remains a valid empty outcome set');
+  assert.ok(result.result.damage.target.dealt > 0,
+    'the immutable empty outcome snapshot preserves the ordinary Engine attack path');
+}
+
+{
+  const result = runAttack({ radiantGuardReduction: { recipientId: 'not-the-actor', reductionPct: 30 } });
+  assert.equal(result.error?.code, 'STRATEGY_RADIANT_GUARD_REDUCTION_OUTCOME_UNRESOLVED',
+    'valid own-data values continue through the existing semantic outcome validator');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'semantic outcome rejection also remains fail-before-mutation');
+}
+
+{
+  const result = runAttack({ unknownOutcome: { flag: true } });
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED',
+    'a well-formed but unsupported outcome retains the existing unsupported-key disposition');
+  assert.deepEqual([result.attacker, result.defender], result.before);
+}
+
+// A native adapter may need to project a nested rider outcome (for example,
+// Aegis recipients) before calling resolveAttack. Export the same bounded
+// snapshotter used by resolveAttack and brand its deeply frozen result so the
+// Engine reuses that exact detached graph instead of reflecting the caller's
+// Proxy independently a second time.
+{
+  const snapshotRiderOutcomes = api.engine.snapshotRiderOutcomes;
+  assert.equal(typeof snapshotRiderOutcomes, 'function',
+    'the Engine must expose its canonical rider-outcome snapshot boundary to adapters');
+  const reads = {
+    rootOwnKeys: 0, rootDescriptors: 0,
+    aegisOwnKeys: 0, aegisDescriptors: 0,
+    recipientOwnKeys: 0, recipientDescriptors: 0
+  };
+  const observe = (value, prefix) => new Proxy(value, {
+    ownKeys(target) {
+      reads[prefix + 'OwnKeys'] += 1;
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      reads[prefix + 'Descriptors'] += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const recipientIds = observe(['native-aegis-recipient'], 'recipient');
+  const aegisProtection = observe({
+    protectorId: 'native-aegis-protector',
+    recipientIds
+  }, 'aegis');
+  const callerOutcomes = observe({ aegisProtection }, 'root');
+  const detached = snapshotRiderOutcomes(callerOutcomes);
+  assert.deepEqual(detached.aegisProtection.recipientIds, ['native-aegis-recipient']);
+  assert.equal(detached.aegisProtection.protectorId, 'native-aegis-protector');
+  assert.equal(Object.isFrozen(detached), true);
+  assert.equal(Object.isFrozen(detached.aegisProtection), true);
+  assert.equal(Object.isFrozen(detached.aegisProtection.recipientIds), true);
+  assert.equal(Object.getPrototypeOf(detached), null,
+    'the public snapshot must be the Engine-owned null-prototype data projection');
+  const readsAfterSnapshot = { ...reads };
+  assert.strictEqual(snapshotRiderOutcomes(detached), detached,
+    'a previously validated snapshot must be reused by identity');
+  assert.deepEqual(reads, readsAfterSnapshot,
+    'reusing a branded snapshot must not reflect any caller-owned Proxy again');
+
+  const forged = Object.freeze(Object.assign(Object.create(null), {
+    aegisProtection: Object.freeze({
+      protectorId: 'native-aegis-protector',
+      recipientIds: Object.freeze(['native-aegis-recipient'])
+    })
+  }));
+  const detachedForged = snapshotRiderOutcomes(forged);
+  assert.notStrictEqual(detachedForged, forged,
+    'a frozen caller object must not forge the private Engine snapshot capability');
+  assert.equal(detachedForged.aegisProtection.protectorId, 'native-aegis-protector',
+    'unbranded but otherwise valid own-data records retain nested semantic values');
+  assert.deepEqual(detachedForged.aegisProtection.recipientIds, ['native-aegis-recipient'],
+    'unbranded but otherwise valid own-data records retain nested array contents');
+  assert.equal(Object.getPrototypeOf(detachedForged.aegisProtection), null,
+    'every copied record is normalized to a null-prototype object');
+  assert.equal(Object.isFrozen(detachedForged), true,
+    'the canonical snapshot remains immutable regardless of caller input mutability');
+}
+
+// The Native transition must validate the enclosing action's riderOutcomes
+// field before cloning or resolving an attack. A nested Engine snapshot cannot
+// protect a caller accessor reached while evaluating action.riderOutcomes.
+{
+  const nativeTransition = api.nativeTransition.createNativeActionTransition();
+  function makeNativeCombatant(id, side) {
+    const unit = fighter(id, side);
+    Object.assign(unit, {
+      petAttackContribution: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      tokens: 0,
+      tokensMax: 100
+    });
+    return unit;
+  }
+  function makeNativeAttackAction(actorId, targetId, prototype = Object.prototype) {
+    return Object.assign(Object.create(prototype), {
+      actorId,
+      targetId,
+      skill: { name: 'Slash', kind: 'atk', family: 'std' },
+      turnBonus: 0,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 100,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      modifiers: {},
+      procConfig: [],
+      procCatalogComplete: true,
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+  }
+  function snapshotOwnDescriptorShape(value) {
+    if (value === null || typeof value !== 'object') return value;
+    const array = Array.isArray(value);
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const output = array ? [] : {};
+    for (const key of Reflect.ownKeys(descriptors)) {
+      if (array && key === 'length') continue;
+      if (typeof key !== 'string') continue;
+      const descriptor = descriptors[key];
+      if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        output[key] = snapshotOwnDescriptorShape(descriptor.value);
+      } else {
+        output[key] = { __descriptorShape: 'accessor' };
+      }
+    }
+    return output;
+  }
+
+  function snapshotNativeRosterWithoutSourceFieldStates(roster) {
+    return roster.map(unit => {
+      const descriptors = Object.getOwnPropertyDescriptors(unit);
+      const output = Object.create(null);
+      for (const key of Reflect.ownKeys(descriptors)) {
+        if (key === 'sourceFieldStates' || typeof key !== 'string') continue;
+        const descriptor = descriptors[key];
+        output[key] = Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          ? snapshotOwnDescriptorShape(descriptor.value)
+          : { __descriptorShape: 'accessor' };
+      }
+      return output;
+    });
+  }
+
+  function assertNativeOutcomeRejected(label, action, expectedReason, getterCount, actor, defender) {
+    const roster = [actor, defender];
+    const before = snapshotOwnDescriptorShape(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55814),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    }), error => error.code === 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID'
+      && error.reason === expectedReason,
+    label + ': Native must reject unsafe action outcome bindings before attack resolution');
+    assert.equal(getterCount(), 0, label + ': Native must inspect descriptors without invoking getters');
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
+      label + ': rejected action outcome bindings must not mutate the caller roster');
+  }
+
+  function makeStatusTags(unit) {
+    return {
+      chaosMarks: unit.chaosMarks === 0 ? 'number_zero' : 'number_positive',
+      stunTurns: unit.stunTurns === 0 ? 'number_zero' : 'number_positive',
+      burnTurns: unit.burnTurns === 0 ? 'number_zero' : 'number_positive',
+      burnDamagePenaltyActive: unit.burnDamagePenaltyActive ? 'boolean_true' : 'boolean_false',
+      burnActionPending: unit.burnActionPending ? 'boolean_true' : 'boolean_false'
+    };
+  }
+  function assertNativeMechanicRejected(label, roster, action, expectedField, expectedReason, getterCount = () => 0) {
+    const before = snapshotOwnDescriptorShape(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55818),
+      eventKey: 'native-mechanic-state-preflight'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === expectedField && error.reason === expectedReason,
+    label + ': Native must reject unknown or incoherent mechanic state before cloning');
+    assert.equal(getterCount(), 0, label + ': invalid mechanic descriptors must not execute accessors');
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
+      label + ': mechanic-state rejection must precede any participant mutation');
+  }
+
+  // Source-bound Stun/Burn values are consumed by Native Engine transitions.
+  // Validate own typed data and any accompanying R246 knownness sidecar before
+  // structuredClone can execute accessors or silently drop inherited fields.
+  {
+    const actor = makeNativeCombatant('native-mechanic-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    Object.defineProperty(defender, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      get() { getterReads += 1; return 0; }
+    });
+    assertNativeMechanicRejected('Stun own accessor', [actor, defender], action,
+      'stunTurns', 'accessor_or_non_enumerable', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-inherited-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-inherited-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    delete defender.burnTurns;
+    let getterReads = 0;
+    const prototype = Object.create(Object.getPrototypeOf(defender));
+    Object.defineProperty(prototype, 'burnTurns', {
+      configurable: true,
+      get() { getterReads += 1; return 0; }
+    });
+    Object.setPrototypeOf(defender, prototype);
+    assertNativeMechanicRejected('Burn inherited clock', [actor, defender], action,
+      'burnTurns', 'inherited', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-unknown-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-unknown-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    delete defender.stunTurns;
+    const roster = [actor, defender];
+    const before = snapshotOwnDescriptorShape(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55820),
+      eventKey: 'native-mechanic-unknown-stun'
+    }), error => error.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'missing_own_data',
+    'the maintained Engine must fail closed when an attack requires a defender Stun counter that is genuinely unknown');
+    assert.equal(Object.prototype.hasOwnProperty.call(defender, 'stunTurns'), false,
+      'Native must not materialize an unknown Stun counter as zero');
+    assert.deepEqual(snapshotOwnDescriptorShape(roster), before,
+      'an unknown Engine-required Stun counter must not mutate the caller roster');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-source-mismatch-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-source-mismatch-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.sourceFieldStates = makeStatusTags(defender);
+    defender.stunTurns = 1;
+    assertNativeMechanicRejected('R246 Stun source mismatch', [actor, defender], action,
+      'stunTurns', 'source_state_mismatch');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-chaos-mismatch-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-chaos-mismatch-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.sourceFieldStates = makeStatusTags(defender);
+    defender.chaosMarks = 1;
+    assertNativeMechanicRejected('R246 chaos source mismatch', [actor, defender], action,
+      'chaosMarks', 'source_state_mismatch');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-sidecar-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-sidecar-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    const sourceFieldStates = makeStatusTags(defender);
+    Object.defineProperty(sourceFieldStates, 'burnActionPending', {
+      configurable: true,
+      enumerable: true,
+      get() { getterReads += 1; return 'boolean_false'; }
+    });
+    defender.sourceFieldStates = sourceFieldStates;
+    assertNativeMechanicRejected('R246 source tag accessor', [actor, defender], action,
+      'sourceFieldStates', 'invalid_member', () => getterReads);
+  }
+
+  // The maintained R244 Native producer can emit exactly 22 tags. The
+  // boundary accepts that maximum but rejects a larger ownKeys report before
+  // fetching any per-key descriptor.
+  {
+    const actor = makeNativeCombatant('native-mechanic-max-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-max-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const sourceFieldStates = makeStatusTags(defender);
+    for (let index = 0; index < 17; index += 1) {
+      sourceFieldStates['native-source-field-' + index] = 'absent';
+    }
+    assert.equal(Object.keys(sourceFieldStates).length, 22);
+    defender.sourceFieldStates = sourceFieldStates;
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55821),
+      eventKey: 'native-mechanic-max-sidecar'
+    });
+    assert.equal(result.events.length, 1,
+      'the exact R244 producer maximum must pass source-field-state validation');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-oversized-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-oversized-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const roster = [actor, defender];
+    const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
+    const oversizedKeys = Array.from({ length: 23 }, (_, index) => 'reported-field-' + index);
+    let ownKeysCalls = 0;
+    let descriptorReads = 0;
+    const sourceFieldStates = new Proxy(Object.create(null), {
+      ownKeys() {
+        ownKeysCalls += 1;
+        return oversizedKeys;
+      },
+      getOwnPropertyDescriptor() {
+        descriptorReads += 1;
+        return { configurable: true, enumerable: true, writable: false, value: 'absent' };
+      }
+    });
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: sourceFieldStates,
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55822),
+      eventKey: 'native-mechanic-oversized-sidecar'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'sourceFieldStates' && error.reason === 'too_many_members',
+    'oversized Proxy ownKeys output must be rejected at the fixed Native consumer boundary');
+    assert.equal(ownKeysCalls, 1, 'Native must preflight the key list exactly once');
+    assert.equal(descriptorReads, 0,
+      'an oversized ownKeys result must be rejected before any per-key descriptor trap');
+    assert.strictEqual(defender.sourceFieldStates, sourceFieldStates,
+      'the rejected sidecar remains caller-owned and is not replaced or mutated');
+    assert.deepEqual(snapshotNativeRosterWithoutSourceFieldStates(roster), before,
+      'oversized sidecar rejection must precede any combatant mutation');
+  }
+
+  // Bound the outer caller-owned combatant reflection before any
+  // per-key descriptor read, independently of the nested 22-key sidecar cap.
+  {
+    const actor = makeNativeCombatant('native-mechanic-oversized-combatant-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-oversized-combatant-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const beforeActor = structuredClone(actor);
+    let ownKeysCalls = 0;
+    let descriptorReads = 0;
+    const oversizedActor = new Proxy(actor, {
+      ownKeys(target) {
+        ownKeysCalls += 1;
+        return [
+          ...Reflect.ownKeys(target),
+          ...Array.from({ length: 129 }, (_, index) => 'native-extra-key-' + index)
+        ];
+      },
+      getOwnPropertyDescriptor(target, key) {
+        descriptorReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => nativeTransition([oversizedActor, defender], action, {
+      rng: new api.triggers.RandomStream(55823),
+      eventKey: 'native-mechanic-oversized-combatant'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'roster' && error.reason === 'too_many_members',
+    'an oversized outer combatant ownKeys result must fail at the Native boundary');
+    assert.equal(ownKeysCalls, 1, 'the outer combatant key list must be captured once');
+    assert.equal(descriptorReads, 0,
+      'oversized outer combatant keys must be rejected before any descriptor trap');
+    assert.deepEqual(actor, beforeActor,
+      'outer reflection rejection must precede participant mutation');
+  }
+
+  // Plain and null-prototype combatant records remain supported by the
+  // bounded field-only descriptor projection.
+  {
+    const actor = Object.assign(
+      Object.create(null),
+      makeNativeCombatant('native-mechanic-null-prototype-attacker', 'ally')
+    );
+    const defender = makeNativeCombatant('native-mechanic-null-prototype-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55824),
+      eventKey: 'native-mechanic-null-prototype'
+    });
+    assert.equal(result.events.length, 1,
+      'a null-prototype combatant with own mechanic data must remain admissible');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-incoherent-burn-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-incoherent-burn-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.burnTurns = 0;
+    defender.burnDamagePenaltyActive = true;
+    defender.burnActionPending = false;
+    assertNativeMechanicRejected('zero-clock active Burn penalty', [actor, defender], action,
+      'burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-pending-long-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-pending-long-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.burnTurns = 2;
+    defender.burnDamagePenaltyActive = true;
+    defender.burnActionPending = true;
+    assertNativeMechanicRejected('pending Burn with multiple turns remaining',
+      [actor, defender], action, 'burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+  }
+
+  // These Engine-valid Burn states must remain admissible: a zero-clock
+  // pending final action (penalty already cleared), a live penalty with a
+  // pending final action, and a cleansed positive clock.
+  for (const [label, state] of [
+    ['terminal-pending', { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true }],
+    ['live-pending', { burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: true }],
+    ['cleansed-clock', { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }]
+  ]) {
+    const actor = makeNativeCombatant('native-mechanic-valid-attacker-' + label, 'ally');
+    const defender = makeNativeCombatant('native-mechanic-valid-defender-' + label, 'enemy');
+    Object.assign(defender, state);
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55819),
+      eventKey: 'native-mechanic-valid-' + label
+    });
+    assert.equal(result.events.length, 1, label + ': valid Engine Burn state must continue through Native');
+  }
+
+
+  {
+    const actor = makeNativeCombatant('native-rider-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    Object.defineProperty(action, 'riderOutcomes', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    assertNativeOutcomeRejected('own action accessor', action, 'own_accessor',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-inherited-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-inherited-defender', 'enemy');
+    let getterReads = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'riderOutcomes', {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    const action = makeNativeAttackAction(actor.id, defender.id, prototype);
+    assertNativeOutcomeRejected('inherited action accessor', action, 'inherited',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-valid-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-valid-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    Object.defineProperty(action, 'riderOutcomes', {
+      value: Object.freeze({}),
+      enumerable: true,
+      configurable: false,
+      writable: false
+    });
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55815),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].type, 'action_resolved',
+      'an own-data outcome record continues through the maintained Native attack path');
+    assert.equal(result.events[0].skill, 'Slash');
+    assert.equal(result.events[0].targetId, defender.id);
+    assert.equal(result.afterState.length, 2,
+      'the ordinary Native attack path returns the full detached roster');
+  }
+
+  // Aegis consumes one Engine-branded graph for both participant projection
+  // and attack resolution. A stateful descriptor Proxy changes the recipient
+  // ID on repeated reads, so any second reflection must be observable here.
+  {
+    const actor = makeNativeCombatant('native-aegis-protector', 'ally');
+    const recipientA = makeNativeCombatant('native-aegis-recipient-a', 'ally');
+    const recipientB = makeNativeCombatant('native-aegis-recipient-b', 'ally');
+    const defender = makeNativeCombatant('native-aegis-defender', 'enemy');
+    const roster = [actor, recipientA, recipientB, defender];
+    for (const [unit, position] of [
+      [actor, 1], [recipientA, 2], [recipientB, 3], [defender, 1]
+    ]) {
+      Object.assign(unit, {
+        class: 'Paladin',
+        position,
+        resource: 0,
+        resourceMax: 100,
+        advancedResourceName: 'Oath',
+        aegisProtections: []
+      });
+    }
+    actor.tokens = 100;
+    actor.tokensMax = 100;
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    action.skill = getSkill('Aegis Intervention');
+    action.turnBonus = 1;
+    action.tokenTransition = {
+      cost: 6, gain: 0, max: 100,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    };
+    action.resourceTransition = {
+      gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+    };
+    let recipientSlotDescriptorReads = 0;
+    const recipientIds = new Proxy([recipientA.id], {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        if (key !== '0' || !descriptor) return descriptor;
+        recipientSlotDescriptorReads += 1;
+        return {
+          ...descriptor,
+          value: recipientSlotDescriptorReads === 1 ? recipientA.id : recipientB.id
+        };
+      }
+    });
+    action.riderOutcomes = { aegisProtection: { recipientIds } };
+    const before = structuredClone(roster);
+    const nativeResult = nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55816),
+      eventKey: 'native-aegis-single-rider-snapshot'
+    });
+    assert.equal(recipientSlotDescriptorReads, 1,
+      'Native and the Engine must never reread a caller-owned recipient slot');
+    const afterById = new Map(nativeResult.afterState.map(unit => [String(unit.id), unit]));
+    assert.equal(afterById.get(recipientA.id).aegisProtections.length, 1,
+      'Aegis participant projection and Engine resolution must use the same first snapshot recipient');
+    assert.equal(afterById.get(recipientB.id).aegisProtections.length, 0,
+      'a later stateful descriptor value must not redirect the Engine outcome');
+    assert.deepEqual(roster, before,
+      'the single-snapshot Native path mutates only its detached committed roster');
+  }
+
+  // Throwing nested Proxy reflection is normalized at the Engine boundary,
+  // before Native clones or mutates the source roster.
+  {
+    const actor = makeNativeCombatant('native-aegis-throwing-protector', 'ally');
+    const defender = makeNativeCombatant('native-aegis-throwing-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let nestedDescriptorTrapCalls = 0;
+    const throwingAegis = new Proxy({ recipientIds: ['native-aegis-recipient'] }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'recipientIds') {
+          nestedDescriptorTrapCalls += 1;
+          throw new Error('caller-controlled nested rider descriptor trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    action.riderOutcomes = { aegisProtection: throwingAegis };
+    const roster = [actor, defender];
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55817),
+      eventKey: 'native-rider-outcome-nested-proxy-rejection'
+    }), error => error.code === 'STRATEGY_RIDER_OUTCOMES_INVALID'
+      && error.message === 'riderOutcomes must be a bounded JSON-like own-data record/array graph',
+    'a throwing nested descriptor Proxy must use the Engine-owned stable rejection boundary');
+    assert.equal(nestedDescriptorTrapCalls, 1,
+      'Native must reflect the nested caller-owned descriptor only inside the Engine snapshot');
+    assert.deepEqual(roster, before,
+      'a nested rider outcome reflection failure must occur before any caller roster mutation');
+  }
+}
+
+console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');

@@ -1,0 +1,1707 @@
+
+'use strict';
+
+const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+
+/**
+ * Read-only adapter for the battle-state contract consumed by the supplied
+ * Solo PvP Match client. This maps client-visible state, not server-authenticated
+ * legal actions. It deliberately does not manufacture class stats, cooldowns,
+ * charges, seven-gate outcomes, or opponent-private skill inventories.
+ */
+
+const SIDES = new Set(['ally', 'enemy']);
+const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
+const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
+  'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+  'advanced_resource', 'advanced_resource_max',
+  'advanced_resource_name', 'advanced_class_name', 'role'
+]);
+const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns',
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
+]);
+const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+
+// Only rows created by this R244 normalizer can carry trusted source-field
+// provenance. A WeakMap keeps the observation sidecar inaccessible to a page
+// adapter that later supplies a separate Engine roster.
+const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
+// Preserve the exact first own-descriptor observation for optional fields that
+// are later projected into the Native Engine roster. This prevents a mutable
+// Proxy descriptor trap from changing the value after its source-state proof
+// has already been recorded.
+const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
+const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
+
+function freezeNormalizedSnapshot(value) {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(freezeNormalizedSnapshot));
+  }
+  if (value !== null && typeof value === 'object') {
+    const snapshot = {};
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(snapshot, key, {
+        value: freezeNormalizedSnapshot(value[key]),
+        enumerable: true,
+        configurable: false,
+        writable: false
+      });
+    }
+    return Object.freeze(snapshot);
+  }
+  return value;
+}
+
+function readNormalizedR244SkillInventoryObservation(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState) || null;
+}
+
+function readNormalizedR244EffectMemberObservations(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState) || null;
+}
+
+// This private capability captures the exact R244 turn owner/account gate at
+// normalization time. Callers may transport its opaque owning normalizedState,
+// but cannot manufacture or rewrite its actor identity.
+function readNormalizedR244CurrentViewerBinding(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
+}
+
+function readNormalizedR244StatusFieldSnapshot(unit, field) {
+  const snapshots = unit && typeof unit === 'object'
+    ? R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(unit) : null;
+  const snapshot = snapshots && Object.prototype.hasOwnProperty.call(snapshots, field)
+    ? snapshots[field] : null;
+  if (!snapshot) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
+      'same-response Native status field is missing its normalizer-owned snapshot', {
+        field, valueType: 'uninspectable'
+      });
+  }
+  return snapshot;
+}
+
+function readNormalizedR244SourceFieldState(unit, field) {
+  if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
+  const states = R244_NORMALIZED_SOURCE_STATES.get(unit);
+  if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
+  const state = states[field];
+  return typeof state === 'string' && state.length ? state : 'uninspectable';
+}
+
+function readNormalizedR244NativeEngineSourceFieldState(unit, field) {
+  if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
+  const states = R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.get(unit);
+  if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
+  const state = states[field];
+  return typeof state === 'string' && state.length ? state : 'uninspectable';
+}
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function safeClientStateIsArray(value, path) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array shape could not be inspected', { path, valueType: 'reflection_error' });
+  }
+}
+
+function objectAt(value, path) {
+  if (!value || typeof value !== 'object') {
+    fail('GAME_CLIENT_STATE_OBJECT_MISSING', `${path} must be an object`, { path });
+  }
+  if (safeClientStateIsArray(value, path)) {
+    fail('GAME_CLIENT_STATE_OBJECT_MISSING', `${path} must be an object`, { path });
+  }
+  return value;
+}
+
+function nonEmpty(value, path) {
+  if (value == null || String(value).trim() === '') {
+    fail('GAME_CLIENT_STATE_FIELD_MISSING', `${path} must be a nonempty value`, { path });
+  }
+  return String(value);
+}
+
+// Inspect inherited fields without invoking Proxy [[Has]] traps or getters.
+// Prototype traversal is bounded because a Proxy may return fresh prototypes
+// indefinitely. Reflection failures remain symbolic and never expose thrown data.
+function inspectInheritedClientStateField(record, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(record);
+  } catch (_) {
+    return { state: 'invalid', reason: 'reflection_error' };
+  }
+  const seen = new Set([record]);
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype)) return { state: 'invalid', reason: 'prototype_cycle' };
+    if (depth >= 128) return { state: 'invalid', reason: 'prototype_depth_limit' };
+    seen.add(prototype);
+    depth += 1;
+
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_) {
+      return { state: 'invalid', reason: 'reflection_error' };
+    }
+    if (descriptor) return { state: 'inherited' };
+
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_) {
+      return { state: 'invalid', reason: 'reflection_error' };
+    }
+  }
+  return { state: 'absent' };
+}
+
+// Preserve own data-property status counters for the native Engine baseline.
+// Never invoke an accessor or Proxy [[Has]] trap, and distinguish inherited,
+// accessor and genuinely absent JSON fields so a hypothesis cannot overwrite them.
+function inspectOwnStatusSourceField(source, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + '.' + field + ' could not be inspected', {
+        path: path + '.' + field,
+        valueType: 'reflection_error'
+      });
+  }
+  if (!descriptor) {
+    const inherited = inspectInheritedClientStateField(source, field);
+    if (inherited.state === 'invalid') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + '.' + field + ' could not be inspected', {
+          path: path + '.' + field,
+          valueType: inherited.reason
+        });
+    }
+    return {
+      state: inherited.state === 'inherited' ? 'inherited' : 'absent',
+      hasOwnDataValue: false,
+      value: undefined
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+  }
+  const value = descriptor.value;
+  let state;
+  try {
+    state = classifySourceFieldState({ [field]: value }, field);
+  } catch (_) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + '.' + field + ' could not be inspected', {
+        path: path + '.' + field,
+        valueType: 'reflection_error'
+      });
+  }
+  return { state, hasOwnDataValue: true, value };
+}
+
+function requireBoolean(value, path) {
+  if (typeof value !== 'boolean') {
+    fail('GAME_CLIENT_STATE_BOOLEAN_INVALID', `${path} must be a boolean`, {
+      path,
+      valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return value;
+}
+
+function booleanOrNull(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
+function sourceAliveFlagState(source, field) {
+  const state = classifySourceFieldState(source, field);
+  // The current page consumes alive by JavaScript truthiness, and the
+  // established wire contract allows native JSON booleans or numeric 0/1.
+  // Preserve the projection for diagnostics, but do not let strings or
+  // arbitrary truthy numbers establish a complete legal-target domain.
+  if (state === 'number_positive') return source[field] === 1 ? 'number_one' : 'number_other';
+  return state;
+}
+
+function observeEffectMemberFields(effect, sourceValues = effect) {
+  const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
+    field, classifySourceFieldState(sourceValues, field)
+  ]));
+  const known = new Set(EFFECT_SOURCE_FIELDS);
+  const unmodeledMemberCount = safeEnumerableObjectKeys(
+    effect, 'roster effect member'
+  ).filter(field => !known.has(field)).length;
+  return { sourceFieldStates, unmodeledMemberCount };
+}
+
+// R244 consumes one server-returned roster. Read its source rows only through
+// own data descriptors so a malformed caller object cannot execute an
+// accessor during normalization or supply a hidden inherited field.
+function safeEnumerableObjectKeys(record, path) {
+  try {
+    return Object.keys(record);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' keys could not be inspected', { path, valueType: 'reflection_error' });
+  }
+}
+
+function readOwnClientStateField(record, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' descriptor could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!descriptor) {
+    const inherited = inspectInheritedClientStateField(record, field);
+    if (inherited.state === 'invalid') {
+      const message = inherited.reason === 'prototype_cycle'
+        ? path + ' prototype chain contains a cycle'
+        : inherited.reason === 'prototype_depth_limit'
+          ? path + ' prototype chain exceeds the inspection limit'
+          : path + ' prototype chain could not be inspected';
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID', message,
+        { path, valueType: inherited.reason });
+    }
+    if (inherited.state === 'inherited') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' must not be inherited', { path, valueType: 'inherited' });
+    }
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be an own data property', { path, valueType: 'accessor' });
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function snapshotOwnClientStateFields(record, fields, path) {
+  const values = Object.create(null);
+  const reads = Object.create(null);
+  for (const field of fields) {
+    const read = readOwnClientStateField(record, field, path + '.' + field);
+    reads[field] = read;
+    if (read.present) {
+      Object.defineProperty(values, field, {
+        value: read.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+  }
+  return { values, reads };
+}
+
+function rejectClientStateObjectCoercion(value, path) {
+  const type = typeof value;
+  if (value !== null && (type === 'object' || type === 'function')) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive source value', { path, valueType: type });
+  }
+}
+
+function safeClientStateCoercionValue(value, path, seen = new WeakSet(), mode = 'text') {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return value;
+  }
+  if (typeof value === 'function') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must not use a callable coercion value', { path, valueType: 'function' });
+  }
+
+  // Never coerce a non-array object supplied by the response. Even a Proxy
+  // which reports Object.prototype and has no visible coercion descriptors can
+  // execute a get trap when String()/Number() performs [[Get]]. JSON object
+  // text conversion is therefore represented by its ordinary default result;
+  // numeric conversion remains NaN (and is rejected by finiteNumber).
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' coercion shape could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!isArray) return mode === 'number' ? NaN : '[object Object]';
+
+  if (seen.has(value)) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must not contain a cyclic array coercion value', { path, valueType: 'cyclic' });
+  }
+  seen.add(value);
+
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' coercion prototype could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (prototype !== Array.prototype) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array must use the ordinary array prototype',
+      { path, valueType: 'custom_array_prototype' });
+  }
+
+  for (const field of ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' coercion descriptor could not be inspected', { path, valueType: 'reflection_error' });
+    }
+    if (descriptor) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' must not override a coercion method', { path, valueType: 'custom_coercion' });
+    }
+  }
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array length could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must have a valid own array length', { path, valueType: 'malformed_array' });
+  }
+
+  const safe = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const itemPath = path + '[' + index + ']';
+    const item = readOwnClientStateField(value, String(index), itemPath);
+    if (!item.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' must be a dense own data element', { path: itemPath, valueType: 'sparse_array' });
+    }
+    const safeItem = safeClientStateCoercionValue(item.value, itemPath, seen, mode);
+    if (typeof safeItem === 'symbol') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' array coercion cannot contain a Symbol value',
+        { path: itemPath, valueType: 'symbol' });
+    }
+    safe.push(safeItem);
+  }
+  seen.delete(value);
+  return safe;
+}
+
+function clientStateIdentityText(value, path) {
+  if (value == null) return value;
+  const type = typeof value;
+  if (type === 'object' || type === 'function') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive identity value', { path, valueType: type });
+  }
+  return String(value);
+}
+
+function clientStateText(value, path) {
+  if (value == null) return null;
+  return String(safeClientStateCoercionValue(value, path, new WeakSet(), 'text'));
+}
+
+function clientStateNumber(value, path, options = {}) {
+  if (typeof value === 'symbol') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a coercible numeric source value', { path, valueType: 'symbol' });
+  }
+  return finiteNumber(safeClientStateCoercionValue(value, path, new WeakSet(), 'number'), path, options);
+}
+function readOwnArrayValues(array, path) {
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(array, 'length');
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' length descriptor could not be inspected',
+      { path, valueType: 'reflection_error' });
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must have a valid own array length', { path, valueType: 'malformed_array' });
+  }
+  const values = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const itemPath = path + '[' + index + ']';
+    const item = readOwnClientStateField(array, String(index), itemPath);
+    if (!item.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' must be a dense own data element',
+        { path: itemPath, valueType: 'sparse_array' });
+    }
+    values.push(item.value);
+  }
+  return values;
+}
+
+function normalizeClientEffect(effect, path) {
+  objectAt(effect, path);
+  const snapshot = snapshotOwnClientStateFields(effect, EFFECT_SOURCE_FIELDS, path);
+  const source = snapshot.values;
+  return {
+    source,
+    value: {
+      key: clientStateText(source.key, path + '.key'),
+      kind: clientStateText(source.kind, path + '.kind'),
+      label: clientStateText(source.label, path + '.label'),
+      turns: source.turns == null ? null
+        : clientStateNumber(source.turns, path + '.turns', { min: 0 }),
+      value: clientStateText(source.value, path + '.value')
+    },
+    raw: effect
+  };
+}
+
+function finiteNumber(value, path, { integer = false, min = -Infinity } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || (integer && !Number.isInteger(n)) || n < min) {
+    fail('GAME_CLIENT_STATE_NUMBER_INVALID', `${path} must be a finite ${integer ? 'integer' : 'number'} >= ${min}`, {
+      path, value
+    });
+  }
+  return n;
+}
+
+function asClientNumber(value, fallback, path, integer = false) {
+  // Mirrors the client-side `Number(value || 0)` / `parseInt(value || '0')`
+  // presentation and button-disable behavior, while recording fallbacks.
+  const usedFallback = value == null || value === '' || value === false;
+  const raw = usedFallback ? fallback : value;
+  const parsed = integer ? Number.parseInt(String(raw), 10) : Number(raw);
+  if (!Number.isFinite(parsed)) {
+    fail('GAME_CLIENT_SKILL_NUMBER_INVALID', `${path} is not numerically usable by the client`, { path, value });
+  }
+  return { value: parsed, fallbackApplied: usedFallback };
+}
+
+function readOwnSkillDataField(source, field, index) {
+  const fieldPath = `me.skills[${index}].${field}`;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+      `${fieldPath} descriptor could not be inspected`, {
+        path: fieldPath, present: false, valueType: 'reflection_error'
+      });
+  }
+  if (!descriptor) {
+    const inherited = inspectInheritedClientStateField(source, field);
+    if (inherited.state === 'invalid') {
+      fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+        `${fieldPath} prototype chain could not be inspected`, {
+          path: fieldPath, present: false, valueType: inherited.reason
+        });
+    }
+    if (inherited.state === 'inherited') {
+      fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+        `${fieldPath} must not be inherited from the skill descriptor prototype`, {
+          path: fieldPath, present: false, valueType: 'inherited'
+        });
+    }
+    return { present: false, value: undefined, rawType: 'absent' };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+      `${fieldPath} must be an own data property`, {
+        path: fieldPath, present: true, valueType: 'accessor'
+      });
+  }
+  const value = descriptor.value;
+  return {
+    present: true,
+    value,
+    rawType: value === null ? 'null' : safeClientStateIsArray(value, fieldPath) ? 'array' : typeof value
+  };
+}
+
+function captureGameClientCostFieldEvidence(source, field, index = 0, fieldRead = null) {
+  objectAt(source, 'skill descriptor');
+  const observed = fieldRead || readOwnSkillDataField(source, field, index);
+  const present = observed.present;
+  const rawValue = observed.value;
+  const rawType = observed.rawType;
+  const fallbackApplied = rawValue == null || rawValue === '' || rawValue === false;
+  const fallbackReason = !fallbackApplied ? null
+    : !present ? 'absent'
+      : rawValue === null ? 'null'
+        : rawValue === undefined ? 'undefined'
+          : rawValue === '' ? 'empty_string' : 'false_boolean';
+  return {
+    field, present, rawType, rawValue, fallbackApplied, fallbackReason,
+    fallbackValue: fallbackApplied ? 0 : null,
+    fallbackPolicy: 'modeled_client_zero_default_not_live_verified'
+  };
+}
+
+function readOwnMatchIdentityField(record, key, field, context) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID',
+      context + ' ' + field + ' descriptor could not be inspected', {
+        field, valueType: 'reflection_error'
+      });
+  }
+  if (!descriptor) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID',
+      context + ' ' + field + ' must be an own data property', {
+        field, valueType: 'accessor'
+      });
+  }
+  return descriptor.value;
+}
+
+function positiveSafeMatchId(value, field, context) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' ' + field + ' must be a positive safe integer', {
+      field, value, valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return number;
+}
+
+/**
+ * Resolve the response's complete populated match identity. Null, empty,
+ * boolean and malformed populated fields are not silently ignored in favor
+ * of another field. `allowMissing` is reserved for response types where the
+ * server may not echo match identity; any identity it does emit is still
+ * validated and bound to the requested match.
+ */
+function resolveGameClientMatchIdentity(payload, {
+  expectedMatchId = null,
+  allowMissing = false,
+  context = 'battle-state response'
+} = {}) {
+  objectAt(payload, context);
+  const seasonMatch = readOwnMatchIdentityField(payload, 'season_match', 'season_match', context);
+  const match = readOwnMatchIdentityField(payload, 'match', 'match', context);
+  if (seasonMatch != null
+      && (typeof seasonMatch !== 'object' || safeClientStateIsArray(seasonMatch, context + '.season_match'))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' season_match must be an object when supplied', {
+      field: 'season_match', valueType: typeof seasonMatch
+    });
+  }
+  if (match != null && (typeof match !== 'object' || safeClientStateIsArray(match, context + '.match'))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' match must be an object when supplied', {
+      field: 'match', valueType: typeof match
+    });
+  }
+  const candidates = [];
+  const addField = (record, key, field) => {
+    if (!record || typeof record !== 'object' || safeClientStateIsArray(record, context + '.' + key)) return;
+    const rawValue = readOwnMatchIdentityField(record, key, field, context);
+    if (rawValue !== null && rawValue !== undefined) candidates.push({ field, rawValue });
+  };
+  addField(seasonMatch, 'id', 'season_match.id');
+  addField(payload, 'match_id', 'match_id');
+  addField(match, 'match_id', 'match.match_id');
+
+  const identities = candidates.map(candidate => ({
+    field: candidate.field,
+    rawValue: candidate.rawValue,
+    value: positiveSafeMatchId(candidate.rawValue, candidate.field, context)
+  }));
+  if (identities.length === 0) {
+    if (allowMissing) return null;
+    fail('GAME_CLIENT_MATCH_IDENTITY_REQUIRED', context + ' must contain at least one supported match identity field', {
+      supportedFields: ['season_match.id', 'match_id', 'match.match_id']
+    });
+  }
+  const distinct = [...new Set(identities.map(identity => identity.value))];
+  if (distinct.length !== 1) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_CONFLICT', context + ' contains conflicting populated match identity fields', {
+      identities
+    });
+  }
+  const matchId = distinct[0];
+  let expected = null;
+  if (expectedMatchId !== null && expectedMatchId !== undefined) {
+    expected = positiveSafeMatchId(expectedMatchId, 'requestedMatchId', context);
+    if (matchId !== expected) {
+      fail('GAME_CLIENT_MATCH_IDENTITY_MISMATCH', context + ' identity does not match the requested match', {
+        expectedMatchId: expected,
+        actualMatchId: matchId,
+        identities
+      });
+    }
+  }
+  return Object.freeze({
+    matchId,
+    matchIdString: String(matchId),
+    expectedMatchId: expected,
+    sources: Object.freeze(identities.map(identity => Object.freeze({ ...identity })))
+  });
+}
+
+/**
+ * Resolve the client-visible skill target descriptor without JavaScript
+ * truthiness coercion. The supplied page defaults only an absent, own-null or
+ * own-empty target to enemy; inherited/accessor and populated non-string
+ * values are malformed and must not be converted into an enemy target.
+ *
+ * Shared by R244 normalization and the R245 request builder so both entry
+ * points apply exactly the same source-type contract.
+ */
+function resolveGameClientSkillTargetType(skill, skillPath = 'me.skills[]') {
+  objectAt(skill, skillPath);
+  const targetPath = skillPath + '.target';
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' descriptor could not be inspected', {
+      path: targetPath,
+      present: false,
+      valueType: 'reflection_error'
+    });
+  }
+  const hasOwnTarget = Boolean(descriptor);
+  const hasOwnDataTarget = hasOwnTarget
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  const inheritedTarget = hasOwnTarget
+    ? { state: 'absent' } : inspectInheritedClientStateField(skill, 'target');
+  if (inheritedTarget.state === 'invalid') {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' prototype chain could not be inspected', {
+      path: targetPath,
+      present: false,
+      valueType: inheritedTarget.reason
+    });
+  }
+  const hasInheritedTarget = !hasOwnTarget && inheritedTarget.state === 'inherited';
+  if (hasInheritedTarget) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must not be inherited', {
+      path: targetPath,
+      present: false,
+      valueType: 'inherited'
+    });
+  }
+  if (hasOwnTarget && !hasOwnDataTarget) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must be an own data property', {
+      path: targetPath,
+      present: true,
+      valueType: 'accessor'
+    });
+  }
+  const rawTarget = hasOwnDataTarget ? descriptor.value : undefined;
+  if (!hasOwnTarget || rawTarget === null || rawTarget === '') return 'enemy';
+  if (typeof rawTarget !== 'string') {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must be a string when populated', {
+      path: targetPath,
+      present: true,
+      valueType: typeof rawTarget
+    });
+  }
+  return rawTarget;
+}
+
+function normalizeSkill(skill, index) {
+  objectAt(skill, `me.skills[${index}]`);
+  // Inspect own property descriptors before reading identity values. This
+  // rejects inherited/accessor fields without executing a prototype getter
+  // while constructing the fixed sanitized diagnostic.
+  const skillIdDescriptor = Object.getOwnPropertyDescriptor(skill, 'id');
+  const hasOwnSkillId = Boolean(skillIdDescriptor);
+  const hasOwnSkillIdValue = hasOwnSkillId
+    && Object.prototype.hasOwnProperty.call(skillIdDescriptor, 'value');
+  const rawId = hasOwnSkillIdValue ? skillIdDescriptor.value : undefined;
+  if (!hasOwnSkillId || !hasOwnSkillIdValue
+      || typeof rawId !== 'string' || rawId.trim() === '') {
+    fail('GAME_CLIENT_SKILL_ID_INVALID', `me.skills[${index}].id must be an own, nonempty string data property`, {
+      path: `me.skills[${index}].id`,
+      present: hasOwnSkillId,
+      valueType: !hasOwnSkillId ? 'inherited_or_absent'
+        : !hasOwnSkillIdValue ? 'accessor'
+          : rawId === null ? 'null' : typeof rawId
+    });
+  }
+  const id = rawId;
+
+  const skillNameDescriptor = Object.getOwnPropertyDescriptor(skill, 'name');
+  const hasOwnSkillName = Boolean(skillNameDescriptor);
+  const hasOwnSkillNameValue = hasOwnSkillName
+    && Object.prototype.hasOwnProperty.call(skillNameDescriptor, 'value');
+  const rawName = hasOwnSkillNameValue ? skillNameDescriptor.value : undefined;
+  if (!hasOwnSkillName || !hasOwnSkillNameValue
+      || typeof rawName !== 'string' || rawName.trim() === '') {
+    fail('GAME_CLIENT_SKILL_NAME_INVALID', `me.skills[${index}].name must be an own, nonempty string data property`, {
+      path: `me.skills[${index}].name`,
+      present: hasOwnSkillName,
+      valueType: !hasOwnSkillName ? 'inherited_or_absent'
+        : !hasOwnSkillNameValue ? 'accessor'
+          : rawName === null ? 'null' : typeof rawName
+    });
+  }
+  const name = nonEmpty(rawName, `me.skills[${index}].name`);
+
+  const targetType = resolveGameClientSkillTargetType(skill, `me.skills[${index}]`);
+  // Cost and optional resource/readiness metadata are source observations.
+  // Use only own data properties so inherited prototype values cannot affect
+  // the effective cost while the evidence ledger reports the field absent.
+  const tokenCostField = readOwnSkillDataField(skill, 'cost', index);
+  const resourceCostField = readOwnSkillDataField(skill, 'resource_cost', index);
+  const requiresFullResourceField = readOwnSkillDataField(skill, 'requires_full_resource', index);
+  const advancedSkillIdField = readOwnSkillDataField(skill, 'advanced_skill_id', index);
+  const tokenCost = asClientNumber(tokenCostField.value, 0, `me.skills[${index}].cost`, true);
+  const resourceCost = asClientNumber(resourceCostField.value, 0, `me.skills[${index}].resource_cost`);
+  const costEvidence = {
+    tokenCost: captureGameClientCostFieldEvidence(skill, 'cost', index, tokenCostField),
+    resourceCost: captureGameClientCostFieldEvidence(skill, 'resource_cost', index, resourceCostField)
+  };
+  const requiresFullResource = Number(requiresFullResourceField.value || 0) > 0;
+  const advancedSkillId = Number(advancedSkillIdField.value || 0);
+  const advanced = id.startsWith('adv:') || advancedSkillId > 0;
+  const panel = targetType === 'enemy' || targetType === 'self' ? 'skillsGrid'
+    : targetType === 'ally_alive' ? 'healGrid'
+      : targetType === 'ally_dead' ? 'reviveGrid' : 'not_rendered_by_known_client_panel';
+  return {
+    id,
+    name,
+    targetType,
+    panel,
+    tokenCost: tokenCost.value,
+    tokenCostFallbackApplied: tokenCost.fallbackApplied,
+    resourceCost: resourceCost.value,
+    resourceCostFallbackApplied: resourceCost.fallbackApplied,
+    costEvidence,
+    requiresFullResource,
+    advancedSkillId: Number.isFinite(advancedSkillId) ? advancedSkillId : 0,
+    isAdvanced: advanced,
+    // Preserve the server-returned current-actor descriptor metadata exactly;
+    // action target/envelope legality is derived separately from canonical rules.
+    descriptorMetadata: __require("src/actions/current_viewer_skill_descriptor_metadata.js").normalizeDescriptorMetadata(skill, index),
+    // These descriptors come from the server state response for the controlled
+    // actor. They authoritatively identify that actor's current skill inventory;
+    // the action endpoint remains the final request-acceptance authority.
+    sourceFieldsPresent: {
+      id: Object.prototype.hasOwnProperty.call(skill, 'id'),
+      name: Object.prototype.hasOwnProperty.call(skill, 'name'),
+      target: Object.prototype.hasOwnProperty.call(skill, 'target'),
+      cost: tokenCostField.present,
+      resource_cost: resourceCostField.present,
+      requires_full_resource: requiresFullResourceField.present,
+      advanced_skill_id: advancedSkillIdField.present
+    }
+  };
+}
+
+function normalizeClientUnitMap(rawMap, side) {
+  const mapPath = `teams.${side}.players_by_num`;
+  objectAt(rawMap, mapPath);
+  const slots = safeEnumerableObjectKeys(rawMap, mapPath);
+  const units = [];
+
+  for (const slot of slots) {
+    const rowPath = mapPath + '.' + slot;
+    const rowField = readOwnClientStateField(rawMap, slot, rowPath);
+    if (!rowField.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        rowPath + ' must be an own data row', { path: rowPath, valueType: 'missing' });
+    }
+    const raw = objectAt(rowField.value, rowPath);
+    const snapshot = snapshotOwnClientStateFields(raw, [
+      'key', 'alive', 'effects', 'username', 'hp', 'hp_max',
+      'shield', 'tokens', 'tokens_max', 'advanced_class_name',
+      'advanced_resource_name', 'advanced_resource', 'advanced_resource_max'
+    ], rowPath);
+    const source = snapshot.values;
+    const reads = snapshot.reads;
+    // Optional status/lifecycle members remain outside the public roster
+    // projection, but every Native status input is captured exactly once here.
+    // The WeakMap sidecar below preserves each descriptor-derived value and
+    // knownness for the Native consumer without a second raw-row read.
+    const nativeStatusSourceFields = Object.fromEntries(
+      NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, inspectOwnStatusSourceField(raw, field, rowPath)
+      ]));
+    const reviveShieldAmountSource = nativeStatusSourceFields.reviveShieldAmount;
+    const reviveShieldTurnsSource = nativeStatusSourceFields.reviveShieldTurns;
+    const advancedClassName = clientStateText(
+      source.advanced_class_name, rowPath + '.advanced_class_name'
+    );
+    // role is only the fallback class label. Do not inspect its descriptor
+    // when a nonblank advanced_class_name already supplies the consumed class.
+    let role = null;
+    let roleSourceField = { present: false, value: undefined };
+    const roleConsumed = advancedClassName === null || advancedClassName.trim() === '';
+    if (roleConsumed) {
+      roleSourceField = readOwnClientStateField(raw, 'role', rowPath + '.role');
+      role = roleSourceField.present
+        ? clientStateText(roleSourceField.value, rowPath + '.role') : null;
+    }
+    const keyPath = rowPath + '.key';
+    const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
+    if (!reads.alive.present) {
+      fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING',
+        `unit ${key} requires an alive field consumed by the client`, { side, slot });
+    }
+    rejectClientStateObjectCoercion(source.alive, rowPath + '.alive');
+    const effectsFieldPresent = reads.effects.present;
+    const rawEffects = source.effects;
+    let effectsFieldState = !effectsFieldPresent ? 'missing'
+      : rawEffects === null ? 'null'
+        : !safeClientStateIsArray(rawEffects, rowPath + '.effects') ? 'malformed_type'
+          : null;
+
+    let effects = null;
+    let effectMemberFieldObservations = null;
+    if (effectsFieldState === null) {
+      const rawEffectRows = readOwnArrayValues(rawEffects, rowPath + '.effects');
+      effectsFieldState = rawEffectRows.length === 0 ? 'empty_array' : 'nonempty_array';
+      const normalized = rawEffectRows.map((effect, index) =>
+        normalizeClientEffect(effect, rowPath + '.effects[' + index + ']'));
+      effects = normalized.map(row => row.value);
+      effectMemberFieldObservations = normalized.map(row =>
+        observeEffectMemberFields(row.raw, row.source));
+    } else if (effectsFieldState === 'empty_array') {
+      effects = [];
+      effectMemberFieldObservations = [];
+    }
+
+    const hp = source.hp == null ? null : clientStateNumber(source.hp, rowPath + '.hp', { min: 0 });
+    const hpMax = source.hp_max == null ? null : clientStateNumber(source.hp_max, rowPath + '.hp_max', { min: 0 });
+    const shield = source.shield == null ? null : clientStateNumber(source.shield, rowPath + '.shield', { min: 0 });
+    const tokens = source.tokens == null ? null : clientStateNumber(source.tokens, rowPath + '.tokens', { min: 0 });
+    const tokensMax = source.tokens_max == null ? null
+      : clientStateNumber(source.tokens_max, rowPath + '.tokens_max', { integer: true, min: 0 });
+    const advancedResource = source.advanced_resource == null ? null
+      : clientStateNumber(source.advanced_resource, rowPath + '.advanced_resource', { min: 0 });
+    const advancedResourceMax = source.advanced_resource_max == null ? null
+      : clientStateNumber(source.advanced_resource_max, rowPath + '.advanced_resource_max', { min: 0 });
+
+    // Preserve source-member types in a private sidecar keyed only by this
+    // exact normalizer-created response row. A proxy/adapter cannot synthesize
+    // a plausible source map on its separate Engine roster.
+    // Preserve one descriptor-derived source snapshot for every field later
+    // projected into the Native Engine roster. The snapshot values and their
+    // knownness are captured together here; downstream consumers must not
+    // re-read the caller-owned response row after R244 normalization.
+    const nativeSourceValues = Object.assign(Object.create(null), source);
+    if (roleSourceField.present) {
+      Object.defineProperty(nativeSourceValues, 'role', {
+        value: roleSourceField.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    const nativeEngineSourceFieldStates = Object.create(null);
+    for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
+      nativeEngineSourceFieldStates[field] = field === 'role' && !roleConsumed
+        ? 'not_consumed'
+        : classifySourceFieldState(nativeSourceValues, field);
+    }
+    nativeEngineSourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    Object.freeze(nativeEngineSourceFieldStates);
+
+    // Preserve the stable public R244 source-state contract consumed by
+    // Revive qualification. Native-only fields have a separate opaque
+    // normalizer-owned map so extending the Engine bridge cannot silently
+    // widen R244's public normalized-row projection.
+    const sourceFieldStates = Object.create(null);
+    sourceFieldStates.hp = classifySourceFieldState(nativeSourceValues, 'hp');
+    sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    sourceFieldStates.hp_max = classifySourceFieldState(nativeSourceValues, 'hp_max');
+    sourceFieldStates.shield = classifySourceFieldState(nativeSourceValues, 'shield');
+    sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
+    sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
+    Object.freeze(sourceFieldStates);
+
+    const normalizedUnit = {
+      key,
+      slot: String(slot),
+      side,
+      // Preserve the supplied client's truthiness behavior for JSON primitives.
+      alive: Boolean(source.alive),
+      aliveSourceType: typeof source.alive,
+      aliveSourceState: sourceAliveFlagState(source, 'alive'),
+      sourceFieldStates,
+      username: clientStateText(source.username, rowPath + '.username'),
+      role,
+      hp,
+      hpMax,
+      // Aggregate shield is display evidence only, not an owner/layer ledger.
+      shield,
+      shieldObservationScope: shield === null
+        ? 'not_present_in_current_roster_payload'
+        : 'current_aggregate_value_not_source_owned_shield_layer_ledger',
+      tokens,
+      tokensFieldPresent: reads.tokens.present,
+      tokensFieldState: classifySourceFieldState(source, 'tokens'),
+      tokensMax,
+      tokensMaxFieldPresent: reads.tokens_max.present,
+      tokensMaxFieldState: classifySourceFieldState(source, 'tokens_max'),
+      advancedClassName,
+      advancedResourceName: clientStateText(source.advanced_resource_name, rowPath + '.advanced_resource_name'),
+      advancedResource,
+      advancedResourceMax,
+      effects,
+      effectMemberFieldObservations,
+      effectsFieldPresent,
+      effectsFieldState
+    };
+    R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
+    R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
+    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+      Object.fromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, Object.freeze({ ...nativeStatusSourceFields[field] })
+      ]))));
+    units.push(normalizedUnit);
+  }
+  return units;
+}
+
+
+/**
+ * Retains the page's formation layout for UI diagnostics only. Native target
+ * enumeration uses the complete same-response roster and canonical rules.
+ */
+function normalizeFormationLayout(rawLayout, side) {
+  if (!safeClientStateIsArray(rawLayout, 'formationLayout.' + side)) {
+    fail('GAME_CLIENT_FORMATION_LAYOUT_MISSING', `${side} layout must be supplied from the page's ${side.toUpperCase()}_LAYOUT constant`);
+  }
+  const slots = rawLayout.filter(Boolean).map((slot, index) => {
+    const n = finiteNumber(slot, `${side}Layout[${index}]`, { integer: true, min: 1 });
+    return String(n);
+  });
+  if (new Set(slots).size !== slots.length) {
+    fail('GAME_CLIENT_FORMATION_LAYOUT_DUPLICATE_SLOT', `${side} layout contains duplicate visible slots`, { side, slots });
+  }
+  return slots;
+}
+
+// Trust boundary: maintained live callers pass the unmodified payload returned by
+// game_client_action_transport.readBattleState(), which obtains it via native
+// Response.json(). Direct callers must supply JSON.parse/Response.json output;
+// arbitrary caller-supplied Proxy graphs are outside this adapter's input contract.
+function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle, includeSkillInventory = true } = {}) {
+  objectAt(payload, 'battleState');
+
+  // Snapshot the response containers once. The subsequent R244 projection
+  // must not invoke a getter on the top-level response or any consumed
+  // match/actor/turn/viewer/team field before the actor and roster are bound.
+  const payloadSource = snapshotOwnClientStateFields(payload, [
+    'ok', 'season_match', 'match_id', 'match', 'me', 'turn', 'viewer',
+    'teams', 'last_log_id', 'new_logs'
+  ], 'battleState').values;
+  if (payloadSource.ok !== true) {
+    fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payloadSource.ok });
+  }
+  const matchIdentity = resolveGameClientMatchIdentity(payload);
+  const match = objectAt(payloadSource.match, 'match');
+  const me = objectAt(payloadSource.me, 'me');
+  const turn = objectAt(payloadSource.turn, 'turn');
+  const viewerValue = payloadSource.viewer;
+  const viewer = viewerValue && typeof viewerValue === 'object'
+    && !safeClientStateIsArray(viewerValue, 'battleState.viewer') ? viewerValue : {};
+  const teams = objectAt(payloadSource.teams, 'teams');
+
+  const matchSource = snapshotOwnClientStateFields(match,
+    ['ended', 'auto_play', 'turn_no', 'winner_side'], 'match').values;
+  const meFields = ['user_id', 'in_match', 'alive'];
+  if (includeSkillInventory) meFields.push('skills');
+  meFields.push('tokens', 'advanced_resource', 'advanced_resource_max', 'advanced_resource_name');
+  const meSnapshot = snapshotOwnClientStateFields(me, meFields, 'me');
+  const meSource = meSnapshot.values;
+  const turnSource = snapshotOwnClientStateFields(turn,
+    ['user_id', 'side', 'key'], 'turn').values;
+  const viewerSource = snapshotOwnClientStateFields(viewer,
+    ['is_party_leader', 'can_act', 'is_spectator', 'can_toggle_auto'], 'viewer').values;
+  const teamsSource = snapshotOwnClientStateFields(teams,
+    ['ally', 'enemy'], 'teams').values;
+  if (!SIDES.has(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
+  if (pageUserId === undefined || pageUserId === null) {
+    fail('GAME_CLIENT_PAGE_USER_ID_REQUIRED', 'pageUserId must be supplied from the page-injected USER_ID constant; the client compares turn.user_id with strict equality');
+  }
+  // Formation layout and page mode flags are optional UI diagnostics. Even a
+  // malformed supplied layout must not block runtime skill binding or target
+  // enumeration, which use the complete server-returned teams roster.
+  const normalizeOptionalLayoutDiagnostic = (value, side) => {
+    let isArray;
+    try { isArray = safeClientStateIsArray(value, side + 'Layout'); }
+    catch {
+      return { slots: [], error: 'reflection_error', isArray: false };
+    }
+    if (!isArray) return { slots: [], error: null, isArray: false };
+    try { return { slots: normalizeFormationLayout(value, side), error: null, isArray: true }; }
+    catch {
+      return { slots: [], error: 'malformed_layout', isArray: true };
+    }
+  };
+  const allyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(allyLayout, 'ally');
+  const enemyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(enemyLayout, 'enemy');
+  const visibleSlots = { ally: allyLayoutDiagnostic.slots, enemy: enemyLayoutDiagnostic.slots };
+  const formationLayoutAvailable = allyLayoutDiagnostic.isArray && enemyLayoutDiagnostic.isArray
+    && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
+  const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
+  const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
+  for (const [source, field, code, path] of [
+    [matchSource, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
+    [meSource, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
+    [meSource, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) {
+      fail(code, `${path} must be present because the frontend consumes it`);
+    }
+    requireBoolean(source[field], path);
+  }
+  if (includeSkillInventory && !safeClientStateIsArray(meSource.skills, 'me.skills')) {
+    fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
+  }
+  const meUserId = nonEmpty(clientStateIdentityText(meSource.user_id, 'me.user_id'), 'me.user_id');
+  const turnUserId = nonEmpty(clientStateIdentityText(turnSource.user_id, 'turn.user_id'), 'turn.user_id');
+  const turnSide = nonEmpty(clientStateIdentityText(turnSource.side, 'turn.side'), 'turn.side');
+  const turnKey = nonEmpty(clientStateIdentityText(turnSource.key, 'turn.key'), 'turn.key');
+  if (!SIDES.has(turnSide)) fail('GAME_CLIENT_TURN_SIDE_INVALID', 'turn.side must be ally or enemy', { turnSide });
+
+  const allyRaw = objectAt(teamsSource.ally, 'teams.ally');
+  const enemyRaw = objectAt(teamsSource.enemy, 'teams.enemy');
+  const allyPlayers = readOwnClientStateField(allyRaw, 'players_by_num', 'teams.ally.players_by_num');
+  const enemyPlayers = readOwnClientStateField(enemyRaw, 'players_by_num', 'teams.enemy.players_by_num');
+  const ally = normalizeClientUnitMap(allyPlayers.value, 'ally');
+  const enemy = normalizeClientUnitMap(enemyPlayers.value, 'enemy');
+  const skillInventory = includeSkillInventory
+    ? readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill) : [];
+  if (includeSkillInventory) {
+    const ids = skillInventory.map(skill => skill.id);
+    if (new Set(ids).size !== ids.length) {
+      fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
+    }
+  }
+
+  const matchEnded = requireBoolean(matchSource.ended, 'match.ended');
+  const isPartyMatch = ally.length > 1 || enemy.length > 1;
+  const partyLeaderValue = viewerSource.is_party_leader;
+  // Team leadership is an authorization fact, not a truthy UI hint. Only the
+  // server's exact boolean true is positive evidence; all other encodings stay unknown.
+  const isPartyLeader = booleanOrNull(partyLeaderValue);
+  const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
+    : isPartyLeader === true ? 'verified_match_leader'
+      : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
+  const partyLeaderEligible = !isPartyMatch || isPartyLeader === true;
+  // The source page uses `turn.user_id === USER_ID`, not a string-normalized
+  // comparison. Preserve the page-injected USER_ID type exactly.
+  // R245 also requires the same response's `me.user_id` to identify the
+  // page-injected account. Do not let a matching turn owner promote a
+  // contradictory `me` identity into a submit-eligible normalized decision.
+  // Keep the normalized ID for model metadata, but authenticate the current
+  // viewer using the captured source value and the page pin with strict type
+  // equality. A text-identical string/number pair is not one account binding.
+  const meUserIdMatchesPageUserId = meSource.user_id === pageUserId;
+  const isViewerTurn = meSource.in_match === true
+    && meUserIdMatchesPageUserId
+    && turnSource.user_id === pageUserId
+    && turnSide === myBattleSide
+    && matchEnded === false;
+  const autoPlayEnabled = booleanOrNull(matchSource.auto_play);
+  // Personal character actions are limited to this account's fresh living turn.
+  // Party leadership and can_toggle_auto belong to separate team-wide controls;
+  // neither authorizes acting for another player nor gates the owner's own turn.
+  const canSubmitServerRequest = isViewerTurn && meSource.alive === true;
+  // Kept only as a diagnostic of the page's visible-control flag.
+  const canUseTurn = viewerSource.can_act === true && isViewerTurn && meSource.alive === true;
+  const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
+  const unitsBySide = { ally, enemy };
+  const visibleSlotSets = {
+    ally: new Set(visibleSlots.ally),
+    enemy: new Set(visibleSlots.enemy)
+  };
+  // The frontend renders only layout slots. Roster entries outside the page's
+  // layout constants are not clickable and therefore cannot be target choices.
+  const visibleUnitsBySide = {
+    ally: ally.filter(unit => visibleSlotSets.ally.has(unit.slot)),
+    enemy: enemy.filter(unit => visibleSlotSets.enemy.has(unit.slot))
+  };
+  // Rule target pools are always the full state-response roster. Visible cards
+  // remain a separate display diagnostic and cannot subtract legal targets.
+  const ruleUnitsBySide = { ally, enemy };
+  // openSkills() auto-selects the first living enemy from the full roster in
+  // solo mode when no card has been selected. That fallback can target a roster
+  // entry outside ENEMY_LAYOUT, so record it separately from clickable cards.
+  const soloAutoSelectedEnemy = isSoloBattle === true
+    ? unitsBySide[opponentSide].find(unit => unit.alive && unit.key)
+    : null;
+  const currentTurnUnit = unitsBySide[myBattleSide].find(unit => unit.key === turnKey) || null;
+  if (isViewerTurn && !currentTurnUnit) {
+    fail('GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER', 'turn.key must identify a unit in the viewer side players_by_num roster', {
+      turnKey, myBattleSide
+    });
+  }
+  if (isViewerTurn && currentTurnUnit && currentTurnUnit.alive !== Boolean(meSource.alive)) {
+    fail('GAME_CLIENT_ACTOR_ALIVE_MISMATCH', 'me.alive must agree with the current turn unit alive state', {
+      meAlive: meSource.alive, unitAlive: currentTurnUnit.alive, turnKey
+    });
+  }
+  const targetPools = skillInventory.map(skill => {
+    let ruleKeys = [];
+    let visibleKeys = [];
+    if (skill.targetType === 'enemy') {
+      ruleKeys = ruleUnitsBySide[opponentSide].filter(unit => unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[opponentSide].filter(unit => unit.alive).map(unit => unit.key);
+    } else if (skill.targetType === 'ally_alive') {
+      ruleKeys = ruleUnitsBySide[myBattleSide].filter(unit => unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[myBattleSide].filter(unit => unit.alive).map(unit => unit.key);
+    } else if (skill.targetType === 'ally_dead') {
+      ruleKeys = ruleUnitsBySide[myBattleSide].filter(unit => !unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[myBattleSide].filter(unit => !unit.alive).map(unit => unit.key);
+    }
+    // The native request path uses ruleDerivedTargetKeys. The visible-card
+    // subset is retained solely to explain the client's rendered affordances.
+    return {
+      skillId: skill.id,
+      skillName: skill.name,
+      targetType: skill.targetType,
+      ruleDerivedTargetKeys: ruleKeys,
+      clientSelectableTargetKeys: visibleKeys,
+      soloAutoSelectedDefaultTargetKey: skill.targetType === 'enemy' && soloAutoSelectedEnemy
+        ? soloAutoSelectedEnemy.key : null,
+      clientActionCandidateTargetKeys: ruleKeys
+    };
+  });
+
+  // Reproduce only the client-side button-disable checks visible in the page.
+  // These are candidate affordances, not server-authoritative legality.
+  const uiTokens = clientStateNumber(meSource.tokens || 0, 'me.tokens');
+  const uiAdvancedResource = clientStateNumber(meSource.advanced_resource || 0, 'me.advanced_resource');
+  const uiAdvancedResourceMax = Math.max(1, clientStateNumber(meSource.advanced_resource_max || 100, 'me.advanced_resource_max'));
+  const clientActionCandidates = [];
+  for (const skill of skillInventory) {
+    if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(skill.targetType)) continue;
+    const isAttackPanel = skill.panel === 'skillsGrid';
+    const actionBaseReasons = [];
+    if (!canUseTurn) actionBaseReasons.push('client_turn_permission_blocked');
+    if (autoPlayEnabled) actionBaseReasons.push('client_auto_play_blocks_manual_action');
+    if (uiTokens < skill.tokenCost) actionBaseReasons.push('client_token_balance_below_skill_cost');
+    if (isAttackPanel) {
+      const gateResourceCost = asClientNumber(
+        // The frontend stores this in data-resource-cost and later uses parseInt.
+        skill.sourceFieldsPresent.resource_cost ? skill.resourceCost : 0,
+        0, `me.skills.${skill.id}.resource_cost_for_button`, true
+      ).value;
+      if (skill.requiresFullResource && uiAdvancedResource < uiAdvancedResourceMax) {
+        actionBaseReasons.push('client_requires_full_advanced_resource');
+      }
+      if (gateResourceCost > uiAdvancedResource) actionBaseReasons.push('client_advanced_resource_below_skill_cost');
+    }
+    const pool = targetPools.find(row => row.skillId === skill.id)?.clientActionCandidateTargetKeys || [];
+    const targetRows = skill.targetType === 'self' ? [''] : pool;
+    if (targetRows.length === 0) actionBaseReasons.push('client_target_pool_empty');
+    for (const targetKey of targetRows) {
+      clientActionCandidates.push({
+        skillId: skill.id,
+        skillName: skill.name,
+        targetType: skill.targetType,
+        targetKey,
+        targetSelectionRequired: skill.targetType !== 'self',
+        targetSelectionPath: skill.targetType === 'self' ? 'self-empty-target'
+          : 'rule-derived-full-roster-target; visible-card-affordance-is-diagnostic-only',
+        clientButtonEnabledAfterTargetSelection: actionBaseReasons.length === 0,
+        clientDisableReasons: actionBaseReasons.slice(),
+        evidenceScope: 'frontend optimistic checks only; not server legality'
+      });
+    }
+  }
+
+  const normalizedState = {
+    sourceContract: {
+      stateEndpoint: 'pvp_battle_state.php',
+      actionEndpoint: {
+        presenceSignal: 'observed_boolean_signal_only',
+        evidenceRef: 'docs/evidence/current-client/manual-devtools-2026-12-08.json#inlineScriptSignals.battle_page.actionEndpoint',
+        path: null,
+        pathStatus: 'not_observed'
+      },
+      actionSubmission: {
+        status: 'unverified',
+        method: null,
+        contentType: null,
+        actionName: null,
+        fields: null,
+        csrf: 'not_retained',
+        responseAcceptance: null,
+        serverPermission: 'not_established',
+        idempotency: 'not_established'
+      },
+      statePolling: { method: 'GET', queryFields: ['match_id', 'since_log_id', 'fresh'], responseFieldsConsumed: ['ok', 'match', 'viewer', 'me', 'turn', 'teams', 'last_log_id', 'new_logs'] },
+      sourceKind: 'server-returned pvp_battle_state.php state contract for the controlled actor',
+      serverLegality: 'current actor me.skills inventory is server-returned; canonical Engine rules derive only supported target/envelope semantics; server permission and action acceptance are not established by the accepted current-client evidence',
+      targetPools: 'same-response teams roster is the input to canonical supported-target rules; target completeness is bounded by the implemented R423 target kinds'
+    },
+    match: {
+      matchId: matchIdentity.matchId,
+      matchIdentity,
+      turnNo: matchSource.turn_no == null ? null : clientStateNumber(matchSource.turn_no, 'match.turn_no', { integer: true, min: 0 }),
+      ended: matchEnded,
+      winnerSide: clientStateText(matchSource.winner_side, 'match.winner_side'),
+      autoPlayEnabled
+    },
+    viewer: {
+      canAct: booleanOrNull(viewerSource.can_act),
+      isSpectator: booleanOrNull(viewerSource.is_spectator),
+      canToggleAuto: booleanOrNull(viewerSource.can_toggle_auto),
+      isPartyLeader
+    },
+    me: {
+      userId: meUserId,
+      inMatch: meSource.in_match,
+      alive: meSource.alive,
+      tokens: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 }),
+      advancedResource: meSource.advanced_resource == null ? null : clientStateNumber(meSource.advanced_resource, 'me.advanced_resource', { min: 0 }),
+      advancedResourceMax: meSource.advanced_resource_max == null ? null : clientStateNumber(meSource.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
+      advancedResourceName: clientStateText(meSource.advanced_resource_name, 'me.advanced_resource_name'),
+      skills: skillInventory
+    },
+    turn: { userId: turnUserId, side: turnSide, key: turnKey },
+    teams: { ally, enemy },
+    formationSlots: visibleSlots,
+    formationLayoutAvailable,
+    formationLayoutErrors,
+    pageModeDiagnosticAvailable,
+    visibleUnitsBySide,
+    ruleUnitsBySide,
+    soloAutoSelectedEnemyTargetKey: soloAutoSelectedEnemy ? soloAutoSelectedEnemy.key : null,
+    decision: {
+      myBattleSide,
+      opponentSide,
+      isViewerTurn,
+      pageUserId: String(pageUserId),
+      pageUserIdType: typeof pageUserId,
+      turnUserIdType: typeof turnSource.user_id,
+      userIdStrictlyMatches: turnSource.user_id === pageUserId,
+      meUserIdMatchesPageUserId,
+      canUseTurn,
+      isPartyMatch,
+      isPartyLeader,
+      partyLeadershipStatus,
+      partyLeaderEligible,
+      canSubmitServerRequest,
+      requestBlockReason: matchEnded === true ? 'match_ended'
+        : meSource.in_match === false ? 'viewer_not_in_match'
+          : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
+            : meSource.alive === false ? 'viewer_not_alive'
+              : turnSource.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
+                : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
+      requestBlockMessage: !meUserIdMatchesPageUserId
+        ? 'The account identity in this state response does not match the page account. No action will be submitted.'
+        : !canSubmitServerRequest
+          ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
+      // Page-control and autoplay flags are diagnostics; leadership is not
+      // required to act on the owner's own fresh turn.
+      canSubmitManualAction: canUseTurn && autoPlayEnabled === false,
+      // Match the page's own optimistic checks; these do not replace server validation.
+      clientActionChecks: {
+        turnPermission: canUseTurn,
+        autoPlayDisabled: autoPlayEnabled === false,
+        tokenBalance: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 })
+      }
+    },
+    ruleDerivedTargetPools: targetPools,
+    clientSelectableTargetPools: targetPools,
+    clientActionCandidates,
+    stream: {
+      lastLogId: payloadSource.last_log_id == null ? null : clientStateNumber(payloadSource.last_log_id, 'last_log_id', { integer: true, min: 0 }),
+      newLogsCount: safeClientStateIsArray(payloadSource.new_logs, 'battleState.new_logs')
+        ? readOwnClientStateField(payloadSource.new_logs, 'length', 'new_logs.length').value : null
+    }
+  };
+
+  const canBindR244Response = normalizedState.decision.canSubmitServerRequest === true
+    && typeof normalizedState.turn.key === 'string'
+    && ['ally', 'enemy'].includes(normalizedState.turn.side)
+    && Number.isSafeInteger(normalizedState.match.matchId)
+    && Number.isSafeInteger(normalizedState.match.turnNo)
+    && Number.isSafeInteger(normalizedState.stream.lastLogId);
+  if (canBindR244Response) {
+    // Exact-response identity is a trust boundary for both public roster
+    // observations and the optional private skill-inventory capability.
+    SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
+    const currentTurnRows = normalizedState.teams[normalizedState.turn.side]
+      .filter(unit => unit.key === normalizedState.turn.key);
+    if (currentTurnRows.length === 1) {
+      const currentTurnUnit = currentTurnRows[0];
+      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, Object.freeze({
+        source: 'r244_same_response_turn_binding',
+        currentViewerTurnVerified: true,
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        unitKey: normalizedState.turn.key,
+        side: normalizedState.turn.side,
+        actorId: 'game-client:' + normalizedState.turn.side + ':'
+          + encodeURIComponent(currentTurnUnit.slot)
+      }));
+    }
+    const effectActors = ['ally', 'enemy'].flatMap(side =>
+      normalizedState.teams[side].map(unit => ({
+        actorSide: unit.side,
+        actorSlot: unit.slot,
+        actorUnitKey: unit.key,
+        effectsFieldPresent: unit.effectsFieldPresent,
+        effectsFieldState: unit.effectsFieldState,
+        effects: unit.effects,
+        effectMemberFieldObservations: unit.effectMemberFieldObservations
+      })));
+    R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.set(normalizedState,
+      freezeNormalizedSnapshot({
+        schemaVersion: '1.0.0',
+        source: 'r244_normalized_roster_effect_members',
+        sourceEndpoint: 'pvp_battle_state.php',
+        sourcePath: 'teams.*.players_by_num.*.effects',
+        temporalScope: 'current_same_response_roster_display_only',
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        actors: effectActors
+      }));
+    if (includeSkillInventory === true && meSnapshot.reads.skills?.present === true) {
+      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, Object.freeze({
+        schemaVersion: '1.0.0',
+        source: 'r244_normalized_me_skills',
+        sourceEndpoint: 'pvp_battle_state.php',
+        sourcePath: 'me.skills',
+        temporalScope: 'current_same_response_actor_inventory',
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        actorUnitKey: normalizedState.turn.key,
+        actorSide: normalizedState.turn.side,
+        pageUserId: normalizedState.me.userId,
+        sourceFieldState: skillInventory.length === 0 ? 'empty_array' : 'nonempty_array',
+        skills: freezeNormalizedSnapshot(skillInventory)
+      }));
+    }
+  }
+  return normalizedState;
+}
+
+/**
+ * Makes the exact state payload part of the R233/R243 decision context and
+ * requires explicit actor/account/page-USER_ID/battle-key mappings. Page
+ * formation layouts are optional display diagnostics; the complete server
+ * teams roster is used for rule-derived target enumeration. The page exposes
+ * `me.skills` only for the current viewer; private opponent skill inventories
+ * and future branch inventories are not available from this endpoint.
+ */
+function createGameClientRuntimeSkillInventoryProvider({
+  stateContextKey = 'gameClientState',
+  actorIdContextKey = 'gameClientActorId',
+  actorUserIdContextKey = 'gameClientActorUserId',
+  actorBattleKeyContextKey = 'gameClientActorBattleKey',
+  sideContextKey = 'gameClientBattleSide',
+  pageUserIdContextKey = 'gameClientPageUserId',
+  allyLayoutContextKey = 'gameClientAllyLayout',
+  enemyLayoutContextKey = 'gameClientEnemyLayout',
+  isSoloBattleContextKey = 'gameClientIsSoloBattle'
+} = {}) {
+  for (const [name, key] of Object.entries({ stateContextKey, actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey, allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey })) {
+    if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
+  }
+  return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
+    const payload = context[stateContextKey];
+    const side = context[sideContextKey];
+    const pageUserId = context[pageUserIdContextKey];
+    const allyLayout = context[allyLayoutContextKey];
+    const enemyLayout = context[enemyLayoutContextKey];
+    const isSoloBattle = context[isSoloBattleContextKey];
+    const mappedActorId = context[actorIdContextKey];
+    const mappedUserId = context[actorUserIdContextKey];
+    const mappedBattleKey = context[actorBattleKeyContextKey];
+    if (String(mappedActorId ?? '') !== String(actorId)) {
+      fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH', 'explicit client actor ID mapping does not match native actorId', {
+        nativeActorId: String(actorId), mappedActorId: mappedActorId == null ? null : String(mappedActorId)
+      });
+    }
+    const normalized = normalizeGameClientBattleState(payload, { myBattleSide: side, pageUserId, allyLayout, enemyLayout, isSoloBattle });
+    if (String(pageUserId) !== normalized.me.userId) {
+      fail('GAME_CLIENT_PAGE_USER_ID_MISMATCH', 'page-injected USER_ID and me.user_id must identify the same account even though turn.user_id comparison preserves strict JavaScript types', {
+        pageUserId: String(pageUserId), meUserId: normalized.me.userId
+      });
+    }
+    const skillNames = normalized.me.skills.map(skill => skill.name);
+    if (new Set(skillNames).size !== skillNames.length) {
+      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS', 'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
+    }
+    if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true) {
+      fail('GAME_CLIENT_VIEWER_NOT_CURRENT_ALIVE_ACTOR', 'server-returned me.skills can only be bound to the living current account turn owner', {
+        decision: normalized.decision, alive: normalized.me.alive
+      });
+    }
+    if (String(mappedUserId ?? '') !== normalized.me.userId) {
+      fail('GAME_CLIENT_USER_MAPPING_MISMATCH', 'explicit client account-user mapping does not match me.user_id', {
+        mappedUserId: mappedUserId == null ? null : String(mappedUserId), meUserId: normalized.me.userId
+      });
+    }
+    if (String(mappedBattleKey ?? '') !== normalized.turn.key) {
+      fail('GAME_CLIENT_BATTLE_KEY_MAPPING_MISMATCH', 'explicit client battle-key mapping does not match turn.key', {
+        mappedBattleKey: mappedBattleKey == null ? null : String(mappedBattleKey), turnKey: normalized.turn.key
+      });
+    }
+    return {
+      complete: true,
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
+      skillNames
+    };
+  };
+}
+
+
+/**
+ * Build an R245 Engine input from one normalized R244 state response.
+ *
+ * Native IDs are Engine-local structural IDs derived from the source roster's
+ * side and slot, not page account IDs. Their page battle-key mapping is exact,
+ * one-to-one, and the actor is selected only by the same-response turn.key
+ * after R244's current-account/side/life guards pass. Party leadership remains
+ * a separate team-control diagnostic, not an own-turn action prerequisite.
+ *
+ * Only R244-normalized observations are copied. Missing values stay absent
+ * (or null when the raw source explicitly supplied null); the class field uses
+ * the same existing R245 precedence (advanced_class_name, otherwise role).
+ * No token maximum or combat profile is invented.
+ */
+function buildGameClientNativeEngineInput({
+  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+} = {}) {
+  const normalized = normalizeGameClientBattleState(payload, {
+    pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+  });
+  if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
+      'native Engine roster bridge requires the same-response living current viewer actor');
+  }
+
+  const roster = [];
+  const nativeIdToBattleKey = Object.create(null);
+  const nativeIdByBattleKey = new Map();
+  const observedFields = [
+    ['hp', 'hp', 'hp'],
+    ['hp_max', 'hpMax', 'maxHP'],
+    ['shield', 'shield', 'shield'],
+    ['tokens', 'tokens', 'tokens'],
+    ['tokens_max', 'tokensMax', 'tokensMax'],
+    ['advanced_resource', 'advancedResource', 'resource'],
+    ['advanced_resource_max', 'advancedResourceMax', 'resourceMax'],
+    ['advanced_resource_name', 'advancedResourceName', 'advancedResourceName'],
+    ['advanced_class_name', 'advancedClassName', 'advancedClassName'],
+    ['role', 'role', 'role']
+  ];
+
+  for (const side of ['ally', 'enemy']) {
+    const normalizedRows = normalized.teams[side];
+    if (!Array.isArray(normalizedRows)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
+    }
+    for (const unit of normalizedRows) {
+      const battleKey = nonEmpty(unit.key, side + ' battle key');
+      if (nativeIdByBattleKey.has(battleKey)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
+          'same-response battle keys must be unique across both teams');
+      }
+      const slot = nonEmpty(unit.slot, side + ' roster slot');
+      const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
+      if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
+          'generated Engine-local IDs must be unique across the complete roster');
+      }
+
+      const poisonTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisonTurns');
+      const poisonedSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisoned');
+      const bleedStacksSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedStacks');
+      const bleedTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedTurns');
+      // Reuse the exact descriptor/value snapshots captured during R244
+      // normalization. Do not reflect either optional Revive field a second
+      // time: a changing Proxy descriptor could otherwise split the private
+      // source-state proof from the value copied into the Native roster.
+      const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
+      const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
+      const mechanicStateSources = Object.fromEntries(
+        ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
+      const tauntStateSources = Object.fromEntries(
+        ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
+      // role is outside this row's consumed source set when the
+      // advanced class supplies the class label. In that case, do not inspect
+      // its descriptor or value as diagnostic metadata either.
+      const unitObservedFields = unit.advancedClassName != null
+          && String(unit.advancedClassName).trim() !== ''
+        ? observedFields.filter(([rawField]) => rawField !== 'role')
+        : observedFields;
+      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
+        const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
+        if (state === 'uninspectable' || state === 'not_consumed') {
+          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
+            'native source field has no matching R244 descriptor snapshot', {
+              field: rawField, slot, side
+            });
+        }
+        return [rawField, state];
+      }));
+      sourceFieldStates.poisonTurns = poisonTurnsSource.state;
+      sourceFieldStates.poisoned = poisonedSource.state;
+      sourceFieldStates.bleedStacks = bleedStacksSource.state;
+      sourceFieldStates.bleedTurns = bleedTurnsSource.state;
+      sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
+      sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
+      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
+        sourceFieldStates[field] = snapshot.state;
+      }
+      for (const [field, snapshot] of Object.entries(tauntStateSources)) {
+        sourceFieldStates[field] = snapshot.state;
+      }
+      sourceFieldStates.alive = unit.aliveSourceState;
+      const nativeUnit = {
+        id: nativeId,
+        side,
+        alive: unit.alive,
+        // The Engine's effects array is its simulator-owned modifier/clock ledger.
+        // Client roster effects remain in the normalized observation projection;
+        // their ownership and expiry semantics are not mapped into this contract.
+        effects: [],
+        sourceFieldStates,
+        effectsFieldPresent: unit.effectsFieldPresent === true,
+        effectsFieldState: unit.effectsFieldState || 'unknown'
+      };
+      const numericSlot = /^[1-9]\d*$/.test(slot) ? Number(slot) : NaN;
+      if (!Number.isSafeInteger(numericSlot) || numericSlot < 1 || numericSlot > 5) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID',
+          'native Engine roster slots must be canonical decimal positions from 1 through 5');
+      }
+      nativeUnit.position = numericSlot;
+
+      for (const [rawField, normalizedField, nativeField] of unitObservedFields) {
+        const state = sourceFieldStates[rawField];
+        if (state === 'absent') continue;
+        if (state === 'null') nativeUnit[nativeField] = null;
+        else if (state === 'undefined') nativeUnit[nativeField] = undefined;
+        else nativeUnit[nativeField] = unit[normalizedField];
+      }
+      // Preserve exact own data values (including malformed/null values) so
+      // the shared Poison reader can validate them. Accessors/inherited fields
+      // are represented only in sourceFieldStates and are never invoked.
+      if (poisonTurnsSource.hasOwnDataValue) nativeUnit.poisonTurns = poisonTurnsSource.value;
+      if (poisonedSource.hasOwnDataValue) nativeUnit.poisoned = poisonedSource.value;
+      if (bleedStacksSource.hasOwnDataValue) nativeUnit.bleedStacks = bleedStacksSource.value;
+      if (bleedTurnsSource.hasOwnDataValue) nativeUnit.bleedTurns = bleedTurnsSource.value;
+      // Preserve exact own-data Revive shield observations for the native
+      // catalog. Missing, inherited and accessor-backed fields remain absent
+      // on the Engine roster and retain their source-field state separately.
+      if (reviveShieldAmountSource.hasOwnDataValue) {
+        nativeUnit.reviveShieldAmount = reviveShieldAmountSource.value;
+      }
+      if (reviveShieldTurnsSource.hasOwnDataValue) {
+        nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
+      }
+      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
+        if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
+      }
+      // Taunt's clock, fresh-owner-end latch and source are one Engine state.
+      // A partial or malformed page projection must not be completed with the
+      // Engine's per-field defaults; retain its exact sourceFieldStates above,
+      // but copy the tuple only when all three own-data values form a valid state.
+      const tauntTurns = tauntStateSources.tauntTurnsRemaining.value;
+      const tauntSkip = tauntStateSources.tauntSkipNextOwnerEnd.value;
+      const tauntSource = tauntStateSources.tauntSource.value;
+      const tauntTupleComplete = Object.values(tauntStateSources)
+        .every(snapshot => snapshot.hasOwnDataValue === true);
+      const tauntTupleValid = tauntTupleComplete
+        && Number.isSafeInteger(tauntTurns) && tauntTurns >= 0 && tauntTurns <= 2
+        && typeof tauntSkip === 'boolean'
+        && (tauntTurns === 0
+          ? tauntSkip === false && tauntSource === null
+          : NATIVE_TAUNT_SOURCES.has(tauntSource));
+      if (tauntTupleValid) {
+        nativeUnit.tauntTurnsRemaining = tauntTurns;
+        nativeUnit.tauntSkipNextOwnerEnd = tauntSkip;
+        nativeUnit.tauntSource = tauntSource;
+      }
+
+      // Match R245's established page-class comparison exactly. Do not use
+      // any other page label or an inferred profile as class evidence.
+      const className = unit.advancedClassName != null && String(unit.advancedClassName).trim() !== ''
+        ? String(unit.advancedClassName)
+        : (unit.role == null ? null : String(unit.role));
+      if (className != null) nativeUnit.class = className;
+
+      roster.push(nativeUnit);
+      nativeIdToBattleKey[nativeId] = battleKey;
+      nativeIdByBattleKey.set(battleKey, nativeId);
+    }
+  }
+
+  const actorBattleKey = normalized.turn.key;
+  const actorId = nativeIdByBattleKey.get(actorBattleKey);
+  if (!actorId) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
+      'normalized turn.key must map to exactly one Engine-local roster ID');
+  }
+  const actorUnit = roster.find(unit => unit.id === actorId);
+  if (!actorUnit || actorUnit.side !== normalized.turn.side
+      || normalized.turn.side !== myBattleSide) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH',
+      'normalized turn.key must resolve to a roster row on the authenticated viewer turn side');
+  }
+  // Mode is derived only for exact complete 1v1 or 5v5 roster shapes. Other
+  // roster sizes remain unclassified; no page-layout hint or inferred mode is
+  // promoted into the native decision context.
+  const sideCounts = { ally: 0, enemy: 0 };
+  for (const unit of roster) {
+    if (!Object.prototype.hasOwnProperty.call(sideCounts, unit.side)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID',
+        'native Engine roster side must be ally or enemy');
+    }
+    sideCounts[unit.side] += 1;
+  }
+  const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
+    : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
+  const context = mode ? { mode } : {};
+
+  return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
+}
+
+module.exports = {
+  resolveGameClientSkillTargetType,
+  captureGameClientCostFieldEvidence,
+  resolveGameClientMatchIdentity,
+  normalizeGameClientBattleState,
+  buildGameClientNativeEngineInput,
+  createGameClientRuntimeSkillInventoryProvider,
+  readNormalizedR244SourceFieldState,
+  readNormalizedR244SkillInventoryObservation,
+  readNormalizedR244EffectMemberObservations,
+  readNormalizedR244CurrentViewerBinding
+};
+

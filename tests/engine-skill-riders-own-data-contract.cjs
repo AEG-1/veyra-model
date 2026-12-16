@@ -1,0 +1,420 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function fighter({ id, side, className = 'Paladin', hp = 100000, resource = 25,
+  advancedResourceName = side === 'ally' ? 'Focus' : 'Oath' }) {
+  return api.effects.makeCombatant({
+    id, side, class: className,
+    maxHP: 100000, hp, shield: 0,
+    attackCore: 1600, attackEquipment: 320,
+    defenseCore: 500, defenseEquipment: 100,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, resource, resourceMax: 100,
+    advancedResourceName,
+    tokens: 100, tokensMax: 100, chaosMarks: 0
+  });
+}
+
+function makeExchange(skillName, riders, skillRecord = { name: skillName, riders }) {
+  const attacker = fighter({ id: 'skill-rider-attacker', side: 'ally', className: 'Assassin' });
+  const defender = fighter({ id: 'skill-rider-defender', side: 'enemy' });
+  const before = structuredClone([attacker, defender]);
+  return {
+    attacker,
+    defender,
+    before,
+    run() {
+      return api.engine.resolveAttack({
+        attacker,
+        defender,
+        skill: skillRecord,
+        eventKey: 'skill-riders-own-data-contract',
+        rng: new api.triggers.RandomStream(55801),
+        combatants: [attacker, defender],
+        procConfig: [],
+        riderOutcomes: {},
+        resourceTransition: null
+      });
+    },
+    assertUnchanged(message) {
+      assert.deepEqual([attacker, defender], before, message);
+    }
+  };
+}
+
+function expectInvalid(exchange, field, message = 'caller-supplied skill rider input must fail before mutation') {
+  assert.throws(
+    () => exchange.run(),
+    error => error.code === 'STRATEGY_SKILL_RIDERS_INVALID'
+      && error.field === field
+      && error.message === 'Skill rider ' + field + ' must be an own data value of its catalog type'
+  );
+  exchange.assertUnchanged(message);
+}
+
+// getSkill() computes these three convenience flags before returning its
+// skill record. They must be included in the same pre-getSkill snapshot.
+for (const field of ['noBarBonus', 'pierce', 'fullBarMultiplier']) {
+  let getterCalls = 0;
+  const riders = {};
+  Object.defineProperty(riders, field, {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled early rider getter');
+    }
+  });
+  const exchange = makeExchange('Slash', riders);
+  expectInvalid(exchange, field);
+  assert.equal(getterCalls, 0, field + ' must not be read by getSkill before snapshot');
+}
+
+// The riders container itself is also required to be an own data property.
+// Otherwise getSkill's object spread would invoke this accessor before the
+// nested snapshot could validate it.
+{
+  let getterCalls = 0;
+  const skillRecord = { name: 'Death Mark' };
+  Object.defineProperty(skillRecord, 'riders', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled skill.riders getter');
+    }
+  });
+  const exchange = makeExchange('Death Mark', undefined, skillRecord);
+  expectInvalid(exchange, 'riders');
+  assert.equal(getterCalls, 0, 'skill.riders accessors must not be invoked');
+}
+
+// A revoked Proxy can throw from Array.isArray itself. Normalize that
+// reflection failure into the same fixed rider-container refusal.
+{
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  const exchange = makeExchange('Slash', revocable.proxy);
+  assert.throws(
+    () => exchange.run(),
+    error => error.code === 'STRATEGY_SKILL_RIDERS_INVALID'
+      && error.field === 'riders'
+  );
+  exchange.assertUnchanged();
+}
+
+// The final post-hit path used to reread this field from the original caller
+// object after the primary hit. Descriptor validation must not invoke its getter.
+{
+  let getterCalls = 0;
+  const riders = {};
+  Object.defineProperty(riders, 'applyNextCasterActionMark', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled late rider getter');
+    }
+  });
+  const exchange = makeExchange('Death Mark', riders);
+  expectInvalid(exchange, 'applyNextCasterActionMark');
+  assert.equal(getterCalls, 0, 'own rider accessors must never be invoked');
+}
+
+// An inherited supported field is not a source observation. The prototype
+// getter must not run while the Engine checks for inherited values.
+{
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'poisonAllEnemiesTurns', {
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled inherited rider getter');
+    }
+  });
+  const exchange = makeExchange('Poison Bloom', Object.create(prototype));
+  expectInvalid(exchange, 'poisonAllEnemiesTurns');
+  assert.equal(getterCalls, 0, 'inherited rider accessors must never be invoked');
+}
+
+// Object-valued payloads are rejected as data, without coercing caller hooks.
+{
+  let coercions = 0;
+  const rate = {
+    [Symbol.toPrimitive]() {
+      coercions += 1;
+      throw new Error('caller-controlled rider coercion');
+    },
+    toString() {
+      coercions += 1;
+      throw new Error('caller-controlled rider stringification');
+    }
+  };
+  const exchange = makeExchange('Black Sky Volley', { rainRate: rate });
+  expectInvalid(exchange, 'rainRate');
+  assert.equal(coercions, 0, 'object rider values must be rejected without coercion');
+}
+
+// The Proxy descriptor reflection trap may execute, but its exception is
+// normalized to the fixed field contract before participant mutation.
+{
+  const trappedFields = [];
+  const proxy = new Proxy({}, {
+    getOwnPropertyDescriptor(_target, key) {
+      trappedFields.push(key);
+      if (key === 'bonusWhenBuffRemoved') throw new Error('caller-controlled proxy descriptor trap');
+      return undefined;
+    }
+  });
+  const exchange = makeExchange('Slash', proxy);
+  expectInvalid(exchange, 'bonusWhenBuffRemoved');
+  assert.deepEqual(
+    trappedFields,
+    ['noBarBonus', 'pierce', 'fullBarMultiplier', 'bonusWhenBuffRemoved'],
+    'early getSkill snapshot validates its derived flags before the requested late rider'
+  );
+}
+
+// The has-reflection path is separately guarded when an own descriptor is
+// absent and a Proxy reports inherited-property presence.
+{
+  let descriptorCalls = 0;
+  let hasCalls = 0;
+  const proxy = new Proxy({}, {
+    getOwnPropertyDescriptor() {
+      descriptorCalls += 1;
+      return undefined;
+    },
+    has(_target, key) {
+      hasCalls += 1;
+      if (key === 'applyNextCasterActionMark') throw new Error('caller-controlled proxy has trap');
+      return false;
+    }
+  });
+  const exchange = makeExchange('Death Mark', proxy);
+  expectInvalid(exchange, 'applyNextCasterActionMark');
+  assert.equal(descriptorCalls, 31);
+  assert.equal(hasCalls, 31);
+}
+
+// Fireball keeps its established source-specific rate diagnostic rather than
+// leaking this boundary's generic rider code.
+{
+  const riders = {};
+  Object.defineProperty(riders, 'splashRate', {
+    enumerable: true,
+    get() {
+      throw new Error('caller-controlled Fireball rate getter');
+    }
+  });
+  const exchange = makeExchange('Fireball', riders);
+  assert.throws(
+    () => exchange.run(),
+    error => error.code === 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID'
+      && error.field === 'splashRate'
+      && error.message === 'Fireball splashRate must be an own data property'
+  );
+  exchange.assertUnchanged();
+}
+
+// Finite own-data catalog values still drive the real post-hit mark consumer.
+{
+  const exchange = makeExchange('Death Mark', { applyNextCasterActionMark: 0.25 });
+  const result = exchange.run();
+  assert.ok(result && Array.isArray(result.riderEvents));
+  const mark = exchange.defender.targetMarks.find(row => row.applierId === exchange.attacker.id);
+  assert.ok(mark);
+  assert.equal(mark.multiplier, 1.25);
+  assert.equal(mark.turns, 1);
+  assert.equal(mark.source, 'Death Mark');
+}
+
+// Unknown, unconsumed extension keys remain ignored. The snapshot deliberately
+// covers only fields this Engine entry point reads.
+{
+  let ignoredGetterCalls = 0;
+  const riders = { applyNextCasterActionMark: 0.25 };
+  Object.defineProperty(riders, 'futureUnconsumedField', {
+    enumerable: true,
+    get() {
+      ignoredGetterCalls += 1;
+      throw new Error('unconsumed extension field must remain ignored');
+    }
+  });
+  const exchange = makeExchange('Death Mark', riders);
+  exchange.run();
+  assert.equal(ignoredGetterCalls, 0);
+  assert.equal(exchange.defender.targetMarks[0].multiplier, 1.25);
+}
+
+
+function descriptorSnapshot(unit) {
+  return Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.enumerable, descriptor.writable,
+        descriptor.configurable, structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+        descriptor.get, descriptor.set];
+  });
+}
+
+// Direct Runic and Runebound actions must establish the descriptor-safe ledger
+// boundary before legacy residual checks inspect typed shield sources. The
+// Runic case also uses a resource transition, whose preview must not spread the
+// full combatant and invoke unrelated shield-ledger getters.
+for (const row of [
+  {
+    label: 'Runic Momentum',
+    skillName: 'Power Slash',
+    resource: 100,
+    advancedResourceName: 'Runic Energy',
+    resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+  },
+  {
+    label: 'Runebound Slash',
+    skillName: 'Runebound Slash',
+    resource: 25,
+    advancedResourceName: 'Focus',
+    resourceTransition: null
+  }
+]) {
+  const attacker = fighter({
+    id: 'shield-engine-entry-attacker-' + row.label,
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: row.resource,
+    advancedResourceName: row.advancedResourceName
+  });
+  const defender = fighter({
+    id: 'shield-engine-entry-defender-' + row.label,
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let getterCalls = 0;
+  const hostileGetter = function () {
+    getterCalls += 1;
+    defender.hp = 1;
+    attacker.shield = 1000;
+    return null;
+  };
+  Object.defineProperty(attacker, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get: hostileGetter
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: row.skillName },
+    eventKey: 'shield-engine-entry-own-accessor-' + row.label,
+    rng: new api.triggers.RandomStream(row.label === 'Runic Momentum' ? 55811 : 55812),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: row.resourceTransition
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === 'radiantGuardShieldLayer'
+    && error.reason === 'own_accessor',
+  row.label + ' resolveAttack must reject its own shield-ledger accessor before a legacy layer read');
+  assert.equal(getterCalls, 0,
+    row.label + ' resolveAttack must not execute the own shield-ledger getter');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    row.label + ' resolveAttack must leave the full attacker/defender descriptors and state unchanged');
+}
+
+// Runic/Runebound formula paths must use their descriptor-captured attacker
+// view all the way through formula validation. A valid outer Proxy allows
+// own-descriptor reads but rejects ordinary Get and ownKeys operations.
+for (const row of [
+  {
+    label: 'Runic Momentum',
+    skillName: 'Power Slash',
+    resource: 100,
+    advancedResourceName: 'Runic Energy',
+    layerField: 'runicMomentumLayer',
+    residualCode: 'STRATEGY_RUNIC_MOMENTUM_RESIDUAL_EXPIRY_UNRESOLVED',
+    resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true },
+    layer: id => ({
+      remaining: 100,
+      grantedTotal: 100,
+      applierId: id,
+      expiryClock: 'unresolved_at_recipient_owner_turn_start'
+    })
+  },
+  {
+    label: 'Runebound Slash',
+    skillName: 'Runebound Slash',
+    resource: 25,
+    advancedResourceName: 'Focus',
+    layerField: 'runeboundSlashLayer',
+    residualCode: 'STRATEGY_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
+    resourceTransition: null,
+    layer: id => ({
+      remaining: 100,
+      grantedTotal: 100,
+      applierId: id,
+      expiryClock: 'unresolved_at_recipient_owner_turn_start'
+    })
+  }
+]) {
+  const attackerId = 'shield-engine-proxy-attacker-' + row.label;
+  const rawAttacker = fighter({
+    id: attackerId,
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: row.resource,
+    advancedResourceName: row.advancedResourceName
+  });
+  const defender = fighter({
+    id: 'shield-engine-proxy-defender-' + row.label,
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  rawAttacker.shield = 100;
+  rawAttacker[row.layerField] = row.layer(attackerId);
+  let getTrapCalls = 0;
+  let ownKeysTrapCalls = 0;
+  let descriptorTrapCalls = 0;
+  const attackerProxy = new Proxy(rawAttacker, {
+    get(_target, property) {
+      getTrapCalls += 1;
+      throw new Error('unexpected pre-commit attacker [[Get]]: ' + String(property));
+    },
+    ownKeys() {
+      ownKeysTrapCalls += 1;
+      throw new Error('unexpected pre-commit attacker [[OwnPropertyKeys]]');
+    },
+    getOwnPropertyDescriptor(target, property) {
+      descriptorTrapCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  const before = [descriptorSnapshot(rawAttacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker: attackerProxy,
+    defender,
+    skill: { name: row.skillName },
+    eventKey: 'shield-engine-entry-proxy-' + row.label,
+    rng: new api.triggers.RandomStream(row.label === 'Runic Momentum' ? 55813 : 55814),
+    combatants: [attackerProxy, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: row.resourceTransition
+  }), error => error.code === row.residualCode
+    && error.unitId === attackerId,
+  row.label + ' must reject the unresolved existing source layer from the detached formula state');
+  assert.ok(descriptorTrapCalls > 0,
+    row.label + ' must read the input only through own data descriptors');
+  assert.equal(getTrapCalls, 0,
+    row.label + ' must not perform any ordinary read through the original attacker Proxy');
+  assert.equal(ownKeysTrapCalls, 0,
+    row.label + ' must not spread/enumerate the original attacker Proxy');
+  assert.deepEqual([descriptorSnapshot(rawAttacker), descriptorSnapshot(defender)], before,
+    row.label + ' preflight must not mutate the original attacker or defender');
+}
+
+
+console.log('Engine skill-rider own-data snapshot contract passed: late own/inherited accessors, coercion objects and Proxy reflection exceptions reject before mutation; Fireball diagnostics, valid catalog marks and ignored extension keys remain compatible');

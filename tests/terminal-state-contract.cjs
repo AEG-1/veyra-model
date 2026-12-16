@@ -1,0 +1,305 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+global.nativeRequire = require;
+global.__nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+
+const { evaluateTerminalState } = require('../src/core/terminal_state.js');
+const { createVacantSlot } = require('../src/core/roster_slots.js');
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
+
+assert.equal(Counterfactual.SIMULATION_VERSION, 'r421_rampage_howl_captured_modifier_variants_v1',
+  'the action-comparison receipt extension does not change the pinned simulator mechanics version');
+assert.equal(Counterfactual.ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION, 'r273_action_terminal_receipt_v2',
+  'the new unresolved-terminal representation has its own configuration identity');
+
+function knownOutcome(terminal) {
+  return Counterfactual.resolveKnownTerminalOutcome(terminal, {
+    branchId: 'terminal-state-contract-fixture',
+    actionCount: 2
+  });
+}
+function assertUnknownOutcome(terminal) {
+  assert.throws(
+    () => knownOutcome(terminal),
+    error => error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN'
+  );
+}
+
+const activeRoster = [
+  { id: 'a1', side: 'ally', alive: true, hp: 75 },
+  { id: 'a2', side: 'ally', alive: false, hp: 0 },
+  { id: 'e1', side: 'enemy', alive: true, hp: 1 }
+];
+const active = evaluateTerminalState({ combatants: activeRoster });
+assert.deepEqual(active, {
+  terminal: false,
+  reason: null,
+  winnerSide: null,
+  draw: false,
+  aliveBySide: { ally: 1, enemy: 1 }
+});
+
+const enemyElimination = evaluateTerminalState({
+  combatants: [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'enemy', alive: false, hp: 0 }
+  ]
+});
+assert.deepEqual(enemyElimination, {
+  terminal: true,
+  reason: 'elimination',
+  winnerSide: 'ally',
+  draw: false,
+  outcomeKnown: true,
+  aliveBySide: { ally: 1, enemy: 0 }
+});
+assert.deepEqual(knownOutcome(enemyElimination), {
+  winnerSide: 'ally',
+  draw: false,
+  outcomeKnown: true,
+  reason: 'elimination'
+});
+
+const allyElimination = evaluateTerminalState({
+  combatants: [
+    { side: 'ally', alive: false, hp: 0 },
+    { side: 'enemy', alive: true, hp: 2 }
+  ]
+});
+assert.equal(allyElimination.winnerSide, 'enemy');
+assert.equal(knownOutcome(allyElimination).winnerSide, 'enemy');
+
+const simultaneousElimination = evaluateTerminalState({
+  combatants: [
+    { side: 'ally', alive: false, hp: 0 },
+    { side: 'enemy', alive: false, hp: 0 }
+  ]
+});
+assert.equal(simultaneousElimination.terminal, true);
+assert.equal(simultaneousElimination.winnerSide, null);
+assert.equal(simultaneousElimination.draw, null);
+assert.equal(simultaneousElimination.outcomeKnown, false);
+assertUnknownOutcome(simultaneousElimination);
+assert.deepEqual(Counterfactual.resolveActionComparisonTerminalOutcome(simultaneousElimination, {
+  branchId: 'terminal-state-contract-fixture',
+  actionCount: 2
+}), {
+  winnerSide: null,
+  draw: null,
+  outcomeKnown: false,
+  reason: 'simultaneous_elimination'
+}, 'action comparison retains a complete explicit-unknown terminal receipt without inventing utility');
+assert.throws(() => Counterfactual.resolveActionComparisonTerminalOutcome({
+  ...simultaneousElimination,
+  draw: false
+}, { branchId: 'malformed-unknown-branch', actionCount: 2 }),
+error => error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+'unknown winner with a contradictory draw value remains rejected');
+assert.throws(() => Counterfactual.resolveActionComparisonTerminalOutcome({
+  ...simultaneousElimination,
+  winnerSide: 'ally'
+}, { branchId: 'malformed-unknown-branch', actionCount: 2 }),
+error => error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+'unknown outcome cannot carry a fabricated winner');
+const candidateRanking = Counterfactual.rankActionComparisonCandidates([
+  { actionKey: 'known-win', outcomeKnown: true, winnerSide: 'ally', draw: false, terminalUtility: 1 },
+  { actionKey: 'unknown-sibling', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null },
+  { actionKey: 'known-loss', outcomeKnown: true, winnerSide: 'enemy', draw: false, terminalUtility: 0 }
+]);
+assert.deepEqual(candidateRanking.rankedActions.map(row => ({
+  actionKey: row.actionKey, rank: row.rank, regretFromBest: row.regretFromBest
+})), [
+  { actionKey: 'known-win', rank: 1, regretFromBest: 0 },
+  { actionKey: 'known-loss', rank: 2, regretFromBest: 1 },
+  { actionKey: 'unknown-sibling', rank: null, regretFromBest: null }
+], 'unknown candidate outcomes are not assigned numeric ranks or regret');
+assert.deepEqual(candidateRanking.recommendation, {
+  status: 'unresolved_terminal_outcomes',
+  actionKeys: [],
+  unresolvedActionKeys: ['unknown-sibling']
+}, 'one unresolved candidate prevents a global recommendation');
+const allUnknownRanking = Counterfactual.rankActionComparisonCandidates([
+  { actionKey: 'unknown-b', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null },
+  { actionKey: 'unknown-a', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null }
+]);
+assert.deepEqual(allUnknownRanking.recommendation, {
+  status: 'unresolved_terminal_outcomes',
+  actionKeys: [],
+  unresolvedActionKeys: ['unknown-a', 'unknown-b']
+}, 'an all-unknown candidate set has no recommendation or synthesized utility');
+
+const capturedWinner = evaluateTerminalState({
+  matchEnded: true,
+  winnerSide: 'enemy'
+});
+assert.deepEqual(capturedWinner, {
+  terminal: true,
+  reason: 'captured_match_terminal',
+  winnerSide: 'enemy',
+  draw: false,
+  outcomeKnown: true
+});
+assert.deepEqual(knownOutcome(capturedWinner), {
+  winnerSide: 'enemy',
+  draw: false,
+  outcomeKnown: true,
+  reason: 'captured_match_terminal'
+});
+
+const capturedDraw = evaluateTerminalState({
+  matchEnded: true,
+  winnerSide: null,
+  explicitDraw: true
+});
+assert.deepEqual(capturedDraw, {
+  terminal: true,
+  reason: 'captured_match_draw',
+  winnerSide: null,
+  draw: true,
+  outcomeKnown: true
+});
+assert.deepEqual(knownOutcome(capturedDraw), {
+  winnerSide: 'draw',
+  draw: true,
+  outcomeKnown: true,
+  reason: 'captured_match_draw'
+});
+
+// A terminal flag without a canonical winner or an explicit draw is not a
+// loss, win or draw. In particular, null/empty historical winner values are
+// not promoted to a draw.
+for (const winnerSide of [null, '']) {
+  const unknownCapture = evaluateTerminalState({ matchEnded: true, winnerSide });
+  assert.equal(unknownCapture.outcomeKnown, false);
+  assertUnknownOutcome(unknownCapture);
+}
+const nonBooleanDraw = { ...capturedDraw, draw: null };
+assertUnknownOutcome(nonBooleanDraw);
+assertUnknownOutcome({ ...capturedDraw, reason: 'captured_match_terminal' });
+assertUnknownOutcome({ ...capturedWinner, winnerSide: 'draw' });
+assertUnknownOutcome({ ...capturedWinner, draw: null });
+assertUnknownOutcome({ ...capturedWinner, outcomeKnown: false });
+
+// The explicit captured-end flag is an exact boolean, not truthiness. When it
+// is not literal true, validated combatant elimination remains authoritative.
+const truthyFlagOnly = evaluateTerminalState({
+  combatants: [
+    { side: 'ally', alive: false, hp: 0 },
+    { side: 'enemy', alive: true, hp: 1 }
+  ],
+  matchEnded: 1,
+  winnerSide: 'ally'
+});
+assert.equal(truthyFlagOnly.winnerSide, 'enemy');
+
+// A side absent from the roster is missing input, not an eliminated side.
+// Preserve a terminal winner only when both side partitions are represented,
+// including defeated rows for a side that has been eliminated.
+for (const incompleteRoster of [
+  [{ side: 'ally', alive: true, hp: 10 }],
+  [{ side: 'enemy', alive: true, hp: 10 }],
+  [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'ally', alive: false, hp: 0 }
+  ]
+]) {
+  assert.throws(
+    () => evaluateTerminalState({ combatants: incompleteRoster }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+  );
+}
+
+// Vacant initiative slots are not real participants and cannot stand in
+// for an eliminated or missing team. A side must contain at least one real
+// combatant before terminal elimination can be inferred.
+const vacantSide = side => Array.from({ length: 5 }, (_, index) =>
+  createVacantSlot(side, index + 1));
+const realSide = (side, alive) => Array.from({ length: 5 }, (_, index) => ({
+  id: side + '-real-' + (index + 1),
+  side,
+  position: index + 1,
+  alive,
+  hp: alive ? 10 : 0
+}));
+for (const roster of [
+  [...vacantSide('ally'), ...realSide('enemy', true)],
+  [...realSide('ally', true), ...vacantSide('enemy')]
+]) {
+  assert.throws(
+    () => evaluateTerminalState({ combatants: roster }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+  );
+}
+
+// A padded 5v5 roster with one genuine defeated combatant and one genuine
+// survivor still resolves elimination; the remaining empty positions are
+// inert and do not alter the winner or alive counts.
+const paddedElimination = evaluateTerminalState({
+  combatants: [
+    { id: 'ally-defeated', side: 'ally', position: 1, alive: false, hp: 0 },
+    ...[2, 3, 4, 5].map(position => createVacantSlot('ally', position)),
+    { id: 'enemy-survivor', side: 'enemy', position: 1, alive: true, hp: 10 },
+    ...[2, 3, 4, 5].map(position => createVacantSlot('enemy', position))
+  ]
+});
+assert.deepEqual(paddedElimination, {
+  terminal: true,
+  reason: 'elimination',
+  winnerSide: 'enemy',
+  draw: false,
+  outcomeKnown: true,
+  aliveBySide: { ally: 0, enemy: 1 }
+});
+
+// A malformed placeholder that carries live HP cannot be reclassified as a
+// real combatant or accepted as an inert vacancy.
+const liveVacancy = { ...createVacantSlot('ally', 1), alive: true, hp: 1 };
+assert.throws(
+  () => evaluateTerminalState({ combatants: [
+    liveVacancy,
+    { id: 'enemy-survivor', side: 'enemy', alive: true, hp: 10 }
+  ] }),
+  error => error.code === 'ENGINE_TERMINAL_VACANCY_STATE_INVALID'
+);
+
+// A supplied vacancy marker is a typed contract, not a truthy flag. Reject
+// string, numeric and null marker values even when the remaining row looks inert.
+for (const slotVacant of ['true', 1, null]) {
+  const malformedMarker = { ...createVacantSlot('ally', 1), slotVacant };
+  assert.throws(
+    () => evaluateTerminalState({ combatants: [
+      malformedMarker,
+      { id: 'enemy-survivor', side: 'enemy', alive: true, hp: 10 }
+    ] }),
+    error => error.code === 'ENGINE_TERMINAL_VACANCY_STATE_INVALID'
+  );
+}
+
+// Captured terminal outcomes remain independently authoritative.
+assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
+
+assert.throws(() => evaluateTerminalState({ combatants: [] }), /nonempty array/);
+assert.throws(() => evaluateTerminalState({ combatants: null }), /nonempty array/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'spectator', alive: true, hp: 1 }] }), /side ally\|enemy/);
+assert.throws(() => evaluateTerminalState({ combatants: [null] }), /side ally\|enemy/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: 1, hp: 1 }] }), /boolean alive and finite nonnegative hp/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: Number.NaN }] }), /boolean alive and finite nonnegative hp/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: -1 }] }), /boolean alive and finite nonnegative hp/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: 0 }] }), /alive flag conflicts with HP/);
+assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: 1 }] }), /alive flag conflicts with HP/);
+
+assert.throws(() => evaluateTerminalState({
+  matchEnded: true,
+  winnerSide: 'draw'
+}), /winnerSide must be ally, enemy, null, or empty/);
+assert.throws(() => evaluateTerminalState({
+  matchEnded: true,
+  winnerSide: 'ally',
+  explicitDraw: true
+}), /cannot also have a winning side/);
+
+process.stdout.write('Plan 07 terminal predicate and terminal outcome resolver contract passed\\n');

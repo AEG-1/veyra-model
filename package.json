@@ -1,0 +1,31 @@
+{
+  "name": "veyra-modular-engine",
+  "version": "0.0.0-r508",
+  "private": true,
+  "description": "Modular VEYRA headless decision Engine source and build system",
+  "scripts": {
+    "build:headless": "node scripts/build-headless-runtime.js headless",
+    "build:decision": "node scripts/build-headless-runtime.js decision",
+    "build:release": "node scripts/build-release.js",
+    "test:smoke": "node scripts/run-test-groups.js all",
+    "verify:source": "node tests/verify-source-integrity-contract.cjs && node scripts/verify-source-integrity.js",
+    "build:kernel": "node scripts/build-headless-runtime.js kernel",
+    "test:browser": "node tests/browser-decision-kernel-smoke.cjs",
+    "test:inference": "node tests/model-inference-equivalence.cjs",
+    "test:ui": "node tests/ui-panel-smoke.cjs",
+    "audit:structure": "node scripts/audit-repository-structure.js",
+    "audit:structure:json": "node scripts/audit-repository-structure.js --json",
+    "build:userscript:shadow": "node scripts/build-userscript.js",
+    "build:verify": "node scripts/verify-build-artifacts.js",
+    "build:refresh": "node scripts/refresh-build-artifacts.js",
+    "test:mechanics": "node scripts/run-test-groups.js mechanics",
+    "test:action-runtime": "node scripts/run-test-groups.js action-runtime",
+    "test:browser-userscript": "node scripts/run-test-groups.js browser-userscript",
+    "test:training-evaluation": "node scripts/run-test-groups.js training-evaluation",
+    "test:historical-data": "node scripts/run-test-groups.js historical-data",
+    "test:repository-build-integrity": "node scripts/run-test-groups.js repository-build-integrity"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

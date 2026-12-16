@@ -1,0 +1,1751 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+global.__require = id => require(path.resolve(__dirname, '..', id));
+
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
+
+function battlePayload() {
+  return {
+    ok: true,
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      skills: [{
+        id: 'live-skill-1',
+        name: 'Slash',
+        target: 'enemy',
+        cost: 0,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: {
+        players_by_num: {
+          '1': {
+            key: 'ally:1',
+            user_id: 'u-1',
+            alive: true,
+            hp: 100,
+            hp_max: 100,
+            tokens: 0,
+            tokens_max: 40,
+            advanced_resource: 0,
+            advanced_resource_max: 100,
+            advanced_class_name: 'Warrior',
+            advanced_resource_name: 'Rage',
+            effects: []
+          }
+        }
+      },
+      enemy: {
+        players_by_num: {
+          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage' }
+        }
+      }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+}
+
+function normalize(payload) {
+  return gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+}
+
+function assertRefused(payload, path, expectedValueType, expectedCode = 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') {
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === expectedCode
+      && (path == null || error.path === path)
+      && (expectedValueType == null || error.valueType === expectedValueType),
+    path + ' must be rejected by its fixed own-data diagnostic'
+  );
+}
+
+function attachGetter(record, field, counter, value = undefined) {
+  Object.defineProperty(record, field, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      counter.count += 1;
+      return value;
+    }
+  });
+}
+
+function coercionSentinel(counter, label) {
+  return {
+    [Symbol.toPrimitive]() {
+      counter.count += 1;
+      throw new Error(label + ' coercion must not execute');
+    },
+    toString() {
+      counter.count += 1;
+      throw new Error(label + ' string conversion must not execute');
+    },
+    valueOf() {
+      counter.count += 1;
+      throw new Error(label + ' numeric conversion must not execute');
+    }
+  };
+}
+
+// A normal JSON-shaped roster keeps the existing normalized values and
+// source-presence distinctions; the adapter does not mutate the response.
+{
+  const payload = battlePayload();
+  const before = structuredClone(payload);
+  payload.teams.ally.players_by_num['1'].effects = [{
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    turns: 0,
+    value: '0',
+    extra: true
+  }];
+  const sourceBefore = structuredClone(payload);
+  const state = normalize(payload);
+  const actor = state.teams.ally[0];
+
+  assert.equal(actor.key, 'ally:1');
+  assert.equal(actor.alive, true);
+  assert.equal(actor.hp, 100);
+  assert.equal(actor.hpMax, 100);
+  assert.equal(actor.tokens, 0);
+  assert.equal(actor.tokensFieldPresent, true);
+  assert.equal(actor.tokensFieldState, 'number_zero');
+  assert.equal(actor.tokensMax, 40);
+  assert.equal(actor.tokensMaxFieldState, 'number_positive');
+  assert.equal(actor.advancedResource, 0);
+  assert.equal(actor.advancedResourceMax, 100);
+  assert.deepEqual(actor.effects, [{
+    key: 'poison', kind: 'status', label: 'Poison', turns: 0, value: '0'
+  }]);
+  assert.deepEqual(actor.effectMemberFieldObservations, [{
+    sourceFieldStates: {
+      key: 'nonempty_string',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'number_zero',
+      value: 'nonempty_string'
+    },
+    unmodeledMemberCount: 1
+  }]);
+  assert.deepEqual(payload, sourceBefore);
+  assert.ok(before, 'the fixture is a JSON-shaped response');
+}
+
+// The controlled skill inventory is exposed to the belief provider only
+// through an R244-owned WeakMap sidecar on the exact normalized response object.
+{
+  const payload = battlePayload();
+  const before = structuredClone(payload);
+  const normalized = normalize(payload);
+  const observation = gameClientState.readNormalizedR244SkillInventoryObservation(normalized);
+  const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalized);
+  assert.ok(observation, 'a verified living current-account turn owns a private skill snapshot');
+  assert.deepEqual(viewerBinding, {
+    source: 'r244_same_response_turn_binding',
+    currentViewerTurnVerified: true,
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    unitKey: 'ally:1',
+    side: 'ally',
+    actorId: 'game-client:ally:1'
+  });
+  assert.equal(Object.isFrozen(viewerBinding), true,
+    'the current-viewer identity is a normalizer-owned immutable capability');
+  normalized.turn.key = 'enemy:1';
+  normalized.turn.side = 'enemy';
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized).unitKey, 'ally:1',
+    'mutating the public normalized projection cannot rewrite the private actor binding');
+  normalized.turn.key = 'ally:1';
+  normalized.turn.side = 'ally';
+  assert.deepEqual({
+    schemaVersion: observation.schemaVersion,
+    source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
+    matchId: observation.matchId,
+    turnNo: observation.turnNo,
+    lastLogId: observation.lastLogId,
+    actorUnitKey: observation.actorUnitKey,
+    actorSide: observation.actorSide,
+    sourceFieldState: observation.sourceFieldState
+  }, {
+    schemaVersion: '1.0.0',
+    source: 'r244_normalized_me_skills',
+    sourceEndpoint: 'pvp_battle_state.php',
+    sourcePath: 'me.skills',
+    temporalScope: 'current_same_response_actor_inventory',
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    actorUnitKey: 'ally:1',
+    actorSide: 'ally',
+    sourceFieldState: 'nonempty_array'
+  });
+  assert.equal(observation.skills[0].name, 'Slash');
+  assert.deepEqual(payload, before, 'R244 sidecar construction must not mutate the raw response');
+  assert.equal(Object.isFrozen(observation), true);
+  assert.equal(Object.isFrozen(observation.skills), true);
+  assert.equal(Object.isFrozen(observation.skills[0]), true);
+  normalized.me.skills[0].name = 'caller-mutated-copy';
+  assert.equal(observation.skills[0].name, 'Slash',
+    'trusted inventory is an immutable snapshot, not the public mutable normalized row');
+
+  const copiedState = { ...normalized };
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(copiedState), null,
+    'copying visible normalized fields cannot forge the private R244 capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(copiedState), null,
+    'copying visible normalized fields cannot forge public effect provenance');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(copiedState), null,
+    'copying visible normalized fields cannot forge the current-viewer identity capability');
+
+  const wrongTurnPayload = battlePayload();
+  wrongTurnPayload.turn.user_id = 'another-account';
+  const wrongTurn = normalize(wrongTurnPayload);
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue an inventory capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a response-bound roster capability');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a current-viewer identity capability');
+
+  const inventoryDisabled = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    includeSkillInventory: false
+  });
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(inventoryDisabled), null,
+    'normalization that excludes skills cannot issue an inventory capability');
+  const effects = gameClientState.readNormalizedR244EffectMemberObservations(inventoryDisabled);
+  assert.ok(effects,
+    'excluding private skills does not suppress public same-response roster effect provenance');
+  assert.equal(effects.source, 'r244_normalized_roster_effect_members');
+  assert.equal(effects.actors.find(row => row.actorUnitKey === 'ally:1').effectsFieldState,
+    'empty_array');
+  const inventoryDisabledBinding =
+    gameClientState.readNormalizedR244CurrentViewerBinding(inventoryDisabled);
+  assert.deepEqual(inventoryDisabledBinding, viewerBinding,
+    'disabling optional private skill projection preserves the independent exact viewer-turn capability');
+}
+
+// R245 must use the same descriptor/value observation made by R244. A
+// mutable Proxy descriptor cannot change a source field's knownness between
+// normalization and Native projection, and the Native bridge must not invoke
+// a second getter/read from the raw response row.
+for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] of [
+  ['hp', 'hp', 'hp', 100, 'number_positive'],
+  ['hp_max', 'hpMax', 'maxHP', 100, 'number_positive'],
+  ['shield', 'shield', 'shield', 7, 'number_positive'],
+  ['tokens', 'tokens', 'tokens', 0, 'number_zero'],
+  ['tokens_max', 'tokensMax', 'tokensMax', 40, 'number_positive'],
+  ['advanced_resource', 'advancedResource', 'resource', 0, 'number_zero'],
+  ['advanced_resource_max', 'advancedResourceMax', 'resourceMax', 100, 'number_positive']
+]) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row[rawField] = sourceValue;
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === rawField) {
+        descriptorReads += 1;
+        if (descriptorReads > 1) {
+          return {
+            configurable: true,
+            enumerable: true,
+            get() {
+              getterReads += 1;
+              return null;
+            }
+          };
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === rawField) {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the raw source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor[nativeField], sourceValue,
+    rawField + ' Native value must derive from the descriptor snapshot');
+  assert.equal(actor.sourceFieldStates[rawField], expectedState,
+    rawField + ' knownness must derive from the same descriptor snapshot');
+  assert.equal(descriptorReads, 1, rawField + ' descriptor must be inspected once');
+  assert.equal(getterReads, 0, rawField + ' raw getter must not execute');
+}
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_class_name = '';
+  row.role = 'Warrior';
+  let descriptorReads = 0;
+  let getterReads = 0;
+  const proxiedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'role') {
+        descriptorReads += 1;
+        if (descriptorReads > 1) return undefined;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'role') {
+        getterReads += 1;
+        throw new Error('Native projection must not re-read the role source field');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  payload.teams.ally.players_by_num['1'] = proxiedRow;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(actor.sourceFieldStates.role, 'nonempty_string');
+  assert.equal(descriptorReads, 1, 'fallback role descriptor must be inspected once');
+  assert.equal(getterReads, 0, 'fallback role getter must not execute');
+}
+
+// Native-only state evidence must not widen the stable R244 public status map.
+{
+  const normalized = normalize(battlePayload());
+  const actor = normalized.teams.ally.find(unit => unit.key === 'ally:1');
+  assert.ok(actor && actor.sourceFieldStates);
+  assert.deepEqual({ ...actor.sourceFieldStates }, {
+    hp: 'number_positive',
+    alive: 'boolean_true',
+    hp_max: 'number_positive',
+    shield: 'absent',
+    reviveShieldAmount: 'absent',
+    reviveShieldTurns: 'absent'
+  });
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(actor, 'tokens'),
+    'uninspectable',
+    'Native-only token provenance stays outside the public R244 status capability');
+}
+
+// The native bridge uses role only as a fallback when no advanced class
+// is available. A populated advanced_class_name must prevent role reads in
+// both normalization and source-field provenance construction.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'role'), false);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved by the native bridge');
+}
+
+// Slot accessors previously executed in Object.entries(players_by_num).
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const row = payload.teams.ally.players_by_num['1'];
+  delete payload.teams.ally.players_by_num['1'];
+  attachGetter(payload.teams.ally.players_by_num, '1', counter, row);
+  assertRefused(payload, 'teams.ally.players_by_num.1', 'accessor');
+  assert.equal(counter.count, 0);
+}
+
+// Required row identity and life state are read from descriptors, never
+// through ordinary property access.
+for (const field of ['key', 'alive']) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  attachGetter(payload.teams.ally.players_by_num['1'], field, counter,
+    field === 'key' ? 'ally:1' : true);
+  assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'accessor');
+  assert.equal(counter.count, 0, field + ' own getter must not execute');
+}
+
+// An inherited optional field is not treated as an observed value or as a
+// trustworthy absence; prototype inspection must not evaluate the getter.
+for (const field of ['hp', 'role', 'effects']) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  // role is a consumed fallback only when advanced_class_name is absent or
+  // blank; make that condition explicit before testing its inherited form.
+  if (field === 'role') row.advanced_class_name = '';
+  const inheritedValue = row[field];
+  delete row[field];
+  const prototype = Object.create(Object.getPrototypeOf(row));
+  const counter = { count: 0 };
+  attachGetter(prototype, field, counter, inheritedValue);
+  Object.setPrototypeOf(row, prototype);
+  assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'inherited');
+  assert.equal(counter.count, 0, field + ' inherited getter must not execute');
+}
+
+// A nonblank advanced class makes role an unconsumed fallback, so even an
+// accessor descriptor must remain unobserved by ordinary normalization.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const normalized = normalize(payload);
+  assert.equal(normalized.teams.ally[0].advancedClassName, 'Warrior');
+  assert.equal(normalized.teams.ally[0].role, null);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved');
+}
+
+// Own optional accessors and effect-member accessors are refused before the
+// normalized value can be consumed.
+for (const field of ['hp', 'username', 'advanced_resource', 'effects']) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  attachGetter(payload.teams.enemy.players_by_num['1'], field, counter,
+    field === 'effects' ? [] : 7);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.' + field, 'accessor');
+  assert.equal(counter.count, 0, field + ' own getter must not execute');
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    value: '2'
+  }];
+  attachGetter(payload.teams.enemy.players_by_num['1'].effects[0],
+    'turns', counter, 2);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'accessor');
+  assert.equal(counter.count, 0, 'effect member getter must not execute');
+}
+
+// Array index accessors and holes cannot be evaluated or silently projected
+// as partial effect rows.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const effects = new Array(1);
+  attachGetter(effects, '0', counter, { key: 'poison' });
+  payload.teams.enemy.players_by_num['1'].effects = effects;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'accessor');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = new Array(1);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'sparse_array');
+}
+
+// Object-valued source fields cannot run caller-controlled string/numeric
+// coercion while constructing the current-viewer roster.
+// Identity objects are rejected by type before any conversion. Numeric
+// object metadata preserves the existing invalid-number diagnostic; ordinary
+// object text values use the legacy "[object Object]" result without invoking
+// the object's coercion hooks.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.ally.players_by_num['1'].key = coercionSentinel(counter, 'battle key');
+  assertRefused(payload, 'teams.ally.players_by_num.1.key', 'object');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].hp = coercionSentinel(counter, 'roster hp');
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.hp'
+  );
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].alive = coercionSentinel(counter, 'alive');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.alive', 'object');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].role = coercionSentinel(counter, 'role');
+  assert.equal(normalize(payload).teams.enemy[0].role, '[object Object]');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    label: coercionSentinel(counter, 'effect label')
+  }];
+  assert.equal(normalize(payload).teams.enemy[0].effects[0].label, '[object Object]');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    turns: coercionSentinel(counter, 'effect turns')
+  }];
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.effects[0].turns'
+  );
+  assert.equal(counter.count, 0);
+}
+
+// A Proxy may claim an ordinary object prototype and expose no coercion
+// descriptors while still trapping [[Get]]. Text and numeric projections
+// canonicalize/reject objects without invoking that trap.
+{
+  const payload = battlePayload();
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('Proxy coercion get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'].role = proxy;
+  assert.equal(normalize(payload).teams.enemy[0].role, '[object Object]');
+  assert.equal(getTrapCalls, 0);
+}
+{
+  const payload = battlePayload();
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('Proxy numeric coercion get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'].hp = proxy;
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.hp'
+  );
+  assert.equal(getTrapCalls, 0);
+}
+
+// Reflection traps are allowed to execute, but their thrown value is never
+// inspected for fields such as "code" while normalizing the failure.
+{
+  const payload = battlePayload();
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown error code getter must not execute');
+    }
+  });
+  const original = payload.teams.enemy.players_by_num['1'];
+  const proxyRow = new Proxy(original, {
+    getPrototypeOf() { throw thrown; }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxyRow;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
+}
+
+// An ordinary-looking Proxy cannot smuggle executable coercion through
+// a get trap. Canonicalization preserves the default plain-object text while
+// ensuring String() is called only on a fresh local object.
+{
+  let coercionGets = 0;
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].role = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        coercionGets += 1;
+        return () => 'Mage';
+      }
+      return undefined;
+    }
+  });
+  const state = normalize(payload);
+  assert.equal(state.teams.enemy[0].role, '[object Object]');
+  assert.equal(coercionGets, 0, 'Proxy coercion get trap must not execute');
+}
+
+// Revoked proxies make Array.isArray throw. Normalize those failures at
+// the same fixed source-field boundary for roster maps, effects arrays and
+// nested effect records instead of leaking a raw TypeError.
+for (const [target, path] of [
+  [Object.create(null), 'teams.ally.players_by_num']
+]) {
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num = revocable.proxy;
+  assertRefused(payload, path, 'reflection_error');
+}
+{
+  const revocable = Proxy.revocable([], {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = revocable.proxy;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects', 'reflection_error');
+}
+{
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = [revocable.proxy];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'reflection_error');
+}
+
+// Proxy reflection traps can execute, but their thrown values must be
+// normalized without property reads or coercion.
+{
+  let ownKeysTraps = 0;
+  const rosterMap = new Proxy({ '1': battlePayload().teams.ally.players_by_num['1'] }, {
+    ownKeys() {
+      ownKeysTraps += 1;
+      throw new Error('roster ownKeys trap');
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num = rosterMap;
+  assertRefused(payload, 'teams.ally.players_by_num', 'reflection_error');
+  assert.equal(ownKeysTraps, 1);
+}
+{
+  let descriptorTraps = 0;
+  const row = new Proxy(battlePayload().teams.enemy.players_by_num['1'], {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTraps += 1;
+      throw new Error('row descriptor trap');
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'] = row;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.key', 'reflection_error');
+  assert.equal(descriptorTraps, 1);
+}
+
+// A reflection trap may throw a hostile object. Error normalization must
+// never read its properties while producing the fixed source-field diagnostic.
+{
+  let thrownCodeReads = 0;
+  const hostileThrownValue = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'code') {
+        thrownCodeReads += 1;
+        throw new Error('thrown error code must not be inspected');
+      }
+      return undefined;
+    }
+  });
+  const row = new Proxy(battlePayload().teams.enemy.players_by_num['1'], {
+    getPrototypeOf() {
+      throw hostileThrownValue;
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'] = row;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects', 'reflection_error');
+  assert.equal(thrownCodeReads, 0, 'arbitrary thrown value properties must not be read');
+}
+
+// Required alive presence keeps its established diagnostic, while genuinely
+// absent optional fields and the effects presence states retain their meaning.
+{
+  const missingAlive = battlePayload();
+  delete missingAlive.teams.enemy.players_by_num['1'].alive;
+  assertRefused(missingAlive, null, null, 'GAME_CLIENT_UNIT_LIFE_STATE_MISSING');
+
+  const missingOptional = battlePayload();
+  const row = missingOptional.teams.enemy.players_by_num['1'];
+  delete row.hp;
+  delete row.hp_max;
+  delete row.role;
+  delete row.effects;
+  const state = normalize(missingOptional);
+  const enemy = state.teams.enemy[0];
+  assert.equal(enemy.hp, null);
+  assert.equal(enemy.hpMax, null);
+  assert.equal(enemy.role, null);
+  assert.equal(enemy.effects, null);
+  assert.equal(enemy.effectsFieldPresent, false);
+  assert.equal(enemy.effectsFieldState, 'missing');
+}
+for (const [value, expectedState, expectedEffects] of [
+  [null, 'null', null],
+  [[], 'empty_array', []],
+  ['malformed', 'malformed_type', null]
+]) {
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = value;
+  const enemy = normalize(payload).teams.enemy[0];
+  assert.equal(enemy.effectsFieldState, expectedState);
+  assert.deepEqual(enemy.effects, expectedEffects);
+}
+
+// The same R244 normalizer also consumes top-level state containers and
+// current actor/turn metadata before it reaches the roster. Those reads must
+// use the own-data projection too; R245's later eligibility check is not a
+// substitute for safe R244 normalization.
+for (const [label, configure, expectedPath] of [
+  ['payload.ok', (payload, counter) => attachGetter(payload, 'ok', counter, true), 'battleState.ok'],
+  ['payload.match', (payload, counter) => attachGetter(payload, 'match', counter, payload.match), 'battleState.match'],
+  ['payload.me', (payload, counter) => attachGetter(payload, 'me', counter, payload.me), 'battleState.me'],
+  ['payload.turn', (payload, counter) => attachGetter(payload, 'turn', counter, payload.turn), 'battleState.turn'],
+  ['payload.viewer', (payload, counter) => attachGetter(payload, 'viewer', counter, {}), 'battleState.viewer'],
+  ['payload.teams', (payload, counter) => attachGetter(payload, 'teams', counter, payload.teams), 'battleState.teams'],
+  ['payload.last_log_id', (payload, counter) => attachGetter(payload, 'last_log_id', counter, 12), 'battleState.last_log_id'],
+  ['payload.new_logs', (payload, counter) => attachGetter(payload, 'new_logs', counter, []), 'battleState.new_logs'],
+  ['match.ended', (payload, counter) => attachGetter(payload.match, 'ended', counter, false), 'match.ended'],
+  ['match.auto_play', (payload, counter) => attachGetter(payload.match, 'auto_play', counter, false), 'match.auto_play'],
+  ['me.user_id', (payload, counter) => attachGetter(payload.me, 'user_id', counter, 'u-1'), 'me.user_id'],
+  ['me.in_match', (payload, counter) => attachGetter(payload.me, 'in_match', counter, true), 'me.in_match'],
+  ['me.alive', (payload, counter) => attachGetter(payload.me, 'alive', counter, true), 'me.alive'],
+  ['me.skills', (payload, counter) => attachGetter(payload.me, 'skills', counter, []), 'me.skills'],
+  ['turn.user_id', (payload, counter) => attachGetter(payload.turn, 'user_id', counter, 'u-1'), 'turn.user_id'],
+  ['turn.side', (payload, counter) => attachGetter(payload.turn, 'side', counter, 'ally'), 'turn.side'],
+  ['turn.key', (payload, counter) => attachGetter(payload.turn, 'key', counter, 'ally:1'), 'turn.key'],
+  ['viewer.is_party_leader', (payload, counter) => {
+    payload.viewer = {};
+    attachGetter(payload.viewer, 'is_party_leader', counter, true);
+  }, 'viewer.is_party_leader'],
+  ['teams.ally', (payload, counter) => attachGetter(payload.teams, 'ally', counter, payload.teams.ally), 'teams.ally'],
+  ['teams.ally.players_by_num', (payload, counter) => {
+    attachGetter(payload.teams.ally, 'players_by_num', counter, payload.teams.ally.players_by_num);
+  }, 'teams.ally.players_by_num']
+]) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  configure(payload, counter);
+  assertRefused(payload, expectedPath, 'accessor');
+  assert.equal(counter.count, 0, label + ' getter must not execute during R244 normalization');
+}
+
+// Skill-array accessors are rejected at their own index before normalizeSkill
+// or any candidate construction can observe them.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const descriptor = payload.me.skills[0];
+  delete payload.me.skills[0];
+  attachGetter(payload.me.skills, '0', counter, descriptor);
+  assertRefused(payload, 'me.skills[0]', 'accessor');
+  assert.equal(counter.count, 0, 'me.skills index getter must not execute');
+}
+
+// Inherited top-level containers are not a fallback for an absent own JSON
+// field, and their accessors are inspected without evaluation.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const value = payload.match;
+  delete payload.match;
+  const prototype = Object.create(Object.getPrototypeOf(payload));
+  attachGetter(prototype, 'match', counter, value);
+  Object.setPrototypeOf(payload, prototype);
+  assertRefused(payload, 'battleState.match', 'inherited');
+  assert.equal(counter.count, 0, 'inherited match getter must not execute');
+}
+
+// Identity and numeric metadata use the same safe coercion boundary.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.turn.key = coercionSentinel(counter, 'turn.key');
+  assertRefused(payload, 'turn.key', 'object');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.match.turn_no = coercionSentinel(counter, 'match.turn_no');
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'match.turn_no'
+  );
+  assert.equal(counter.count, 0);
+}
+
+// A hostile Proxy may return itself from getPrototypeOf. The own-data
+// reader must detect the identity cycle and refuse promptly rather than
+// spinning forever while searching for an absent optional row field.
+{
+  const payload = battlePayload();
+  const original = payload.teams.enemy.players_by_num['1'];
+  let proxy;
+  proxy = new Proxy(original, {
+    getPrototypeOf() {
+      return proxy;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxy;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'prototype_cycle'
+  );
+}
+
+// Even an acyclic but abnormally deep Proxy prototype chain is bounded; its
+// trap may be observed a finite number of times, but cannot make normalization
+// unbounded.
+{
+  const payload = battlePayload();
+  const original = payload.teams.enemy.players_by_num['1'];
+  let calls = 0;
+  let deepPrototype = Object.create(null);
+  for (let index = 0; index < 130; index += 1) {
+    deepPrototype = Object.create(deepPrototype);
+  }
+  const proxy = new Proxy(original, {
+    getPrototypeOf() {
+      calls += 1;
+      return deepPrototype;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxy;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'prototype_depth_limit'
+  );
+  assert.equal(calls, 1, 'only the proxy boundary should be queried before depth refusal');
+}
+
+// Every remaining array-shape decision on consumed response data uses
+// descriptor-safe normalization. A revoked Proxy must not leak a native
+// Array.isArray TypeError from viewer, skills, identity, or log fields.
+for (const [label, configure, path] of [
+  ['viewer', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.viewer = revoked.proxy;
+  }, 'battleState.viewer'],
+  ['skills', payload => {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    payload.me.skills = revoked.proxy;
+  }, 'me.skills'],
+  ['season_match', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.season_match = revoked.proxy;
+  }, 'battle-state response.season_match'],
+  ['match', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.match = revoked.proxy;
+  }, 'battle-state response.match'],
+  ['new_logs', payload => {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    payload.new_logs = revoked.proxy;
+  }, 'battleState.new_logs']
+]) {
+  const payload = battlePayload();
+  configure(payload);
+  assertRefused(payload, path, 'reflection_error');
+}
+
+// Symbols nested inside arrays would throw during Array#join coercion even
+// after object members are canonicalized. Reject them at their own path.
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].role = ['safe', Symbol('hostile-array-value')];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.role[1]', 'symbol');
+}
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].hp = [Symbol('hostile-number-value')];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.hp[0]', 'symbol');
+}
+
+// Optional layouts remain diagnostics only: revoked proxies degrade to an
+// unavailable-layout diagnostic without blocking the same-response roster.
+{
+  const payload = battlePayload();
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', allyLayout: revoked.proxy, enemyLayout: [1]
+  });
+  assert.equal(state.formationLayoutAvailable, false);
+  assert.equal(state.formationLayoutErrors.ally, 'reflection_error');
+  assert.equal(state.teams.enemy.length, 1);
+}
+
+// The shared same-response match-identity resolver is an adjacent consumer
+// of the R244 envelope. Its nested match identity descriptor reflection must
+// also normalize arbitrary Proxy failures without inspecting thrown values.
+{
+  const payload = battlePayload();
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('match identity thrown code getter must not execute');
+    }
+  });
+  const originalMatch = payload.match;
+  payload.match = new Proxy(originalMatch, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'match_id') throw thrown;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_MATCH_IDENTITY_INVALID'
+      && error.field === 'match.match_id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0,
+    'match-identity reflection failure must not inspect the thrown value');
+}
+
+
+// The R245 native Engine roster projection must preserve exact own-data Bleed
+// counters and record absence/accessor/inherited states without reading them.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.bleedStacks = 2;
+  enemyRow.bleedTurns = 8;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.bleedStacks, 2);
+  assert.equal(enemy.bleedTurns, 8);
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'number_positive');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'number_positive');
+}
+
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'absent');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'absent');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemyRow, 'bleedTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Bleed source accessor must not execute');
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'accessor');
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  Object.setPrototypeOf(enemyRow, { bleedStacks: 2 });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+}
+
+// A Proxy has trap must not be able to hide inherited status fields from
+// the native hypothesis provenance projection. Descriptor ancestry, not [[Has]],
+// determines whether a Poison/Bleed source field is inherited or absent.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(enemyRow));
+  Object.defineProperty(inheritedPrototype, 'bleedStacks', {
+    configurable: true,
+    enumerable: true,
+    value: 3,
+    writable: true
+  });
+  Object.setPrototypeOf(enemyRow, inheritedPrototype);
+  let hasCalls = 0;
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited',
+    'an inherited Bleed counter must not be downgraded to absent');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+  assert.equal(hasCalls, 0, 'status ancestry checks must not invoke Proxy has traps');
+}
+
+// Inherited skill targets must not fall through to the client default of enemy
+// when a Proxy has trap falsely reports the inherited field absent.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(skill));
+  Object.defineProperty(inheritedPrototype, 'target', {
+    configurable: true,
+    enumerable: true,
+    value: 'ally',
+    writable: true
+  });
+  Object.setPrototypeOf(skill, inheritedPrototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(() => normalize(payload), error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+    && error.path === 'me.skills[0].target'
+    && error.present === false
+    && error.valueType === 'inherited');
+  assert.equal(hasCalls, 0, 'skill target ancestry checks must not invoke Proxy has traps');
+}
+
+// Skill-target ancestry inspection must also fail closed when Proxy
+// reflection itself fails; an uninspectable target must never become "enemy".
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      throw new Error('target prototype reflection failure');
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'target reflection failure must not invoke Proxy has traps');
+}
+
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  const prototype = new Proxy(Object.getPrototypeOf(skill), {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('inherited target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.setPrototypeOf(skill, prototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'descriptor reflection failure must not invoke Proxy has traps');
+}
+
+// Own-descriptor Proxy failures must map to the skill-target diagnostic
+// instead of escaping as native reflection exceptions.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('own target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own target descriptor failure must not invoke Proxy has traps');
+}
+
+// Skill metadata descriptor failures use their established field diagnostic.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') throw new Error('own cost descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === 'me.skills[0].cost'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own skill descriptor failure must not invoke Proxy has traps');
+}
+
+// Skill-target ancestry cycles fail closed with a stable symbolic reason.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  const cyclicPrototype = new Proxy({}, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    }
+  });
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_cycle'
+  );
+  assert.equal(prototypeCalls, 2, 'prototype-cycle detection must stop at the repeated object');
+  assert.equal(hasCalls, 0, 'prototype-cycle detection must not invoke Proxy has traps');
+}
+
+// The inherited-field walk stops at its 128-link inspection cap instead of
+// following an adversarially long but otherwise ordinary prototype chain.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  let prototype = Object.create(null);
+  for (let index = 0; index < 129; index += 1) {
+    prototype = Object.create(prototype);
+  }
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return prototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_depth_limit'
+  );
+  assert.equal(prototypeCalls, 1, 'depth-limit detection must not reread the source prototype');
+  assert.equal(hasCalls, 0, 'depth-limit detection must not invoke Proxy has traps');
+}
+
+// Cost/readiness metadata share the same own-data reader. A false-negative
+// Proxy has trap cannot turn an inherited cost into an absent-field zero default.
+for (const [field, inheritedValue] of [
+  ['cost', 7],
+  ['resource_cost', 4],
+  ['requires_full_resource', 1],
+  ['advanced_skill_id', 88]
+]) {
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill[field];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(skill));
+  Object.defineProperty(inheritedPrototype, field, {
+    configurable: true,
+    enumerable: true,
+    value: inheritedValue,
+    writable: true
+  });
+  Object.setPrototypeOf(skill, inheritedPrototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === `me.skills[0].${field}`
+      && error.present === false
+      && error.valueType === 'inherited',
+    `${field}: inherited data must remain invalid when Proxy has reports absent`
+  );
+  assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
+}
+
+
+ // Native Poison/Bleed status values and source states must use the exact R244
+// descriptor snapshot. A second raw-row inspection could otherwise read a
+// changed descriptor and split the value from its knownness.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const sourceValues = {
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 8
+  };
+  const laterValues = {
+    poisonTurns: 9,
+    poisoned: false,
+    bleedStacks: 1,
+    bleedTurns: 3
+  };
+  Object.assign(enemyRow, sourceValues);
+  const descriptorReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  const getterReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        descriptorReads[key] += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: descriptorReads[key] === 1 ? sourceValues[key] : laterValues[key]
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        getterReads[key] += 1;
+        throw new Error('Native status projection must not read the raw row');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads,
+    { poisonTurns: 1, poisoned: 1, bleedStacks: 1, bleedTurns: 1 },
+    'R244 captures each Native Poison/Bleed status descriptor exactly once');
+  assert.deepEqual(getterReads,
+    { poisonTurns: 0, poisoned: 0, bleedStacks: 0, bleedTurns: 0 },
+    'Native status projection does not invoke raw-row getters');
+  for (const [field, value] of Object.entries(sourceValues)) {
+    assert.equal(nativeEnemy[field], value,
+      field + ' Native value comes from the first descriptor snapshot');
+    assert.equal(nativeEnemy.sourceFieldStates[field], value === true
+      ? 'boolean_true' : 'number_positive',
+    field + ' Native knownness comes from the same descriptor snapshot');
+  }
+}
+
+// Reflection failures while reading either Bleed counter are normalized
+// without inspecting the thrown value or leaving an incomplete roster.
+{
+  const payload = battlePayload();
+  let thrownCodeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    get() {
+      thrownCodeReads += 1;
+      throw new Error('status reflection thrown-value getter must not execute');
+    }
+  });
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'bleedStacks') throw hostileThrown;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }),
+    error => error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.bleedStacks'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(thrownCodeReads, 0);
+}
+
+// Optional prior-Revive shield state is captured from the exact response
+// through own data descriptors. It is not synthesized when absent, inherited
+// or accessor-backed, and malformed values retain their source classification.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = 0;
+  enemyRow.reviveShieldTurns = 2;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'number_zero');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0);
+  assert.equal(nativeEnemy.reviveShieldTurns, 2);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
+// Engine-facing mechanic state is copied only from R244's first-read own-data
+// snapshots. Zero/false and the Burn final-action latch tuple remain exact values.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  Object.assign(enemyRow, {
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  normalize(payload);
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  const expected = {
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
+  };
+  for (const [field, value] of Object.entries(expected)) {
+    assert.equal(nativeEnemy[field], value, field + ' must preserve its exact observed value');
+    assert.equal(nativeEnemy.sourceFieldStates[field],
+      field === 'burnDamagePenaltyActive' ? 'boolean_false'
+        : field === 'burnActionPending' ? 'boolean_true' : 'number_zero');
+  }
+}
+
+// The Native bridge preserves source knownness without invoking inherited or
+// own accessors; malformed own values are retained for the Engine preflight.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const prototype = Object.create(Object.getPrototypeOf(enemyRow));
+  let getterCalls = 0;
+  Object.defineProperties(prototype, {
+    chaosMarks: { configurable: true, enumerable: true, value: 9 },
+    stunTurns: { configurable: true, enumerable: true, get() { getterCalls += 1; return 5; } }
+  });
+  Object.setPrototypeOf(enemyRow, prototype);
+  Object.defineProperty(enemyRow, 'burnTurns', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 3; }
+  });
+  enemyRow.burnDamagePenaltyActive = 'false';
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual({
+    chaosMarks: nativeEnemy.sourceFieldStates.chaosMarks,
+    stunTurns: nativeEnemy.sourceFieldStates.stunTurns,
+    burnTurns: nativeEnemy.sourceFieldStates.burnTurns,
+    burnDamagePenaltyActive: nativeEnemy.sourceFieldStates.burnDamagePenaltyActive,
+    burnActionPending: nativeEnemy.sourceFieldStates.burnActionPending
+  }, {
+    chaosMarks: 'inherited', stunTurns: 'inherited', burnTurns: 'accessor',
+    burnDamagePenaltyActive: 'nonempty_string', burnActionPending: 'absent'
+  });
+  assert.equal(Object.hasOwn(nativeEnemy, 'chaosMarks'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'stunTurns'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'burnTurns'), false);
+  assert.equal(nativeEnemy.burnDamagePenaltyActive, 'false');
+  assert.equal(Object.hasOwn(nativeEnemy, 'burnActionPending'), false);
+  assert.equal(getterCalls, 0);
+}
+
+// Omission and inherited properties remain distinguishable. The native bridge
+// never copies inherited values or turns an absent shield clock into zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(enemyRow));
+  Object.defineProperties(inheritedPrototype, {
+    reviveShieldAmount: { configurable: true, enumerable: true, value: 0 },
+    reviveShieldTurns: { configurable: true, enumerable: true, value: 2 }
+  });
+  Object.setPrototypeOf(enemyRow, inheritedPrototype);
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'inherited');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'inherited');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'inherited');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'inherited');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldTurns'), false);
+}
+
+// Own accessors are classified without invoking either getter. A valid sibling
+// field is retained, but the accessor-backed value remains absent on Engine input.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const calls = { amount: 0, turns: 0 };
+  Object.defineProperty(enemyRow, 'reviveShieldAmount', {
+    configurable: true, enumerable: true,
+    get() { calls.amount += 1; return 0; }
+  });
+  enemyRow.reviveShieldTurns = 0;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'accessor');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_zero');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'accessor');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(nativeEnemy.reviveShieldTurns, 0);
+  assert.deepEqual(calls, { amount: 0, turns: 0 });
+}
+
+// A changing Proxy descriptor must not split R244's source-type proof from
+// the value copied into the Native Engine roster. The native bridge consumes
+// the exact first-read sidecar snapshot and never reflects these fields again.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const descriptorReads = { amount: 0, turns: 0 };
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'reviveShieldAmount') {
+        descriptorReads.amount += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.amount === 1 ? 0 : 50
+        };
+      }
+      if (key === 'reviveShieldTurns') {
+        descriptorReads.turns += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.turns === 1 ? 0 : 3
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads, { amount: 1, turns: 1 },
+    'R244 captures each optional Revive descriptor exactly once');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0,
+    'Native uses the first observed amount, not a later descriptor value');
+  assert.equal(nativeEnemy.reviveShieldTurns, 0,
+    'Native uses the first observed clock, not a later descriptor value');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+}
+
+// Malformed own-data values are preserved without coercion so R423 and the
+// native Revive preflight can distinguish them from explicit numeric zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = '0';
+  enemyRow.reviveShieldTurns = 1.5;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'nonempty_string');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, '0');
+  assert.equal(nativeEnemy.reviveShieldTurns, 1.5);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'nonempty_string');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
+// An exhaustive empty same-side defeated-target partition is complete even
+// when no prior Revive shield amount/clock values exist: there is no candidate
+// whose regrant state must be resolved. Living recipients remain excluded.
+{
+  const payload = battlePayload();
+  payload.me.skills = [{
+    id: 'live-revive-empty',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const providerContext = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction,
+    currentViewerSkillDescriptorBinding: descriptorBinding
+  };
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...providerContext,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+
+  assert.equal(targetSet.complete, true,
+    'the complete same-response roster proves that no defeated same-side recipient exists');
+  assert.deepEqual(targetSet.targets, [],
+    'an empty ally_dead partition must not manufacture a Revive candidate');
+  assert.deepEqual(targetSet.coverage.eligibleUnitIds, [],
+    'no defeated recipient is classified as eligible');
+  assert.deepEqual(targetSet.coverage.evaluatedUnitIds.slice().sort(),
+    bridge.roster.map(unit => unit.id).sort(),
+    'the empty partition still evaluates the full Engine roster');
+  assert.equal(targetSet.coverage.excludedUnits.length, bridge.roster.length,
+    'every roster member remains explicitly excluded from the empty Revive set');
+  assert.equal(targetSet.coverage.excludedUnits.find(row =>
+    row.unitId === bridge.actorId)?.reason, 'not_defeated');
+  assert.equal(targetSet.coverage.excludedUnits.some(row => row.reason === 'wrong_side'), true);
+  assert.equal(Object.hasOwn(targetSet, 'status'), false,
+    'missing prior shield values are not reported when no defeated recipient exists');
+  assert.equal(targetSet.reviveRecipientStateProjection.completeness, 'incomplete',
+    'the separate diagnostic projection remains incomplete for any absent shield fields and does not become an R489 receipt');
+}
+
+// Once a defeated same-side recipient exists, both prior Revive shield values
+// are required. Missing amount and owner-turn clock remain distinct blockers.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: false, hp: 0, hp_max: 100, shield: 0
+  };
+  payload.teams.enemy.players_by_num['1'].hp_max = 100;
+  payload.me.skills = [{
+    id: 'live-revive-dead',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction,
+      currentViewerSkillDescriptorBinding: descriptorBinding,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+  assert.equal(targetSet.status, 'unresolved');
+  assert.deepEqual(targetSet.unresolvedInputs, [
+    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
+  ], 'a defeated target preserves both missing prior-state blockers');
+}
+
+console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');

@@ -1,0 +1,3420 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr.js');
+
+const CONTINUATION = {
+  id: 'synthetic-continuation',
+  version: '1',
+  configSha256: 'a'.repeat(64)
+};
+
+function matchedTerminalBranchAudit(actionId, scenarioId) {
+  return {
+    actionId,
+    scenarioId,
+    branchId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]),
+    terminalEventId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]) + ':terminal',
+    finalStateSha256: 'a'.repeat(64),
+    primaryWinnerSide: 'ally',
+    primaryDraw: false,
+    primaryOutcomeKnown: true,
+    primaryUtility: 1,
+    independentWinnerSide: 'ally',
+    independentUtility: 1,
+    agreement: true
+  };
+}
+
+function unresolvedTerminalBranchReceipt(actionId, scenarioId) {
+  const branchId = 'synthetic-unknown-branch:' + JSON.stringify([actionId, scenarioId]);
+  return {
+    scenarioId,
+    reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+    branchId,
+    terminalEventId: branchId + ':terminal',
+    finalStateSha256: 'b'.repeat(64),
+    terminalEventType: 'terminal',
+    outcomeKnown: false,
+    winnerSide: null,
+    draw: null
+  };
+}
+
+function makeRow(cluster, {
+  complete = true,
+  reverse = false,
+  equalUtility = false,
+  singleCandidate = false,
+  decisionStateId = 'default',
+  simulatorVersion = 'synthetic-simulator-v1',
+  continuationPolicy = CONTINUATION
+} = {}) {
+  const scenarioIds = [`${cluster}:seed:1`, `${cluster}:seed:2`];
+  const highUtility = equalUtility ? 5 : 10;
+  const lowUtility = equalUtility ? 5 : 0;
+  const highFeature = reverse ? 0 : 1;
+  const lowFeature = reverse ? 1 : 0;
+  const action = (actionId, feature, utility) => ({
+    actionId,
+    features: { score: feature },
+    meanUtility: utility,
+    pairedScenarioCount: scenarioIds.length,
+    scenarioUtilities: scenarioIds.map(scenarioId => ({ scenarioId, utility }))
+  });
+  const rootSnapshot = { syntheticRoot: cluster };
+  const actions = singleCandidate
+    ? [action('only-legal-action', highFeature, highUtility)]
+    : [
+      action('high-utility-action', highFeature, highUtility),
+      action('low-utility-action', lowFeature, lowUtility)
+    ];
+  return {
+    provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
+    complete: true,
+    terminal: true,
+    candidateOutcomesComplete: true,
+    candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+    enumeratedCandidateIdentities: actions.map(action => ({
+      actionId: action.actionId, skillName: action.actionId
+    })),
+    candidateOutcomeCoverage: {
+      schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+      enumeratedCandidateCount: actions.length,
+      scoredCandidateCount: actions.length,
+      excludedUnresolvedCandidateCount: 0,
+      pairedScenarioCount: scenarioIds.length,
+      emittedCandidateOutcomesComplete: true,
+      allEnumeratedCandidateOutcomesComplete: true,
+      globalOptimalActionLabelEligible: complete,
+      qualificationEligible: false
+    },
+    excludedCandidateOutcomes: [],
+    candidateSetComplete: complete,
+    candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
+    globalOptimalActionLabelEligible: complete,
+    terminalUtilityEvaluatorAgreement: (() => {
+      const branchAudits = actions.flatMap(candidate => scenarioIds.map(scenarioId =>
+        matchedTerminalBranchAudit(candidate.actionId, scenarioId)));
+      const comparisonCount = branchAudits.length;
+      return {
+        schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+        primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+        independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+        expectedComparisonCount: comparisonCount,
+        comparisonsAttempted: comparisonCount,
+        matchedCount: comparisonCount,
+        rejectedCount: 0,
+        unresolvedCount: 0,
+        comparedBranchCount: comparisonCount,
+        allBranchesAgree: true,
+        disposition: 'all_candidate_seed_branches_matched',
+        branchAudits
+      };
+    })(),
+    initialStateCluster: cluster,
+    sourceInitialStateSha256: Learning.digest(rootSnapshot),
+    sourceInitialStateSnapshot: rootSnapshot,
+    stateHash: Learning.digest({ syntheticDecisionState: cluster, decisionStateId }),
+    simulatorVersion,
+    informationMode: 'full_information_diagnostic',
+    actorObservableActionFeatures: true,
+    continuationPolicyId: continuationPolicy.id,
+    continuationPolicyVersion: continuationPolicy.version,
+    continuationPolicyConfigSha256: continuationPolicy.configSha256,
+    sourceScenarioProvenance: scenarioIds.map(scenarioId => ({
+      scenarioId,
+      sourceMatchId: `synthetic-source-${scenarioId}`,
+      syntheticOnly: true
+    })),
+    actions
+  };
+}
+
+function trainModel(
+  candidateSetMode = 'known_subset_diagnostic',
+  lambda = 1,
+  simulatorVersion = 'synthetic-simulator-v1',
+  continuationPolicy = CONTINUATION
+) {
+  const rows = Array.from({ length: 5 }, (_, index) =>
+    makeRow(`training-root-${index}`, {
+      complete: candidateSetMode === 'complete_catalog_only' || index !== 4,
+      simulatorVersion,
+      continuationPolicy
+    })
+  );
+  return Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    lambda,
+    policyVersion: continuationPolicy.version,
+    continuationPolicyId: continuationPolicy.id,
+    continuationPolicyConfigSha256: continuationPolicy.configSha256,
+    candidateSetMode
+  });
+}
+
+
+// The known-subset trainer accepts only explicit excluded-outcome records
+// that reconcile to a real paired scenario. This fixture is diagnostic-only:
+// it can train from complete scored siblings, but cannot claim global labels.
+{
+  const rows = Array.from({ length: 5 }, (_, index) => makeRow(
+    'unresolved-candidate-root-' + index,
+    { complete: false }
+  ));
+  for (const row of rows) {
+    const excludedActionId = 'unresolved-seal-' + row.initialStateCluster;
+    const unresolvedScenarioIds = row.sourceScenarioProvenance.map(source =>
+      unresolvedTerminalBranchReceipt(excludedActionId, source.scenarioId));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount = 1;
+    row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
+    row.candidateOutcomeCoverage.globalOptimalActionLabelEligible = false;
+    row.globalOptimalActionLabelEligible = false;
+    row.enumeratedCandidateIdentities.push({
+      actionId: excludedActionId, skillName: 'Judgment Seal'
+    });
+    row.excludedCandidateOutcomes = [{
+      actionId: excludedActionId,
+      skillName: 'Judgment Seal',
+      status: 'excluded_unresolved_terminal_outcome',
+      reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      unresolvedScenarioIds
+    }];
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount = row.candidateOutcomeCoverage.enumeratedCandidateCount
+      * row.candidateOutcomeCoverage.pairedScenarioCount;
+    terminalAudit.comparisonsAttempted = terminalAudit.expectedComparisonCount;
+    terminalAudit.unresolvedCount = unresolvedScenarioIds.length;
+    terminalAudit.allBranchesAgree = false;
+    terminalAudit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
+  }
+  const model = Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(model.candidateSetQualificationEligible, false);
+  assert.equal(model.globalOptimalActionLabels, false);
+  assert.equal(model.excludedCandidateOutcomeCount, rows.length);
+  assert.equal(model.incompleteCandidateOutcomeRowCount, rows.length);
+
+  const missingIdentityManifest = rows.map(row => {
+    const copy = structuredClone(row);
+    delete copy.enumeratedCandidateIdentities;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missingIdentityManifest,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an excluded candidate requires the exact enumerated identity manifest');
+
+  const mismatchedExcludedSkill = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].skillName = 'Forged Skill';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: mismatchedExcludedSkill,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded skill names must match their source enumerated action IDs');
+
+  const foreignExcludedIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    const excludedId = copy.excludedCandidateOutcomes[0].actionId;
+    const identity = copy.enumeratedCandidateIdentities.find(candidate =>
+      candidate.actionId === excludedId);
+    identity.actionId = 'different-enumerated-action';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'scored and excluded IDs must exactly partition the enumerated candidate manifest');
+
+  const duplicateIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.enumeratedCandidateIdentities.push({ ...copy.enumeratedCandidateIdentities[0] });
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'enumerated candidate manifests cannot duplicate action identities');
+
+  const malformed = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [{ ...excluded.unresolvedScenarioIds[0], scenarioId: 'not-a-paired-scenario' }]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformed,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded terminal outcomes must bind to an actual paired scenario');
+
+  const missing = rows.map(row => {
+    const copy = { ...row };
+    delete copy.excludedCandidateOutcomes;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missing,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a nonzero exclusion count cannot omit its detailed exclusion records');
+
+  const duplicate = rows.map(row => {
+    const excluded = row.excludedCandidateOutcomes[0];
+    return {
+      ...row,
+      candidateOutcomeCoverage: {
+        ...row.candidateOutcomeCoverage,
+        enumeratedCandidateCount: row.actions.length + 2,
+        excludedUnresolvedCandidateCount: 2
+      },
+      excludedCandidateOutcomes: [excluded, { ...excluded }]
+    };
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicate,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate excluded action identities cannot be counted as independent candidates');
+
+  const incomplete = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: []
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: incomplete,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an exclusion must bind unknown outcomes for every paired scenario');
+
+  const duplicateScenario = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [
+        excluded.unresolvedScenarioIds[0],
+        { ...excluded.unresolvedScenarioIds[0] }
+      ]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateScenario,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate unresolved scenario records cannot be counted twice');
+
+  const partialScenarioRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0];
+    excluded.unresolvedScenarioIds = [excluded.unresolvedScenarioIds[0]];
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.unresolvedCount -= 1;
+    audit.matchedCount += 1;
+    audit.comparedBranchCount += 1;
+    audit.branchAudits.push(matchedTerminalBranchAudit(
+      excluded.actionId, copy.sourceScenarioProvenance[1].scenarioId));
+    return copy;
+  });
+  const partialScenarioModel = Learning.trainActionValueModel({
+    rows: partialScenarioRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(partialScenarioModel.excludedCandidateOutcomeCount, rows.length,
+    'one explicitly unresolved paired scenario is sufficient to exclude a candidate without fabricating the other outcome');
+
+  const malformedBranchReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedBranchReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a matched terminal branch must bind a SHA-256 final-state receipt');
+
+  const foreignTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'the stored branch receipt must preserve the exact terminal event identity');
+
+  const foreignExcludedTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain their exact branch-bound terminal event identity');
+
+  const malformedExcludedFinalState = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedExcludedFinalState,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain a canonical final-state digest');
+
+  const fabricatedKnownTuple = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].winnerSide = 'ally';
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].outcomeKnown = true;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: fabricatedKnownTuple,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes cannot contain a fabricated winner or known outcome flag');
+
+  const crossPartitionBranchCollision = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0];
+    const matched = copy.terminalUtilityEvaluatorAgreement.branchAudits[0];
+    excluded.branchId = matched.branchId;
+    excluded.terminalEventId = matched.terminalEventId;
+    excluded.finalStateSha256 = matched.finalStateSha256;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: crossPartitionBranchCollision,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one branch identity cannot be reused for a scored and excluded candidate/scenario pair');
+
+  const evaluatorDisagreement = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].independentUtility = 0;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: evaluatorDisagreement,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a branch marked agreed cannot carry different primary and independent utilities');
+
+  const delimiterCollisionRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const originalScenarioIds = copy.sourceScenarioProvenance.map(source => source.scenarioId);
+    const scenarioIds = ['b\\u0000c', 'c'];
+    const remapScenarioId = scenarioId => {
+      const index = originalScenarioIds.indexOf(scenarioId);
+      if (index < 0) throw new Error('delimiter collision fixture references an unknown original scenario');
+      return scenarioIds[index];
+    };
+    copy.sourceScenarioProvenance = copy.sourceScenarioProvenance.map((source, index) => ({
+      ...source, scenarioId: scenarioIds[index]
+    }));
+    copy.excludedCandidateOutcomes = copy.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: excluded.unresolvedScenarioIds.map(entry => ({
+        ...entry,
+        scenarioId: remapScenarioId(entry.scenarioId)
+      }))
+    }));
+    const originalScoredActionIds = copy.actions.map(action => action.actionId);
+    const originalSkillByActionId = new Map(copy.enumeratedCandidateIdentities.map(identity => [identity.actionId, identity.skillName]));
+    copy.actions = copy.actions.map((action, index) => ({
+      ...action,
+      actionId: index === 0 ? 'a' : 'a\\u0000b',
+      scenarioUtilities: action.scenarioUtilities.map((sample, sampleIndex) => ({
+        ...sample, scenarioId: scenarioIds[sampleIndex]
+      }))
+    }));
+    copy.enumeratedCandidateIdentities = [
+      ...copy.actions.map((action, index) => ({
+        actionId: action.actionId,
+        skillName: originalSkillByActionId.get(originalScoredActionIds[index])
+      })),
+      ...copy.excludedCandidateOutcomes.map(excluded => ({
+        actionId: excluded.actionId, skillName: excluded.skillName
+      }))
+    ];
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.branchAudits = copy.actions.flatMap(action => action.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
+    audit.expectedComparisonCount = copy.candidateOutcomeCoverage.enumeratedCandidateCount
+      * copy.candidateOutcomeCoverage.pairedScenarioCount;
+    audit.comparisonsAttempted = audit.expectedComparisonCount;
+    audit.matchedCount = audit.branchAudits.length;
+    audit.rejectedCount = 0;
+    audit.unresolvedCount = copy.excludedCandidateOutcomes.reduce(
+      (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
+    audit.comparedBranchCount = audit.branchAudits.length;
+    audit.allBranchesAgree = false;
+    audit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
+    return copy;
+  });
+  const delimiterCollisionModel = Learning.trainActionValueModel({
+    rows: delimiterCollisionRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(delimiterCollisionModel.trainingInitialStateClusters.length, rows.length,
+    'candidate/scenario pair identities are collision-safe for arbitrary string IDs');
+
+  const auditMismatch = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.unresolvedCount += 1;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: auditMismatch,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'unresolved candidate details must reconcile to the independent terminal comparison audit');
+
+  const nonSkillRows = rows.map(row => ({
+    ...row,
+    enumeratedCandidateIdentities: row.enumeratedCandidateIdentities.map(identity =>
+      identity.actionId === row.excludedCandidateOutcomes[0].actionId
+        ? { ...identity, skillName: null } : identity),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      skillName: null
+    }))
+  }));
+  const nonSkillModel = Learning.trainActionValueModel({
+    rows: nonSkillRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(nonSkillModel.excludedCandidateOutcomeCount, rows.length,
+    'native actions without a skill name remain identifiable by their action ID');
+
+  const overlap = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      actionId: row.actions[0].actionId
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: overlap,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one action cannot be both scored and excluded');
+}
+
+// A deliberately high-branching fit must be rejected from the conservative
+// sum-of-n-choose-2 bound before the pair-comparison array is created. Five
+// independent roots satisfy the source-cluster floor; each state has 142
+// alternatives (10,011 possible pairs) and exceeds the whole-fit cap alone.
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('ranking-budget-root-' + rootIndex);
+    const template = row.actions[0];
+    row.actions = Array.from({ length: 142 }, (_, actionIndex) => ({
+      ...template,
+      actionId: 'high-branching-' + rootIndex + '-' + actionIndex,
+      features: { score: actionIndex },
+      meanUtility: actionIndex,
+      scenarioUtilities: template.scenarioUtilities.map(scenario => ({
+        ...scenario,
+        utility: actionIndex
+      }))
+    }));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
+    row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
+    terminalAudit.expectedComparisonCount = branchAudits.length;
+    terminalAudit.comparisonsAttempted = branchAudits.length;
+    terminalAudit.matchedCount = branchAudits.length;
+    terminalAudit.rejectedCount = 0;
+    terminalAudit.unresolvedCount = 0;
+    terminalAudit.comparedBranchCount = branchAudits.length;
+    terminalAudit.allBranchesAgree = true;
+    terminalAudit.disposition = 'all_candidate_seed_branches_matched';
+    terminalAudit.branchAudits = branchAudits;
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_PAIR_BUDGET_EXCEEDED',
+  'high-branching input is rejected by the aggregate preflight before pair allocation or ranking epochs');
+}
+
+// Non-tied utility pairs with identical feature vectors carry no learnable
+// preference. They must not dilute the ranking gradient or turn an all-zero
+// ranking fit into a valid-looking structural-order selector.
+{
+  const baseRows = Array.from({ length: 5 }, (_, index) => makeRow('uninformative-mixed-root-' + index));
+  const baselineModel = Learning.trainActionValueModel({
+    rows: baseRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  const mixedRows = baseRows.map(row => {
+    const sameFeature = row.actions[0];
+    const addedAction = {
+      ...sameFeature,
+      actionId: 'same-feature-mid-utility',
+      meanUtility: 5,
+      scenarioUtilities: sameFeature.scenarioUtilities.map(sample => ({ ...sample, utility: 5 }))
+    };
+    row.actions.push(addedAction);
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.scoredCandidateCount += 1;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparisonsAttempted += addedAction.scenarioUtilities.length;
+    terminalAudit.matchedCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparedBranchCount += addedAction.scenarioUtilities.length;
+    terminalAudit.branchAudits.push(...addedAction.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(addedAction.actionId, sample.scenarioId)));
+    return row;
+  });
+  const mixedModel = Learning.trainActionValueModel({
+    rows: mixedRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(mixedModel.trainingPairComparisonCount, 10,
+    'two informative non-tied comparisons per root contribute to the ranking objective');
+  assert.equal(mixedModel.rankingPairBudget.potentialPairComparisonCount, 15,
+    'the conservative preflight still includes all three possible pairs per root');
+  assert.equal(mixedModel.rankingPairBudget.uninformativePairComparisonCount, 5,
+    'one non-tied but feature-identical pair per root is separately counted');
+  assert.deepEqual(mixedModel.rankingCoefficients, baselineModel.rankingCoefficients,
+    'adding feature-identical labels does not dilute or otherwise change informative ranking updates');
+  assert.equal(Learning.validateActionValueModel(mixedModel), true);
+
+  assert.throws(() => Learning.validateActionValueModel({
+    ...mixedModel,
+    rankingPairBudget: {
+      ...mixedModel.rankingPairBudget,
+      uninformativePairComparisonCount: 4
+    }
+  }), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'the excluded-pair count is bound into the fitted model digest');
+  assert.throws(() => Learning.validateActionValueModel({
+    ...mixedModel,
+    rankingPairBudget: {
+      potentialPairComparisonCount: 15,
+      pairEpochOperations: 18000
+    }
+  }), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'removing the new excluded-pair count cannot downgrade a new model to the legacy digest');
+}
+
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('uninformative-only-root-' + rootIndex);
+    const template = row.actions[0];
+    row.actions = [1, 0.5, 0].map((utility, actionIndex) => ({
+      ...template,
+      actionId: 'same-feature-action-' + actionIndex,
+      features: { score: 0.5 },
+      meanUtility: utility,
+      scenarioUtilities: template.scenarioUtilities.map(sample => ({ ...sample, utility }))
+    }));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
+    row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
+    terminalAudit.expectedComparisonCount = branchAudits.length;
+    terminalAudit.comparisonsAttempted = branchAudits.length;
+    terminalAudit.matchedCount = branchAudits.length;
+    terminalAudit.rejectedCount = 0;
+    terminalAudit.unresolvedCount = 0;
+    terminalAudit.comparedBranchCount = branchAudits.length;
+    terminalAudit.allBranchesAgree = true;
+    terminalAudit.disposition = 'all_candidate_seed_branches_matched';
+    terminalAudit.branchAudits = branchAudits;
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_NO_INFORMATIVE_COMPARISONS',
+  'an all-uninformative ranking dataset must fail instead of emitting zero coefficients');
+}
+
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('ranking-delta-overflow-root-' + rootIndex);
+    row.actions[0].features = { score: 1e308 };
+    row.actions[1].features = { score: -1e308 };
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_FEATURE_DELTA_INVALID',
+  'finite feature inputs whose pairwise difference overflows must be rejected before optimization');
+}
+
+// A diagnostic model is allowed to consume a known subset, but evaluation must
+// never turn that subset into a global-optimal decision label.
+const model = trainModel();
+assert.equal(model.candidateSetMode, 'known_subset_diagnostic');
+assert.equal(model.candidateSetQualificationEligible, false);
+assert.deepEqual(model.trainerOptions, { lambda: 1 },
+  'the default action-value ridge lambda is persisted in the fitted model');
+assert.equal(Object.isFrozen(model.trainerOptions), true,
+  'the persisted action-value trainer options are immutable');
+assert.deepEqual(model.rankingTrainerOptions, {
+  epochs: 1200, learningRate: 0.08, lambda: 0.01,
+  maxPairComparisons: 10000,
+  maxPairEpochOperations: 12000000
+}, 'the within-state ranking optimizer settings and aggregate work ceilings are persisted in each new model');
+assert.equal(model.rankingObjective, 'within_state_pairwise_logistic',
+  'the declared pairwise ranking objective is emitted explicitly');
+assert.equal(model.trainingPairComparisonCount, 5,
+  'the model reports the actual non-tied within-state comparisons used to fit ranking');
+assert.equal(model.rankingPairBudget.potentialPairComparisonCount, 5,
+  'the fit records its conservative whole-input pair upper bound');
+assert.equal(model.rankingPairBudget.pairEpochOperations, 6000,
+  'the fit records the corresponding epoch-operation upper bound');
+assert.equal(model.rankingPairBudget.uninformativePairComparisonCount, 0,
+  'new ranking models persist the count of non-tied pairs excluded for identical model features');
+assert.equal(Object.isFrozen(model.rankingTrainerOptions), true,
+  'the persisted ranking trainer configuration is immutable');
+
+
+{
+  // The committed R455 v6 model predates the additive ranking trainer/budget
+  // metadata. Its original digest deliberately excludes the historical
+  // objective/count pair, so preserve that exact legacy digest shape.
+  const legacy = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '../training/models/r455/model.json'), 'utf8'
+  ));
+  assert.equal(legacy.version, 6);
+  assert.equal(legacy.rankingObjective, 'within_state_pairwise_logistic');
+  assert.equal(legacy.trainingPairComparisonCount, 80);
+  assert.equal(Object.hasOwn(legacy, 'rankingTrainerOptions'), false);
+  assert.equal(Object.hasOwn(legacy, 'rankingPairBudget'), false);
+  assert.equal(Learning.validateActionValueModel(legacy), true,
+    'the committed R455 v6 objective/count pair remains valid with its original digest');
+
+  const earlierV6 = { ...legacy };
+  delete earlierV6.rankingObjective;
+  delete earlierV6.trainingPairComparisonCount;
+  assert.equal(Learning.validateActionValueModel(earlierV6), true,
+    'earlier v6 models with neither historical ranking field retain their digest path');
+
+  for (const partial of [
+    (() => { const value = { ...legacy }; delete value.rankingObjective; return value; })(),
+    (() => { const value = { ...legacy }; delete value.trainingPairComparisonCount; return value; })()
+  ]) {
+    assert.throws(() => Learning.validateActionValueModel(partial),
+      error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+      'legacy objective/count metadata must be present together');
+  }
+  const wrongObjective = { ...legacy, rankingObjective: 'another_objective' };
+  assert.throws(() => Learning.validateActionValueModel(wrongObjective),
+    error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy objective metadata remains constrained to the known historical objective');
+  for (const invalidCount of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => Learning.validateActionValueModel({
+      ...legacy, trainingPairComparisonCount: invalidCount
+    }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy comparison counts must be positive safe integers');
+  }
+  assert.throws(() => Learning.validateActionValueModel({
+    ...legacy, rankingPairBudget: { potentialPairComparisonCount: 80, pairEpochOperations: 96000 }
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'the new pair-budget audit is forbidden without new ranking trainer options');
+}
+
+const alternateLambdaModel = trainModel('known_subset_diagnostic', 0.25);
+assert.deepEqual(alternateLambdaModel.trainerOptions, { lambda: 0.25 });
+assert.notEqual(alternateLambdaModel.modelSha256, model.modelSha256,
+  'changing the action-value ridge lambda changes the model identity');
+
+for (const invalidLambda of [-0.01, Infinity, NaN, '1', null]) {
+  assert.throws(() => trainModel('known_subset_diagnostic', invalidLambda),
+    error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+    'negative, non-finite and non-numeric action-value lambda values are rejected');
+}
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { epochs: 1200, learningRate: 0.08, lambda: 0.01, extra: true }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'the ranking trainer metadata rejects undeclared settings');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, epochs: 0 }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'nonpositive ranking epochs are rejected');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, maxPairComparisons: 10001 }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'ranking options reject a comparison ceiling whose epochs exceed the declared operation ceiling');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 1, epochs: 10 }
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject undeclared settings');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: {}
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject missing lambda');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 0.5 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+'tampering with the persisted action-value lambda invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, lambda: 0.02 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing a structurally valid persisted ranking optimizer option invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingObjective: 'another_objective'
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'the declared ranking objective is validated exactly');
+assert.throws(() => {
+  const missing = { ...model };
+  delete missing.rankingObjective;
+  return Learning.validateActionValueModel(missing);
+}, error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata cannot omit the objective');
+assert.throws(() => {
+  const missing = { ...model };
+  delete missing.trainingPairComparisonCount;
+  return Learning.validateActionValueModel(missing);
+}, error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata cannot omit the comparison count');
+for (const invalidCount of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+  assert.throws(() => Learning.validateActionValueModel({
+    ...model, trainingPairComparisonCount: invalidCount
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata requires a positive safe-integer comparison count');
+}
+assert.throws(() => {
+  const changedCount = model.trainingPairComparisonCount + 1;
+  const changedPairUpperBound = model.rankingPairBudget.potentialPairComparisonCount + 1;
+  return Learning.validateActionValueModel({
+    ...model,
+    trainingPairComparisonCount: changedCount,
+    rankingPairBudget: {
+      ...model.rankingPairBudget,
+      potentialPairComparisonCount: changedPairUpperBound,
+      pairEpochOperations: changedPairUpperBound * model.rankingTrainerOptions.epochs
+    }
+  });
+}, error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing the fitted comparison count while preserving internal budget consistency invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingPairBudget: {
+    ...model.rankingPairBudget,
+    potentialPairComparisonCount: model.rankingPairBudget.potentialPairComparisonCount + 1,
+    pairEpochOperations: (model.rankingPairBudget.potentialPairComparisonCount + 1) * model.rankingTrainerOptions.epochs
+  }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing a valid preflight budget audit invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, maxPairComparisons: 9999 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing the fixed comparison ceiling invalidates the model digest');
+
+const legacyActionModel = { ...model };
+delete legacyActionModel.incompleteCandidateOutcomeRowCount;
+delete legacyActionModel.excludedCandidateOutcomeCount;
+delete legacyActionModel.trainerOptions;
+delete legacyActionModel.rankingTrainerOptions;
+delete legacyActionModel.rankingPairBudget;
+// Older v6 artifacts already emitted these two telemetry fields but did not
+// include them in the historical model digest. They remain readable until
+// the additive rankingTrainerOptions marker is present.
+assert.equal(legacyActionModel.rankingObjective, 'within_state_pairwise_logistic');
+assert.equal(legacyActionModel.trainingPairComparisonCount, 5);
+const legacyActionModelCore = {
+  policyVersion: legacyActionModel.policyVersion,
+  continuationPolicyId: legacyActionModel.continuationPolicyId,
+  continuationPolicyConfigSha256: legacyActionModel.continuationPolicyConfigSha256,
+  simulatorVersion: legacyActionModel.simulatorVersion,
+  featureNames: legacyActionModel.featureNames,
+  coefficients: legacyActionModel.coefficients,
+  rankingCoefficients: legacyActionModel.rankingCoefficients,
+  trainingRowsSha256: legacyActionModel.trainingRowsSha256,
+  trainingInitialStateClusters: legacyActionModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: legacyActionModel.trainingInitialStateHashes,
+  candidateSetMode: legacyActionModel.candidateSetMode,
+  candidateSetScopeCounts: legacyActionModel.candidateSetScopeCounts,
+  incompleteCandidateSetRowCount: legacyActionModel.incompleteCandidateSetRowCount,
+  globalOptimalActionLabels: legacyActionModel.globalOptimalActionLabels,
+  candidateSetQualificationEligible: legacyActionModel.candidateSetQualificationEligible
+};
+legacyActionModel.modelSha256 = Learning.digest(legacyActionModelCore);
+assert.equal(Learning.validateActionValueModel(legacyActionModel), true,
+  'legacy v6 action-value models without either trainer-options field retain their historical digest contract');
+assert.equal(
+  Learning.predictActionValue(legacyActionModel, { score: 0.25 }),
+  Learning.predictActionValue(model, { score: 0.25 }),
+  'adding the optional trainer metadata does not change model inference'
+);
+const priorMetadataActionModel = { ...model };
+delete priorMetadataActionModel.incompleteCandidateOutcomeRowCount;
+delete priorMetadataActionModel.excludedCandidateOutcomeCount;
+delete priorMetadataActionModel.rankingTrainerOptions;
+delete priorMetadataActionModel.rankingPairBudget;
+// A legacy v6 model may have the earlier ridge trainer options and unbound
+// ranking telemetry but no digest-bound pairwise optimizer options.
+const priorMetadataActionModelCore = {
+  policyVersion: priorMetadataActionModel.policyVersion,
+  continuationPolicyId: priorMetadataActionModel.continuationPolicyId,
+  continuationPolicyConfigSha256: priorMetadataActionModel.continuationPolicyConfigSha256,
+  simulatorVersion: priorMetadataActionModel.simulatorVersion,
+  featureNames: priorMetadataActionModel.featureNames,
+  coefficients: priorMetadataActionModel.coefficients,
+  rankingCoefficients: priorMetadataActionModel.rankingCoefficients,
+  trainingRowsSha256: priorMetadataActionModel.trainingRowsSha256,
+  trainingInitialStateClusters: priorMetadataActionModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: priorMetadataActionModel.trainingInitialStateHashes,
+  candidateSetMode: priorMetadataActionModel.candidateSetMode,
+  candidateSetScopeCounts: priorMetadataActionModel.candidateSetScopeCounts,
+  incompleteCandidateSetRowCount: priorMetadataActionModel.incompleteCandidateSetRowCount,
+  globalOptimalActionLabels: priorMetadataActionModel.globalOptimalActionLabels,
+  candidateSetQualificationEligible: priorMetadataActionModel.candidateSetQualificationEligible,
+  trainerOptions: priorMetadataActionModel.trainerOptions
+};
+priorMetadataActionModel.modelSha256 = Learning.digest(priorMetadataActionModelCore);
+assert.equal(Learning.validateActionValueModel(priorMetadataActionModel), true,
+  'version-6 models with ridge metadata but no ranking metadata remain readable');
+// v6 models produced after ranking optimizer provenance was added but before
+// uninformative-pair accounting have the exact two-key rankingPairBudget.
+// Preserve their historical digest shape and do not manufacture a zero count.
+{
+  const legacyRankingBudgetModel = {
+    ...model,
+    rankingPairBudget: {
+      potentialPairComparisonCount: model.rankingPairBudget.potentialPairComparisonCount,
+      pairEpochOperations: model.rankingPairBudget.pairEpochOperations
+    }
+  };
+  // This historical v6 shape predates the outcome-subset counters.
+  delete legacyRankingBudgetModel.incompleteCandidateOutcomeRowCount;
+  delete legacyRankingBudgetModel.excludedCandidateOutcomeCount;
+  const legacyRankingBudgetCore = {
+    policyVersion: legacyRankingBudgetModel.policyVersion,
+    continuationPolicyId: legacyRankingBudgetModel.continuationPolicyId,
+    continuationPolicyConfigSha256: legacyRankingBudgetModel.continuationPolicyConfigSha256,
+    simulatorVersion: legacyRankingBudgetModel.simulatorVersion,
+    featureNames: legacyRankingBudgetModel.featureNames,
+    coefficients: legacyRankingBudgetModel.coefficients,
+    rankingCoefficients: legacyRankingBudgetModel.rankingCoefficients,
+    trainingRowsSha256: legacyRankingBudgetModel.trainingRowsSha256,
+    trainingInitialStateClusters: legacyRankingBudgetModel.trainingInitialStateClusters,
+    trainingInitialStateHashes: legacyRankingBudgetModel.trainingInitialStateHashes,
+    candidateSetMode: legacyRankingBudgetModel.candidateSetMode,
+    candidateSetScopeCounts: legacyRankingBudgetModel.candidateSetScopeCounts,
+    incompleteCandidateSetRowCount: legacyRankingBudgetModel.incompleteCandidateSetRowCount,
+    globalOptimalActionLabels: legacyRankingBudgetModel.globalOptimalActionLabels,
+    candidateSetQualificationEligible: legacyRankingBudgetModel.candidateSetQualificationEligible,
+    trainerOptions: legacyRankingBudgetModel.trainerOptions,
+    rankingObjective: legacyRankingBudgetModel.rankingObjective,
+    trainingPairComparisonCount: legacyRankingBudgetModel.trainingPairComparisonCount,
+    rankingPairBudget: legacyRankingBudgetModel.rankingPairBudget,
+    rankingTrainerOptions: legacyRankingBudgetModel.rankingTrainerOptions
+  };
+  legacyRankingBudgetModel.modelSha256 = Learning.digest(legacyRankingBudgetCore);
+  assert.equal(Learning.validateActionValueModel(legacyRankingBudgetModel), true,
+    'legacy v6 models with rankingTrainerOptions and the exact two-key pair budget retain their historical digest');
+
+  assert.throws(() => Learning.validateActionValueModel({
+    ...legacyRankingBudgetModel,
+    rankingPairBudget: {
+      ...legacyRankingBudgetModel.rankingPairBudget,
+      unexpected: 1
+    }
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'legacy two-key pair budgets reject unknown additional fields');
+
+  const incompleteLegacyBudget = {
+    ...legacyRankingBudgetModel,
+    rankingPairBudget: {
+      potentialPairComparisonCount: legacyRankingBudgetModel.rankingPairBudget.potentialPairComparisonCount
+    }
+  };
+  assert.throws(() => Learning.validateActionValueModel(incompleteLegacyBudget),
+    error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy pair budgets reject missing accounting fields');
+
+  const strippedNewAccounting = { ...model };
+  const strippedBudget = { ...model.rankingPairBudget };
+  delete strippedBudget.uninformativePairComparisonCount;
+  strippedNewAccounting.rankingPairBudget = strippedBudget;
+  assert.throws(() => Learning.validateActionValueModel(strippedNewAccounting),
+    error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+    'stripping new uninformative-pair accounting cannot downgrade a newly fitted model to the legacy v6 digest');
+}
+
+const strippedNewActionModel = { ...model };
+delete strippedNewActionModel.trainerOptions;
+assert.throws(() => Learning.validateActionValueModel(strippedNewActionModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new action-value trainer metadata cannot be stripped and treated as a legacy receipt');
+const strippedRankingMetadataModel = { ...model };
+delete strippedRankingMetadataModel.rankingTrainerOptions;
+delete strippedRankingMetadataModel.rankingPairBudget;
+assert.throws(() => Learning.validateActionValueModel(strippedRankingMetadataModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'stripping both new-only ranking fields re-enters the legacy shape but still mismatches the new model digest');
+
+const report = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  ndcgK: 5,
+  rows: [
+    makeRow('evaluation-root-reversed', { reverse: true }),
+    makeRow('evaluation-root-correct', { reverse: false }),
+    makeRow('evaluation-root-flat', { equalUtility: true }),
+    makeRow('evaluation-root-partial', { complete: false })
+  ]
+});
+
+assert.equal(report.rowsEvaluated, 4);
+assert.equal(report.stateCount, 3,
+  'only complete legal candidate sets contribute to global ranking/optimality metrics');
+assert.equal(report.incompleteCandidateSetStateCount, 1);
+assert.equal(report.legalCandidateSetCoverage.completeRows, 3);
+assert.equal(report.legalCandidateSetCoverage.incompleteRows, 1);
+assert.equal(report.legalCandidateSetCoverage.rate, 3 / 4);
+assert.equal(report.globalOptimalActionLabelEligible, false,
+  'a diagnostic-subset-trained model cannot qualify global-optimal labels');
+assert.equal(report.selectionAudit.status, 'not_measured');
+assert.equal(report.selectionAudit.illegalSelectionMeasured, false,
+  'the ranking evaluator does not receive an independent runtime selector result');
+assert.equal(Object.prototype.hasOwnProperty.call(report, 'illegalCandidateSelectionRate'), false,
+  'a structural in-array ranker choice is not reported as an empirical zero-illegal rate');
+assert.equal(report.top1OptimalActionRate, 2 / 3);
+assert.equal(report.top1OptimalActionSampleCount, 3);
+assert.equal(report.pairwiseActionRankingAccuracy, 0.5);
+assert.equal(report.normalizedRegret.sampleCount, 2);
+assert.equal(report.normalizedRegret.eligibleDenominator, 2);
+assert.equal(report.zeroUtilityRangeStateCount, 1);
+assert.equal(report.normalizedRegret.mean, 0.5);
+assert.equal(report.normalizedRegret.p95, 0.95);
+assert.equal(report.normalizedRegret.p99, 0.99);
+assert.equal(report.normalizedRegret.worst, 1);
+assert.equal(report.zeroUtilityRangeStateCount, 1);
+assert.ok(Math.abs(report.ndcgAtK - ((1 + 1 / Math.log2(3)) / 2)) < 1e-12,
+  'NDCG@5 uses min-max normalized utility gain and logarithmic rank discount');
+assert.equal(report.ndcgK, 5);
+assert.equal(report.globalOptimalEvaluationInitialStateClusterCount, 3);
+assert.equal(report.ndcgEligibleStateCount, 2);
+assert.equal(report.ndcgExcludedFlatUtilityStateCount, 1);
+assert.equal(report.ndcgDisposition, 'measured');
+const flatState = report.stateResults.find(row => row.rankingDisposition === 'non_discriminating_flat_utility');
+assert.ok(flatState);
+assert.equal(flatState.ndcgAtK, null);
+assert.equal(flatState.normalizedRegret, null);
+assert.equal(report.absoluteRegretSampleCount, 3);
+
+// Evaluation roots must map to one bootstrap cluster, while multiple distinct roots
+// may legitimately share a source-defined cluster.
+const actionMultipleRootsInOneCluster = [
+  makeRow('action-evaluation-shared-root-cluster', { decisionStateId: 'source-root-a' }),
+  makeRow('action-evaluation-shared-root-cluster', { decisionStateId: 'source-root-b' }),
+  makeRow('action-evaluation-separate-root-cluster', { decisionStateId: 'source-root-c' })
+];
+const secondActionSourceRoot = { syntheticRoot: 'distinct-source-root-in-shared-cluster' };
+actionMultipleRootsInOneCluster[1].sourceInitialStateSnapshot = secondActionSourceRoot;
+actionMultipleRootsInOneCluster[1].sourceInitialStateSha256 = Learning.digest(secondActionSourceRoot);
+assert.equal(Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: actionMultipleRootsInOneCluster
+}).rowsEvaluated, 3);
+
+const aliasedActionEvaluationRows = [
+  makeRow('action-evaluation-alias-cluster-a', { decisionStateId: 'source-root-a' }),
+  makeRow('action-evaluation-alias-cluster-b', { decisionStateId: 'source-root-b' })
+];
+aliasedActionEvaluationRows[1].sourceInitialStateSnapshot = aliasedActionEvaluationRows[0].sourceInitialStateSnapshot;
+aliasedActionEvaluationRows[1].sourceInitialStateSha256 = aliasedActionEvaluationRows[0].sourceInitialStateSha256;
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: aliasedActionEvaluationRows
+}), error => error && error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+'the same source root cannot inflate action evaluation bootstrap clusters');
+
+const malformedActionEvaluationRows = [
+  makeRow('action-evaluation-malformed-cluster-a'),
+  makeRow('action-evaluation-malformed-cluster-b')
+];
+malformedActionEvaluationRows[0].sourceInitialStateSha256 = 'not-a-sha256';
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: malformedActionEvaluationRows
+}), /sourceInitialStateSha256 must bind the action row/);
+
+// Multiple decision states from one source root are one independent resampling
+// unit. The bootstrap must keep all those states together and remain repeatable.
+const clusteredActionRows = [
+  makeRow('clustered-evaluation-root-a', { decisionStateId: 'decision-1', reverse: false }),
+  makeRow('clustered-evaluation-root-a', { decisionStateId: 'decision-2', reverse: true }),
+  makeRow('clustered-evaluation-root-b', { decisionStateId: 'decision-1', reverse: false }),
+  makeRow('clustered-evaluation-root-b', { decisionStateId: 'decision-2', reverse: false }),
+  makeRow('clustered-evaluation-root-c', { decisionStateId: 'decision-1', reverse: true }),
+  makeRow('clustered-evaluation-root-c', { decisionStateId: 'decision-2', equalUtility: true })
+];
+const clusteredActionReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-root-cluster-bootstrap-v1',
+  rows: clusteredActionRows
+});
+const repeatedClusteredActionReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-root-cluster-bootstrap-v1',
+  rows: clusteredActionRows
+});
+assert.equal(clusteredActionReport.rowsEvaluated, 6);
+assert.equal(clusteredActionReport.stateCount, 6);
+assert.equal(clusteredActionReport.evaluationInitialStateClusterCount, 3);
+assert.equal(clusteredActionReport.pairedRootCount, 3,
+  'pairedRootCount is the number of source-root clusters, not decision-state hashes');
+assert.equal(clusteredActionReport.pairedRootRegretSamples.length, 3);
+assert.ok(clusteredActionReport.pairedRootRegretSamples.every(root => root.stateCount === 2));
+assert.ok(clusteredActionReport.pairedRootRegretSamples.every(root => root.scenarioCount === 4));
+assert.equal(clusteredActionReport.rootClusterSamples.length, 3);
+assert.ok(clusteredActionReport.rootClusterSamples.every(root => root.stateCount === 2));
+assert.equal(clusteredActionReport.rootClusterBootstrap.samplingUnit, 'initialStateCluster');
+assert.equal(clusteredActionReport.rootClusterBootstrap.rootClusterCount, 3);
+assert.equal(clusteredActionReport.rootClusterBootstrap.requestedReplicates, 200);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.top1OptimalActionRate.pointEstimate,
+  clusteredActionReport.top1OptimalActionRate);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanTerminalUtilityRegret.pointEstimate,
+  clusteredActionReport.meanTerminalUtilityRegret);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanPairedTerminalUtilityRegret.pointEstimate,
+  clusteredActionReport.meanPairedTerminalUtilityRegret);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretP95.pointEstimate,
+  clusteredActionReport.normalizedRegret.p95);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretP99.pointEstimate,
+  clusteredActionReport.normalizedRegret.p99);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretWorst.pointEstimate,
+  clusteredActionReport.normalizedRegret.worst);
+for (const metric of [
+  'top1OptimalActionRate',
+  'pairwiseActionRankingAccuracy',
+  'ndcgAtK',
+  'normalizedRegretMean',
+  'normalizedRegretP95',
+  'normalizedRegretP99',
+  'normalizedRegretWorst',
+  'meanTerminalUtilityRegret',
+  'meanPairedTerminalUtilityRegret'
+]) {
+  const interval = clusteredActionReport.rootClusterBootstrap.metrics[metric];
+  assert.equal(interval.disposition, 'measured_root_cluster_bootstrap');
+  assert.equal(typeof interval.lower95, 'number');
+  assert.equal(typeof interval.upper95, 'number');
+  assert.equal(interval.validReplicateCount, 200);
+}
+assert.deepEqual(
+  clusteredActionReport.rootClusterBootstrap.metrics,
+  repeatedClusteredActionReport.rootClusterBootstrap.metrics,
+  'the root-cluster bootstrap is deterministic for a fixed seed and input'
+);
+assert.equal(clusteredActionReport.top1OptimalActionRateWilson95Basis,
+  'decision_state_iid_approximation_not_root_cluster_valid');
+assert.equal(clusteredActionReport.meanTerminalUtilityRegretNormal95Basis,
+  'decision_state_iid_approximation_not_root_cluster_valid');
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], bootstrapReplicates: 199,
+  rows: [makeRow('bootstrap-invalid-root-a'), makeRow('bootstrap-invalid-root-b')]
+}), /bootstrapReplicates must be an integer from 200 through 20000/);
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], bootstrapSeed: '',
+  rows: [makeRow('bootstrap-invalid-seed-root-a'), makeRow('bootstrap-invalid-seed-root-b')]
+}), /bootstrapSeed must be a nonempty string/);
+
+// Incomplete-only clusters do not satisfy the sample floor for complete-set
+// ranking metrics, even though they remain visible in the overall coverage.
+assert.throws(
+  () => Learning.evaluateActionPolicy({
+    model,
+    featureNames: ['score'],
+    rows: [
+      makeRow('evaluation-only-complete-cluster'),
+      makeRow('evaluation-incomplete-only-cluster', { complete: false })
+    ]
+  }),
+  error => error && /at least two independent initial-state clusters with complete legal candidate sets/.test(error.message),
+  'the independent-cluster floor is applied to the actual complete-set metric population'
+);
+
+// Flat-utility roots contain no ranking information. They remain in the
+// top-1/absolute-regret denominator but are excluded from NDCG/normalized regret.
+const flatReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-flat-utility-root-bootstrap-v1',
+  rows: [
+    makeRow('evaluation-flat-root-a', { equalUtility: true }),
+    makeRow('evaluation-flat-root-b', { equalUtility: true })
+  ]
+});
+assert.equal(flatReport.normalizedRegret.mean, null);
+assert.equal(flatReport.normalizedRegret.p95, null);
+assert.equal(flatReport.normalizedRegret.p99, null);
+assert.equal(flatReport.normalizedRegret.worst, null);
+assert.equal(flatReport.normalizedRegret.sampleCount, 0);
+assert.equal(flatReport.normalizedRegret.eligibleDenominator, 0);
+assert.equal(flatReport.zeroUtilityRangeStateCount, 2);
+assert.equal(flatReport.normalizedRegret.disposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
+assert.equal(flatReport.zeroUtilityRangeStateCount, 2);
+assert.equal(flatReport.ndcgAtK, null);
+assert.equal(flatReport.ndcgEligibleStateCount, 0);
+assert.equal(flatReport.ndcgExcludedFlatUtilityStateCount, 2);
+assert.equal(flatReport.ndcgDisposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
+assert.equal(flatReport.top1OptimalActionRate, 1,
+  'top-1 keeps its explicit tie-is-optimal semantics on flat utilities');
+assert.equal(flatReport.meanTerminalUtilityRegret, 0);
+assert.equal(flatReport.absoluteRegretSampleCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.rootClusterCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.metrics.top1OptimalActionRate.eligibleRootClusterCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.metrics.top1OptimalActionRate.validReplicateCount, 200);
+for (const metric of [
+  'ndcgAtK',
+  'normalizedRegretMean',
+  'normalizedRegretP95',
+  'normalizedRegretP99',
+  'normalizedRegretWorst'
+]) {
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].eligibleRootClusterCount, 0);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].lower95, null);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].upper95, null);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].disposition,
+    'not_measured_no_eligible_root_clusters');
+}
+
+// Mixed eligibility: flat-only roots contribute to top-1/absolute regret and
+// pairwise row denominators, but not NDCG/normalized-regret. A complete
+// single-candidate root contributes terminal/top-1 and paired metrics but no
+// pairwise comparisons.
+const mixedEligibilityRows = [
+  makeRow('mixed-eligible-root-a', { decisionStateId: 'a-1' }),
+  makeRow('mixed-eligible-root-a', { decisionStateId: 'a-2', reverse: true }),
+  makeRow('mixed-eligible-root-b', { decisionStateId: 'b-1', reverse: true }),
+  makeRow('mixed-eligible-root-b', { decisionStateId: 'b-2' }),
+  makeRow('mixed-flat-only-root', { decisionStateId: 'flat-1', equalUtility: true }),
+  makeRow('mixed-flat-only-root', { decisionStateId: 'flat-2', equalUtility: true }),
+  makeRow('mixed-single-candidate-root', { decisionStateId: 'single-1', singleCandidate: true })
+];
+const mixedEligibilityReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-mixed-eligible-roots-v1',
+  rows: mixedEligibilityRows
+});
+const repeatedMixedEligibilityReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-mixed-eligible-roots-v1',
+  rows: mixedEligibilityRows
+});
+assert.equal(mixedEligibilityReport.evaluationInitialStateClusterCount, 4);
+assert.equal(mixedEligibilityReport.globalOptimalEvaluationInitialStateClusterCount, 4);
+assert.equal(mixedEligibilityReport.pairedRootCount, 4);
+assert.equal(mixedEligibilityReport.rootClusterBootstrap.rootClusterCount, 4);
+const mixedMetricRoots = {
+  top1OptimalActionRate: 4,
+  pairwiseActionRankingAccuracy: 3,
+  ndcgAtK: 2,
+  normalizedRegretMean: 2,
+  normalizedRegretP95: 2,
+  normalizedRegretP99: 2,
+  normalizedRegretWorst: 2,
+  meanTerminalUtilityRegret: 4,
+  meanPairedTerminalUtilityRegret: 4
+};
+for (const [metric, expectedRoots] of Object.entries(mixedMetricRoots)) {
+  const interval = mixedEligibilityReport.rootClusterBootstrap.metrics[metric];
+  assert.equal(interval.eligibleRootClusterCount, expectedRoots, metric + ' eligible-root denominator');
+  assert.equal(interval.validReplicateCount, 200, metric + ' bootstrap replicate count');
+  assert.equal(interval.disposition, 'measured_root_cluster_bootstrap');
+  assert.equal(typeof interval.lower95, 'number');
+  assert.equal(typeof interval.upper95, 'number');
+}
+assert.deepEqual(
+  mixedEligibilityReport.rootClusterBootstrap.metrics,
+  repeatedMixedEligibilityReport.rootClusterBootstrap.metrics,
+  'metric-specific eligible-root bootstrap is deterministic for fixed inputs and seed'
+);
+
+// Strict complete-catalog models fail closed if an evaluation row is incomplete.
+const strictModel = trainModel('complete_catalog_only');
+assert.equal(strictModel.candidateSetQualificationEligible, true);
+assert.throws(
+  () => Learning.evaluateActionPolicy({
+    model: strictModel,
+    featureNames: ['score'],
+    rows: [
+      makeRow('strict-evaluation-root-a', { complete: true }),
+      makeRow('strict-evaluation-root-b', { complete: false })
+    ]
+  }),
+  error => error && error.code === 'SELFPLAY_CANDIDATE_SET_INCOMPLETE'
+);
+
+assert.throws(
+  () => Learning.evaluateActionPolicy({
+    model,
+    featureNames: ['score'],
+    ndcgK: 0,
+    rows: [makeRow('invalid-cutoff-root-a'), makeRow('invalid-cutoff-root-b')]
+  }),
+  /ndcgK must be a positive integer/
+);
+
+function assertR273PolicyPerspectiveLabels() {
+  const savedNativeRequire = global.__nativeRequire;
+  const savedRequire = global.__require;
+  const fakeCounterfactual = {
+    SIMULATION_VERSION: 'synthetic-r273-seat-swap-test-v1',
+    hashJson: value => Learning.digest(value),
+    runEngineSelfPlayMatch({ scenario }) {
+      return {
+        row: {
+          initialStateHash: Learning.digest(scenario.initialState),
+          winnerSide: 'enemy',
+          complete: true,
+          terminal: true,
+          finalStateHash: 'f'.repeat(64),
+          simulatorVersion: 'synthetic-r273-seat-swap-test-v1'
+        },
+        trace: { decisionObservations: [], selectorAudit: {} }
+      };
+    }
+  };
+  global.__nativeRequire = require;
+  global.__require = moduleId => {
+    if (moduleId === 'src/strategy/strategic_counterfactual_runner.js') return fakeCounterfactual;
+    if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
+    if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
+    if (moduleId === 'src/strategy/strategic_value_observation.js') {
+      return { buildPublicStateValueObservation: (roster, side) => ({ perspectiveSide: side, rosterSize: roster.length }) };
+    }
+    return require(path.resolve(__dirname, '..', moduleId));
+  };
+  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner.js');
+  const previousRunner = require.cache[runnerPath];
+  delete require.cache[runnerPath];
+  try {
+    const SelfPlay = require(runnerPath);
+    const primaryWinnerProjection = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'enemy',
+      terminalReason: 'elimination',
+      terminalUtility: 0
+    }, {
+      type: 'terminal',
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true,
+      reason: 'elimination'
+    });
+    assert.deepEqual(primaryWinnerProjection, {
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true
+    }, 'R273 uses the complete terminal trace tuple when the ranked summary omits duplicated outcome flags');
+    const reasonLabelDifference = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'enemy',
+      terminalReason: 'captured_terminal_alias',
+      terminalUtility: 0
+    }, {
+      type: 'terminal',
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true,
+      reason: 'elimination'
+    });
+    assert.deepEqual(reasonLabelDifference, {
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true
+    }, 'descriptive terminal reason labels do not override the authoritative outcome tuple');
+    const primaryDrawProjection = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'draw',
+      terminalReason: 'captured_match_draw',
+      terminalUtility: 0.5
+    }, {
+      type: 'terminal',
+      winnerSide: 'draw',
+      draw: true,
+      outcomeKnown: true,
+      reason: 'captured_match_draw'
+    });
+    assert.deepEqual(primaryDrawProjection, {
+      winnerSide: 'draw',
+      draw: true,
+      outcomeKnown: true
+    });
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome({
+        winnerSide: null, draw: null, outcomeKnown: false
+      }, {
+        type: 'terminal', winnerSide: null, draw: null, outcomeKnown: false
+      }),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      'a fully present explicit unknown terminal tuple is a candidate-local exclusion, not a draw'
+    );
+    for (const malformedUnknown of [
+      { type: 'terminal', winnerSide: null, draw: false, outcomeKnown: false },
+      { type: 'terminal', winnerSide: 'ally', draw: null, outcomeKnown: false },
+      { type: 'terminal', winnerSide: null, outcomeKnown: false },
+      { type: 'terminal', draw: null, outcomeKnown: false }
+    ]) {
+      assert.throws(
+        () => SelfPlay.projectPrimaryActionTerminalOutcome({
+          winnerSide: null, draw: null, outcomeKnown: false
+        }, malformedUnknown),
+        error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+        'partial or contradictory unknown terminal tuples remain malformed'
+      );
+    }
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination' },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'a terminal trace event missing outcomeKnown remains rejected'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', draw: true },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'contradictory ranked summary flags remain rejected'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', draw: null },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'explicit null draw is malformed, not an omitted summary field'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', outcomeKnown: null },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'explicit null outcomeKnown is malformed, not an omitted summary field'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'ally', terminalReason: 'elimination' },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'a ranked winner that disagrees with the terminal trace remains rejected'
+    );
+    const policyA = { id: 'seat-swap-policy-A', version: 'v1', configSha256: '1'.repeat(64), selectAction: () => 'unused' };
+    const policyB = { id: 'seat-swap-policy-B', version: 'v1', configSha256: '2'.repeat(64), selectAction: () => 'unused' };
+    const scenario = {
+      scenarioId: 'policy-perspective-seat-swap',
+      initialStateCluster: 'policy-perspective-root',
+      initialState: [{ id: 'ally-1', side: 'ally' }, { id: 'enemy-1', side: 'enemy' }],
+      initialActorId: 'ally-1',
+      initiativeOrder: ['ally-1', 'enemy-1'],
+      randomSeed: 17,
+      syntheticOnly: true
+    };
+    const rolloutFeatureProvider = (_observation, context) => ({
+      policySeatPerspective: context.policy.id === policyB.id ? 2 : 1
+    });
+    const declaredIdentity = {
+      id: 'synthetic-r273-wpr-features',
+      version: 'fixture-v1',
+      configSha256: '4'.repeat(64),
+      sourceSha256: '5'.repeat(64)
+    };
+    const pairArgs = {
+      scenario,
+      policyA,
+      policyB,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'synthetic-r273-no-action-provider',
+      legalActionProviderConfigHash: '3'.repeat(64),
+      maxPlies: 1,
+      rolloutFeatureProvider
+    };
+    assert.throws(() => SelfPlay.runSeatSwappedSelfPlayPair(pairArgs),
+      /rolloutFeatureProviderIdentity is required/,
+      'WPR feature callbacks without declared source/config identity fail closed');
+    assert.throws(() => SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: { ...declaredIdentity, sourceSha256: 'not-a-digest' }
+    }), /rolloutFeatureProviderIdentity\.sourceSha256 must be a SHA-256 digest/);
+
+    const result = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: declaredIdentity
+    });
+    const expectedIdentity = {
+      schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+      ...declaredIdentity
+    };
+    const expectedIdentitySha256 = SelfPlay.sha256(expectedIdentity);
+    assert.deepEqual(result.pair.rolloutFeatureProviderIdentity, expectedIdentity);
+    assert.equal(result.pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.match(result.pair.pairId, /^[a-f0-9]{64}$/);
+    for (const row of result.rollouts) {
+      assert.deepEqual(row.rolloutFeatureProviderIdentity, expectedIdentity);
+      assert.equal(row.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    }
+    const changedIdentity = { ...declaredIdentity, configSha256: '6'.repeat(64) };
+    const changedProviderResult = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: changedIdentity
+    });
+    assert.notEqual(result.pair.pairId, changedProviderResult.pair.pairId,
+      'changing the feature-provider identity changes the seat-swapped pair identity');
+    const simulatorOnlyResult = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProvider: null
+    });
+    assert.equal(simulatorOnlyResult.rollouts.length, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(simulatorOnlyResult.pair, 'rolloutFeatureProviderIdentity'), false,
+      'simulation-only pairs do not acquire a fictitious WPR feature-provider identity');
+
+    const fakeEloBoard = { recordPair: () => null, leaderboard: () => [], history: [] };
+    const tournament = SelfPlay.runSelfPlayTournament({
+      scenarios: [scenario],
+      policies: { A: policyA, B: policyB },
+      legalActionsProvider: pairArgs.legalActionsProvider,
+      legalActionProviderId: pairArgs.legalActionProviderId,
+      legalActionProviderConfigHash: pairArgs.legalActionProviderConfigHash,
+      rolloutFeatureProvider,
+      rolloutFeatureProviderIdentity: declaredIdentity,
+      maxPlies: 1,
+      eloBoard: fakeEloBoard
+    });
+    assert.equal(tournament.metadata.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.equal(tournament.pairs[0].pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.ok(Object.values(tournament.rolloutsByPolicy).flat().every(
+      row => row.rolloutFeatureProviderIdentitySha256 === expectedIdentitySha256
+    ));
+
+    const roundRobin = SelfPlay.runRoundRobinSelfPlayTournament({
+      scenarios: [scenario],
+      policies: [policyA, policyB],
+      legalActionsProvider: pairArgs.legalActionsProvider,
+      legalActionProviderId: pairArgs.legalActionProviderId,
+      legalActionProviderConfigHash: pairArgs.legalActionProviderConfigHash,
+      rolloutFeatureProvider,
+      rolloutFeatureProviderIdentity: declaredIdentity,
+      maxPlies: 1,
+      eloBoard: fakeEloBoard
+    });
+    assert.equal(roundRobin.metadata.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.equal(roundRobin.pairs[0].pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.ok(Object.values(roundRobin.rolloutsByPolicy).flat().every(
+      row => row.rolloutFeatureProviderIdentitySha256 === expectedIdentitySha256
+    ));
+
+    assert.deepEqual(result.rollouts.map(row => [row.policyId, row.outcome]), [
+      [policyA.id, 'enemy'],
+      [policyB.id, 'ally'],
+      [policyB.id, 'enemy'],
+      [policyA.id, 'ally']
+    ], 'R273 labels outcomes relative to each policy side across both seat assignments');
+  } finally {
+    delete require.cache[runnerPath];
+    if (previousRunner) require.cache[runnerPath] = previousRunner;
+    if (savedNativeRequire === undefined) delete global.__nativeRequire;
+    else global.__nativeRequire = savedNativeRequire;
+    if (savedRequire === undefined) delete global.__require;
+    else global.__require = savedRequire;
+  }
+}
+assertR273PolicyPerspectiveLabels();
+
+const syntheticWprFeatureProviderIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'synthetic-wpr-feature-provider',
+  version: 'fixture-v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+});
+const syntheticWprFeatureProviderIdentitySha256 = Learning.digest(syntheticWprFeatureProviderIdentity);
+
+function makeWprRollouts(
+  prefix,
+  outcomes,
+  rowsPerRoot = 4,
+  providerIdentity = syntheticWprFeatureProviderIdentity,
+  {
+    policyId = 'synthetic-wpr-policy',
+    policyVersion = 'synthetic-wpr-policy-v1',
+    policyConfigSha256 = 'a'.repeat(64),
+    simulatorVersion = 'synthetic-wpr-simulator-v1'
+  } = {}
+) {
+  const providerIdentitySha256 = Learning.digest(providerIdentity);
+  return outcomes.map((outcome, index) => {
+    const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
+    const initialStateSnapshot = { syntheticRoot: cluster };
+    const features = { score: outcome === 'ally' ? 1 : outcome === 'enemy' ? -1 : 0.25 };
+    return {
+      provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
+      complete: true, terminal: true, outcome,
+      policyId, policyVersion, policyConfigSha256, simulatorVersion,
+      deterministicNoLuck: true, initialStateCluster: cluster, initialStateSnapshot,
+      initialStateSha256: Learning.digest(initialStateSnapshot), features,
+      stateFeaturesSha256: Learning.digest(features),
+      rolloutFeatureProviderIdentity: providerIdentity,
+      rolloutFeatureProviderIdentitySha256: providerIdentitySha256
+    };
+  });
+}
+
+const syntheticTrainingRollouts = makeWprRollouts('wpr-training', [
+  ...Array(12).fill('ally'), ...Array(12).fill('enemy'), ...Array(8).fill('draw')
+]);
+const syntheticWprModel = Learning.trainWpr({
+  rollouts: syntheticTrainingRollouts, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 50
+});
+assert.equal(syntheticWprModel.version, 6);
+assert.deepEqual(syntheticWprModel.trainerOptions, {
+  epochs: 50, learningRate: 0.05, lambda: 0.01
+});
+assert.equal(Object.isFrozen(syntheticWprModel.trainerOptions), true,
+  'the persisted trainer configuration is immutable');
+assert.deepEqual(syntheticWprModel.rolloutFeatureProviderIdentity, syntheticWprFeatureProviderIdentity);
+assert.equal(syntheticWprModel.rolloutFeatureProviderIdentitySha256, syntheticWprFeatureProviderIdentitySha256);
+assert.equal(syntheticWprModel.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+
+const missingProviderIdentityRows = syntheticTrainingRollouts.map(row => {
+  const copy = { ...row };
+  delete copy.rolloutFeatureProviderIdentity;
+  delete copy.rolloutFeatureProviderIdentitySha256;
+  return copy;
+});
+assert.throws(() => Learning.trainWpr({
+  rollouts: missingProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /WPR rollout identity descriptor is missing or invalid/);
+const changedProviderIdentity = {
+  ...syntheticWprFeatureProviderIdentity,
+  configSha256: 'e'.repeat(64)
+};
+const mixedProviderIdentityRows = syntheticTrainingRollouts.map((row, index) => index === 0 ? {
+  ...row,
+  rolloutFeatureProviderIdentity: changedProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: Learning.digest(changedProviderIdentity)
+} : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mixedProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /one immutable feature provider identity/);
+const mutatedProviderDigestRows = syntheticTrainingRollouts.map((row, index) => index === 0
+  ? { ...row, rolloutFeatureProviderIdentitySha256: 'f'.repeat(64) } : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mutatedProviderDigestRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /identity digest mismatch/);
+assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
+assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
+  totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, policySideWins: 12, opponentSideWins: 12
+});
+assert.equal(syntheticWprModel.trainingInitialStateClusters.length, 8);
+assert.equal(syntheticWprModel.trainingDecisiveInitialStateClusterCount, 6);
+assert.equal(syntheticWprModel.trainingDrawOnlyInitialStateClusterCount, 2);
+assert.match(syntheticWprModel.trainingDecisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
+assert.equal(syntheticWprModel.trainingRolloutCount, 32);
+assert.equal(Learning.validateWprModel(syntheticWprModel), true);
+
+const wprTrainingArgs = {
+  rollouts: syntheticTrainingRollouts,
+  featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64),
+  epochs: 50,
+  learningRate: 0.05,
+  lambda: 0.01
+};
+for (const invalidOptions of [
+  { epochs: 0 },
+  { epochs: 1.5 },
+  { epochs: '50' },
+  { learningRate: 0 },
+  { learningRate: Infinity },
+  { learningRate: '0.05' },
+  { lambda: -0.01 },
+  { lambda: NaN },
+  { lambda: '0.01' }
+]) {
+  assert.throws(() => Learning.trainWpr({ ...wprTrainingArgs, ...invalidOptions }),
+    error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+    'invalid WPR trainer options are rejected before training');
+}
+
+const tamperedWprTrainerOptions = {
+  ...syntheticWprModel,
+  trainerOptions: { ...syntheticWprModel.trainerOptions, epochs: 51 }
+};
+assert.throws(() => Learning.validateWprModel(tamperedWprTrainerOptions),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'the model digest binds the exact WPR trainer options');
+const incompleteWprTrainerOptions = {
+  ...syntheticWprModel,
+  trainerOptions: { epochs: 50, learningRate: 0.05 }
+};
+assert.throws(() => Learning.validateWprModel(incompleteWprTrainerOptions),
+  error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+  'partial trainer settings cannot pass as a frozen configuration');
+
+// Preserve historical version-6 model receipts that predate both the
+// optional trainer-options metadata and the later root-to-cluster identity map.
+// Newly trained models bind both fields into their digest and cannot have them
+// stripped to masquerade as one of these historical receipt shapes.
+const legacyWprModel = { ...syntheticWprModel };
+delete legacyWprModel.trainerOptions;
+delete legacyWprModel.trainingRootIdentities;
+const legacyWprModelCore = {
+  policyId: legacyWprModel.policyId,
+  policyVersion: legacyWprModel.policyVersion,
+  policyConfigSha256: legacyWprModel.policyConfigSha256,
+  simulatorVersion: legacyWprModel.simulatorVersion,
+  rolloutFeatureProviderIdentity: legacyWprModel.rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: legacyWprModel.rolloutFeatureProviderIdentitySha256,
+  featureNames: legacyWprModel.featureNames,
+  coefficients: legacyWprModel.coefficients,
+  outcomeTarget: legacyWprModel.outcomeTarget,
+  drawTreatment: legacyWprModel.drawTreatment,
+  trainingOutcomeCounts: legacyWprModel.trainingOutcomeCounts,
+  trainingDecisiveInitialStateClusterCount: legacyWprModel.trainingDecisiveInitialStateClusterCount,
+  trainingDecisiveInitialStateClustersSha256: legacyWprModel.trainingDecisiveInitialStateClustersSha256,
+  trainingDrawOnlyInitialStateClusterCount: legacyWprModel.trainingDrawOnlyInitialStateClusterCount,
+  trainingRowsSha256: legacyWprModel.trainingRowsSha256,
+  trainingInitialStateClusters: legacyWprModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: legacyWprModel.trainingInitialStateHashes
+};
+legacyWprModel.modelSha256 = Learning.digest(legacyWprModelCore);
+assert.equal(Learning.validateWprModel(legacyWprModel), true,
+  'legacy v6 receipts without the optional trainer metadata remain readable');
+assert.equal(Learning.predictWpr(legacyWprModel, { score: 0.25 }),
+  Learning.predictWpr(syntheticWprModel, { score: 0.25 }));
+const missingTrainerOptionsFromNewModel = { ...syntheticWprModel };
+delete missingTrainerOptionsFromNewModel.trainerOptions;
+assert.throws(() => Learning.validateWprModel(missingTrainerOptionsFromNewModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new model trainer metadata cannot be stripped and treated as a legacy receipt');
+const missingRootMapFromNewModel = { ...syntheticWprModel };
+delete missingRootMapFromNewModel.trainingRootIdentities;
+assert.throws(() => Learning.validateWprModel(missingRootMapFromNewModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new model root-to-cluster identity metadata cannot be stripped and treated as a legacy receipt');
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: makeWprRollouts('wpr-insufficient', [
+    ...Array(10).fill('ally'), ...Array(9).fill('enemy'), ...Array(5).fill('draw')
+  ]),
+  featureNames: ['score'], policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1', policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /at least 20 decisive non-draw rollouts/);
+
+const syntheticWprEvaluationRows = makeWprRollouts('wpr-evaluation', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+const syntheticWprEvaluation = Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: syntheticWprEvaluationRows
+});
+const wprMultipleRootsInOneCluster = makeWprRollouts('wpr-evaluation-shared-root-cluster', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+const secondWprSourceRoot = { syntheticRoot: 'distinct-source-root-in-shared-wpr-cluster' };
+wprMultipleRootsInOneCluster[1].initialStateSnapshot = secondWprSourceRoot;
+wprMultipleRootsInOneCluster[1].initialStateSha256 = Learning.digest(secondWprSourceRoot);
+assert.equal(Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: wprMultipleRootsInOneCluster
+}).initialStateClusterCount, 2);
+
+const aliasedWprEvaluationRows = makeWprRollouts('wpr-evaluation-alias-cluster', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+aliasedWprEvaluationRows[5].initialStateSnapshot = aliasedWprEvaluationRows[0].initialStateSnapshot;
+aliasedWprEvaluationRows[5].initialStateSha256 = aliasedWprEvaluationRows[0].initialStateSha256;
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: aliasedWprEvaluationRows
+}), error => error && error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+'the same source root cannot inflate WPR evaluation bootstrap clusters');
+
+const malformedWprEvaluationRows = makeWprRollouts('wpr-evaluation-malformed-root', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+malformedWprEvaluationRows[0].initialStateSha256 = 'not-a-sha256';
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: malformedWprEvaluationRows
+}), /initialStateSha256 must bind the rollout/);
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation-provider-mismatch', [
+    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+  ], 5, changedProviderIdentity)
+}), /evaluation feature provider identity does not match/);
+assert.equal(syntheticWprEvaluation.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+assert.equal(syntheticWprEvaluation.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
+assert.equal(syntheticWprEvaluation.rolloutStateCount, 10);
+assert.equal(syntheticWprEvaluation.count, 6);
+assert.equal(syntheticWprEvaluation.decisiveOutcomeCount, 6);
+assert.equal(syntheticWprEvaluation.drawCount, 4);
+assert.equal(syntheticWprEvaluation.policySideWinCount, 3);
+assert.equal(syntheticWprEvaluation.opponentSideWinCount, 3);
+assert.equal(syntheticWprEvaluation.policySideWinPrevalence, 0.5);
+assert.equal(syntheticWprEvaluation.initialStateClusterCount, 2);
+assert.equal(syntheticWprEvaluation.decisiveInitialStateClusterCount, 2);
+assert.equal(syntheticWprEvaluation.drawOnlyInitialStateClusterCount, 0);
+assert.match(syntheticWprEvaluation.decisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
+assert.equal(syntheticWprEvaluation.drawRate, 0.4);
+assert.deepEqual(syntheticWprEvaluation.evaluationOutcomeCounts, {
+  totalRollouts: 10, decisiveRollouts: 6, drawRollouts: 4, policySideWins: 3, opponentSideWins: 3
+});
+const wprEvaluator = Learning.createWprOutcomeEvaluator({
+  model: syntheticWprModel, featureProvider: observation => observation
+});
+assert.equal(wprEvaluator.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+assert.equal(wprEvaluator.evaluate({ score: 1 }).outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+
+
+
+const evaluationWithDrawOnlyRoot = Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation-with-draw-only-root', [
+    'ally','enemy','ally','enemy','draw'
+  ], 2)
+});
+assert.equal(evaluationWithDrawOnlyRoot.initialStateClusterCount, 3);
+assert.equal(evaluationWithDrawOnlyRoot.decisiveInitialStateClusterCount, 2);
+assert.equal(evaluationWithDrawOnlyRoot.drawOnlyInitialStateClusterCount, 1);
+assert.equal(evaluationWithDrawOnlyRoot.drawCount, 1);
+
+const oneDecisiveTrainingRoot = makeWprRollouts('wpr-one-decisive-training-root', [
+  ...Array(10).fill('ally'), ...Array(10).fill('enemy')
+], 20);
+const drawOnlyTrainingRoots = makeWprRollouts('wpr-draw-only-training-roots', Array(4).fill('draw'), 1);
+assert.equal(new Set([...oneDecisiveTrainingRoot, ...drawOnlyTrainingRoots].map(row => row.initialStateCluster)).size, 5);
+assert.equal(new Set(oneDecisiveTrainingRoot.filter(row => row.outcome !== 'draw').map(row => row.initialStateCluster)).size, 1);
+assert.throws(() => Learning.trainWpr({
+  rollouts: [...oneDecisiveTrainingRoot, ...drawOnlyTrainingRoots],
+  featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64),
+  epochs: 10
+}), /at least five independent initial-state clusters with decisive non-draw outcomes/);
+
+const oneDecisiveEvaluationRoot = makeWprRollouts('wpr-one-decisive-evaluation-root', ['ally', 'enemy'], 2);
+const drawOnlyEvaluationRoot = makeWprRollouts('wpr-draw-only-evaluation-root', ['draw'], 1);
+assert.equal(new Set([...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot].map(row => row.initialStateCluster)).size, 2);
+assert.equal(new Set([...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot]
+  .filter(row => row.outcome !== 'draw').map(row => row.initialStateCluster)).size, 1);
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: [...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot]
+}), /at least two independent initial-state clusters with decisive non-draw outcomes/);
+
+const tamperedWprModel = {
+  ...syntheticWprModel,
+  trainingOutcomeCounts: { ...syntheticWprModel.trainingOutcomeCounts, drawRollouts: 7 }
+};
+assert.throws(() => Learning.validateWprModel(tamperedWprModel),
+  error => error && error.code === 'SELFPLAY_WPR_OUTCOME_COUNTS_INVALID');
+assert.throws(() => Learning.validateWprModel({
+  ...syntheticWprModel, outcomeTarget: 'ally_win_unconditional'
+}), error => error && error.code === 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-all-draw-eval', Array(8).fill('draw'))
+}), /no decisive non-draw outcomes/);
+
+
+const previousGlobalRequireForPublicWpr = global.__require;
+const previousGlobalNativeRequireForPublicWpr = global.__nativeRequire;
+const previousNativeRequireForPublicWpr = global.nativeRequire;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+try {
+  const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
+  const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+  const makePublicUnit = (id, side, overrides = {}) => {
+    const values = {
+      hp: 80, maxHP: 100, alive: true, shield: 20,
+      tokens: 25, tokensMax: 100, resource: 40, resourceMax: 100,
+      damageDealt: 50, poisonTurns: 1, bleedStacks: 0, bleedTurns: 0,
+      burnTurns: 0, stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
+    };
+    return {
+      id, side, position: 1, class: 'Warrior', role: 'tank',
+      ...values, ...overrides,
+      effects: [{ kind: 'private-effect-label', stacks: 3, turns: 2 }],
+      attackCore: 9999, critChance: 1, username: 'private-participant'
+    };
+  };
+  const publicRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 80, maxHP: 100, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy', {
+      hp: 100, maxHP: 200, alive: true, shield: 30,
+      tokens: 50, tokensMax: 200, resource: 100, resourceMax: 200,
+      damageDealt: 50, poisonTurns: 2
+    })
+  ];
+  const observation = PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'ally');
+  assert.equal(observation.schema, 'veyra_public_state_value_observation_v3');
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'id')));
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'actorPrivate')));
+  const publicFeatures = PublicStateWinFeatures.buildPublicStateWinFeatures(observation);
+  assert.deepEqual(Object.keys(publicFeatures), [...PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES]);
+  assert.ok(Object.values(publicFeatures).every(Number.isFinite));
+  assert.equal(publicFeatures.self_hp_fraction_mean, 0.8);
+  assert.equal(publicFeatures.opponent_hp_fraction_mean, 0.5);
+  assert.ok(Math.abs(publicFeatures.hp_fraction_mean_diff - 0.3) < 1e-12);
+  assert.equal(publicFeatures.self_shield_fraction_of_max_hp, 0.2);
+  assert.equal(publicFeatures.opponent_shield_fraction_of_max_hp, 0.15);
+  assert.equal(publicFeatures.self_resource_fraction_mean, 0.4);
+  assert.equal(publicFeatures.opponent_resource_fraction_mean, 0.5);
+  assert.equal(publicFeatures.self_damage_dealt_per_max_hp_mean, 0.5);
+  assert.equal(publicFeatures.opponent_damage_dealt_per_max_hp_mean, 0.25);
+  assert.equal(publicFeatures.self_poison_turns_mean, 1);
+  assert.equal(publicFeatures.opponent_poison_turns_mean, 2);
+  const featureText = JSON.stringify(publicFeatures);
+  for (const forbidden of [
+    'private-self-id', 'private-opponent-id', 'private-participant',
+    'private-effect-label', 'attackCore', 'critChance', 'username'
+  ]) assert.equal(featureText.includes(forbidden), false, 'WPR features must not contain ' + forbidden);
+
+  const enemyPerspectiveObservation =
+    PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'enemy');
+  const enemyPerspectiveFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(enemyPerspectiveObservation);
+  assert.equal(enemyPerspectiveFeatures.self_hp_fraction_mean, publicFeatures.opponent_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.opponent_hp_fraction_mean, publicFeatures.self_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.hp_fraction_mean_diff, -publicFeatures.hp_fraction_mean_diff,
+    'the numeric feature vector must be symmetric under a side swap');
+
+  const missingOptionalRoster = [
+    makePublicUnit('private-self-id', 'ally'),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  delete missingOptionalRoster[0].shield;
+  delete missingOptionalRoster[1].tokensMax;
+  delete missingOptionalRoster[1].tokens;
+  const missingOptionalObservation =
+    PublicValueObservation.buildPublicStateValueObservation(missingOptionalRoster, 'ally');
+  const missingOptionalFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(missingOptionalObservation);
+  assert.equal(missingOptionalFeatures.self_shield_fraction_of_max_hp, 0);
+  assert.equal(missingOptionalFeatures.self_shield_known_fraction, 0);
+  assert.equal(missingOptionalFeatures.shield_fraction_of_max_hp_diff_known, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_fraction_mean, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_known_fraction, 0);
+
+  const malformedPublicRoster = [
+    makePublicUnit('private-self-id', 'ally', { shield: '20' }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(malformedPublicRoster, 'ally')
+  ), /shield must be an explicit finite nonnegative number/);
+  const inconsistentAliveRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 0, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(inconsistentAliveRoster, 'ally')
+  ), /alive must agree with positive HP/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation, schema: 'untrusted_observation_schema'
+  }), /veyra_public_state_value_observation_v3 public state/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation,
+    units: [
+      observation.units[0],
+      { ...observation.units[0], hp: observation.units[0].hp / 2 },
+      observation.units[1]
+    ]
+  }), /duplicate structural unit references/);
+
+  // Exercise the second declared population shape through the same
+  // public-state projection and feature provider.
+  const allyHp5v5 = [100, 80, 60, 40, 20];
+  const enemyHp5v5 = [100, 100, 0, 50, 0];
+  const roster5v5 = [
+    ...allyHp5v5.map((hp, index) => {
+      const unit = makePublicUnit('private-ally-' + (index + 1), 'ally', {
+        position: index + 1, hp, maxHP: 100, alive: hp > 0
+      });
+      if (index < 2) delete unit.shield;
+      return unit;
+    }),
+    ...enemyHp5v5.map((hp, index) => makePublicUnit('private-enemy-' + (index + 1), 'enemy', {
+      position: index + 1, hp, maxHP: 100, alive: hp > 0
+    }))
+  ];
+  const observation5v5 =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5, 'ally');
+  const features5v5 = PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5);
+  assert.equal(features5v5.self_unit_count, 5);
+  assert.equal(features5v5.opponent_unit_count, 5);
+  assert.equal(features5v5.self_hp_fraction_mean, 0.6);
+  assert.equal(features5v5.opponent_hp_fraction_mean, 0.5);
+  assert.equal(features5v5.self_alive_fraction, 1);
+  assert.equal(features5v5.opponent_alive_fraction, 0.6);
+  assert.equal(features5v5.self_shield_known_fraction, 0.6);
+  assert.equal(features5v5.self_shield_fraction_of_max_hp, 0.2);
+  assert.ok(Object.values(features5v5).every(Number.isFinite));
+  assert.deepEqual(features5v5,
+    PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5),
+    'the 5v5 numeric feature vector must be deterministic');
+
+  const mixedMaxHp = [100, 200, 100, 200, 100];
+  const mixedDamage = [50, 20, 10, 100, 0];
+  const mixedHpFractions = [0.8, 0.7, 0.6, 0.5, 0.4];
+  const mixedMaxHpRoster = [
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-ally-' + index, 'ally', {
+      position: index + 1,
+      maxHP,
+      hp: maxHP * mixedHpFractions[index],
+      alive: true,
+      damageDealt: mixedDamage[index]
+    })),
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-enemy-' + index, 'enemy', {
+      position: index + 1,
+      maxHP,
+      hp: maxHP * 0.5,
+      alive: true,
+      damageDealt: 0
+    }))
+  ];
+  const mixedMaxHpObservation =
+    PublicValueObservation.buildPublicStateValueObservation(mixedMaxHpRoster, 'ally');
+  const mixedMaxHpFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(mixedMaxHpObservation);
+  const arithmeticMeanDamageRatio = [0.5, 0.1, 0.1, 0.5, 0].reduce((sum, value) => sum + value, 0) / 5;
+  const maxHpWeightedDamageRatio = mixedDamage.reduce((sum, value) => sum + value, 0)
+    / mixedMaxHp.reduce((sum, value) => sum + value, 0);
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean, arithmeticMeanDamageRatio);
+  assert.notEqual(arithmeticMeanDamageRatio, maxHpWeightedDamageRatio,
+    'mixed maxHP values must distinguish arithmetic from maxHP-weighted damage normalization');
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean_known_fraction, 1);
+
+  const unbalanced5v5Observation =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5.slice(1), 'ally');
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
+    /supported balanced 1v1 or 5v5 roster/);
+
+  const providerRegistry = require('../build/module-registry.json');
+  const providerEntry = providerRegistry.modules.find(row =>
+    row.id === 'training/wpr/policy_win_features.js');
+  assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
+    'the feature provider source digest must be pinned by the module registry');
+  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: providerEntry.sha256
+  });
+  assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
+  assert.equal(providerIdentity.version, '1.0.0');
+  assert.equal(providerIdentity.configSha256,
+    Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
+  assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+
+  // Exercise the existing R273 feature-provider adapter with a synthetic
+  // match/decision record. This calls the pure row builder only: no simulator
+  // match is run, no rollout artifact is written, and no model is trained.
+  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
+  const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner.js').SIMULATION_VERSION;
+
+  // Research274 candidate-composition boundary: the action-value model remains
+  // trained against the frozen continuation baseline, while the WPR model is
+  // selected only by the separate candidate policy identity. All rows and
+  // rollouts below are synthetic in-memory fixtures; no project roots execute.
+  const runtimeCandidatePolicy = {
+    id: 'synthetic-r274-research-candidate',
+    version: 'candidate-v1',
+    configSha256: 'b'.repeat(64)
+  };
+  const runtimeContinuationPolicy = { ...CONTINUATION };
+  const runtimeActionModel = trainModel(
+    'known_subset_diagnostic',
+    1,
+    runtimeSimulatorVersion,
+    runtimeContinuationPolicy
+  );
+  assert.equal(runtimeActionModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(runtimeActionModel.candidateSetQualificationEligible, false);
+
+  function trainRuntimeWprModel({
+    policy = runtimeCandidatePolicy,
+    providerIdentity = syntheticWprFeatureProviderIdentity,
+    simulatorVersion = runtimeSimulatorVersion,
+    prefix = 'r274-runtime-candidate-wpr'
+  } = {}) {
+    const rollouts = makeWprRollouts(prefix, [
+      ...Array(12).fill('ally'),
+      ...Array(12).fill('enemy'),
+      ...Array(8).fill('draw')
+    ], 4, providerIdentity, {
+      policyId: policy.id,
+      policyVersion: policy.version,
+      policyConfigSha256: policy.configSha256,
+      simulatorVersion
+    });
+    return Learning.trainWpr({
+      rollouts,
+      featureNames: ['score'],
+      policyId: policy.id,
+      policyVersion: policy.version,
+      policyConfigSha256: policy.configSha256,
+      epochs: 30
+    });
+  }
+
+  const runtimeCandidateWprModel = trainRuntimeWprModel();
+  const runtimeBaselineWprModel = trainRuntimeWprModel({
+    policy: runtimeContinuationPolicy,
+    prefix: 'r274-runtime-baseline-wpr'
+  });
+  const candidatePolicyKey = R273.policyKey(runtimeCandidatePolicy);
+  const baselinePolicyKey = R273.policyKey(runtimeContinuationPolicy);
+  const runtimeArtifacts = {
+    schema: 'veyra.engine_selfplay_models_research274.v1',
+    promotion: { qualified: false },
+    actionValue: { model: runtimeActionModel },
+    wprByPolicy: {
+      [candidatePolicyKey]: { model: runtimeCandidateWprModel },
+      [baselinePolicyKey]: { model: runtimeBaselineWprModel }
+    }
+  };
+  const runtimeActionFeatureProvider = (_observation, candidate) => ({
+    score: Number.isFinite(candidate?.features?.score) ? candidate.features.score : 0
+  });
+  const runtimeWprFeatureProvider = observation => ({ score: observation.score });
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256
+  }), error => error?.code === 'ENGINE_SELF_PLAY_MODEL_NOT_QUALIFIED',
+  'a valid Research274 candidate still requires explicit research opt-in by default');
+
+  const candidateRuntime = R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  });
+  assert.deepEqual({
+    id: candidateRuntime.policy.id,
+    version: candidateRuntime.policy.version,
+    configSha256: candidateRuntime.policy.configSha256
+  }, runtimeCandidatePolicy, 'the returned simulator policy is the exact candidate descriptor');
+  assert.deepEqual(candidateRuntime.actionValueContinuationPolicy, runtimeContinuationPolicy);
+  assert.equal(candidateRuntime.actionValueModel.continuationPolicyId, runtimeContinuationPolicy.id);
+  assert.equal(candidateRuntime.actionValueModel.policyVersion, runtimeContinuationPolicy.version);
+  assert.equal(candidateRuntime.actionValueModel.continuationPolicyConfigSha256,
+    runtimeContinuationPolicy.configSha256,
+    'the action-value model remains bound to the separately declared continuation baseline');
+  assert.equal(candidateRuntime.actionValueModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(candidateRuntime.actionValueModel.candidateSetQualificationEligible, false);
+  assert.equal(candidateRuntime.wprModel.modelSha256, runtimeCandidateWprModel.modelSha256,
+    'WPR is loaded from the exact candidate policy key, not the baseline WPR entry');
+  assert.notEqual(candidateRuntime.wprModel.modelSha256, runtimeBaselineWprModel.modelSha256);
+  assert.deepEqual(candidateRuntime.wprFeatureProviderBinding.identity,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentity);
+  assert.equal(candidateRuntime.wprFeatureProviderBinding.identitySha256,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentitySha256);
+  assert.equal(candidateRuntime.outcomeEvaluator.version, runtimeCandidatePolicy.version);
+  assert.equal(candidateRuntime.outcomeEvaluator.evaluate({ score: 0.25 }).modelSha256,
+    runtimeCandidateWprModel.modelSha256,
+    'the candidate WPR evaluator retains the selected candidate model identity');
+  assert.deepEqual(candidateRuntime.qualification, {
+    status: 'research_candidate_only',
+    productionQualified: false,
+    simulatorRelative: true,
+    liveTransferEstablished: false
+  });
+  assert.equal(Object.isFrozen(candidateRuntime), true);
+  assert.equal(Object.isFrozen(candidateRuntime.policy), true);
+  assert.equal(Object.isFrozen(candidateRuntime.strategyOptions), true);
+  assert.equal(Object.isFrozen(candidateRuntime.actionValueModel), true);
+  assert.equal(Object.isFrozen(candidateRuntime.actionValueModel.trainerOptions), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel.rolloutFeatureProviderIdentity), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel.trainingOutcomeCounts), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprFeatureProviderBinding.identity), true);
+  assert.notStrictEqual(candidateRuntime.wprModel, runtimeCandidateWprModel,
+    'runtime artifacts are detached immutable snapshots, not aliases to trainer outputs');
+  assert.notStrictEqual(candidateRuntime.wprModel.rolloutFeatureProviderIdentity,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentity);
+  assert.equal(Object.isFrozen(runtimeCandidateWprModel.rolloutFeatureProviderIdentity), false,
+    'snapshot freezing does not mutate/freeze the caller-owned trainer artifact');
+  assert.throws(() => {
+    candidateRuntime.wprModel.rolloutFeatureProviderIdentity.configSha256 = 'f'.repeat(64);
+  }, TypeError, 'nested WPR provider identity data is immutable');
+  assert.throws(() => {
+    candidateRuntime.wprModel.trainingOutcomeCounts.drawRollouts = 0;
+  }, TypeError, 'nested WPR outcome metadata is immutable');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [baselinePolicyKey]: { model: runtimeBaselineWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'a continuation-baseline WPR cannot substitute for a missing candidate-keyed WPR');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      actionValue: { model: trainModel('known_subset_diagnostic', 1, runtimeSimulatorVersion, {
+        id: 'different-continuation', version: runtimeContinuationPolicy.version,
+        configSha256: 'e'.repeat(64)
+      }) }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /action-value model provenance must match/,
+  'a candidate runtime cannot attach an action model trained against another continuation');
+
+  for (const [label, changedIdentity] of [
+    ['same-schema-different-config', {
+      ...syntheticWprFeatureProviderIdentity, configSha256: 'e'.repeat(64)
+    }],
+    ['same-schema-different-source', {
+      ...syntheticWprFeatureProviderIdentity, sourceSha256: 'f'.repeat(64)
+    }]
+  ]) {
+    assert.throws(() => R273.createTrainedPolicyRuntime({
+      artifacts: runtimeArtifacts,
+      policy: runtimeCandidatePolicy,
+      actionValueContinuationPolicy: runtimeContinuationPolicy,
+      actionFeatureProvider: runtimeActionFeatureProvider,
+      wprFeatureProvider: runtimeWprFeatureProvider,
+      wprFeatureProviderIdentity: changedIdentity,
+      wprFeatureProviderIdentitySha256: Learning.digest(changedIdentity),
+      allowResearchCandidate: true
+    }), error => error?.code === 'R274_WPR_FEATURE_PROVIDER_IDENTITY_MISMATCH',
+    label + ': matching feature keys/schema do not permit a different WPR provider semantic identity');
+  }
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: '0'.repeat(64),
+    allowResearchCandidate: true
+  }), error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_DIGEST_MISMATCH',
+  'a caller cannot pair the correct provider descriptor with a forged runtime digest');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    allowResearchCandidate: true
+  }), error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_INVALID',
+  'a WPR callback without an explicit runtime provider identity is rejected');
+
+  for (const [label, storedIdentity] of [
+    ['stored-provider-config-mismatch', {
+      ...syntheticWprFeatureProviderIdentity, configSha256: 'e'.repeat(64)
+    }],
+    ['stored-provider-source-mismatch', {
+      ...syntheticWprFeatureProviderIdentity, sourceSha256: 'f'.repeat(64)
+    }]
+  ]) {
+    const mismatchedStoredWprModel = trainRuntimeWprModel({
+      providerIdentity: storedIdentity,
+      prefix: 'r274-' + label
+    });
+    assert.throws(() => R273.createTrainedPolicyRuntime({
+      artifacts: {
+        ...runtimeArtifacts,
+        wprByPolicy: { [candidatePolicyKey]: { model: mismatchedStoredWprModel } }
+      },
+      policy: runtimeCandidatePolicy,
+      actionValueContinuationPolicy: runtimeContinuationPolicy,
+      actionFeatureProvider: runtimeActionFeatureProvider,
+      wprFeatureProvider: runtimeWprFeatureProvider,
+      wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+      wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+      allowResearchCandidate: true
+    }), error => error?.code === 'R274_WPR_FEATURE_PROVIDER_IDENTITY_MISMATCH',
+    label + ': stored WPR model semantics must match the runtime callback binding');
+  }
+
+  const changedCandidatePolicy = {
+    ...runtimeCandidatePolicy,
+    configSha256: 'e'.repeat(64)
+  };
+  const wrongPolicyWprModel = trainRuntimeWprModel({
+    policy: { ...runtimeCandidatePolicy, id: 'foreign-candidate-policy' },
+    prefix: 'r274-runtime-foreign-policy-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongPolicyWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'foreign-policy WPR cannot inhabit the selected candidate policy key');
+
+  const wrongConfigWprModel = trainRuntimeWprModel({
+    policy: changedCandidatePolicy,
+    prefix: 'r274-runtime-foreign-config-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongConfigWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'foreign policy configuration WPR cannot inhabit the selected candidate policy key');
+
+  const wrongSimulatorWprModel = trainRuntimeWprModel({
+    simulatorVersion: 'synthetic-foreign-simulator-v1',
+    prefix: 'r274-runtime-foreign-simulator-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongSimulatorWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'a candidate WPR model must also bind the actual maintained simulator version');
+
+  const researchRuntimeWithoutWpr = R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    allowResearchCandidate: true,
+    includeWpr: false
+  });
+  assert.equal(researchRuntimeWithoutWpr.wprModel, null);
+  assert.equal(researchRuntimeWithoutWpr.outcomeEvaluator, null);
+  assert.equal(researchRuntimeWithoutWpr.wprFeatureProviderBinding, null,
+    'WPR provider identity is required only when a WPR evaluator is attached');
+  assert.equal(researchRuntimeWithoutWpr.qualification.status, 'research_candidate_only');
+  assert.equal(researchRuntimeWithoutWpr.qualification.productionQualified, false);
+
+  // Stage 1 candidate -> candidate-keyed WPR composition is exercised only
+  // with synthetic in-memory rows and a stubbed tournament. The helper refuses
+  // to schedule any extra pair without a separate Gate 0 candidateWpr budget.
+  const candidateWprContinuationPolicy = {
+    id: 'stage1-synthetic-continuation',
+    version: 'continuation-v1',
+    configSha256: '8'.repeat(64),
+    selectAction: input => input.candidates[0].handle
+  };
+  const candidateWprBaselinePolicy = {
+    id: 'stage1-synthetic-comparison-baseline',
+    version: 'baseline-v1',
+    configSha256: '9'.repeat(64),
+    selectAction: input => input.candidates[input.candidates.length - 1].handle
+  };
+  const candidateWprActionModel = trainModel(
+    'known_subset_diagnostic',
+    1,
+    runtimeSimulatorVersion,
+    candidateWprContinuationPolicy
+  );
+  assert.equal(candidateWprActionModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(candidateWprActionModel.candidateSetQualificationEligible, false);
+  const candidateWprScenarios = Array.from({ length: 10 }, (_, index) => ({
+    scenarioId: 'stage1-candidate-root-' + index,
+    initialStateCluster: 'stage1-candidate-root-root-' + index,
+    initialState: [{ id: 'stage1-candidate-actor-' + index, side: 'ally', hp: 1 }],
+    rootProvenanceStatus: 'unverified_legacy_caller_scenario',
+    randomSeed: 61000 + index,
+    splitPartition: 'training',
+    syntheticOnly: true
+  }));
+  const candidateWprCandidatePolicy = CandidateWpr.createStage1CandidatePolicyDescriptor({
+    Learning,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    comparisonBaselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256
+  });
+  const candidateWprCandidateKey = R273.policyKey(candidateWprCandidatePolicy);
+  const candidateWprBaselineKey = R273.policyKey(candidateWprBaselinePolicy);
+  assert.notEqual(candidateWprCandidateKey, candidateWprBaselineKey);
+  const candidateWprCandidates = [{ handle: 'first', features: { score: 1 } }, {
+    handle: 'second', features: { score: 0 }
+  }];
+  const candidateWprActionFeatureProvider = (_observation, candidate) => ({
+    score: candidate.features.score
+  });
+  const candidateWprRolloutFeatureProvider = observation => ({ score: observation.score });
+  const candidateWprLegalActionsProvider = () => ({
+    complete: true,
+    actions: []
+  });
+  const candidateWprSyntheticBudget = Object.freeze({
+    maxPairs: 10,
+    maxPlies: 10,
+    maxMatches: 20,
+    maxRolloutRowsPerPolicy: 200,
+    maxRolloutRowsTotal: 400,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  });
+  const candidateWprTrainerOptions = Object.freeze({
+    epochs: 30,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  let candidateWprTournamentCalls = 0;
+  const candidateWprNoBudget = CandidateWpr.runCandidateWprResearch274({
+    candidateWprBudget: null,
+    runTournament: () => {
+      candidateWprTournamentCalls += 1;
+      throw new Error('the absent candidateWpr Gate 0 budget must prevent tournament execution');
+    }
+  });
+  assert.equal(candidateWprNoBudget.disposition, 'NOT_RUN');
+  assert.equal(candidateWprNoBudget.blocker.code, 'STAGE_D_CANDIDATE_WPR_BUDGET_NOT_LOCKED');
+  assert.equal(candidateWprNoBudget.metrics.status, 'NOT_RUN_TRAINING_ONLY');
+  assert.equal(candidateWprTournamentCalls, 0,
+    'the current Gate 0 draft has no additional candidate WPR budget and must schedule zero candidate pairs');
+
+  const candidateWprCandidateRows = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(14).fill('ally'), ...Array(13).fill('enemy')],
+    3,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprBaselineRows = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(14).fill('enemy'), ...Array(13).fill('ally')],
+    3,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprBaselinePolicy.id,
+      policyVersion: candidateWprBaselinePolicy.version,
+      policyConfigSha256: candidateWprBaselinePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprTournament = (options) => {
+    candidateWprTournamentCalls += 1;
+    assert.equal(options.maxPairs, candidateWprSyntheticBudget.maxPairs);
+    assert.equal(options.maxPlies, candidateWprSyntheticBudget.maxPlies);
+    assert.equal(options.scenarios.length, candidateWprSyntheticBudget.maxPairs);
+    assert.equal(options.policies.A.id, candidateWprCandidatePolicy.id);
+    assert.equal(options.policies.A.configSha256, candidateWprCandidatePolicy.configSha256);
+    assert.equal(options.policies.B.id, candidateWprBaselinePolicy.id);
+    assert.equal(options.policies.B.configSha256, candidateWprBaselinePolicy.configSha256);
+    const selectedHandle = options.policies.A.selectAction({
+      schema: 'r266_actor_observable_selector_input_v1',
+      observation: { score: 0.5 },
+      candidates: candidateWprCandidates
+    });
+    assert.equal(selectedHandle, 'first',
+      'the simulator tournament receives the R274 action-value-derived candidate selector');
+    const completedScenarios = options.scenarios.slice(0, 9);
+    const pairs = completedScenarios.map(scenario => {
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({ scenarioId: scenario.scenarioId, candidate: candidateWprCandidateKey }),
+          initialStateSha256,
+          rootProvenanceStatus: 'unverified_legacy_caller_scenario',
+          seed: scenario.randomSeed
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: runtimeSimulatorVersion
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: runtimeSimulatorVersion
+          }
+        ]
+      };
+    });
+    const blockedScenario = options.scenarios[9];
+    return {
+      metadata: { schema: 'synthetic_r274_candidate_wpr_tournament.v1' },
+      pairs,
+      blockedMatches: [{
+        scenarioId: blockedScenario.scenarioId,
+        initialStateCluster: blockedScenario.initialStateCluster,
+        code: 'SYNTHETIC_CANDIDATE_PAIR_BLOCKED'
+      }],
+      rolloutsByPolicy: {
+        [candidateWprCandidateKey]: candidateWprCandidateRows,
+        [candidateWprBaselineKey]: candidateWprBaselineRows
+      }
+    };
+  };
+  const runCandidateWprWithTournament = runTournament => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament
+  });
+  const candidateWprResult = runCandidateWprWithTournament(candidateWprTournament);
+  assert.equal(candidateWprTournamentCalls, 1);
+
+  const candidateWprWrongSeedTournament = options => {
+    const tournament = candidateWprTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0
+        ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+        : entry)
+    };
+  };
+  assert.throws(
+    () => runCandidateWprWithTournament(candidateWprWrongSeedTournament),
+    error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+    'same-state candidate WPR pair evidence with a different seed must be rejected'
+  );
+
+
+  // Exercise the receipt-backed path with R557-generated v3 population roots.
+  // This synthetic source fixture does not launch a protected training job.
+  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source.js');
+  const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+  const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
+  const candidateWprRootPopulations = [
+    'engine_vs_defense_ai',
+    'engine_plus_game_ai_teammates_vs_defense_ai',
+    'engine_vs_engine'
+  ];
+  const candidateWprRootModes = ['1v1', '5v5'];
+  const candidateWprRootPopulationContracts = candidateWprRootPopulations.flatMap(populationId =>
+    candidateWprRootModes.map(matchMode => {
+      const slots = matchMode === '1v1' ? 1 : 5;
+      const policyId = 'candidate-wpr-r557-fixture-' + populationId + '-' + matchMode;
+      const opponentPolicyId = policyId + '-opponent';
+      const controllerCounts = populationId === 'engine_vs_defense_ai'
+        ? {
+          ally: { engine: slots, gameAi: 0, player: 0 },
+          enemy: { engine: 0, gameAi: slots, player: 0 }
+        }
+        : populationId === 'engine_plus_game_ai_teammates_vs_defense_ai'
+          ? {
+            ally: { engine: 1, gameAi: slots - 1, player: 0 },
+            enemy: { engine: 0, gameAi: slots, player: 0 }
+          }
+          : {
+            ally: { engine: slots, gameAi: 0, player: 0 },
+            enemy: { engine: slots, gameAi: 0, player: 0 }
+          };
+      return CandidateWprR419.validatePopulationDomain({
+        schema: CandidateWprR419.SCHEMA,
+        populationId,
+        matchMode,
+        sourceKind: 'engine_simulator',
+        labelSource: 'engine_terminal_outcome',
+        seedProtocol: 'deterministic_no_luck',
+        policyId,
+        policyVersion: 'candidate-wpr-r557-fixture-v1',
+        policyConfigSha256: Learning.digest({ policyId }),
+        simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION,
+        opponentPolicyId,
+        opponentPolicyVersion: 'candidate-wpr-r557-opponent-v1',
+        opponentPolicyConfigSha256: Learning.digest({ opponentPolicyId }),
+        ...(populationId === 'engine_plus_game_ai_teammates_vs_defense_ai' ? {
+          teammatePolicyId: policyId + '-teammates',
+          teammatePolicyVersion: 'candidate-wpr-r557-teammates-v1',
+          teammatePolicyConfigSha256: Learning.digest({ policyId, teammates: true })
+        } : {}),
+        controllerCounts,
+        startingAliveCounts: { ally: slots, enemy: slots }
+      });
+    })
+  );
+  const candidateWprRootBundle = CandidateWprRootSource.buildRootClusterManifest({
+    populationContracts: candidateWprRootPopulationContracts,
+    rootGeneratorVersion: CandidateWprRootSource.ROOT_GENERATOR_VERSION_V3
+  });
+  const candidateWprReceiptScenarios = candidateWprRootBundle
+    .cellScenarios['engine_vs_defense_ai::1v1']
+    .filter(scenario => scenario.splitPartition === 'training')
+    .slice(0, 2);
+  assert.equal(candidateWprReceiptScenarios.length, 2,
+    'the R557 v3 test manifest supplies two distinct training roots');
+  assert.equal(candidateWprReceiptScenarios.every(scenario =>
+    scenario.rootProvenanceStatus === 'source_generated_r557'), true);
+  const candidateWprReceiptBudget = {
+    maxPairs: 2,
+    maxPlies: 1,
+    maxMatches: 4,
+    maxRolloutRowsPerPolicy: 4,
+    maxRolloutRowsTotal: 8,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  };
+  const candidateWprReceiptRows = makeWprRollouts(
+    'candidate-wpr-r557-receipt',
+    ['ally', 'enemy'],
+    1,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+    }
+  ).map((row, index) => ({
+    ...row,
+    initialStateCluster: candidateWprReceiptScenarios[index].initialStateCluster,
+    initialStateSnapshot: structuredClone(candidateWprReceiptScenarios[index].initialState),
+    initialStateSha256: Learning.digest(candidateWprReceiptScenarios[index].initialState)
+  }));
+  const candidateWprReceiptTournament = options => ({
+    pairs: options.scenarios.map(scenario => {
+      const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({
+            sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+            policyKey: candidateWprCandidateKey
+          }),
+          initialStateSha256,
+          seed: scenario.randomSeed,
+          sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+          sourceRootReceiptSha256: bindings.sourceRootReceiptSha256,
+          populationRootReceiptSha256: bindings.populationRootReceiptSha256,
+          rootClusterManifestSha256: bindings.rootClusterManifestSha256
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          }
+        ]
+      };
+    }),
+    blockedMatches: [],
+    rolloutsByPolicy: {
+      [candidateWprCandidateKey]: candidateWprReceiptRows,
+      [candidateWprBaselineKey]: []
+    }
+  });
+  const candidateWprReceiptArgs = {
+    RootSource: CandidateWprRootSource,
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprReceiptScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprReceiptBudget,
+    runTournament: candidateWprReceiptTournament
+  };
+  const candidateWprReceiptBound = CandidateWpr.runCandidateWprResearch274(candidateWprReceiptArgs);
+  assert.equal(candidateWprReceiptBound.disposition, 'NOT_RUN',
+    'receipt-backed pair identities pass but two rows remain below the R369 fitting floor');
+  assert.equal(candidateWprReceiptBound.tournament.completedPairs.length, 2);
+  for (const [index, scenario] of candidateWprReceiptScenarios.entries()) {
+    const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    const evidence = candidateWprReceiptBound.tournament.completedPairs[index];
+    assert.equal(evidence.sourceRootIdentitySha256, bindings.sourceRootIdentitySha256);
+    assert.equal(evidence.sourceRootReceiptSha256, bindings.sourceRootReceiptSha256);
+    assert.equal(evidence.populationRootReceiptSha256, bindings.populationRootReceiptSha256);
+    assert.equal(evidence.rootClusterManifestSha256, bindings.rootClusterManifestSha256);
+    assert.equal(evidence.seed, scenario.randomSeed);
+  }
+  for (const field of [
+    'sourceRootIdentitySha256',
+    'sourceRootReceiptSha256',
+    'populationRootReceiptSha256',
+    'rootClusterManifestSha256'
+  ]) {
+    assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+      ...candidateWprReceiptArgs,
+      runTournament: options => {
+        const tournament = candidateWprReceiptTournament(options);
+        return {
+          ...tournament,
+          pairs: tournament.pairs.map((entry, index) => index === 0
+            ? { ...entry, pair: { ...entry.pair, [field]: 'f'.repeat(64) } }
+            : entry)
+        };
+      }
+    }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH',
+    'receipt-backed candidate pair must reject a mismatched ' + field);
+  }
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: options => {
+      const tournament = candidateWprReceiptTournament(options);
+      return {
+        ...tournament,
+        pairs: tournament.pairs.map((entry, index) => index === 0
+          ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+          : entry)
+      };
+    }
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+  'receipt-backed candidate pair must reject a seed that differs from the pinned root');
+
+  const candidateWprOverMatchReceiptTournament = options => {
+    const tournament = candidateWprReceiptTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0 ? ({
+        ...entry,
+        games: [
+          ...entry.games,
+          {
+            ...entry.games[0],
+            finalStateHash: Learning.digest({
+              pairId: entry.pair.pairId,
+              overBudgetMatch: true
+            })
+          }
+        ]
+      }) : entry)
+    };
+  };
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: candidateWprOverMatchReceiptTournament
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED',
+  'three returned games for one pair plus the other completed pair exceed the four-match R557 fixture budget');
+
+  assert.equal(candidateWprResult.disposition, 'trained_development_only_uncalibrated');
+  assert.equal(candidateWprResult.candidatePolicyKey, candidateWprCandidateKey);
+  assert.equal(candidateWprResult.candidateWprModel.policyId, candidateWprCandidatePolicy.id);
+  assert.equal(candidateWprResult.candidateWprModel.policyVersion, candidateWprCandidatePolicy.version);
+  assert.equal(candidateWprResult.candidateWprModel.policyConfigSha256,
+    candidateWprCandidatePolicy.configSha256);
+  assert.equal(candidateWprResult.candidateWprModel.rolloutFeatureProviderIdentitySha256,
+    syntheticWprFeatureProviderIdentitySha256);
+  assert.deepEqual(Object.keys(candidateWprResult.candidateRuntimeArtifacts.wprByPolicy),
+    [candidateWprCandidateKey],
+    'the final Research274 artifact stores only the candidate-keyed WPR model; baseline WPR is never substituted');
+  assert.equal(candidateWprResult.tournament.scheduledPairCount, 10);
+  assert.equal(candidateWprResult.tournament.completedPairCount, 9);
+  assert.equal(candidateWprResult.tournament.blockedPairCount, 1);
+  assert.equal(candidateWprResult.tournament.completedMatchCount, 18);
+  assert.equal(candidateWprResult.tournament.blockedMatchAttemptCeiling, 2);
+  assert.equal(candidateWprResult.tournament.maximumObservedMatchAttempts, 20);
+  assert.equal(candidateWprResult.tournament.matchCountCeiling, 20);
+  assert.equal(candidateWprResult.tournament.completedPairs.length, 9);
+  assert.equal(candidateWprResult.tournament.completedPairs[0].scenarioId,
+    'stage1-candidate-root-0');
+  assert.equal(candidateWprResult.tournament.completedPairs[0].games.length, 2);
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].scenarioId,
+    'stage1-candidate-root-9');
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].code,
+    'SYNTHETIC_CANDIDATE_PAIR_BLOCKED');
+  assert.equal(candidateWprResult.tournament.candidateRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.baselineRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.candidateTrainingRootCount, 9);
+  assert.equal(candidateWprResult.tournament.candidateDecisiveTrainingRootCount, 9);
+  assert.deepEqual(candidateWprResult.budget, {
+    schema: 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1',
+    maxPairs: 10,
+    maxPlies: 10,
+    maxMatches: 20,
+    maxRolloutRowsPerPolicy: 200,
+    maxRolloutRowsTotal: 400,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  });
+  assert.deepEqual(candidateWprResult.metrics, {
+    status: 'NOT_RUN_TRAINING_ONLY',
+    reason: 'candidate WPR was fit on these training-partition rollouts; no held-out evaluator was run on the same roots'
+  });
+  assert.deepEqual(candidateWprResult.candidateRuntimeQualification, {
+    status: 'research_candidate_only',
+    productionQualified: false,
+    simulatorRelative: true,
+    liveTransferEstablished: false
+  });
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.promotion.qualified, false);
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.actionValue.model.candidateSetMode,
+    'known_subset_diagnostic');
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.actionValue.model.candidateSetQualificationEligible,
+    false);
+
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: { ...candidateWprSyntheticBudget, maxMatches: 19 },
+    runTournament: candidateWprTournament
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_BUDGET_INCONSISTENT',
+  'candidate WPR budget must account for both seat-swapped games and rollout upper bounds');
+
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        rolloutsByPolicy: { [candidateWprBaselineKey]: candidateWprBaselineRows }
+      };
+    }
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_ROLLOUT_POLICY_SET_INVALID',
+  'a baseline-only WPR result cannot fall back when candidate-keyed WPR rows are missing');
+
+  const candidateWprExecution = (candidateRows, overrides = {}) => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        ...overrides.tournament,
+        rolloutsByPolicy: {
+          ...tournament.rolloutsByPolicy,
+          [candidateWprCandidateKey]: candidateRows
+        }
+      };
+    }
+  });
+
+  const candidateWprLowRows = candidateWprExecution(candidateWprCandidateRows.slice(0, 19));
+  assert.equal(candidateWprLowRows.disposition, 'NOT_RUN');
+  assert.equal(candidateWprLowRows.blocker.code, 'STAGE_D_CANDIDATE_WPR_TRAINING_FLOORS_UNMET');
+  assert.ok(candidateWprLowRows.blocker.unmet.includes('minimum_20_complete_terminal_rollouts'));
+  assert.equal(candidateWprLowRows.metrics.status, 'NOT_RUN_TRAINING_ONLY');
+  assert.equal(candidateWprLowRows.candidateWprModel, undefined,
+    'an under-floor sample is reported as NOT_RUN instead of throwing from trainWpr');
+
+  const candidateWprDrawHeavyRows = candidateWprCandidateRows.map((row, index) =>
+    index < 8 ? { ...row, outcome: 'draw' } : row);
+  const candidateWprDrawHeavy = candidateWprExecution(candidateWprDrawHeavyRows);
+  assert.equal(candidateWprDrawHeavy.disposition, 'NOT_RUN');
+  assert.ok(candidateWprDrawHeavy.blocker.unmet.includes('minimum_20_decisive_non_draw_rollouts'),
+    'draw-heavy candidate WPR rows must remain NOT_RUN when decisive outcomes fall below the R369 floor');
+
+  const candidateWprInsufficientDecisiveRoots = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(10).fill('ally'), ...Array(10).fill('enemy'), ...Array(5).fill('draw')],
+    5,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprTooFewDecisiveRoots = candidateWprExecution(candidateWprInsufficientDecisiveRoots);
+  assert.equal(candidateWprTooFewDecisiveRoots.disposition, 'NOT_RUN');
+  assert.ok(candidateWprTooFewDecisiveRoots.blocker.unmet.includes('minimum_5_decisive_source_root_clusters'),
+    'four decisive clusters plus one draw-only cluster must not reach trainWpr');
+
+  const candidateWprLearningWithFitGuard = {
+    ...Learning,
+    trainWpr: () => {
+      throw new Error('trainWpr must not execute when a WPR sample floor is unmet');
+    }
+  };
+  const candidateWprFloorGuarded = CandidateWpr.runCandidateWprResearch274({
+    Learning: candidateWprLearningWithFitGuard,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        rolloutsByPolicy: {
+          ...tournament.rolloutsByPolicy,
+          [candidateWprCandidateKey]: candidateWprCandidateRows.slice(0, 19)
+        }
+      };
+    }
+  });
+  assert.equal(candidateWprFloorGuarded.disposition, 'NOT_RUN',
+    'sample floor failures return a receipt without calling the WPR fitter');
+
+  const syntheticPolicy = {
+    id: 'public-state-feature-contract-policy',
+    version: '1.0.0',
+    configSha256: 'b'.repeat(64)
+  };
+  const syntheticScenario = {
+    scenarioId: 'public-state-feature-contract-scenario',
+    initialState: publicRoster,
+    initialStateCluster: 'synthetic-public-state-feature-root',
+    initialActorId: publicRoster[0].id,
+    randomSeed: 1234567,
+    syntheticOnly: true
+  };
+  const syntheticEnemyPolicy = {
+    id: 'public-state-feature-contract-enemy-policy',
+    version: '1.0.0',
+    configSha256: 'c'.repeat(64)
+  };
+  const syntheticDecisionStateSha256 = Learning.digest(observation);
+  const syntheticEnemyDecisionStateSha256 = Learning.digest(enemyPerspectiveObservation);
+  const syntheticMatch = {
+    row: {
+      complete: true,
+      terminal: true,
+      winnerSide: 'ally',
+      initialStateHash: Learning.digest(publicRoster),
+      finalStateHash: Learning.digest({ syntheticTerminalState: true }),
+      simulatorVersion: 'synthetic-public-state-feature-simulator-v1'
+    },
+    trace: {
+      decisionObservations: [
+        {
+          ply: 7,
+          side: 'ally',
+          policyId: syntheticPolicy.id,
+          stateSha256: syntheticDecisionStateSha256,
+          observation
+        },
+        {
+          ply: 8,
+          side: 'enemy',
+          policyId: syntheticEnemyPolicy.id,
+          stateSha256: syntheticEnemyDecisionStateSha256,
+          observation: enemyPerspectiveObservation
+        }
+      ]
+    }
+  };
+  const mismatchedSourceIdentity = {
+    ...providerIdentity,
+    sourceSha256: 'a'.repeat(64)
+  };
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: mismatchedSourceIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(mismatchedSourceIdentity),
+    pairId: 'synthetic-public-state-feature-bad-source'
+  }), /callback\/version\/config\/source differs from its registered module/);
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: observation => PublicStateWinFeatures.buildPublicStateWinFeatures(observation),
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-wrapped-callback'
+  }), /callback\/version\/config\/source differs from its registered module/);
+
+  const rolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  // Verify the maintained R369 orchestration binding selects the exact
+  // R273-registered provider export and propagates its module-file SHA into
+  // both the training and held-out evaluation callback slots.
+  const EngineLearningPipeline = require('../training/pipeline/engine_learning_pipeline.js');
+  const r369ProviderBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  });
+  assert.equal(r369ProviderBinding.sourceAttested, true);
+  assert.strictEqual(r369ProviderBinding.provider, PublicStateWinFeatures.buildPublicStateWinFeatures);
+  assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
+  assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
+  assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
+  assert.deepEqual(r369ProviderBinding.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
+
+  const r369TrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(r369ProviderBinding);
+  const r369EvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      r369ProviderBinding, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES
+    );
+  assert.strictEqual(r369TrainingCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 training must pass the exact registered export to R273, not an anonymous wrapper');
+  assert.strictEqual(r369EvaluationCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 held-out evaluation must pass the same exact registered export to R273');
+  assert.deepEqual(r369TrainingCallback(observation), publicFeatures);
+  assert.deepEqual(r369EvaluationCallback(observation), publicFeatures);
+
+  const r369TrainingRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369TrainingCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-training-provider-binding'
+  });
+  const r369EvaluationRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369EvaluationCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-heldout-provider-binding'
+  });
+  for (const rows of [r369TrainingRows, r369EvaluationRows]) {
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].features, publicFeatures);
+    assert.equal(rows[0].rolloutFeatureProviderIdentitySha256, r369ProviderBinding.identitySha256);
+    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  }
+
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: observationInput => PublicStateWinFeatures.buildPublicStateWinFeatures(observationInput),
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: 'forged-version',
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: 'e'.repeat(64)
+  }), /exact registered export, version and configuration/);
+
+  // Unregistered research callbacks keep a separate checked wrapper and
+  // caller-declared identity; they do not inherit the built-in source attestation.
+  const genericResearchProvider = observationInput => ({ public_hp: observationInput.units[0].hp });
+  const genericResearchBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: genericResearchProvider,
+    providerId: 'synthetic-generic-research-provider',
+    providerVersion: '0.1.0',
+    providerConfigSha256: 'd'.repeat(64)
+  });
+  assert.equal(genericResearchBinding.sourceAttested, false);
+  assert.notEqual(genericResearchBinding.identity.sourceSha256, providerEntry.sha256);
+  const genericTrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
+  const genericEvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      genericResearchBinding, ['public_hp']
+    );
+  assert.notStrictEqual(genericTrainingCallback, genericResearchProvider);
+  assert.notStrictEqual(genericEvaluationCallback, genericResearchProvider);
+  assert.deepEqual(genericTrainingCallback(observation), { public_hp: observation.units[0].hp });
+  assert.deepEqual(genericEvaluationCallback(observation), { public_hp: observation.units[0].hp });
+  assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp: 'invalid' }] }),
+    /non-finite value/);
+  assert.throws(() => EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+    genericResearchBinding, ['different_feature']
+  )(observation), /model-bound feature schema/);
+
+  assert.equal(rolloutRows.length, 1);
+  assert.deepEqual(rolloutRows[0].features, publicFeatures);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.version, providerIdentity.version);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.configSha256, providerIdentity.configSha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentitySha256, R273.sha256(providerIdentity));
+  assert.equal(rolloutRows[0].stateFeaturesSha256, Learning.digest(publicFeatures));
+  assert.equal(rolloutRows[0].decisionPly, 7);
+  assert.equal(rolloutRows[0].decisionSource, 'actual_decision');
+  assert.equal(rolloutRows[0].rootProvenanceStatus, 'unverified_legacy_caller_scenario',
+    'the synthetic adapter fixture must not acquire R557 source-root provenance');
+  assert.equal(rolloutRows[0].provenance.humanActionLabels, false);
+  assert.equal(rolloutRows[0].provenance.historicalWinnerLabel, false);
+  assert.equal(rolloutRows[0].outcome, 'ally',
+    'the explicit winner side maps to a policy-side win for the ally-seat policy');
+
+  const enemyRolloutRows = R273.buildRollouts({
+    policy: syntheticEnemyPolicy,
+    policySeat: 'enemy',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  assert.equal(enemyRolloutRows.length, 1);
+  assert.equal(enemyRolloutRows[0].outcome, 'enemy',
+    'the same terminal winner maps to an opponent-side loss for the enemy-seat policy');
+
+  const drawMatch = {
+    ...syntheticMatch,
+    row: { ...syntheticMatch.row, winnerSide: 'draw' }
+  };
+  const drawRolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: drawMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-draw-pair'
+  });
+  assert.equal(drawRolloutRows.length, 1);
+  assert.equal(drawRolloutRows[0].outcome, 'draw',
+    'draw is retained as a distinct non-binary outcome, never coerced to a loss');
+
+  assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: 'not-a-sha256'
+  }), /sourceSha256 must come from the registered public-state WPR module entry/);
+} finally {
+  if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
+  else global.__require = previousGlobalRequireForPublicWpr;
+  if (previousGlobalNativeRequireForPublicWpr === undefined) delete global.__nativeRequire;
+  else global.__nativeRequire = previousGlobalNativeRequireForPublicWpr;
+  if (previousNativeRequireForPublicWpr === undefined) delete global.nativeRequire;
+  else global.nativeRequire = previousNativeRequireForPublicWpr;
+}
+
+console.log('Plan 07 Stage D evaluator tests passed: action ranking plus explicit WPR binary target, draw counts, denominators and fail-closed validation');

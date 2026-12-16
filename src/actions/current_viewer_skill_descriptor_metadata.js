@@ -1,0 +1,631 @@
+
+  const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
+  const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+  
+  function error(code, message, details = {}) {
+    const e = new Error(message);
+    e.code = code;
+    Object.assign(e, details);
+    return e;
+  }
+  
+  function own(value, key) {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  }
+  
+  function firstOwn(value, keys, index = 0) {
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor) continue;
+      if (!own(descriptor, 'value')) {
+        const field = `me.skills[${index}].${key}`;
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} must be an own data property`, {
+            field, path: field, present: true, valueType: 'accessor'
+          });
+      }
+      return { present: true, key, value: descriptor.value };
+    }
+    return { present: false, key: null, value: null };
+  }
+  
+  // Numeric metadata accepts the existing JavaScript primitive conversion
+  // domain, but must never invoke caller-controlled object/function coercion.
+  // Descriptor access is checked by firstOwn(); this is the value-type guard
+  // after that own-data read.
+  function numericPrimitive(value, field, code, description) {
+    const valueType = value === null ? 'null' : typeof value;
+    if (valueType === 'object' || valueType === 'function' || valueType === 'symbol') {
+      throw error(code, `${field} ${description}`, { field, valueType });
+    }
+    try {
+      return Number(value);
+    } catch {
+      throw error(code, `${field} ${description}`, { field, valueType });
+    }
+  }
+
+  function optionalNumber(value, field, { integer = false, min = -Infinity } = {}) {
+    if (value == null || value === '') return null;
+    const n = numericPrimitive(value, field, 'R420_SKILL_DESCRIPTOR_NUMBER_INVALID',
+      'must be a finite ' + (integer ? 'safe integer' : 'number') + ' >= ' + min);
+    if (!Number.isFinite(n) || (integer && !Number.isSafeInteger(n)) || n < min) {
+      throw error('R420_SKILL_DESCRIPTOR_NUMBER_INVALID',
+        `${field} must be a finite ${integer ? 'safe integer' : 'number'} >= ${min}`,
+        { field, valueType: typeof value });
+    }
+    return n;
+  }
+  
+  function optionalBoolean(value, field) {
+    if (value == null || value === '') return null;
+    if (value === true || value === 1 || value === '1') return true;
+    if (value === false || value === 0 || value === '0') return false;
+    throw error('R420_SKILL_DESCRIPTOR_BOOLEAN_INVALID', `${field} must be boolean or 0/1`, { field, value });
+  }
+  
+  function optionalText(value, field) {
+    if (value == null || value === '') return null;
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      throw error('R420_SKILL_DESCRIPTOR_TEXT_INVALID', `${field} must be a string or number`, { field, valueType: typeof value });
+    }
+    return String(value);
+  }
+  
+  const MAX_R420_JSON_ARRAY_LENGTH = 65536;
+  const OMIT_JSON_VALUE = Symbol('omit-json-value');
+
+  function ownArrayPropertyDescriptor(value, property, field) {
+    try {
+      return Object.getOwnPropertyDescriptor(value, property);
+    } catch (_reflectionError) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} could not be inspected`, {
+          field, path: field, present: false, valueType: 'reflection_error'
+        });
+    }
+  }
+
+  function inheritedArraySlotExists(value, property, field) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(value);
+    } catch (_reflectionError) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} prototype chain could not be inspected`, {
+          field, path: field, present: false, valueType: 'reflection_error'
+        });
+    }
+    const seen = new Set([value]);
+    let depth = 0;
+    while (prototype !== null) {
+      if (seen.has(prototype)) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain contains a cycle`, {
+            field, path: field, present: false, valueType: 'prototype_cycle'
+          });
+      }
+      if (depth >= 128) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain exceeds the inspection limit`, {
+            field, path: field, present: false, valueType: 'prototype_depth_limit'
+          });
+      }
+      seen.add(prototype);
+      depth += 1;
+
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, property);
+      } catch (_reflectionError) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} inherited slot could not be inspected`, {
+            field, path: field, present: false, valueType: 'reflection_error'
+          });
+      }
+      if (inherited) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain could not be inspected`, {
+            field, path: field, present: false, valueType: 'reflection_error'
+          });
+      }
+    }
+    return false;
+  }
+
+  // Trust boundary: in the maintained current-viewer path, raw descriptors and
+  // nested arrays/records are values returned by the native Response.json() parser
+  // in game_client_action_transport.readBattleState(). This is not a generic
+  // serializer for arbitrary caller-supplied JavaScript graphs or Proxies. A Proxy
+  // can legally lie consistently from getPrototypeOf/getOwnPropertyDescriptor;
+  // such objects are outside this input contract. The descriptor checks below
+  // remain defense in depth for detectable accessors/reflection failures.
+  function cloneOwnJsonValue(value, field, seen) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
+      return OMIT_JSON_VALUE;
+    }
+    if (typeof value === 'bigint') {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field });
+    }
+    if (typeof value !== 'object') return OMIT_JSON_VALUE;
+    if (seen.has(value)) {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must not contain a cycle`, { field });
+    }
+    seen.add(value);
+    let result;
+    if (Array.isArray(value)) {
+      result = [];
+      const lengthField = `${field}.length`;
+      const lengthDescriptor = ownArrayPropertyDescriptor(value, 'length', lengthField);
+      if (!lengthDescriptor || !own(lengthDescriptor, 'value')
+          || typeof lengthDescriptor.value !== 'number'
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+        const valueType = !lengthDescriptor ? 'missing'
+          : !own(lengthDescriptor, 'value') ? 'accessor' : typeof lengthDescriptor.value;
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${lengthField} must be an own nonnegative safe-integer data property`, {
+            field: lengthField, path: lengthField, present: Boolean(lengthDescriptor), valueType
+          });
+      }
+      const length = lengthDescriptor.value;
+      if (length > MAX_R420_JSON_ARRAY_LENGTH) {
+        throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID',
+          `${lengthField} exceeds the maximum supported array length`, {
+            field: lengthField, path: lengthField,
+            valueType: 'array_length_limit',
+            maximumLength: MAX_R420_JSON_ARRAY_LENGTH
+          });
+      }
+      for (let index = 0; index < length; index += 1) {
+        const itemField = `${field}[${index}]`;
+        const descriptor = ownArrayPropertyDescriptor(value, String(index), itemField);
+        if (!descriptor) {
+          if (inheritedArraySlotExists(value, String(index), itemField)) {
+            throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+              `${itemField} must not be inherited`, {
+                field: itemField, path: itemField, present: false, valueType: 'inherited'
+              });
+          }
+          result.push(null);
+          continue;
+        }
+        if (!own(descriptor, 'value')) {
+          throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+            `${itemField} must be an own data property`, {
+              field: itemField, path: itemField, present: true, valueType: 'accessor'
+            });
+        }
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
+        result.push(cloned === OMIT_JSON_VALUE ? null : cloned);
+      }
+    } else {
+      result = {};
+      for (const key of Object.keys(value)) {
+        const itemField = `${field}.${key}`;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (!descriptor) continue;
+        if (!own(descriptor, 'value')) {
+          throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+            `${itemField} must be an own data property`, {
+              field: itemField, path: itemField, present: true, valueType: 'accessor'
+            });
+        }
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
+        if (cloned !== OMIT_JSON_VALUE) {
+          Object.defineProperty(result, key, {
+            value: cloned, enumerable: true, writable: true, configurable: true
+          });
+        }
+      }
+    }
+    seen.delete(value);
+    return result;
+  }
+
+  function jsonValue(value, field) {
+    if (value == null) return null;
+    const cloned = cloneOwnJsonValue(value, field, new WeakSet());
+    if (cloned === OMIT_JSON_VALUE) {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field });
+    }
+    return cloned;
+  }
+  
+  // `raw` is the skill object from the JSON-parser-produced current-viewer
+  // response graph. Callers must not substitute caller-built Proxy/custom-prototype
+  // graphs; JavaScript has no reliable general Proxy detector at this boundary.
+  function normalizeDescriptorMetadata(raw, index = 0) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw error('R420_SKILL_DESCRIPTOR_INVALID', `me.skills[${index}] must be an object`);
+    }
+    const numeric = (name, keys, opts) => {
+      const found = firstOwn(raw, keys, index);
+      return { value: found.present ? optionalNumber(found.value, `me.skills[${index}].${found.key}`, opts) : null,
+        sourceField: found.key, present: found.present };
+    };
+    const text = (name, keys) => {
+      const found = firstOwn(raw, keys, index);
+      return { value: found.present ? optionalText(found.value, `me.skills[${index}].${found.key}`) : null,
+        sourceField: found.key, present: found.present };
+    };
+    const flag = (name, keys) => {
+      const found = firstOwn(raw, keys, index);
+      return { value: found.present ? optionalBoolean(found.value, `me.skills[${index}].${found.key}`) : null,
+        sourceField: found.key, present: found.present };
+    };
+    const skillNumericId = numeric('skillNumericId', ['skill_numeric_id'], { integer: true });
+    const descriptorType = text('descriptorType', ['type']);
+    const effectId = numeric('effectId', ['effect_id'], { integer: true });
+    const rate = numeric('rate', ['rate']);
+    const flatBonus = numeric('flatBonus', ['flat_bonus']);
+    const costBase = numeric('costBase', ['cost_base']);
+    const costScaled = numeric('costScaled', ['cost_scaled']);
+    const costMultiplier = numeric('costMultiplier', ['cost_multiplier']);
+    const freeTokenChance = numeric('freeTokenChance', ['free_token_chance']);
+    const advancedSkillId = numeric('advancedSkillId', ['advanced_skill_id'], { integer: true });
+    const advancedClassId = numeric('advancedClassId', ['advanced_class_id'], { integer: true });
+    const advancedEffectKey = text('advancedEffectKey', ['advanced_effect_key']);
+    const damageMultiplier = numeric('damageMultiplier', ['damage_mult']);
+    const descriptorResourceCost = numeric('descriptorResourceCost', ['resource_cost', 'resCost'], { min: 0 });
+    const requiresFullResource = flag('requiresFullResource', ['requires_full_resource', 'full']);
+    const freeTokenChanceMode = text('freeTokenChanceMode', ['free_token_chance_mode']);
+    const cooldownRemaining = numeric('cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], { min: 0 });
+    const chargesRemaining = numeric('chargesRemaining', ['charges_remaining', 'chargesRemaining'], { min: 0 });
+    const available = flag('available', ['available']);
+    const allowedModes = firstOwn(raw, ['allowed_modes', 'modes'], index);
+    let normalizedModes = null;
+    if (allowedModes.present && allowedModes.value != null) {
+      // Clone only own array data descriptors before iteration. Array methods
+      // on the raw value would invoke own or inherited index getters before the
+      // later rawDescriptor snapshot could reject them.
+      const modesPath = `me.skills[${index}].${allowedModes.key}`;
+      const observedModes = jsonValue(allowedModes.value, modesPath);
+      if (!Array.isArray(observedModes) || observedModes.some(v => typeof v !== 'string' || !v.trim())) {
+        throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID', `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
+      }
+      normalizedModes = [...new Set(observedModes.map(v => v.trim()))].sort();
+    }
+    const advancedEffectJson = firstOwn(raw, ['advanced_effect_json'], index);
+    const icon = text('icon', ['icon']);
+    const richBase = skillNumericId.present || descriptorType.present || effectId.present || rate.present
+      || flatBonus.present || costBase.present || costScaled.present || freeTokenChance.present;
+    const richAdvanced = advancedSkillId.present || advancedClassId.present || advancedEffectKey.present
+      || advancedEffectJson.present || damageMultiplier.present;
+    const presentFields = Object.keys(raw).sort();
+    return {
+      schema: METADATA_SCHEMA,
+      descriptorSchema: richAdvanced ? 'rich_advanced' : richBase ? 'rich_base' : 'legacy',
+      skillNumericId: skillNumericId.value,
+      descriptorType: descriptorType.value,
+      effectId: effectId.value,
+      rate: rate.value,
+      flatBonus: flatBonus.value,
+      costBase: costBase.value,
+      costScaled: costScaled.value,
+      costMultiplier: costMultiplier.value,
+      freeTokenChance: freeTokenChance.value,
+      freeTokenChanceMode: freeTokenChanceMode.value,
+      icon: icon.value,
+      advancedSkillId: advancedSkillId.value,
+      advancedClassId: advancedClassId.value,
+      advancedEffectKey: advancedEffectKey.value,
+      advancedEffectJson: advancedEffectJson.present ? jsonValue(advancedEffectJson.value, `me.skills[${index}].${advancedEffectJson.key}`) : null,
+      damageMultiplier: damageMultiplier.value,
+      descriptorResourceCost: descriptorResourceCost.value,
+      requiresFullResource: requiresFullResource.value,
+      cooldownRemaining: cooldownRemaining.value,
+      chargesRemaining: chargesRemaining.value,
+      available: available.value,
+      allowedModes: normalizedModes,
+      sourceFieldsPresent: presentFields,
+      // R422: lossless JSON observation, not a rule or legality input.
+      rawDescriptor: jsonValue(raw, `me.skills[${index}]`)
+    };
+  }
+  
+  function positiveIdentity(value, name) {
+    if ((typeof value !== 'string' && typeof value !== 'number')
+        || (typeof value === 'string' && value.trim() === '')) {
+      throw error('R420_DESCRIPTOR_BINDING_IDENTITY_MISSING', `${name} is required`);
+    }
+    return String(value);
+  }
+
+  function skillIdentityReflectionError(field, operation) {
+    return error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+      `${field} ${operation} could not be inspected`, {
+        field, path: field, present: false, valueType: 'reflection_error'
+      });
+  }
+
+  function readOwnSkillIdentity(skill, key, index) {
+    const field = `me.skills[${index}].${key}`;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(skill, key);
+    } catch {
+      throw skillIdentityReflectionError(field, 'own descriptor');
+    }
+    if (descriptor) {
+      if (!own(descriptor, 'value')) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} must be an own data property`, {
+            field, path: field, present: true, valueType: 'accessor'
+          });
+      }
+      return { present: true, value: descriptor.value, field };
+    }
+
+    // A prototype value is not a source observation. Inspect descriptors in
+    // the chain without invoking a getter. Proxy reflection can return cycles
+    // or throw arbitrary values, so bound traversal and never inspect catches.
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(skill);
+    } catch {
+      throw skillIdentityReflectionError(field, 'prototype chain');
+    }
+    const seenPrototypes = new Set([skill]);
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (seenPrototypes.has(prototype)) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain contains a cycle`, {
+            field, path: field, present: false, valueType: 'prototype_cycle'
+          });
+      }
+      if (prototypeDepth >= 128) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain exceeds the inspection limit`, {
+            field, path: field, present: false, valueType: 'prototype_depth_limit'
+          });
+      }
+      seenPrototypes.add(prototype);
+      prototypeDepth += 1;
+
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, key);
+      } catch {
+        throw skillIdentityReflectionError(field, 'prototype descriptor');
+      }
+      if (inherited) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} must be an own data property`, {
+            field, path: field, present: false, valueType: 'inherited'
+          });
+      }
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch {
+        throw skillIdentityReflectionError(field, 'prototype chain');
+      }
+    }
+    return { present: false, value: undefined, field };
+  }
+
+  function requiredOwnSkillIdentity(skill, key, index) {
+    const observed = readOwnSkillIdentity(skill, key, index);
+    if (!observed.present) {
+      throw error('R420_DESCRIPTOR_BINDING_IDENTITY_MISSING',
+        `${observed.field} is required`, {
+          field: observed.field, path: observed.field, present: false, valueType: 'missing'
+        });
+    }
+    return positiveIdentity(observed.value, observed.field);
+  }
+  
+  function nonnegativeInteger(value, name) {
+    const n = numericPrimitive(value, name, 'R420_DESCRIPTOR_BINDING_CURSOR_INVALID',
+      'must be a nonnegative safe integer');
+    if (!Number.isSafeInteger(n) || n < 0) {
+      throw error('R420_DESCRIPTOR_BINDING_CURSOR_INVALID',
+        `${name} must be a nonnegative safe integer`,
+        { field: name, valueType: value === null ? 'null' : typeof value });
+    }
+    return n;
+  }
+  
+  function createCurrentViewerSkillDescriptorBinding({
+    matchId, lastLogId, turnNo, actorBattleKey, viewerUserId, viewerSide, pageUserId, pageUserIdType, skills
+  } = {}) {
+    const binding = {
+      matchId: positiveIdentity(matchId, 'matchId'),
+      lastLogId: nonnegativeInteger(lastLogId, 'lastLogId'),
+      turnNo: nonnegativeInteger(turnNo, 'turnNo'),
+      actorBattleKey: positiveIdentity(actorBattleKey, 'actorBattleKey'),
+      viewerUserId: positiveIdentity(viewerUserId, 'viewerUserId'),
+      viewerSide: positiveIdentity(viewerSide, 'viewerSide'),
+      pageUserId: positiveIdentity(pageUserId, 'pageUserId'),
+      pageUserIdType: positiveIdentity(pageUserIdType, 'pageUserIdType')
+    };
+    if (!['ally', 'enemy'].includes(binding.viewerSide)) throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
+    if (!Array.isArray(skills) || skills.length === 0) throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
+    const ids = new Set();
+    const names = new Set();
+    const rows = skills.map((skill, index) => {
+      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
+      const id = requiredOwnSkillIdentity(skill, 'id', index);
+      const name = requiredOwnSkillIdentity(skill, 'name', index);
+      if (ids.has(id) || names.has(name)) throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE', `current-viewer skill id/name is duplicated: ${id}/${name}`);
+      ids.add(id); names.add(name);
+      const metadata = skill.descriptorMetadata || normalizeDescriptorMetadata(skill, index);
+      if (metadata.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `skills[${index}] has an unexpected descriptor metadata schema`);
+      return {
+        id, name,
+        targetType: skill.targetType == null ? null : String(skill.targetType),
+        tokenCost: skill.tokenCost == null ? null : optionalNumber(skill.tokenCost, `skills[${index}].tokenCost`, { min: 0 }),
+        resourceCost: skill.resourceCost == null ? null : optionalNumber(skill.resourceCost, `skills[${index}].resourceCost`, { min: 0 }),
+        requiresFullResource: skill.requiresFullResource === true,
+        descriptorMetadata: jsonValue(metadata, `skills[${index}].descriptorMetadata`)
+      };
+    });
+    return {
+      schema: SCHEMA,
+      source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+      identity: binding,
+      skills: rows,
+      limitations: [
+        'client-visible descriptor metadata, not server-authoritative legality',
+        'current viewer actor only; no opponent or teammate private inventory inference',
+        'descriptor numeric fields are exposed as observations and do not override native formula or token-cost rules'
+      ]
+    };
+  }
+  
+  function mismatch(field, expected, actual) {
+    throw error('R420_DESCRIPTOR_BINDING_STALE', `current-viewer skill descriptor binding mismatches ${field}`, { field, expected, actual: actual ?? null });
+  }
+  
+  function resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
+    const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
+    if (descriptorBinding == null) return null;
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !descriptorBinding.identity || !Array.isArray(descriptorBinding.skills)) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID', 'current-viewer skill descriptor binding has an invalid schema');
+    }
+    const identity = descriptorBinding.identity;
+    const root = context.rootConstruction;
+    const state = context.gameClientState;
+    if (!root || !state || typeof state !== 'object') throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING', 'descriptor binding requires the R347 root and exact same-response gameClientState');
+    const checks = [
+      ['matchId', String(root.matchId ?? ''), identity.matchId],
+      ['lastLogId', Number(root.lastLogId), identity.lastLogId],
+      ['turnNo', Number(root.turnNo), identity.turnNo],
+      ['actorBattleKey', String(root.actorBattleKey ?? ''), identity.actorBattleKey],
+      ['viewerUserId', String(root.viewerUserId ?? ''), identity.viewerUserId],
+      ['viewerSide', String(root.viewerSide ?? ''), identity.viewerSide],
+      // Engine-local actor IDs (for example `game-client:ally:1`) and
+      // source battle keys (for example `ally:1`) are distinct namespaces.
+      // Validate the native actor argument against its explicit mapping, then
+      // bind that mapping to the page/source identity instead of conflating them.
+      ['contextActorNativeId', String(context.gameClientActorId ?? actorId ?? ''), String(actorId ?? '')],
+      ['contextActorBattleKey', String(context.gameClientActorBattleKey ?? actorId ?? ''), identity.actorBattleKey],
+      ['contextActorUserId', String(context.gameClientActorUserId ?? ''), identity.viewerUserId],
+      ['contextSide', String(context.gameClientBattleSide ?? ''), identity.viewerSide],
+      ['pageUserId', String(context.gameClientPageUserId ?? ''), identity.pageUserId],
+      ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
+    ];
+    for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
+    const rawMatchId = state.match?.match_id ?? state.match_id;
+    const rawLastLogId = Number(state.last_log_id);
+    const rawTurnNo = Number(state.match?.turn_no);
+    const rawActorKey = String(state.turn?.key ?? '');
+    const rawUserId = String(state.me?.user_id ?? '');
+    if (String(rawMatchId ?? '') !== identity.matchId) mismatch('state.matchId', identity.matchId, rawMatchId);
+    if (rawLastLogId !== identity.lastLogId) mismatch('state.lastLogId', identity.lastLogId, rawLastLogId);
+    if (rawTurnNo !== identity.turnNo) mismatch('state.turnNo', identity.turnNo, rawTurnNo);
+    if (rawActorKey !== identity.actorBattleKey) mismatch('state.actorBattleKey', identity.actorBattleKey, rawActorKey);
+    if (rawUserId !== identity.viewerUserId) mismatch('state.viewerUserId', identity.viewerUserId, rawUserId);
+    if (state.turn?.user_id !== context.gameClientPageUserId) mismatch('state.turn.user_id', context.gameClientPageUserId, state.turn?.user_id);
+    if (String(state.turn?.side ?? '') !== identity.viewerSide) mismatch('state.turn.side', identity.viewerSide, state.turn?.side);
+    // Both account identities belong to the same raw response. The page
+    // compares turn.user_id with strict JavaScript equality, and the R244
+    // viewer gate also requires raw me.user_id to match USER_ID exactly.
+    // The normalized viewerUserId above is text metadata, never identity proof.
+    if (state.ok !== true || state.me?.in_match !== true || state.me?.alive !== true
+        || state.match?.ended !== false
+        || state.me?.user_id !== context.gameClientPageUserId
+        || state.turn?.user_id !== context.gameClientPageUserId
+        || String(state.turn?.side ?? '') !== String(identity.viewerSide)) {
+      throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
+        'descriptor binding is not from the strictly bound live current account actor turn');
+    }
+    const matches = descriptorBinding.skills.filter(row => row && row.name === String(skillName));
+    if (matches.length !== 1) throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE', `expected exactly one current-viewer descriptor for ${skillName}; found ${matches.length}`);
+    const row = matches[0];
+    if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
+    if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
+    const requestedSkillName = positiveIdentity(skillName, 'skillName');
+    const rawMatches = state.me.skills.map((skill, index) => {
+      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) return null;
+      const observedName = readOwnSkillIdentity(skill, 'name', index);
+      return observedName.present
+        ? { skill, index, name: positiveIdentity(observedName.value, observedName.field) }
+        : null;
+    }).filter(entry => entry && entry.name === requestedSkillName);
+    if (rawMatches.length !== 1) mismatch('state.skillDescriptorCount', 1, rawMatches.length);
+    const rawEntry = rawMatches[0];
+    const rawId = readOwnSkillIdentity(rawEntry.skill, 'id', rawEntry.index);
+    const normalizedRawId = rawId.present
+      ? positiveIdentity(rawId.value, rawId.field) : null;
+    if (normalizedRawId !== String(row.id)) {
+      mismatch('state.skillDescriptorId', row.id, rawId.present ? rawId.value : null);
+    }
+    const currentMetadata = normalizeDescriptorMetadata(rawEntry.skill, rawEntry.index);
+    if (JSON.stringify(currentMetadata) !== JSON.stringify(row.descriptorMetadata)) {
+      mismatch('state.skillDescriptorMetadata', JSON.stringify(row.descriptorMetadata), JSON.stringify(currentMetadata));
+    }
+    return {
+      schema: SCHEMA,
+      source: descriptorBinding.source,
+      identity: jsonValue(identity, 'descriptorBinding.identity'),
+      descriptor: jsonValue(row, `descriptorBinding.skills.${skillName}`),
+      limitations: descriptorBinding.limitations.slice()
+    };
+  }
+  
+
+  // Reconcile the complete post-adapter inventory with the exact descriptor
+  // snapshot captured before page callbacks. Per-skill checks alone miss skills
+  // removed from the later inventory because those rows are never enumerated.
+  function assertCurrentViewerSkillInventoryBinding(context, actorId, inventorySkillNames) {
+    const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
+    if (descriptorBinding == null) return null;
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !Array.isArray(descriptorBinding.skills)) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+        'current-viewer skill inventory binding has an invalid schema');
+    }
+    if (!Array.isArray(inventorySkillNames)) {
+      mismatch('inventory.skillNames', descriptorBinding.skills.length, null);
+    }
+    const expectedNames = descriptorBinding.skills.map((row, index) => {
+      if (!row || typeof row.name !== 'string' || !row.name.trim()) {
+        throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+          `descriptorBinding.skills[${index}].name must be a nonempty string`);
+      }
+      return row.name;
+    });
+    const expectedSet = new Set(expectedNames);
+    if (expectedSet.size !== expectedNames.length
+        || inventorySkillNames.some(name => typeof name !== 'string' || !name.trim())) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+        'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
+    }
+    const actualSet = new Set(inventorySkillNames);
+    // Keep the established per-skill error for a callback that substitutes a
+    // different skill. The new inventory-level error below is reserved for a
+    // previously-bound skill silently disappearing from the later inventory.
+    if (inventorySkillNames.some(name => !expectedSet.has(name))) {
+      throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
+        'runtime inventory contains a skill without exactly one matching pre-callback descriptor');
+    }
+    if (actualSet.size !== inventorySkillNames.length
+        || expectedNames.length !== inventorySkillNames.length
+        || expectedNames.some(name => !actualSet.has(name))) {
+      mismatch('inventory.skillNames', expectedNames.length, inventorySkillNames.length);
+    }
+
+    // Validate every captured row, including entries outside the canonical
+    // class kit. This catches changed IDs/metadata that an action-loop-only
+    // descriptor check would never visit.
+    for (const skillName of expectedNames) {
+      resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName);
+    }
+    return true;
+  }
+
+  module.exports = {
+    SCHEMA,
+    METADATA_SCHEMA,
+    normalizeDescriptorMetadata,
+    createCurrentViewerSkillDescriptorBinding,
+    resolveCurrentViewerSkillDescriptorBinding,
+    assertCurrentViewerSkillInventoryBinding
+  };
