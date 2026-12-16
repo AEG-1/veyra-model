@@ -257,6 +257,68 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   assert.deepEqual([result.attacker, result.defender], result.before);
 }
 
+// A native adapter may need to project a nested rider outcome (for example,
+// Aegis recipients) before calling resolveAttack. Export the same bounded
+// snapshotter used by resolveAttack and brand its deeply frozen result so the
+// Engine reuses that exact detached graph instead of reflecting the caller's
+// Proxy independently a second time.
+{
+  const snapshotRiderOutcomes = api.engine.snapshotRiderOutcomes;
+  assert.equal(typeof snapshotRiderOutcomes, 'function',
+    'the Engine must expose its canonical rider-outcome snapshot boundary to adapters');
+  const reads = {
+    rootOwnKeys: 0, rootDescriptors: 0,
+    aegisOwnKeys: 0, aegisDescriptors: 0,
+    recipientOwnKeys: 0, recipientDescriptors: 0
+  };
+  const observe = (value, prefix) => new Proxy(value, {
+    ownKeys(target) {
+      reads[prefix + 'OwnKeys'] += 1;
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      reads[prefix + 'Descriptors'] += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const recipientIds = observe(['native-aegis-recipient'], 'recipient');
+  const aegisProtection = observe({
+    protectorId: 'native-aegis-protector',
+    recipientIds
+  }, 'aegis');
+  const callerOutcomes = observe({ aegisProtection }, 'root');
+  const detached = snapshotRiderOutcomes(callerOutcomes);
+  assert.deepEqual(detached.aegisProtection.recipientIds, ['native-aegis-recipient']);
+  assert.equal(detached.aegisProtection.protectorId, 'native-aegis-protector');
+  assert.equal(Object.isFrozen(detached), true);
+  assert.equal(Object.isFrozen(detached.aegisProtection), true);
+  assert.equal(Object.isFrozen(detached.aegisProtection.recipientIds), true);
+  assert.equal(Object.getPrototypeOf(detached), null,
+    'the public snapshot must be the Engine-owned null-prototype data projection');
+  const readsAfterSnapshot = { ...reads };
+  assert.strictEqual(snapshotRiderOutcomes(detached), detached,
+    'a previously validated snapshot must be reused by identity');
+  assert.deepEqual(reads, readsAfterSnapshot,
+    'reusing a branded snapshot must not reflect any caller-owned Proxy again');
+
+  const forged = Object.freeze(Object.assign(Object.create(null), {
+    aegisProtection: Object.freeze({
+      protectorId: 'native-aegis-protector',
+      recipientIds: Object.freeze(['native-aegis-recipient'])
+    })
+  }));
+  const detachedForged = snapshotRiderOutcomes(forged);
+  assert.notStrictEqual(detachedForged, forged,
+    'a frozen caller object must not forge the private Engine snapshot capability');
+  assert.equal(detachedForged.aegisProtection.protectorId, 'native-aegis-protector',
+    'unbranded but otherwise valid own-data records retain nested semantic values');
+  assert.deepEqual(detachedForged.aegisProtection.recipientIds, ['native-aegis-recipient'],
+    'unbranded but otherwise valid own-data records retain nested array contents');
+  assert.equal(Object.getPrototypeOf(detachedForged.aegisProtection), null,
+    'every copied record is normalized to a null-prototype object');
+  assert.equal(Object.isFrozen(detachedForged), true,
+    'the canonical snapshot remains immutable regardless of caller input mutability');
+}
 
 // The Native transition must validate the enclosing action's riderOutcomes
 // field before cloning or resolving an attack. A nested Engine snapshot cannot
