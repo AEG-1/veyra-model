@@ -129,6 +129,8 @@ assert.equal(result.status, 'conditional_mechanics_hypothesis_analysis');
 assert.equal(result.policy.modelVersion, 'strategic_move_policy_v4_public_value_boundary');
 assert.equal(result.policy.evaluator, 'material_heuristic_v2_reference');
 assert.equal(result.policy.evaluatorQualification, 'heuristic_reference_only_not_win_probability');
+assert.equal(result.policy.actionResolverCount, 1);
+assert.equal(result.policy.actionResolverProvenance, 'caller_supplied_not_authenticated_by_adapter');
 assert.deepEqual(result.policy.luckSampling, {
   status: 'disabled_for_world_comparison',
   samples: 0
@@ -185,6 +187,48 @@ assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) 
 assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   'world scoring never mutates the observed baseline roster');
 
+// A legal action with explicit but unresolved outcome mechanics remains
+// in the union and available in each world, but no deterministic score may
+// be invented and the world must be labelled unresolved rather than scored.
+{
+  const unresolvedSlash = {
+    actionId: 'unresolved-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    targetId: 'enemy',
+    kind: 'atk',
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'FIXTURE_MECHANICS_UNAVAILABLE',
+    outcomeUnresolvedInputs: ['enemy.attackCore'],
+    outcomeEvidence: 'The supplied source snapshot does not expose the attack outcome mechanics.'
+  };
+  const unresolvedResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet,
+    actorId: 'actor',
+    legalActions: [unresolvedSlash],
+    candidateSetProvider() {
+      return { legalActions: [unresolvedSlash], complete: true };
+    }
+  });
+  assert.equal(unresolvedResult.probabilitiesAssigned, false);
+  assert.equal(unresolvedResult.liveSubmissionAuthorized, false);
+  assert.equal(unresolvedResult.policy.qualifiedWorldCount, 3);
+  assert.equal(unresolvedResult.policy.abstainedWorldCount, 3);
+  assert.ok(unresolvedResult.worldPolicyEvaluations.every(row =>
+    row.status === 'abstained_unresolved_proc_outcome'
+      && row.evaluatorQualification === 'heuristic_reference_only_not_win_probability'
+      && row.candidateScores.length === 1
+      && row.candidateScores[0].rankingEligible === false
+      && row.candidateScores[0].decisionScore == null
+      && row.candidateScores[0].rank == null));
+  const unresolvedRow = unresolvedResult.ranking.rankedCandidates[0];
+  assert.equal(unresolvedRow.availability.presentWorldCount, 3);
+  assert.ok(unresolvedRow.availabilityByWorld.every(row => row.status === 'available'));
+  assert.equal(unresolvedResult.ranking.recommendation.status,
+    'withheld_unresolved_action_outcomes');
+  assert.equal(unresolvedResult.ranking.recommendation.candidateHandle, null);
+}
+
 // A missing actor mechanic-state input must retain provider candidates but
 // abstain in every world through PolicyRuntime's shared fail-closed boundary.
 {
@@ -240,6 +284,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   assert.equal(incompleteResult.policy.qualifiedWorldCount, 0);
   assert.equal(incompleteResult.policy.abstainedWorldCount, 2);
   assert.equal(incompleteResult.policy.evaluatorQualification, null);
+  assert.equal(incompleteResult.policy.actionResolverCount, 0);
+  assert.equal(incompleteResult.policy.actionResolverProvenance, 'none');
   assert.ok(incompleteResult.worldPolicyEvaluations.every(row =>
     row.status === 'abstained_incomplete_mechanic_state'
       && row.selectionStatus === 'abstain_incomplete_mechanic_state'
