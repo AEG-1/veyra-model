@@ -360,6 +360,18 @@ for (const slotVacant of ['true', 1, null]) {
   assert.equal(reflectionCalls, 1,
     'Proxy reflection cannot be generically suppressed, but failure is normalized');
 }
+{
+  const revokedRecord = Proxy.revocable({ combatants: activeRoster }, {});
+  revokedRecord.revoke();
+  assert.throws(() => evaluateTerminalState(revokedRecord.proxy),
+    error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID');
+}
+{
+  const revokedRoster = Proxy.revocable([], {});
+  revokedRoster.revoke();
+  assert.throws(() => evaluateTerminalState({ combatants: revokedRoster.proxy }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+}
 
 // Captured terminal outcomes remain independently authoritative.
 assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');

@@ -5,19 +5,25 @@
  * Evaluate explicit match termination and elimination without imposing a turn cap.
  * This is a terminal predicate, not a turn scheduler or a full-match runner.
  */
+const TERMINAL_INPUT_ERRORS = new WeakSet();
+
 function terminalInputError(message, code, field) {
   const error = new TypeError(message);
   error.code = code;
   if (field) error.field = field;
+  TERMINAL_INPUT_ERRORS.add(error);
   return error;
 }
 
 function readTerminalOwnData(record, fields, { code, context, optional = [] } = {}) {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+  if (!record || typeof record !== 'object') {
     throw terminalInputError(`${context} must be a plain own-data record`, code);
   }
 
   try {
+    if (Array.isArray(record)) {
+      throw terminalInputError(`${context} must be a plain own-data record`, code);
+    }
     const prototype = Object.getPrototypeOf(record);
     if (prototype !== Object.prototype && prototype !== null) {
       throw terminalInputError(`${context} must not inherit terminal fields`, code);
@@ -37,13 +43,22 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
     }
     return values;
   } catch (error) {
-    if (error && typeof error.code === 'string' && error.code.startsWith('ENGINE_TERMINAL_')) throw error;
+    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
     throw terminalInputError(`${context} own-data inspection failed`, code);
   }
 }
 
 function snapshotTerminalCombatants(combatants) {
-  if (!Array.isArray(combatants)) return null;
+  let isArray;
+  try {
+    isArray = Array.isArray(combatants);
+  } catch (_error) {
+    throw terminalInputError(
+      'combatants array own-data inspection failed',
+      'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+    );
+  }
+  if (!isArray) return null;
 
   let length;
   try {
@@ -64,7 +79,7 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
   } catch (error) {
-    if (error && error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID') throw error;
+    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
     throw terminalInputError(
       'combatants array own-data inspection failed',
       'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
@@ -91,7 +106,7 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
     const unit = slot.value;
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    if (!unit || typeof unit !== 'object') {
       snapshots.push(unit);
       continue;
     }
