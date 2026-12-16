@@ -526,6 +526,7 @@ export function createVeyraBrowserShadowHost({
   locationRef = globalThis.location,
   fetchImpl = globalThis.fetch,
   AbortControllerImpl = globalThis.AbortController,
+  reflectApplyImpl = null,
   URLCtor = globalThis.URL,
   URLSearchParamsCtor = globalThis.URLSearchParams,
   pollIntervalMs = 650,
@@ -582,6 +583,7 @@ export function createVeyraBrowserShadowHost({
     ? matchmakingApi.createUnattendedMatchmakingController({
       adapter: matchmakingAdapter,
       AbortControllerImpl,
+      reflectApplyImpl,
       setTimeoutImpl,
       clearTimeoutImpl,
       createRequestId: createMatchmakingRequestId
