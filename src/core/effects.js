@@ -2528,8 +2528,8 @@ function witchHuntOwnerTurn(owner, enemies) {
   for (const target of enemies) {
     if (target == null) continue;
     const alive = readWitchHuntOwnData(target, 'alive').value;
-    const side = readWitchHuntOwnData(target, 'side').value;
     if (alive !== true) continue;
+    const side = readWitchHuntOwnData(target, 'side').value;
     // A side mismatch is not proof of an opposing participant when the
     // source side itself is missing or malformed. Validate the identity
     // before admitting the target to this all-enemy mark transaction.

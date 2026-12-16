@@ -129,6 +129,33 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   assert.equal(target.hp, 1000);
 }
 
+// Dead rows are excluded before side identity is inspected. An accessor
+// on a dead row must not prevent a valid living enemy from receiving its mark.
+{
+  const owner = makeOwner('witch-dead-side-accessor-owner');
+  const living = makeTarget('witch-live-target-next-to-dead-row', { witchMarks: 4 });
+  const dead = makeTarget('witch-dead-side-accessor', { alive: false, witchMarks: 7 });
+  let sideGetterCalls = 0;
+  Object.defineProperty(dead, 'side', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      sideGetterCalls += 1;
+      throw new Error('dead target side must not be inspected');
+    }
+  });
+  const result = effects.witchHuntOwnerTurn(owner, [dead, living]);
+  assert.deepEqual(result.marks, [{
+    targetId: living.id, marksBefore: 4, marks: 5, triggered: false
+  }]);
+  assert.deepEqual(result.events, []);
+  assert.equal(sideGetterCalls, 0);
+  assert.equal(dead.witchMarks, 7);
+  assert.equal(dead.hp, 1000);
+  assert.equal(living.witchMarks, 5);
+  assert.equal(living.hp, 1000);
+}
+
 // Own accessors are rejected by descriptor without executing the getter.
 {
   const owner = makeOwner();
