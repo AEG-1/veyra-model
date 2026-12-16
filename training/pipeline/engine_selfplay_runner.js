@@ -28,7 +28,7 @@ const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS = Object.freeze({
     exportName: 'buildCandidateContinuationFeatures',
     version: '7.0.0',
     schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7',
-    sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
+    sourceSha256: '6c12493688ed6026f6ed83b801e2ab140fd7d1f597af4b72c1a10e12bc189673'
   })
 });
 
