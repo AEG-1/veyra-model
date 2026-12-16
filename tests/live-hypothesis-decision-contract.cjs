@@ -804,9 +804,9 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     hypothesisSet: frostfireSet,
     actorId: 'actor',
     legalActions,
-    scoreScenario({ scenario, legalActions: candidates }) {
+    scoreScenario({ initialState, legalActions: candidates }) {
       const hasFrostfire = Object.hasOwn(
-        scenario.initialState.find(unit => unit.id === 'recipient'), 'frostfireEffects'
+        initialState.find(unit => unit.id === 'recipient'), 'frostfireEffects'
       );
       const scores = hasFrostfire ? [0.2, 0.8] : [0.8, 0.2];
       return { rankedActions: candidates.map((action, index) => ({
