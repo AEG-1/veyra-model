@@ -88,8 +88,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
       // Keep the Reviver alive through the restored actor's still-unpassed
-      // slot and the wrap's next root response. The captured trace shows up to
-      // 25k root damage + four 15k ally responses + 25k wrap damage (110k).
+      // slot and the wrap's next root response. With position 4 also defeated,
+      // the captured path has up to 25k root damage + three 15k ally responses
+      // + 25k wrap damage (95k).
       hp: position >= 4 ? 0 : position === 1 ? 140000 : 30000,
       maxHP: position === 5 ? 1000000 : position === 4 ? 250000
         : position === 1 ? 140000 : 100000,
@@ -453,13 +454,13 @@ assert.deepEqual(evaluation.evaluation.coverage, {
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.equal(capturedRuns.length, 4);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === 4
+  cell.candidateOutcomes.length === 3
     && cell.candidateOutcomes.every((row, index) =>
       row.complete === true
         && row.terminal === true
         && row.candidateHandle === 'candidate:' + String(index)
     )
-), 'all world-policy cells must complete the same four verified controlled-actor candidates');
+), 'all world-policy cells must complete the same three verified controlled-actor candidates');
 
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
