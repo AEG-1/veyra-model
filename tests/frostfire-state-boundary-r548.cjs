@@ -458,6 +458,65 @@ assert.equal(secondTick[0].tickTurnsRemaining, 0);
 assert.equal(firstTick[0].dealt + secondTick[0].dealt, 22375);
 assert.deepEqual(target.frostfireEffects, []);
 
+// Reapplication after an expired row leaves historical bookkeeping in front of
+// the new active target-scoped status. That inactive prefix must not suppress
+// the single active Frostfire tick (nor change its conserved split).
+{
+  const unit = makeCombatant({
+    id: 'frostfire-inactive-prefix-refresh',
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  unit.frostfireEffects.push({
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
+  });
+  addFrostfire(unit, 22375, 2);
+  assert.equal(unit.frostfireEffects.length, 2,
+    'application retains inactive historical bookkeeping before the new active row');
+
+  const first = tickFrostfireWhenDue(unit);
+  assert.equal(first.length, 1);
+  assert.equal(first[0].dealt, 11188);
+  assert.equal(first[0].tickTurnsRemaining, 1);
+  assert.equal(unit.hp, 100000 - 11188);
+  assert.equal(unit.frostfireEffects.length, 1,
+    'the inactive prefix is retired when the active row is committed');
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 11187);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+
+  const second = tickFrostfireWhenDue(unit);
+  assert.equal(second.length, 1);
+  assert.equal(second[0].dealt, 11187);
+  assert.equal(second[0].tickTurnsRemaining, 0);
+  assert.equal(first[0].dealt + second[0].dealt, 22375);
+  assert.deepEqual(unit.frostfireEffects, []);
+}
+
+// The same inactive-prefix case must resolve through the maintained native
+// owner-start consumer rather than only through the low-level tick helper.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-inactive-prefix-native-start',
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  unit.frostfireEffects.push({
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
+  });
+  addFrostfire(unit, 100, 2);
+  const ownerStart = lifecycle.prepareActorTurn([unit], unit.id);
+  assert.equal(ownerStart.skip, false);
+  const frostfireEvents = ownerStart.events.filter(event => event.source === 'Frostfire Bite');
+  assert.equal(frostfireEvents.length, 1);
+  assert.equal(frostfireEvents[0].dealt, 50);
+  assert.equal(unit.hp, 99950);
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+}
+
 // Both the direct tick helper and native owner-turn entry reject unsafe
 // imported counters before damage, clocks, or the owner-start marker change.
 for (const [field, value] of [
