@@ -1563,6 +1563,163 @@ assert.equal(baseline.initialState[0].side, 'ally',
     && expiryTriggerIndex < expiryTransitionIndex
     && expiryTransitionIndex < expiryContinuationIndex,
   'the hypothesis expiry event is ordered after the applier-death action and before the next actor continuation');
+  // The merged R824 multi-policy consumer must execute the exact same
+  // hypothesis-bearing scenarios through its maintained per-world R173 path.
+  // This is deliberately a synthetic consumer contract, not source-world or
+  // WPR qualification evidence.
+  {
+    const R824 = require('../src/strategy/opponent_policy_ensemble.js');
+    const rootDecisionState = structuredClone(baselineWorld.initialState);
+    const rootStateSha256 = runner.hashJson(rootDecisionState);
+    const rootActionSet = legalActionsProvider(
+      structuredClone(rootDecisionState),
+      String(rootActor.id),
+      {
+        scenarioId: baselineWorld.scenarioId,
+        phase: 'counterfactual_root_preflight',
+        ply: 0,
+        branchId: baselineWorld.scenarioId + ':counterfactual:root-preflight',
+        decisionStateSha256: rootStateSha256
+      }
+    );
+    assert.equal(rootActionSet.complete, true);
+    const verifiedRootActions = rootActionSet.actions;
+    assert.ok(verifiedRootActions.length >= 2,
+      'R824 fixture needs the exact Slash target alternatives for the root actor');
+    const candidateSetSha256 = runner.hashJson(verifiedRootActions);
+    const applierCandidateIndex = verifiedRootActions.findIndex(action =>
+      String(action.targetId) === String(applier.id));
+    assert.ok(applierCandidateIndex >= 0,
+      'the fixed R824 root candidate set must include the living Judgment Seal applier');
+
+    const decisionPointIdentity = {
+      schema: R824.DECISION_POINT_SCHEMA,
+      actorId: String(rootActor.id),
+      side: 'ally',
+      decisionCursor: {
+        turnNo: 1,
+        actionIndex: 0,
+        eventOrder: 0
+      },
+      rootStateSha256,
+      candidateSetSha256,
+      candidateCount: verifiedRootActions.length
+    };
+    const beliefProviderIdentity = {
+      id: 'r267-r824-synthetic-hypothesis-world-provider',
+      version: '1',
+      configSha256: runner.hashJson({ fixture: 'R267 Judgment Seal', belief: 'scenario-only' }),
+      sourceSha256: runner.hashJson({ source: 'synthetic R267 contract fixture' })
+    };
+    const legalActionProviderIdentity = {
+      id: 'r267-r824-synthetic-slash-sibling-provider',
+      version: '1',
+      configSha256: runner.hashJson({ mode: '5v5', skillNames: ['Slash'] })
+    };
+    const selectorDescriptor = (id, target) => {
+      const version = '1';
+      const configSha256 = runner.hashJson({ id, target });
+      return {
+        id,
+        version,
+        configSha256,
+        createPolicy() {
+          return {
+            id,
+            version,
+            configSha256,
+            selectAction(input) {
+              const index = input.candidates.findIndex(candidate => candidate.target === target);
+              return 'candidate:' + (index >= 0 ? index : 0);
+            }
+          };
+        }
+      };
+    };
+    const r824Worlds = [
+      {
+        worldId: 'r267-judgment-seal-preserve-clock',
+        scenario: baselineWorld,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r267/r824/judgment-seal-preserve-clock',
+        evidenceSha256: runner.hashJson({ hypothesis: 'preserve-applier-action-clock' })
+      },
+      {
+        worldId: 'r267-judgment-seal-expire-on-death',
+        scenario: expiryWorld,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r267/r824/judgment-seal-expire-on-death',
+        evidenceSha256: runner.hashJson({ hypothesis: 'expire-on-applier-death' })
+      }
+    ];
+    const r824 = R824.runOpponentPolicyEnsemble({
+      worlds: r824Worlds,
+      opponentPolicies: [
+        selectorDescriptor('r267-r824-opponent-target-recipient', 'opponent:2'),
+        selectorDescriptor('r267-r824-opponent-target-root-actor', 'opponent:3')
+      ],
+      legalActionsProvider,
+      verifiedRootLegalActions: verifiedRootActions,
+      verifiedRootCandidateSetSha256: candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'actor_observable_policy',
+      actorObservableContinuationPolicy: selectorDescriptor(
+        'r267-r824-controlled-continuation-target-applier', 'opponent:1'),
+      perspectiveSide: 'ally',
+      searchPlies: 4,
+      nodeBudget: 200,
+      horizonPlies: 6,
+      maxCandidates: 64,
+      maxCells: 4,
+      maxTotalBranches: 32
+    });
+
+    assert.equal(r824.evaluation.coverage.expectedCellCount, 4);
+    assert.equal(r824.evaluation.coverage.completedCellCount, 4);
+    assert.equal(r824.evaluation.coverage.gridComplete, true,
+      'the exact two-world × two-policy R824 grid must complete all root candidates');
+    assert.equal(r824.evaluation.worldCells.length, 4);
+    const provenance = r824.diagnostics.worldProvenance;
+    const baselineProvenance = provenance.find(row =>
+      row.worldId === 'r267-judgment-seal-preserve-clock');
+    const expiryProvenance = provenance.find(row =>
+      row.worldId === 'r267-judgment-seal-expire-on-death');
+    assert.ok(baselineProvenance && expiryProvenance);
+    assert.equal(baselineProvenance.worldStateSha256, expiryProvenance.worldStateSha256,
+      'R824 must preserve same-starting-state identity rather than counting rule labels as different state worlds');
+    assert.notEqual(baselineProvenance.scenarioSha256, expiryProvenance.scenarioSha256,
+      'R824 must bind each alternative Engine transition into the scenario materialization digest');
+
+    for (const policyId of [
+      'r267-r824-opponent-target-recipient',
+      'r267-r824-opponent-target-root-actor'
+    ]) {
+      const baselineCell = r824.evaluation.worldCells.find(cell =>
+        cell.worldId === 'r267-judgment-seal-preserve-clock'
+          && cell.opponentPolicyIdentity.id === policyId);
+      const expiryCell = r824.evaluation.worldCells.find(cell =>
+        cell.worldId === 'r267-judgment-seal-expire-on-death'
+          && cell.opponentPolicyIdentity.id === policyId);
+      assert.ok(baselineCell && expiryCell,
+        'R824 must materialize both hypothesis worlds for each independently identified opponent policy');
+      assert.equal(baselineCell.worldStateSha256, expiryCell.worldStateSha256);
+      assert.equal(baselineCell.candidateOutcomes.length, verifiedRootActions.length);
+      assert.equal(expiryCell.candidateOutcomes.length, verifiedRootActions.length);
+      const baselineOutcome = baselineCell.candidateOutcomes[applierCandidateIndex];
+      const expiryOutcome = expiryCell.candidateOutcomes[applierCandidateIndex];
+      assert.equal(baselineOutcome.complete, true);
+      assert.equal(expiryOutcome.complete, true);
+      assert.notEqual(baselineOutcome.trajectorySha256, expiryOutcome.trajectorySha256,
+        'R824 must consume the distinct transition event path, not collapse both scenarios to the same rollout');
+      assert.notEqual(baselineOutcome.finalStateSha256, expiryOutcome.finalStateSha256,
+        'the per-world terminal state must reflect retained versus expired Judgment Seal state');
+    }
+    console.log('R824 Judgment Seal integration passed: same semantic start state, distinct scenario provenance, complete two-policy grid, and different per-world terminal trajectories; synthetic and unqualified');
+  }
+
   console.log('R267 Judgment Seal applier-death Engine alternative passed: same-start worlds, source-clock baseline, typed simulator-only death transition, changed continuation damage; incomplete, synthetic and probability-free');
 }
 
