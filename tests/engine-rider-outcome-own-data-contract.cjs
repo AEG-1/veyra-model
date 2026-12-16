@@ -373,6 +373,118 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     assert.deepEqual(roster, before, label + ': rejected action outcome bindings must not mutate the caller roster');
   }
 
+  function makeStatusTags(unit) {
+    return {
+      chaosMarks: unit.chaosMarks === 0 ? 'number_zero' : 'number_positive',
+      stunTurns: unit.stunTurns === 0 ? 'number_zero' : 'number_positive',
+      burnTurns: unit.burnTurns === 0 ? 'number_zero' : 'number_positive',
+      burnDamagePenaltyActive: unit.burnDamagePenaltyActive ? 'boolean_true' : 'boolean_false',
+      burnActionPending: unit.burnActionPending ? 'boolean_true' : 'boolean_false'
+    };
+  }
+  function assertNativeMechanicRejected(label, roster, action, expectedField, expectedReason, getterCount = () => 0) {
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55818),
+      eventKey: 'native-mechanic-state-preflight'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === expectedField && error.reason === expectedReason,
+    label + ': Native must reject unknown or incoherent mechanic state before cloning');
+    assert.equal(getterCount(), 0, label + ': invalid mechanic descriptors must not execute accessors');
+    assert.deepEqual(roster, before,
+      label + ': mechanic-state rejection must precede any participant mutation');
+  }
+
+  // Source-bound Stun/Burn values are consumed by Native Engine transitions.
+  // Validate own typed data and any accompanying R246 knownness sidecar before
+  // structuredClone can execute accessors or silently drop inherited fields.
+  {
+    const actor = makeNativeCombatant('native-mechanic-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    Object.defineProperty(defender, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      get() { getterReads += 1; return 0; }
+    });
+    assertNativeMechanicRejected('Stun own accessor', [actor, defender], action,
+      'stunTurns', 'accessor_or_non_enumerable', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-inherited-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-inherited-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    delete defender.burnTurns;
+    let getterReads = 0;
+    const prototype = Object.create(Object.getPrototypeOf(defender));
+    Object.defineProperty(prototype, 'burnTurns', {
+      configurable: true,
+      get() { getterReads += 1; return 0; }
+    });
+    Object.setPrototypeOf(defender, prototype);
+    assertNativeMechanicRejected('Burn inherited clock', [actor, defender], action,
+      'burnTurns', 'missing_own_data', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-source-mismatch-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-source-mismatch-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.sourceFieldStates = makeStatusTags(defender);
+    defender.stunTurns = 1;
+    assertNativeMechanicRejected('R246 Stun source mismatch', [actor, defender], action,
+      'stunTurns', 'source_state_mismatch');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-sidecar-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-sidecar-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    const sourceFieldStates = makeStatusTags(defender);
+    Object.defineProperty(sourceFieldStates, 'burnActionPending', {
+      configurable: true,
+      enumerable: true,
+      get() { getterReads += 1; return 'boolean_false'; }
+    });
+    defender.sourceFieldStates = sourceFieldStates;
+    assertNativeMechanicRejected('R246 source tag accessor', [actor, defender], action,
+      'sourceFieldStates', 'invalid_member', () => getterReads);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-incoherent-burn-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-incoherent-burn-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.burnTurns = 0;
+    defender.burnDamagePenaltyActive = true;
+    defender.burnActionPending = false;
+    assertNativeMechanicRejected('zero-clock active Burn penalty', [actor, defender], action,
+      'burnActionPending', 'incoherent_burn_lifecycle_tuple');
+  }
+
+  // These Engine-valid Burn states must remain admissible: a zero-clock
+  // pending final action (penalty already cleared), a live penalty with a
+  // pending final action, and a cleansed positive clock.
+  for (const [label, state] of [
+    ['terminal-pending', { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true }],
+    ['live-pending', { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true }],
+    ['cleansed-clock', { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }]
+  ]) {
+    const actor = makeNativeCombatant('native-mechanic-valid-attacker-' + label, 'ally');
+    const defender = makeNativeCombatant('native-mechanic-valid-defender-' + label, 'enemy');
+    Object.assign(defender, state);
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55819),
+      eventKey: 'native-mechanic-valid-' + label
+    });
+    assert.equal(result.events.length, 1, label + ': valid Engine Burn state must continue through Native');
+  }
+
+
   {
     const actor = makeNativeCombatant('native-rider-accessor-attacker', 'ally');
     const defender = makeNativeCombatant('native-rider-accessor-defender', 'enemy');
