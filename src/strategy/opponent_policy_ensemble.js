@@ -1,8 +1,5 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
-const ContinuationReceiptCapability = __require('src/strategy/candidate_continuation_receipt_capability.js');
-const ContinuationReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
-const continuationReceiptIssuer = ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
@@ -1705,6 +1702,7 @@ const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation
 const CONTINUATION_TERMINAL_OUTCOME_SCHEMA = 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const ACTION_EVENT_TYPES = new Set(['attack_action', 'native_action']);
+const ISSUED_CONTINUATION_RECEIPTS = new WeakMap();
 
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -2155,16 +2153,18 @@ function createCandidateContinuationReceipt({
 
   const receiptSha256 = R173.hashJson(payload);
   const receipt = deepFreeze({ ...payload, receiptSha256 });
-  continuationReceiptIssuer.register(receipt, receiptSha256);
+  ISSUED_CONTINUATION_RECEIPTS.set(receipt, receiptSha256);
   return { receipt, unavailableReason: null };
 }
 
 function isSimulatorCreatedContinuationReceipt(receipt) {
-  return ContinuationReceiptVerifier.isSimulatorCreatedContinuationReceipt(receipt);
+  return Boolean(receipt && typeof receipt === 'object'
+    && ISSUED_CONTINUATION_RECEIPTS.has(receipt));
 }
 
 function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
-  const issuedSha256 = ContinuationReceiptVerifier.assertSimulatorCreatedContinuationReceipt(receipt);
+  const issuedSha256 = receipt && typeof receipt === 'object'
+    ? ISSUED_CONTINUATION_RECEIPTS.get(receipt) : null;
   if (!issuedSha256) {
     throw continuationReceiptError('R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
       'candidate continuation receipt was not issued by this loaded R824 simulator module');
