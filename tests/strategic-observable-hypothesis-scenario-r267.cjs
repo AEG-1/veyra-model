@@ -1602,6 +1602,9 @@ assert.equal(baseline.initialState[0].side, 'ally',
       String(action.targetId) === String(applier.id));
     assert.ok(applierCandidateIndex >= 0,
       'the fixed R824 root candidate set must include the living Judgment Seal applier');
+    assert.equal(verifiedRootActions.some(action =>
+      Object.keys(action).some(key => key === 'actionId')), true,
+    'the independently verified candidate set binds its preflight action IDs');
 
     const decisionPointIdentity = {
       schema: R824.DECISION_POINT_SCHEMA,
