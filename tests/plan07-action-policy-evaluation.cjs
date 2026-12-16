@@ -392,6 +392,25 @@ function trainModel(
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'excluded unknown outcomes cannot contain a fabricated winner or known outcome flag');
 
+  const crossPartitionBranchCollision = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0];
+    const matched = copy.terminalUtilityEvaluatorAgreement.branchAudits[0];
+    excluded.branchId = matched.branchId;
+    excluded.terminalEventId = matched.terminalEventId;
+    excluded.finalStateSha256 = matched.finalStateSha256;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: crossPartitionBranchCollision,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one branch identity cannot be reused for a scored and excluded candidate/scenario pair');
+
   const evaluatorDisagreement = rows.map(row => {
     const copy = structuredClone(row);
     copy.terminalUtilityEvaluatorAgreement.branchAudits[0].independentUtility = 0;
