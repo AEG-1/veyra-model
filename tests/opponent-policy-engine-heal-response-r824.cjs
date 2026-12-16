@@ -67,10 +67,14 @@ function makeScenario(scenarioId, healerAttackEquipment) {
       id: enemyId, side: 'enemy',
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
-      // Four living Paladins are Heal recipients; the Cleric remains healthy
-      // enough to reach its next natural turn for the R376 rotation continuation.
-      hp: position === 1 ? 140000 : 30000,
-      maxHP: position === 1 ? 140000 : 100000,
+      // Position 2 has the lower HP fraction (40k/200k = 20%) despite
+      // more absolute HP than position 3 (30k/100k = 30%). This makes the
+      // R380 rule observably differ from R376's first-legal absolute-HP order.
+      hp: position === 1 ? 140000
+        : position === 2 ? 40000
+          : position === 3 ? 30000
+            : position === 4 ? 60000 : 30000,
+      maxHP: position === 1 ? 140000 : position === 2 ? 200000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? healerAttackEquipment : 0
     });
@@ -362,6 +366,13 @@ const healPolicy = Ensemble.createR376OpponentPolicyDescriptor({
     supportTargetRule: 'first_legal'
   }
 });
+const triagePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
+  id: 'r824-opponent-cleric-r380-health-triage',
+  defaultProfile: {
+    rotationSlots: ['Heal', 'Power Slash'],
+    targetType: 'st_low'
+  }
+});
 const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-opponent-cleric-attack-control',
   version: 'r376-native-heal-response-v1',
@@ -371,8 +382,10 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
     targetType: 'st_low'
   }
 });
-assert.notEqual(healPolicy.configSha256, attackPolicy.configSha256,
-  'the Heal and attack response policies must have distinct immutable identities');
+assert.notEqual(healPolicy.configSha256, triagePolicy.configSha256,
+  'the R376 first-legal and R380 health-triage policies must have distinct immutable identities');
+assert.notEqual(triagePolicy.configSha256, attackPolicy.configSha256,
+  'the R380 triage and attack-only control must have distinct immutable identities');
 
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
@@ -397,7 +410,7 @@ try {
       evidenceRef: 'fixture://r824-heal-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [healPolicy, attackPolicy],
+    opponentPolicies: [healPolicy, triagePolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -408,21 +421,21 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 5,
-    maxCells: 4,
-    maxTotalBranches: 20
+    maxCells: 6,
+    maxTotalBranches: 30
   });
 } finally {
   runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
 }
 
 assert.deepEqual(evaluation.evaluation.coverage, {
-  expectedCellCount: 4,
-  completedCellCount: 4,
+  expectedCellCount: 6,
+  completedCellCount: 6,
   missingCellKeys: [],
   gridComplete: true
 }, 'R824 native Heal cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
-assert.equal(evaluation.evaluation.worldCells.length, 4);
-assert.equal(capturedRuns.length, 4);
+assert.equal(evaluation.evaluation.worldCells.length, 6);
+assert.equal(capturedRuns.length, 6);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === 5
     && cell.candidateOutcomes.every((row, index) =>
@@ -435,6 +448,7 @@ assert.ok(evaluation.evaluation.worldCells.every(cell =>
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
 ));
+let r380DistinguishedEngineTargets = 0;
 for (const cell of evaluation.evaluation.worldCells) {
   const run = runsByCell.get(
     (cell.worldId.endsWith('standard')
@@ -465,22 +479,39 @@ for (const cell of evaluation.evaluation.worldCells) {
     const clericPowerSlash = events.find(event => event.type === 'attack_action'
       && event.actorId === HEALER_ID && event.skill === 'Power Slash');
 
-    if (cell.opponentPolicyIdentity.id === healPolicy.id) {
+    const isR380Triage = cell.opponentPolicyIdentity.id === triagePolicy.id;
+    if (cell.opponentPolicyIdentity.id === healPolicy.id || isR380Triage) {
       assert.ok(healEvent,
-        'the R376 Heal rotation must select a declared native support candidate');
+        isR380Triage
+          ? 'the R380 rotation must select a declared native support candidate'
+          : 'the R376 Heal rotation must select a declared native support candidate');
       assert.ok(healEvent.targetStateBefore && healEvent.targetStateAfter,
         'native Heal trace must preserve the exact target state before and after');
       const clericBefore = healEvent.stateBeforeSnapshot.find(unit => String(unit.id) === HEALER_ID);
-      const expectedHealRecipient = healEvent.stateBeforeSnapshot
+      const healRecipients = healEvent.stateBeforeSnapshot
         .filter(unit => unit.slotVacant !== true
           && String(unit.side) === String(clericBefore.side)
-          && unit.alive === true && Number(unit.hp) > 0)
-        .sort((left, right) => Number(left.hp) - Number(right.hp)
-          || Number(left.position) - Number(right.position)
-          || String(left.id).localeCompare(String(right.id)))[0];
+          && unit.alive === true && Number(unit.hp) > 0);
+      const byAbsoluteHp = (left, right) => Number(left.hp) - Number(right.hp)
+        || Number(left.position) - Number(right.position)
+        || String(left.id).localeCompare(String(right.id));
+      const byHpFraction = (left, right) =>
+        Number(left.hp) / Number(left.maxHP) - Number(right.hp) / Number(right.maxHP)
+        || Number(left.position) - Number(right.position)
+        || String(left.id).localeCompare(String(right.id));
+      const expectedHealRecipient = healRecipients
+        .slice().sort(isR380Triage ? byHpFraction : byAbsoluteHp)[0];
       assert.ok(expectedHealRecipient);
       assert.equal(healEvent.targetId, String(expectedHealRecipient.id),
-        'R376 must select the first current same-side Heal candidate from complete provider coverage');
+        isR380Triage
+          ? 'R380 must select the current same-side Heal candidate with the lowest observed HP fraction'
+          : 'R376 must select the first current same-side Heal candidate from complete provider coverage');
+      if (isR380Triage) {
+        const firstLegalRecipient = healRecipients.slice().sort(byAbsoluteHp)[0];
+        if (String(expectedHealRecipient.id) !== String(firstLegalRecipient.id)) {
+          r380DistinguishedEngineTargets += 1;
+        }
+      }
       assert.equal(healEvent.targetStateBefore.id, healEvent.targetId);
       assert.equal(healEvent.targetStateAfter.id, healEvent.targetId);
       assert.equal(healEvent.targetStateAfter.alive, true);
@@ -537,8 +568,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 20);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 20);
+assert.equal(receipts.length, 30);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 30);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 30);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 function makeHealTargetSelectionInput() {
@@ -644,6 +676,8 @@ function makeHealTargetSelectionInput() {
     'nested accessor rejection must leave Heal policy state unchanged');
 }
 
+assert.ok(r380DistinguishedEngineTargets > 0,
+  'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 console.log(
-  'R824 native Heal response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the Heal rotation uses complete same-side recipient coverage and a complete pre_poison multiplier, executes the native 5% max-HP Heal, and advances to Power Slash on the Cleric\'s next natural turn; the attack-only control does not Heal; synthetic-only.'
+  'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal, R380 public-health triage and R376 attack-only control; native 5% max-HP Heal, cost transitions, target choice and 30 continuation receipts validated; synthetic-only.'
 );
