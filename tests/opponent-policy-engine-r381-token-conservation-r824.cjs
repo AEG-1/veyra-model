@@ -10,6 +10,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
 
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-r381-root-paladin';
@@ -161,6 +162,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
         skill: skillName,
         kind: 'atk',
         targetId,
+        cost: skill.cost,
         turnBonus: 1
       };
       if (skill.cost > 0) {
@@ -219,6 +221,16 @@ assert.deepEqual(
 );
 assert.equal(responderPreflight.actions[0].tokenTransition.cost, powerSlashCost);
 assert.equal(responderPreflight.actions[1].tokenTransition, undefined);
+const responderSelectorInput = StrategicObservation.buildActorObservableSelectorInput({
+  roster: scenarios[0].initialState,
+  actorId: RESPONDER_ID,
+  legalActions: responderPreflight.actions,
+  perspectiveSide: 'enemy',
+  ply: 1
+});
+assert.deepEqual(responderSelectorInput.candidates.map(candidate => candidate.cost),
+  [powerSlashCost, slashCost],
+  'the Engine legal-action provider must expose own-data canonical costs to R381 without inferring cost from skill name');
 
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
