@@ -7340,10 +7340,12 @@ async function main() {
     let capturedHypothesisSet = null;
     const hypothesisResolverTables = [];
     let rankedLegalActions = null;
+    let rootRankedLegalActions = null;
     const currentViewerProvider = currentGetRevive.provider;
     const observingLegalActionsProvider = (...args) => {
       providerResolverTable = args[3];
       rankedLegalActions = currentViewerProvider(...args);
+      if (rootRankedLegalActions == null) rootRankedLegalActions = rankedLegalActions;
       return rankedLegalActions;
     };
     Object.defineProperty(observingLegalActionsProvider, 'resolveActionResolvers', {
@@ -7455,8 +7457,8 @@ async function main() {
     assert.equal(rankedLegalActions.length, 5,
       'one independently supported Slash descriptor enumerates all five opposing recipients');
     assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
-    assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact independently supported current-viewer Slash candidate object');
+    assert.equal(result.chosenAction, rootRankedLegalActions[0],
+      'when a common candidate exists in the root set, hypothesis ranking maps back to the exact independently supported root Native action object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
     assert.equal(result.submission.requestSent, false);
   }
