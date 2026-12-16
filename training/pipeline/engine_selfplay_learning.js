@@ -190,13 +190,23 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     excludedActionIds.add(excluded.actionId);
     const unresolvedIds = new Set();
     for (const entry of excluded.unresolvedScenarioIds) {
-      if (!entry || Object.keys(entry).sort().join('|') !== 'reasonCode|scenarioId'
+      if (!entry || Object.keys(entry).sort().join('|')
+            !== 'branchId|draw|finalStateSha256|outcomeKnown|reasonCode|scenarioId|terminalEventId|terminalEventType|winnerSide'
           || typeof entry.scenarioId !== 'string' || !reference.includes(entry.scenarioId)
           || entry.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+          || typeof entry.branchId !== 'string' || !entry.branchId.trim()
+          || entry.terminalEventId !== entry.branchId + ':terminal'
+          || !/^[a-f0-9]{64}$/i.test(entry.finalStateSha256 || '')
+          || entry.terminalEventType !== 'terminal'
+          || entry.outcomeKnown !== false
+          || entry.winnerSide !== null
+          || entry.draw !== null
+          || branchIds.has(entry.branchId)
           || unresolvedIds.has(entry.scenarioId)) {
-        fail('excluded candidate outcome references a non-paired, duplicate, or incorrectly classified scenario',
+        fail('excluded candidate outcome lacks a unique branch-bound terminal event and explicit unknown outcome receipt',
           'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
       }
+      branchIds.add(entry.branchId);
       unresolvedIds.add(entry.scenarioId);
     }
   }
