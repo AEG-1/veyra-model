@@ -300,6 +300,14 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 assert.equal(configurationGetterCalls, 0,
   'R376 policy configuration snapshotting must not execute caller getters');
 
+const revokedConfiguration = Proxy.revocable({}, {});
+revokedConfiguration.revoke();
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-revoked-configuration',
+  configuration: revokedConfiguration.proxy
+}), error => error?.code === 'R376_POLICY_CONFIGURATION_INVALID',
+'R376 must normalize revoked configuration Proxies into a typed fail-closed error');
+
 assert.equal(directFactoryProxyGetCalls, 0,
   'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
 

@@ -770,8 +770,8 @@ function createGameAiBehaviorPolicy({
   if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim()) {
     throw new TypeError('policy id and version must be nonempty strings');
   }
-  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
-    throw new TypeError('profiles, defaultProfile, and configuration must be objects');
+  if (!isRecord(profiles) || !isRecord(defaultProfile)) {
+    throw new TypeError('profiles and defaultProfile must be objects');
   }
   configuration = snapshotGameAiConfiguration(configuration);
   if (configuration.stunAwareTargetPreference != null
