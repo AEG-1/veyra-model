@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       selection_run_id:
-        description: Exact latest successful main R494 selection workflow run ID (must equal latest)
+        description: Exact latest successful one-shot main R494 selection workflow run ID
         required: false
         default: ""
   workflow_run:
@@ -103,7 +103,7 @@ jobs:
             exit 1
           fi
           SELECTION_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$SELECTION_WORKFLOW_ID/runs?branch=main&per_page=100")"
-          LATEST_SELECTION="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$SELECTION_RUNS")"
+          LATEST_SELECTION="$(jq -c '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | max_by(.run_number) // empty' <<<"$SELECTION_RUNS")"
           if [[ -z "$LATEST_SELECTION" || "$LATEST_SELECTION" == "null" ]]; then
             echo "No main R494 selection workflow run is available." >&2
             exit 1
@@ -113,21 +113,21 @@ jobs:
           SELECTION_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$LATEST_SELECTION")"
           SELECTION_SHA="$(jq -r '.head_sha // empty' <<<"$LATEST_SELECTION")"
           if [[ "$SELECTION_STATUS" != "completed" || "$SELECTION_CONCLUSION" != "success" || -z "$SELECTION_SHA" ]]; then
-            echo "The latest main R494 run is not successful; refusing to fall back to an older selection receipt." >&2
+            echo "No successful main R494 one-shot selection receipt is available." >&2
             exit 1
           fi
           case "$EVENT_NAME" in
             workflow_run)
               SELECTION_RUN_ID="$WORKFLOW_RUN_ID"
               if [[ "$SELECTION_RUN_ID" != "$LATEST_SELECTION_ID" ]]; then
-                echo "A newer R494 run exists; refusing a stale selection receipt." >&2
+                echo "The workflow_run event does not identify the latest successful one-shot R494 receipt." >&2
                 exit 1
               fi
               ;;
             workflow_dispatch)
               SELECTION_RUN_ID="$LATEST_SELECTION_ID"
               if [[ -n "$INPUT_SELECTION_RUN_ID" && "$INPUT_SELECTION_RUN_ID" != "$LATEST_SELECTION_ID" ]]; then
-                echo "The supplied selection run ID is not the latest successful main run." >&2
+                echo "The supplied selection run ID is not the latest successful one-shot main R494 receipt." >&2
                 exit 1
               fi
               ;;
@@ -139,6 +139,14 @@ jobs:
               exit 1
               ;;
           esac
+
+          SELECTION_TAG="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/veyra-plan07-r557-v3-model-selection-r494-once")"
+          SELECTION_TAG_SHA="$(jq -r '.object.sha // empty' <<<"$SELECTION_TAG")"
+          SELECTION_TAG_TYPE="$(jq -r '.object.type // empty' <<<"$SELECTION_TAG")"
+          if [[ "$SELECTION_TAG_TYPE" != "commit" || "$SELECTION_TAG_SHA" != "$SELECTION_SHA" ]]; then
+            echo "The permanent R494 one-shot tag does not bind the successful selection workflow source." >&2
+            exit 1
+          fi
 
           mkdir -p "$RUNNER_TEMP/r495-input/selection-plan" "$RUNNER_TEMP/r495-input/training" "$RUNNER_TEMP/r495-input/selection-receipt"
           SELECTION_PLAN_ARTIFACT="veyra-plan07-r557-v3-model-selection-plan-$SELECTION_RUN_ID"
@@ -163,30 +171,27 @@ jobs:
             exit 1
           fi
           TRAINING_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$TRAINING_WORKFLOW_ID/runs?branch=main&per_page=100")"
-          LATEST_TRAINING="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$TRAINING_RUNS")"
-          if [[ -z "$LATEST_TRAINING" || "$LATEST_TRAINING" == "null" ]]; then
-            echo "No main R557 training workflow run is available." >&2
+          # R494 is a one-shot choice. Its frozen plan, not the globally latest
+          # training event, identifies the exact training source it selected.
+          # Later pushes or pre-read failed selector probes cannot invalidate
+          # this already-reserved successful selection receipt.
+          TRAINING_RUN="$(jq -c --arg training_sha "$TRAINING_SHA" '[.workflow_runs[] | select(.head_sha == $training_sha and .status == "completed" and .conclusion == "success")] | max_by(.run_number) // empty' <<<"$TRAINING_RUNS")"
+          if [[ -z "$TRAINING_RUN" || "$TRAINING_RUN" == "null" ]]; then
+            echo "No successful main R557 training receipt exists for the exact source commit frozen by R494." >&2
             exit 1
           fi
-          LATEST_TRAINING_SHA="$(jq -r '.head_sha // empty' <<<"$LATEST_TRAINING")"
-          LATEST_TRAINING_STATUS="$(jq -r '.status' <<<"$LATEST_TRAINING")"
-          LATEST_TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$LATEST_TRAINING")"
-          if [[ "$LATEST_TRAINING_SHA" != "$TRAINING_SHA" || "$LATEST_TRAINING_STATUS" != "completed" || "$LATEST_TRAINING_CONCLUSION" != "success" ]]; then
-            echo "The latest main R557 training run is not the successful exact source used by R494; refusing a stale selection receipt." >&2
-            exit 1
-          fi
-          TRAINING_RUN="$LATEST_TRAINING"
           TRAINING_RUN_ID="$(jq -r '.id' <<<"$TRAINING_RUN")"
-          TRAINING_SHA_CHECK="$(jq -r '.head_sha' <<<"$TRAINING_RUN")"
+          TRAINING_SHA_CHECK="$(jq -r '.head_sha // empty' <<<"$TRAINING_RUN")"
           if [[ "$TRAINING_SHA_CHECK" != "$TRAINING_SHA" ]]; then
-            echo "The latest R557 training source does not match the R494 plan." >&2
+            echo "The exact R557 training source does not match the R494 plan." >&2
             exit 1
           fi
           TRAINING_META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID")"
           TRAINING_WORKFLOW_CHECK="$(jq -r '.workflow_id' <<<"$TRAINING_META")"
           TRAINING_BRANCH="$(jq -r '.head_branch // empty' <<<"$TRAINING_META")"
+          TRAINING_STATUS="$(jq -r '.status // empty' <<<"$TRAINING_META")"
           TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$TRAINING_META")"
-          if [[ "$TRAINING_WORKFLOW_CHECK" != "$TRAINING_WORKFLOW_ID" || "$TRAINING_BRANCH" != "main" || "$TRAINING_CONCLUSION" != "success" ]]; then
+          if [[ "$TRAINING_WORKFLOW_CHECK" != "$TRAINING_WORKFLOW_ID" || "$TRAINING_BRANCH" != "main" || "$TRAINING_STATUS" != "completed" || "$TRAINING_CONCLUSION" != "success" ]]; then
             echo "The upstream training run identity is invalid." >&2
             exit 1
           fi
