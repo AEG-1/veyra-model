@@ -1682,6 +1682,27 @@ async function runGameClientEngineTurn({
     throw new TypeError('hypothesisScoreBasis must be a nonempty string');
   }
   if (!transport || typeof transport.submit !== 'function') throw new TypeError('transport must expose submit()');
+  // R246 event evidence is a separate same-response input from the R244
+  // normalized roster. Capture its detached/frozen projection before invoking
+  // any caller-owned resolver composer, Engine adapter, legal-action provider
+  // or chooser; otherwise those callbacks could rewrite new_logs after the
+  // R244 snapshot and make the later hypothesis analysis observe a different
+  // event batch under the same response/cursor identity.
+  let preCallbackR246Observation = null;
+  let preCallbackR246ObservationError = null;
+  if (typeof hypothesisAnalysisProvider === 'function') {
+    try {
+      preCallbackR246Observation = extractLiveCombatStatObservationsResearch246(payload, {
+        sinceLogId,
+        includeRosterState: false
+      });
+    } catch (error) {
+      // Preserve the pre-callback projection failure for the existing
+      // hypothesis-analysis error boundary. It must not be recomputed from a
+      // response that caller callbacks may have mutated.
+      preCallbackR246ObservationError = error;
+    }
+  }
   // Resolve the canonical capture-backed Heal/Revive/support capabilities once
   // for this decision. The same table is supplied to catalog validation,
   // baseline ranking and every hypothesis-world scorer. A legal provider may
@@ -1968,14 +1989,15 @@ async function runGameClientEngineTurn({
     }
     let liveEventSummary = null;
     try {
-      // The action-turn response has already passed exact match/turn/own-actor
-      // and contiguous-cursor checks above. Reuse its R246 projection; do not
-      // poll again or retain raw detail/content/account fields in the scorer.
+      // Reuse the exact immutable R246 batch captured before any caller
+      // callback. Never re-read mutable payload/new_logs at this late stage.
       hypothesisAnalysisStage = 'source_projection';
-      const observed = extractLiveCombatStatObservationsResearch246(payload, {
-        sinceLogId,
-        includeRosterState: false
-      });
+      if (preCallbackR246ObservationError) throw preCallbackR246ObservationError;
+      const observed = preCallbackR246Observation;
+      if (!observed) {
+        fail('GAME_CLIENT_R246_PRECALLBACK_SNAPSHOT_UNAVAILABLE',
+          'hypothesis analysis requires the same-response R246 event projection captured before callbacks');
+      }
       const actorTarget = (row, { includeSkill = true } = {}) => ({
         actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
         target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
