@@ -1201,6 +1201,7 @@ function generateActionValueRows({
         if (unresolvedScenarioIds.length > 0) {
           excludedCandidateOutcomes.push({
             actionId: ranked.actionKey,
+            skillName: typeof candidate.skill?.name === 'string' ? candidate.skill.name : null,
             status: 'excluded_unresolved_terminal_outcome',
             reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
             unresolvedScenarioIds
