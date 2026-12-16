@@ -15,6 +15,59 @@ const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
 
 const digest = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 
+{
+  // Exercise the actual producer-side branch trace validator. A foreign
+  // terminal event ID must be rejected even when the branch ID and final-state
+  // digest are otherwise valid; otherwise candidate-local exclusion could be
+  // authorized by a different branch's terminal receipt.
+  const finalState = [
+    { id: 'terminal-trace-ally', side: 'ally', alive: true, hp: 100 },
+    { id: 'terminal-trace-enemy', side: 'enemy', alive: false, hp: 0 }
+  ];
+  const branchId = 'terminal-trace-producer-contract';
+  const finalStateHash = SelfPlay.sha256(finalState);
+  const row = {
+    branchId,
+    terminalEventId: branchId + ':terminal',
+    finalStateHash
+  };
+  const validTrace = {
+    branchId,
+    finalState,
+    events: [{
+      eventId: branchId + ':terminal',
+      branchId,
+      type: 'terminal',
+      finalStateHash,
+      outcomeKnown: false,
+      winnerSide: null,
+      draw: null
+    }]
+  };
+  assert.equal(
+    SelfPlay.validatePrimaryActionTerminalTrace(row, validTrace).eventId,
+    branchId + ':terminal'
+  );
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: [{
+      ...validTrace.events[0],
+      eventId: 'foreign-branch:terminal'
+    }]
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a foreign terminal event ID is rejected despite matching branch and final-state digest');
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: [{ ...validTrace.events[0], type: 'status' }]
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a non-terminal final event cannot authorize candidate-local exclusion');
+  assert.throws(() => SelfPlay.validatePrimaryActionTerminalTrace(row, {
+    ...validTrace,
+    events: []
+  }), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a missing final event remains a malformed branch receipt');
+}
+
 function selectorInput(actorRef = 'self:1') {
   return {
     schema: 'r266_actor_observable_selector_input_v1',
