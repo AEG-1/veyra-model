@@ -80,16 +80,21 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
-// Match the maintained R824 continuation fixture: preserve one durable
-// opposing responder so each forced root-target branch can reach a later
-// controlled-actor decision, while the other living target slots remain in
-// the world and can still produce a terminal match outcome.
+// Preserve one durable, damaging opposing responder across all root-target
+// branches. The other two living target slots remain selectable but cannot
+// eliminate the controlled actor before its next turn. These values are a
+// synthetic continuation fixture, not a claim about observed combat stats.
 const designatedResponder = baseScenario.initialState.find(unit =>
   String(unit.id) === 'enemy-paladin-1');
 assert.ok(designatedResponder);
 designatedResponder.hp = 1000000000;
 designatedResponder.maxHP = 1000000000;
 designatedResponder.alive = true;
+for (const opponent of baseScenario.initialState.filter(unit =>
+  unit.side === 'enemy' && String(unit.id) !== 'enemy-paladin-1' && unit.alive === true)) {
+  opponent.attackCore = 0;
+  opponent.attackEquipment = 0;
+}
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
@@ -246,20 +251,14 @@ assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
 function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   const optionId = scenario.hypothesisTrace[0]?.optionId;
-  // Keep the durable responder (enemy-paladin-1) out of the owner's
-  // selectable root subset in every mechanics world. It remains alive and
-  // scheduled as an opponent actor; only the owner candidate provider excludes
-  // its target option. The second mechanics world additionally excludes
-  // enemy-paladin-3, producing distinct two-candidate and one-candidate sets.
   const excludedTargetIds = optionId === 'two-targets'
-    ? ['enemy-paladin-1', 'enemy-paladin-3']
-    : ['enemy-paladin-1'];
+    ? ['enemy-paladin-3'] : [];
   const legalActionsProvider = createLegalActionsProvider({ excludedTargetIds });
   const stateWorlds = [];
   for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
     const worldState = structuredClone(initialState);
     const profiledEnemy = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
-    profiledEnemy.attackEquipment = 100 + stateIndex * 350;
+    profiledEnemy.attackEquipment = 20000 + stateIndex * 5000;
     const engineScenario = {
       scenarioId: 'r824-mechanics-' + worldIndex + '-state-' + stateIndex,
       sourceMatchId: 'r824-synthetic-match-' + worldIndex + '-' + stateIndex,
