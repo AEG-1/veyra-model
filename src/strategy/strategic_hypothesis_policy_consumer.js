@@ -319,18 +319,51 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     [row.executionKey, row.candidateHandle]));
   const worldPolicyEvaluations = worldDiagnostics.map((diagnostic, worldIndex) => {
     const coverage = ranking.candidateSetCoverage.allWorlds[worldIndex];
-    const candidateScores = scoreRowsByWorld[worldIndex].map(row => ({
-      candidateHandle: handleByExecutionKey.get(row.executionKey) || null,
-      rankingEligible: row.rankingEligible,
-      decisionScore: row.decisionScore,
-      decisionBasis: row.decisionBasis,
-      rank: row.rank
-    }));
+    const scoredByHandle = new Map(scoreRowsByWorld[worldIndex].map(row => [
+      handleByExecutionKey.get(row.executionKey) || null,
+      row
+    ]));
+    const candidateScores = ranking.rankedCandidates
+      .filter(candidate => candidate.availability.presentWorldIndexes.includes(worldIndex))
+      .map(candidate => {
+        const scored = scoredByHandle.get(candidate.candidateHandle);
+        if (scored) {
+          return {
+            candidateHandle: candidate.candidateHandle,
+            rankingEligible: scored.rankingEligible,
+            decisionScore: scored.decisionScore,
+            decisionBasis: scored.decisionBasis,
+            rank: scored.rank
+          };
+        }
+        const unresolved = candidate.availability.unresolvedOutcomeWorlds.find(row =>
+          row.worldIndex === worldIndex);
+        if (!unresolved) return null;
+        return {
+          candidateHandle: candidate.candidateHandle,
+          rankingEligible: false,
+          decisionScore: null,
+          decisionBasis: 'unresolved_action_outcome',
+          rank: null,
+          unresolvedReasonCode: unresolved.reasonCode,
+          unresolvedInputs: unresolved.unresolvedInputs
+        };
+      }).filter(Boolean);
+    const allCandidatesOutcomeUnresolved = diagnostic.status ===
+      'not_scored_no_outcome_resolvable_candidates'
+      && coverage?.candidateCount > 0
+      && coverage?.scoreableCandidateCount === 0
+      && coverage?.outcomeUnresolvedCandidateCount > 0;
     return {
       ...diagnostic,
+      ...(allCandidatesOutcomeUnresolved ? {
+        status: 'abstained_unresolved_action_outcome',
+        selectionStatus: 'abstain_unresolved_action_outcomes'
+      } : {}),
       candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
       scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
-      rankingEligibleCandidateCount: diagnostic.rankingEligibleCandidateCount,
+      rankingEligibleCandidateCount: allCandidatesOutcomeUnresolved
+        ? 0 : diagnostic.rankingEligibleCandidateCount,
       candidateScores
     };
   });
