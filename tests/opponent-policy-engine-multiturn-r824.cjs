@@ -2421,9 +2421,28 @@ for (const row of mechanicsWorldMatrix.output.mechanicsWorlds) {
   assert.equal(evaluation.worldCells.length, 4);
   assert.ok(evaluation.worldCells.every(cell =>
     cell.candidateOutcomes.length === row.candidateSetIdentity.candidateCount
-      && cell.candidateOutcomes.every(outcome =>
-        outcome.complete === true && outcome.continuationReceipt)),
-  'each mechanics-world × actor-state × policy cell must retain every candidate continuation receipt');
+      && cell.candidateOutcomes.every(outcome => {
+        if (outcome.complete !== true
+            || !['issued', 'unavailable'].includes(outcome.continuationReceiptStatus)) return false;
+        if (outcome.continuationReceiptStatus === 'issued') {
+          return Ensemble.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)
+            && outcome.continuationReceiptUnavailableReason == null;
+        }
+        return outcome.continuationReceipt == null
+          && typeof outcome.continuationReceiptUnavailableReason === 'string'
+          && outcome.continuationReceiptUnavailableReason.length > 0;
+      })),
+  'each mechanics-world × actor-state × policy cell must preserve every candidate outcome and its issued-or-explicitly-unavailable continuation receipt state');
+  const receiptCoverage = evaluation.continuationReceiptCoverage;
+  assert.equal(
+    receiptCoverage.expectedReceiptCount,
+    evaluation.coverage.expectedCellCount * row.candidateSetIdentity.candidateCount
+  );
+  assert.equal(
+    receiptCoverage.issuedReceiptCount + receiptCoverage.unavailableReceiptCount,
+    receiptCoverage.expectedReceiptCount,
+    'per-world receipt accounting must cover every candidate in every actor-state × policy cell'
+  );
 }
 assert.throws(
   () => Ensemble.validateOpponentPolicyMechanicsWorldMatrix(
