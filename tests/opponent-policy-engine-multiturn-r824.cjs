@@ -2926,9 +2926,12 @@ const r382StatusFocus = Ensemble.createR382StunFocusPolicyDescriptor({
   },
   defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_low' }
 });
+// Keep the R376 control, R382 and R383 on the same paired variate seed.
+// When no public stun counter is observed, the status policies must reduce
+// to the same R376 target preference rather than measure a seed difference.
 const r383StatusAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
   id: 'r824-r383-stun-avoid-engine-response',
-  seed: 38301,
+  seed: 38201,
   profiles: {
     'self:1': { rotationSlots: [opponentSkill], targetType: 'st_low' }
   },
