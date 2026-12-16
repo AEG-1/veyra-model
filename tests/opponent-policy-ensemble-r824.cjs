@@ -1043,7 +1043,10 @@ const r376TauntRangeRows = [
   { id: 'r376-taunt-range-low-hp', position: 2, hp: 20, maxHP: 100 }
 ];
 function makeR376TauntRangeInput() {
-  return makeR382Input({ targetRows: r376TauntRangeRows });
+  // The actor-observation selector returns a deeply frozen snapshot. The R376
+  // direct-consumer boundary test mutates a detached test copy to model a
+  // malformed caller input without rewriting the trusted projection.
+  return structuredClone(makeR382Input({ targetRows: r376TauntRangeRows }));
 }
 function makeR376TauntRangePolicy(id) {
   return GameAI.createGameAiBehaviorPolicy({
