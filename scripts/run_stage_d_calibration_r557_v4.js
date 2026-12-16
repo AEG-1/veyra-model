@@ -1126,7 +1126,7 @@ function buildOutOfFoldDiagnostics(model,calibration,rollouts,Stack) {
 function calibratePolicyGroup(record,_selectedReceipt,trainingRows,calibrationRows,cell,providerIdentity,Stack) {
   const expected=record.plan.policyIdentity;
   const trainingReport=validateTrainingRows(trainingRows,cell.training,cell.lock,{populationId:cell.populationId,
-    matchMode:cell.matchMode,populationContract:cell.populationContract},expected,providerIdentity,record.plan.policyKey,Stack);
+    matchMode:cell.matchMode,populationContract:cell.populationContract},expected,providerIdentity,record.plan.policyKey,Stack,cell.rootInventory);
   const calibrationReport=validatePolicyRollouts(calibrationRows,expected,cell.rootsByCluster,{populationId:cell.populationId,
     matchMode:cell.matchMode,populationContract:cell.populationContract},providerIdentity,Stack,'calibration');
   const combined=trainingRows.concat(calibrationRows),floors=summarizeCalibrationFloors(trainingRows,calibrationRows,combined,Stack);
@@ -1427,7 +1427,7 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
       }
       const result = calibratePolicyGroup(record, null, modelEntry.rollouts, calibrationRows, {
         populationId: cellSummary.populationId, matchMode: cellSummary.matchMode, populationContract: activeCell.populationContract,
-        training, lock, rootsByCluster
+        training, lock, rootsByCluster, rootInventory
       }, providerIdentity, Stack);
       policyResults.push(Object.assign({
         cellKey: cellSummary.cellKey,
@@ -1510,7 +1510,6 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
     trainingPolicyCoverage: frozenPlan.trainingPolicyCoverage,
     completedCalibrationGroupCount: completedGroups.length,
     providerIdentity,
-    trainingPolicyCoverage: frozenPlan.trainingPolicyCoverage,
     metrics: frozenPlan.metrics,
     uncertainty: frozenPlan.uncertainty,
     crossFit: frozenPlan.crossFit,
