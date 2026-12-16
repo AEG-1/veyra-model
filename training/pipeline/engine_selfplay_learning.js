@@ -256,7 +256,7 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   const outcomePairs = new Set();
   const branchIds = new Set();
   const branchAuditKeys = [
-    'actionId', 'agreement', 'branchId', 'finalStateSha256',
+    'actionId', 'agreement', 'branchId', 'finalStateSha256', 'terminalEventId',
     'independentUtility', 'independentWinnerSide', 'primaryDraw',
     'primaryOutcomeKnown', 'primaryUtility', 'primaryWinnerSide', 'scenarioId'
   ];
@@ -268,6 +268,7 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
         || typeof auditRow.actionId !== 'string' || !enumeratedActionIds.has(auditRow.actionId)
         || typeof auditRow.scenarioId !== 'string' || !reference.includes(auditRow.scenarioId)
         || typeof auditRow.branchId !== 'string' || !auditRow.branchId.trim()
+        || auditRow.terminalEventId !== auditRow.branchId + ':terminal'
         || branchIds.has(auditRow.branchId)
         || !/^[a-f0-9]{64}$/i.test(auditRow.finalStateSha256 || '')
         || !winnerSides.has(auditRow.primaryWinnerSide)

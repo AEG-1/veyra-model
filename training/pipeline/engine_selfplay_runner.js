@@ -1196,6 +1196,7 @@ function generateActionValueRows({
               scenarioId: String(decision.scenarioId),
               actionId: ranked.actionKey,
               branchId: row.branchId,
+              terminalEventId: terminalEvent.eventId,
               finalStateSha256,
               primaryWinnerSide,
               primaryDraw: primaryOutcome.draw,

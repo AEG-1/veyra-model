@@ -17,6 +17,7 @@ function matchedTerminalBranchAudit(actionId, scenarioId) {
     actionId,
     scenarioId,
     branchId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]),
+    terminalEventId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]) + ':terminal',
     finalStateSha256: 'a'.repeat(64),
     primaryWinnerSide: 'ally',
     primaryDraw: false,
@@ -315,6 +316,21 @@ function trainModel(
     candidateSetMode: 'known_subset_diagnostic'
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'a matched terminal branch must bind a SHA-256 final-state receipt');
+
+  const foreignTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'the stored branch receipt must preserve the exact terminal event identity');
 
   const evaluatorDisagreement = rows.map(row => {
     const copy = structuredClone(row);
