@@ -110,7 +110,7 @@ const rootClusterManifest = Object.assign({}, rootManifestCore, {
 const receiptCore = {
   schema: 'veyra.plan07.stage_d.training_run.r557_v4.v1',
   sourceCommit: 'a'.repeat(40),
-  runnerSourceSha256: runtime.Learning.digest('synthetic R557.4 training runner source identity'),
+  runnerSourceSha256: lock.sourceSha256['scripts/run_stage_d_training.js'],
   runScope: 'r557_v4_training_partition_only',
   qualificationEligible: false,
   finalTestAccessed: false,
@@ -343,6 +343,8 @@ assert.equal(blockedSummary.blocker.code, 'SELFPLAY_WPR_TRAINING_RECEIPTS_INSUFF
 // The separately versioned preselection gate must reconcile all six cells and
 // both preregistered policies per cell. Only actual, receipt-bound >=12-cluster
 // policies are eligible; blocked and unrun policies remain explicit.
+assert.equal(shortlistTraining.runnerSourceSha256,
+  lock.sourceSha256['scripts/run_stage_d_training.js']);
 const preselectionGate = selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, shortlist, runtime
 );
@@ -397,6 +399,12 @@ wrongClusterMapPolicy.trainingRootIdentitiesSha256 = runtime.Learning.digest(
 assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, wrongClusterMapShortlist, runtime
 ), error => error.code === 'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
+
+const wrongRunnerSourceReceipt = structuredClone(shortlistTraining);
+wrongRunnerSourceReceipt.runnerSourceSha256 = runtime.Learning.digest('different training runner');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  wrongRunnerSourceReceipt, lock, shortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_TRAINING_RUNNER_SOURCE_MISMATCH');
 
 const missingBlockedReasonShortlist = structuredClone(shortlist);
 const missingBlockedReason = missingBlockedReasonShortlist.cellSummaries
