@@ -8456,14 +8456,16 @@ async function main() {
 
 
   // The private current-viewer skill inventory is another same-response
-  // boundary: snapshot its R420 binding before the page Engine-input callback.
-  // Replacing a source-observed Revive with a supported Slash must be rejected
-  // against the pre-callback binding before strategy scoring or transport.
+  // boundary: retain its R244 sidecar before the page Engine-input callback.
+  // A callback may mutate its raw payload object, but that replacement must
+  // not become the inventory consumed by R420/R385/R423 or the Native catalog.
   {
     const payload = structuredClone(currentGetRevive.payload);
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+    let observedInventoryNames = null;
+    let observedNativeInventoryNames = null;
+    const result = await actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8473,8 +8475,6 @@ async function main() {
       expectedTurnNo: 4,
       engineInputProvider() {
         counters.engineInputProvider += 1;
-        // This callback is allowed to build/return the native roster bridge;
-        // it must not rewrite the exact current-viewer inventory source.
         descriptor.id = 'live-slash-after-callback';
         descriptor.name = 'Slash';
         descriptor.type = 'atk';
@@ -8486,7 +8486,12 @@ async function main() {
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
-        return currentGetRevive.provider(...args);
+        const observation = gameClientState.readNormalizedR244SkillInventoryObservation(
+          args[2].gameClientNormalizedState);
+        observedInventoryNames = observation?.skills.map(row => row.name) ?? null;
+        const actions = currentGetRevive.provider(...args);
+        observedNativeInventoryNames = actions._nativeDecisionMetadata.runtimeInventory.skillNames;
+        return actions;
       },
       chooseMove({ legalActions }) {
         counters.chooseMove += 1;
@@ -8498,18 +8503,26 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
-    'a callback-substituted skill must not be rebound as same-response inventory');
+    });
     assert.equal(descriptor.name, 'Slash',
       'the fixture proves the page callback did mutate the raw descriptor');
+    assert.deepEqual(observedInventoryNames, ['Revive'],
+      'R244 preserves the exact pre-callback skill row instead of rereading the changed raw response');
+    assert.deepEqual(observedNativeInventoryNames, ['Revive'],
+      'Native R420/R385 consume the same pre-callback inventory observation');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.legalActionCount, 0,
+      'the pre-callback Revive remains unresolved by its independent prior-shield/clock blocker; the forged Slash is not admitted');
+    assert.equal(result.submission.requestSent, false);
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'descriptor mismatch must stop before scoring and transport');
+    }, 'the page callback mutation cannot replace the source inventory or reach scoring/submission');
   }
 
-  // A descriptor removed after the pre-callback capture must not turn into
-  // a validly smaller inventory. Exercise the maintained transport → R244
-  // reader → Native catalog path, not only the R420 helper in isolation.
+  // A descriptor removed from the mutable raw response after R244 capture
+  // remains present in the sealed same-response inventory. The Native catalog
+  // must use the complete pre-callback set rather than a smaller callback-mutated
+  // copy, then preserve ordinary candidate/decision behavior under the write lock.
   {
     const payload = structuredClone(currentGetRevive.payload);
     payload.me.skills.push({
@@ -8522,7 +8535,9 @@ async function main() {
       requires_full_resource: 0
     });
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+    let observedInventoryNames = null;
+    let observedNativeInventoryNames = null;
+    const result = await actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8537,11 +8552,16 @@ async function main() {
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
-        return currentGetRevive.provider(...args);
+        const observation = gameClientState.readNormalizedR244SkillInventoryObservation(
+          args[2].gameClientNormalizedState);
+        observedInventoryNames = observation?.skills.map(row => row.name) ?? null;
+        const actions = currentGetRevive.provider(...args);
+        observedNativeInventoryNames = actions._nativeDecisionMetadata.runtimeInventory.skillNames;
+        return actions;
       },
-      chooseMove() {
+      chooseMove({ legalActions }) {
         counters.chooseMove += 1;
-        return null;
+        return { chosenAction: legalActions[0] ?? null };
       },
       transport: {
         async submit() {
@@ -8549,12 +8569,18 @@ async function main() {
           throw new Error('shadow release lock must prevent submission');
         }
       }
-    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_STALE'
-      && error.field === 'inventory.skillNames',
-    'a callback-removed skill must not silently shrink the same-response runtime inventory');
-    assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'inventory drift must stop before candidate scoring or transport');
+    });
+    assert.equal(payload.me.skills.length, 1,
+      'the fixture proves that the page callback removed the raw Slash row');
+    assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
+      'the normalizer-owned R244 sidecar retains the complete pre-callback inventory');
+    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
+      'Native inventory reconciliation uses the same unshrunk pre-callback set');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(counters.engineInputProvider, 1);
+    assert.equal(counters.legalActionsProvider, 1);
+    assert.equal(counters.submit, 0);
   }
 
   // Event-only R246 extraction must not re-read the display roster after
