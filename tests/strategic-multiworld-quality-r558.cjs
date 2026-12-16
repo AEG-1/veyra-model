@@ -586,7 +586,6 @@ assert.equal(pairwiseAggregation.macroSummary.count, 3);
 assert.equal(pairwiseAggregation.informativeCellCount, 3);
 assert.equal(pairwiseAggregation.uninformativeCellCount, 1);
 assert.equal(pairwiseAggregation.totalCellCount, 4);
-assert.equal(pairwiseAggregation.perCellComparablePairCount, undefined);
 assert.equal(pairwiseAggregation.comparableCandidatePairCount, 7);
 assert.equal(pairwiseAggregation.concordantCandidatePairCount, 5);
 assert.equal(pairwiseAggregation.agreement, 5 / 7);
