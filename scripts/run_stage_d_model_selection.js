@@ -1278,32 +1278,71 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             fail('R557.4 candidate descriptor digest does not reproduce: ' + cellKey,
               'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
           }
-          if (!same(group.descriptor.candidates[candidateIndex], descriptor)
-              || !same(descriptor.trainerOptions, model.trainerOptions)
-              || !Number.isFinite(descriptor.trainerOptions?.lambda)
-              || descriptor.trainerOptions.lambda !== expectedLambda
-              || descriptor.candidateId !== cellKey + '::' + expected.policyKey
-                + '::lambda-' + expectedLambda.toFixed(3)
-              || descriptor.policyKey !== expected.policyKey
+          if (!same(group.descriptor.candidates[candidateIndex], descriptor)) {
+            fail('candidate descriptor differs from the containing candidate-set manifest: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_MANIFEST_MISMATCH');
+          }
+          if (!same(descriptor.trainerOptions, model.trainerOptions)) {
+            fail('candidate trainer options differ from the fitted WPR model: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_TRAINER_OPTIONS_MISMATCH');
+          }
+          if (!Number.isFinite(descriptor.trainerOptions?.lambda)
+              || descriptor.trainerOptions.lambda !== expectedLambda) {
+            fail('candidate lambda/order differs from the frozen R557.4 shortlist: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_LAMBDA_ORDER_MISMATCH');
+          }
+          if (descriptor.candidateId !== cellKey + '::' + expected.policyKey
+              + '::lambda-' + expectedLambda.toFixed(3)) {
+            fail('candidate ID differs from its exact cell/policy/lambda identity: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_IDENTITY_MISMATCH');
+          }
+          if (descriptor.policyKey !== expected.policyKey
               || !same(descriptor.policyIdentity, expected.policyIdentity)
-              || descriptor.populationId !== lockCell.populationContract.populationId
-              || descriptor.matchMode !== lockCell.populationContract.matchMode
-              || descriptor.populationContractSha256 !== lockCell.populationContractSha256
-              || descriptor.trainingRowsSha256 !== row.trainingRowsSha256
-              || descriptor.baselineTrainingModelSha256 !== row.trainingBaselineModelSha256
-              || descriptor.baselineCandidate !== (expectedLambda === lock.budgets?.wprFit?.lambda)
-              || descriptor.modelSha256 !== model.modelSha256
-              || descriptor.featureNamesSha256 !== Stack.Learning.digest(model.featureNames)
-              || !same(descriptor.featureProviderIdentity, providerIdentity)
-              || descriptor.featureProviderIdentitySha256 !== Stack.Learning.digest(providerIdentity)
               || model.policyId !== expected.policyIdentity.id
               || model.policyVersion !== expected.policyIdentity.version
-              || model.policyConfigSha256 !== expected.policyIdentity.configSha256
-              || model.trainingRowsSha256 !== row.trainingRowsSha256
-              || !same(model.trainingInitialStateClusters?.slice().sort(), clusterIds)
+              || model.policyConfigSha256 !== expected.policyIdentity.configSha256) {
+            fail('candidate policy identity differs from the exact preregistered policy: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_POLICY_IDENTITY_MISMATCH');
+          }
+          if (descriptor.populationId !== lockCell.populationContract.populationId
+              || descriptor.matchMode !== lockCell.populationContract.matchMode
+              || descriptor.populationContractSha256 !== lockCell.populationContractSha256) {
+            fail('candidate population/mode identity differs from the pinned training cell: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_CELL_IDENTITY_MISMATCH');
+          }
+          if (descriptor.trainingRowsSha256 !== row.trainingRowsSha256
+              || model.trainingRowsSha256 !== row.trainingRowsSha256) {
+            fail('candidate training-row digest differs from the receipt-backed policy rows: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_TRAINING_ROWS_MISMATCH');
+          }
+          if (descriptor.baselineTrainingModelSha256 !== row.trainingBaselineModelSha256) {
+            fail('candidate baseline-model digest differs from the immutable training model: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_BASELINE_MODEL_MISMATCH');
+          }
+          if (descriptor.baselineCandidate !== (expectedLambda === lock.budgets?.wprFit?.lambda)) {
+            fail('candidate baseline flag differs from the exact locked training lambda: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_BASELINE_FLAG_MISMATCH');
+          }
+          if (descriptor.modelSha256 !== model.modelSha256) {
+            fail('candidate fitted-model digest differs from its descriptor: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_MODEL_DIGEST_MISMATCH');
+          }
+          if (!Array.isArray(model.featureNames)
+              || descriptor.featureNamesSha256 !== Stack.Learning.digest(model.featureNames)) {
+            fail('candidate feature-name digest differs from its fitted model: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_FEATURE_NAMES_MISMATCH');
+          }
+          if (!same(descriptor.featureProviderIdentity, providerIdentity)
+              || descriptor.featureProviderIdentitySha256 !== Stack.Learning.digest(providerIdentity)
+              || !same(model.rolloutFeatureProviderIdentity, providerIdentity)
+              || model.rolloutFeatureProviderIdentitySha256 !== Stack.Learning.digest(providerIdentity)) {
+            fail('candidate feature-provider identity differs from the exact preregistered R273 provider: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_FEATURE_PROVIDER_MISMATCH');
+          }
+          if (!same(model.trainingInitialStateClusters?.slice().sort(), clusterIds)
               || !same(normalizedModelRootIdentities, rootIdentities)) {
-            fail('R557.4 candidate descriptor/model is not bound to its receipt-backed policy, source rows and baseline: ' + cellKey,
-              'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+            fail('candidate fitted model root/cluster lineage differs from the training receipt map: ' + cellKey,
+              'R494_PRESELECTION_GATE_CANDIDATE_ROOT_CLUSTER_MAP_MISMATCH');
           }
           candidateDescriptors.push(descriptor);
         }
