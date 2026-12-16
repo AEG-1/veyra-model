@@ -897,7 +897,6 @@ const joinedAliasPublicStateObservation = StrategicValueObservation.buildPublicS
     stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
   }
 ], 'ally');
-const joinedAliasPublicStateObservationSha256 = WprLearning.digest(joinedAliasPublicStateObservation);
 const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()];
 assert.equal(joinedAliasWprWorlds.length, 2);
 assert.equal(joinedAliasWprWorlds[0].worldStateSha256, joinedAliasWprWorlds[1].worldStateSha256);
