@@ -1,0 +1,213 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createUnattendedMatchmakingController } = require('../ui/src/unattended_matchmaking_controller.mjs');
+
+async function drainMicrotasks() {
+  for (let index = 0; index < 16; index += 1) await Promise.resolve();
+}
+
+function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
+  const timers = [];
+  const controller = createUnattendedMatchmakingController({
+    adapter,
+    AbortControllerImpl: AbortController,
+    createRequestId: () => requestIds.shift() || 'request-fallback',
+    pollIntervalMs: 2000,
+    setTimeoutImpl(callback, delay) {
+      const timer = { callback, delay, cancelled: false, fired: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeoutImpl(timer) { timer.cancelled = true; }
+  });
+  return {
+    controller,
+    timers,
+    async fireNext() {
+      const timer = timers.find(row => !row.cancelled && !row.fired);
+      assert.ok(timer, 'an enabled matchmaking controller schedules its next bounded tick');
+      timer.fired = true;
+      timer.callback();
+      await drainMicrotasks();
+    }
+  };
+}
+
+// Missing or malformed adapters are visibly unavailable. No call is made and
+// enabling the feature cannot accidentally fall back to a guessed endpoint.
+{
+  let calls = 0;
+  const absent = harness(null);
+  assert.deepEqual(absent.controller.getStatus(), {
+    status: 'adapter_unavailable',
+    adapterAvailable: false,
+    enabled: false,
+    queueState: 'not_observed',
+    pendingOperation: null,
+    requestOutcome: 'not_sent',
+    lastErrorCode: null
+  });
+  assert.equal(absent.controller.start(), false);
+  assert.equal(absent.controller.tickNow(), false);
+  assert.equal(calls, 0);
+
+  const accessorAdapter = Object.create(null);
+  Object.defineProperty(accessorAdapter, 'readStatus', {
+    enumerable: true,
+    get() { calls += 1; return () => ({ status: 'idle' }); }
+  });
+  assert.equal(harness(accessorAdapter).controller.start(), false);
+  assert.equal(calls, 0, 'adapter accessors are not executed during interface admission');
+}
+
+// One complete unattended lifecycle, including both queue and match-start
+// ambiguity. Each ambiguous request is reconciled using its exact id before
+// another state-changing operation can occur.
+{
+  const calls = [];
+  let readCount = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push({ method: 'readStatus' });
+      readCount += 1;
+      if (readCount === 1) return { status: 'idle' };
+      if (readCount === 2) return { status: 'matched', matchId: 'match-7' };
+      return { status: 'in_match' };
+    },
+    async joinQueue({ requestId }) {
+      calls.push({ method: 'joinQueue', requestId });
+      return { status: 'ambiguous' };
+    },
+    async startMatch({ requestId, matchId }) {
+      calls.push({ method: 'startMatch', requestId, matchId });
+      return { status: 'ambiguous' };
+    },
+    async reconcile({ operation, requestId, matchId }) {
+      calls.push({ method: 'reconcile', operation, requestId, matchId: matchId || null });
+      return operation === 'join'
+        ? { status: 'queued' }
+        : { status: 'in_match' };
+    }
+  };
+  const h = harness(adapter);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  assert.deepEqual(calls.map(row => row.method), [
+    'readStatus', 'joinQueue', 'reconcile', 'readStatus',
+    'startMatch', 'reconcile', 'readStatus'
+  ]);
+  assert.deepEqual(calls[1], { method: 'joinQueue', requestId: 'join-request-1' });
+  assert.deepEqual(calls[2], {
+    method: 'reconcile', operation: 'join', requestId: 'join-request-1', matchId: null
+  });
+  assert.deepEqual(calls[4], {
+    method: 'startMatch', requestId: 'start-request-1', matchId: 'match-7'
+  });
+  assert.deepEqual(calls[5], {
+    method: 'reconcile', operation: 'start', requestId: 'start-request-1', matchId: 'match-7'
+  });
+
+  assert.equal(h.controller.stop(), true);
+  assert.equal(h.controller.getStatus().enabled, false);
+  assert.equal(h.controller.getStatus().status, 'disabled');
+}
+
+// A rejected transport after an idempotent request is treated as ambiguous,
+// not as permission to repeat it. Only an explicit not_applied reconciliation
+// permits the next fresh queue attempt.
+{
+  const calls = [];
+  let reads = 0;
+  let joins = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push('read');
+      reads += 1;
+      return { status: 'idle' };
+    },
+    async joinQueue({ requestId }) {
+      joins += 1;
+      calls.push('join:' + requestId);
+      if (joins === 1) throw new Error('connection lost after send');
+      return { status: 'queued' };
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile({ operation, requestId }) {
+      calls.push('reconcile:' + operation + ':' + requestId);
+      return { status: 'not_applied' };
+    }
+  };
+  const h = harness(adapter, ['join-before-ambiguous', 'join-after-reconcile']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  assert.equal(joins, 1);
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'idle');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(joins, 1, 'not_applied reconciliation does not retry in the same tick');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.equal(joins, 2);
+  assert.deepEqual(calls, [
+    'read',
+    'join:join-before-ambiguous',
+    'reconcile:join:join-before-ambiguous',
+    'read',
+    'join:join-after-reconcile'
+  ]);
+  h.controller.stop();
+}
+
+// Stop invalidates an in-flight read even if a hostile/slow adapter ignores
+// AbortSignal. No queue request may follow the stale completion.
+{
+  let resolveRead;
+  let joinCalls = 0;
+  const adapter = {
+    readStatus() {
+      return new Promise(resolve => { resolveRead = resolve; });
+    },
+    async joinQueue() { joinCalls += 1; return { status: 'queued' }; },
+    async startMatch() { return { status: 'started' }; },
+    async reconcile() { return { status: 'unavailable' }; }
+  };
+  const h = harness(adapter);
+  assert.equal(h.controller.start(), true);
+  const timer = h.timers.find(row => !row.cancelled && !row.fired);
+  assert.ok(timer);
+  timer.fired = true;
+  timer.callback();
+  await drainMicrotasks();
+  assert.equal(typeof resolveRead, 'function');
+  assert.equal(h.controller.stop(), true);
+  resolveRead({ status: 'idle' });
+  await drainMicrotasks();
+  assert.equal(joinCalls, 0);
+  assert.equal(h.controller.getStatus().status, 'disabled');
+  assert.equal(h.timers.some(row => !row.cancelled && !row.fired), false,
+    'Stop prevents stale polling from rescheduling itself');
+}
+
+console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
