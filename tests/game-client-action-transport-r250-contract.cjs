@@ -8461,6 +8461,18 @@ async function main() {
   // not become the inventory consumed by R420/R385/R423 or the Native catalog.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    // Keep a legitimate independently legal sibling in the pre-callback set:
+    // it must remain selectable even though the raw Revive descriptor is later
+    // rewritten to duplicate Slash.
+    payload.me.skills.push({
+      id: 'live-slash-before-callback',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    });
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     let observedInventoryNames = null;
@@ -8506,17 +8518,19 @@ async function main() {
     });
     assert.equal(descriptor.name, 'Slash',
       'the fixture proves the page callback did mutate the raw descriptor');
-    assert.deepEqual(observedInventoryNames, ['Revive'],
-      'R244 preserves the exact pre-callback skill row instead of rereading the changed raw response');
-    assert.deepEqual(observedNativeInventoryNames, ['Revive'],
+    assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
+      'R244 preserves the exact pre-callback rows instead of rereading the duplicate-name raw response');
+    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
       'Native R420/R385 consume the same pre-callback inventory observation');
     assert.equal(result.status, 'shadow_only');
-    assert.equal(result.legalActionCount, 0,
-      'the pre-callback Revive remains unresolved by its independent prior-shield/clock blocker; the forged Slash is not admitted');
+    assert.ok(result.legalActionCount > 0,
+      'the independent source-observed Slash sibling remains available while Revive retains its prior-shield/clock blocker');
+    assert.ok(result.chosenAction,
+      'the chooser selects only from the pre-callback legal sibling set');
     assert.equal(result.submission.requestSent, false);
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'the page callback mutation cannot replace the source inventory or reach scoring/submission');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
+    }, 'the page callback mutation cannot replace source inventory or reach live submission');
   }
 
   // A descriptor removed from the mutable raw response after R244 capture
@@ -8577,10 +8591,14 @@ async function main() {
     assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
       'Native inventory reconciliation uses the same unshrunk pre-callback set');
     assert.equal(result.status, 'shadow_only');
+    assert.ok(result.legalActionCount > 0,
+      'the source-observed Slash sibling remains available after the callback removes it from the raw payload');
+    assert.ok(result.chosenAction,
+      'the selected action comes from the complete pre-callback inventory candidate set');
     assert.equal(result.submission.requestSent, false);
-    assert.equal(counters.engineInputProvider, 1);
-    assert.equal(counters.legalActionsProvider, 1);
-    assert.equal(counters.submit, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
+    });
   }
 
   // Event-only R246 extraction must not re-read the display roster after
