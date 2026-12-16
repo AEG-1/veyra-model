@@ -360,6 +360,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'src/strategy/candidate_continuation_receipt_capability.js',
   'src/strategy/candidate_continuation_receipt_verifier.js',
   'src/strategy/candidate_continuation_feature_provider.js',
+  'src/strategy/public_state_win_feature_provider.js',
   'training/wpr/candidate_continuation_training_rows.js',
   'training/wpr/candidate_continuation_wpr_model.js',
   'training/evaluation/strategic_multiworld_quality.js',
