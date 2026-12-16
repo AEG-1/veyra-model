@@ -204,7 +204,7 @@ function makeReceiptBackedRollouts(rootCount, mutateFirst = null) {
         rootClusterManifestSha256: rootClusterManifest.sha256,
         rootProvenanceStatus: 'source_generated_r557',
         rolloutFeatureProviderIdentity: featureProviderIdentity,
-        rolloutFeatureProviderIdentitySha256,
+        rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256,
         stateFeaturesSha256: runtime.Learning.digest(features),
         decisionStateSha256: runtime.Learning.digest({
           cellKey: lineageCellKey, rootIndex, outcomeIndex
