@@ -1539,7 +1539,8 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   if (inventoryRows.some(row => !row)) return null;
   const legalRows = inventoryRows.filter(row => ['legal_candidates', 'legal_candidates_outcome_unresolved'].includes(row?.status));
   const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
-  if (legalActions.length === 0 && excludedRows.length === inventoryRows.length) {
+  if (legalActions.length === 0 && excludedRows.length === inventoryRows.length
+      && excludedRows.every(row => Number(row.legalActionCount || 0) === 0)) {
     return Object.freeze({
       status: 'complete_for_current_viewer_inventory_no_candidates',
       scope: 'same_response_me_skills_inventory',
