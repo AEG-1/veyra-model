@@ -390,6 +390,7 @@ const r824ReceiptPopulation = R419Population.validateCandidateContinuationPopula
   featureNames: registeredContinuationProvider.featureNames,
   utilityEvaluatorIdentity: authenticSyntheticContinuationReceipt.utilityEvaluatorIdentity,
   rolloutConfigurationSha256: authenticSyntheticContinuationReceipt.rolloutConfigurationSha256,
+  branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
   minimumIndependentMatchClusters: 5
 });
 assert.equal(r824ReceiptPopulation.contract.labelSource,
