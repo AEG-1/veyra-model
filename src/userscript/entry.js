@@ -84,7 +84,7 @@
 
   function installVersionRank(value) {
     if (typeof value !== 'string') return null;
-    const match = /^0\\.0\\.0-r([0-9]+)-shadow$/.exec(value);
+    const match = /^0\.0\.0-r([0-9]+)-shadow$/.exec(value);
     if (!match) return null;
     const rank = Number(match[1]);
     return Number.isSafeInteger(rank) ? rank : null;

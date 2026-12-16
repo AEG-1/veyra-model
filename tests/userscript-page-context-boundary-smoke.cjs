@@ -1179,7 +1179,7 @@ function exerciseUserscriptUpgradeRetiresPriorController() {
       'Object.defineProperty(globalThis, ' + JSON.stringify(fixture.key) + ', {',
       '  value: prior, configurable: true, enumerable: false, writable: false',
       '});'
-    ].join('\\n');
+    ].join('\n');
     vm.runInContext(oldControllerSource, context);
     vm.runInContext(bundle, context, { timeout: 30000 });
     const installed = context.__VEYRA_SHADOW_CONTROLLER__;
@@ -1236,7 +1236,7 @@ function exerciseUserscriptUpgradeFailsClosedOnUnsafePriorController() {
     'Object.defineProperty(globalThis, "__VEYRA_SHADOW_CONTROLLER_R508__", {',
     '  value: prior, configurable: true, enumerable: false, writable: false',
     '});'
-  ].join('\\n'), context);
+  ].join('\n'), context);
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(context.__VEYRA_UPGRADE_COUNTS.destroyGetter, 0,
     'an accessor-backed old destroy method is never invoked');
