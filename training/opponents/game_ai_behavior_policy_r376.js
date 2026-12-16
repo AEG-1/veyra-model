@@ -754,7 +754,7 @@ function snapshotGameAiProfileValue(value, label, state = { nodes: 0 }, depth = 
         || keys.length !== length + 1
         || keys.some(key => typeof key !== 'string'
           || (key !== 'length'
-            && (!/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= length)))) {
+            && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
       gameAiProfileInputError(label, 'must be a dense ordinary array without extra properties');
     }
     const snapshot = [];
@@ -859,7 +859,7 @@ function snapshotGameAiActorProfiles(profiles, label) {
   }
   const snapshot = {};
   for (const actorRef of keys) {
-    if (typeof actorRef !== 'string' || !/^self:\\d+$/.test(actorRef)) {
+    if (typeof actorRef !== 'string' || !/^self:\d+$/.test(actorRef)) {
       gameAiProfileInputError(label, 'contains an invalid actor reference key');
     }
     let descriptor;
