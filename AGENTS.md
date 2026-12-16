@@ -8,7 +8,7 @@ This is the contributor start point. PLAN.md defines product acceptance and rele
 2. Open the canonical issue and implementation PR for the work you are taking on. Check the current branch, latest review and required checks.
 3. Read only the relevant PLAN.md sections, source files, tests, data and consumers.
 
-Do not preload full issue histories, docs/, repository trees or generated audits. Search for the exact mechanic, symbol or acceptance gap. docs/ is an evidence library, not a reading assignment. work/STATUS.md is a compatibility pointer; #492 owns current priorities.
+Do not preload full issue histories, docs/, repository trees or generated audits. Search for the exact mechanic, symbol or acceptance gap. docs/ is an evidence library, not a reading assignment. #492 owns current priorities. work/ stores only machine-consumed engine/release state; do not add a second human status snapshot there.
 
 ## Product method: infer, implement, compare
 
