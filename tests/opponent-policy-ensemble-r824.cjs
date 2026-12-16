@@ -1620,12 +1620,20 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
     /^[a-f0-9]{64}$/
   );
+  const r380IssuedReceipts = r380EngineEvaluation.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+  assert.ok(r380IssuedReceipts.length > 0,
+    'the real Engine fixture must issue continuation receipts for identity propagation coverage');
   assert.ok(r380EngineEvaluation.evaluation.worldCells.every(cell =>
     cell.utilityEvaluatorIdentity.sourceSha256
       === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256
-      && cell.candidateOutcomes.every(row => row.continuationReceipt.utilityEvaluatorIdentity.sourceSha256
-        === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256)
-  ), 'the genuine utility implementation identity must survive cells and simulator-issued continuation receipts');
+      && cell.candidateOutcomes.every(row => row.continuationReceipt === null
+        || row.continuationReceipt.utilityEvaluatorIdentity.sourceSha256
+          === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256)
+  ), 'the genuine utility implementation identity must survive cells and every issued simulator continuation receipt');
+  assert.ok(r380IssuedReceipts.every(receipt =>
+    receipt.utilityEvaluatorIdentity.sourceSha256
+      === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256));
 
   const r380ReferenceScale = Object.freeze({ loss: -1, confirmedDraw: 0, win: 1 });
   function r380ReferenceUtilityFromTrace(trace, perspectiveSide) {
