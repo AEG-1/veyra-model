@@ -162,11 +162,18 @@ function normalizeWorldCell(value, label) {
   };
 }
 
-function normalizePlannerOutcome(value, label, candidateCount, horizonPlies) {
-  exactKeys(value, [
+function normalizePlannerOutcome(value, label, candidateCount, horizonPlies, r824ProducerEnvelope = false) {
+  const plannerOutcomeKeys = [
     'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
     'finalStateSha256', 'trajectorySha256'
-  ], label);
+  ];
+  // R824 v3 keeps the strict core outcome and adds authenticated continuation
+  // context. Accept exactly those documented producer fields only on v3 input;
+  // legacy R558 v2 cells retain their original exact-key contract.
+  exactKeys(value, r824ProducerEnvelope ? plannerOutcomeKeys.concat([
+    'terminalOutcome', 'continuationReceipt', 'continuationReceiptStatus',
+    'continuationReceiptUnavailableReason'
+  ]) : plannerOutcomeKeys, label);
   const handle = text(value.candidateHandle, label + '.candidateHandle');
   const match = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
   const candidateIndex = match ? Number(match[1]) : -1;
@@ -1003,7 +1010,8 @@ function evaluateStrategicMultiWorldQuality({
         cell.candidateOutcomes[rowIndex],
         'multiWorldEvaluation.worldCells[' + index + '].candidateOutcomes[' + rowIndex + ']',
         candidateCount,
-        cell.horizonPlies
+        cell.horizonPlies,
+        evaluation.schema === R824_PRODUCER_SCHEMA
       );
       if (seen[outcome.candidateIndex]) fail('planner cell contains a duplicate candidate handle');
       outcomes[outcome.candidateIndex] = outcome;
