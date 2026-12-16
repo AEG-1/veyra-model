@@ -3117,7 +3117,8 @@ function runOpponentPolicyEnsemble({
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
-    configSha256: R173.hashJson(UTILITY_SCALE)
+    configSha256: R173.hashJson(UTILITY_SCALE),
+    sourceSha256: R173.terminalUtilityEvaluatorSourceSha256
   };
   const worldCells = [];
   const diagnostics = [];
