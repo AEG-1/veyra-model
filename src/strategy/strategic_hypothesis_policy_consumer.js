@@ -1,0 +1,325 @@
+'use strict';
+
+// Connects the maintained deterministic StrategicPolicy scorer to the
+// already-maintained per-mechanics-world candidate union. The caller supplies
+// current-viewer candidates (and, when needed, its trusted per-world provider);
+// this adapter never invents legality, hidden-state probabilities or a live
+// submission authorization.
+const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
+const StrategicPolicy = __require("src/strategy/strategic_policy.js");
+
+const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
+const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
+const FIXED_RANDOM_SEED = 20261105;
+
+function fail(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function ownDataRecord(value, label, allowedKeys = null) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(label + ' must be a plain own-data object');
+  }
+  let prototype;
+  let descriptors;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_reflectionError) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(label + ' must not inherit configuration values');
+  }
+  const keys = Reflect.ownKeys(descriptors);
+  const output = Object.create(null);
+  for (const key of keys) {
+    if (typeof key !== 'string') {
+      throw new TypeError(label + ' cannot contain symbol keys');
+    }
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      throw new TypeError(label + ' must contain enumerable own data properties only');
+    }
+    if (allowedKeys && !allowedKeys.has(key)) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_OPTION_UNSUPPORTED',
+        label + ' contains unsupported option: ' + key);
+    }
+    Object.defineProperty(output, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
+}
+
+function normalizePolicyOptions(policyOptions) {
+  const allowed = new Set(['actionResolvers', 'weights']);
+  const supplied = policyOptions === undefined
+    ? Object.create(null)
+    : ownDataRecord(policyOptions, 'policyOptions', allowed);
+
+  const actionResolvers = Object.hasOwn(supplied, 'actionResolvers')
+    ? ownDataRecord(supplied.actionResolvers, 'policyOptions.actionResolvers')
+    : Object.create(null);
+  for (const [name, resolver] of Object.entries(actionResolvers)) {
+    if (!name.trim() || name === '__proto__' || name === 'constructor'
+        || typeof resolver !== 'function') {
+      throw new TypeError('policyOptions.actionResolvers must map safe nonempty names to resolver functions');
+    }
+  }
+
+  const weights = { ...StrategicPolicy.DEFAULT_WEIGHTS };
+  if (Object.hasOwn(supplied, 'weights')) {
+    const overrides = ownDataRecord(supplied.weights, 'policyOptions.weights');
+    for (const [name, value] of Object.entries(overrides)) {
+      if (!Object.hasOwn(StrategicPolicy.DEFAULT_WEIGHTS, name)) {
+        fail('STRATEGIC_HYPOTHESIS_POLICY_WEIGHT_UNSUPPORTED',
+          'policyOptions.weights contains an unsupported material weight: ' + name);
+      }
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw new TypeError('policyOptions.weights values must be finite nonnegative numbers');
+      }
+      weights[name] = value;
+    }
+  }
+
+  return { actionResolvers, weights };
+}
+
+function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers, weights }) {
+  const decision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: initialState },
+    actorId,
+    legalActions,
+    actionResolvers,
+    weights,
+    // World comparison uses deterministic policy value only. Luck sampling,
+    // response order and WPR/action-value models require separate qualification.
+    luckSamples: 0,
+    randomSeed: FIXED_RANDOM_SEED
+  });
+  if (!decision || decision.task !== 'strategic_move_selection'
+      || !Array.isArray(decision.rankedActions)
+      || decision.rankedActions.length !== legalActions.length) {
+    fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
+      'StrategicPolicy did not return one row for every current-world candidate');
+  }
+  if (decision.evaluatorQualification !== POLICY_QUALIFICATION) {
+    fail('STRATEGIC_HYPOTHESIS_POLICY_EVALUATOR_UNQUALIFIED',
+      'mechanics-world adapter only accepts the maintained reference heuristic, not an injected probability/value model');
+  }
+
+  const seenIndexes = new Set();
+  const rankedActions = [];
+  const candidateScores = [];
+  let nextEligibleRank = 1;
+  for (const row of decision.rankedActions) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || (row.rankingEligible !== true && row.rankingEligible !== false)) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_ROW_INVALID',
+        'StrategicPolicy returned a malformed ranked action row');
+    }
+    const sourceIndex = Object.getOwnPropertyDescriptor(row, '_sourceCandidateIndex');
+    if (!sourceIndex || !Object.prototype.hasOwnProperty.call(sourceIndex, 'value')
+        || sourceIndex.enumerable !== false || sourceIndex.writable !== false
+        || !Number.isSafeInteger(sourceIndex.value)
+        || sourceIndex.value < 0 || sourceIndex.value >= legalActions.length
+        || seenIndexes.has(sourceIndex.value)) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
+        'StrategicPolicy row did not preserve a unique original candidate index');
+    }
+    const index = sourceIndex.value;
+    seenIndexes.add(index);
+    const originalAction = legalActions[index];
+    const decisionScore = row.decisionScore;
+    if (row.rankingEligible && (typeof decisionScore !== 'number' || !Number.isFinite(decisionScore))) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_VALUE_INVALID',
+        'a rankable StrategicPolicy candidate must have a finite deterministic score');
+    }
+    if (!row.rankingEligible && decisionScore != null) {
+      fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_VALUE_INVALID',
+        'an unrankable StrategicPolicy candidate must not retain a decision score');
+    }
+    const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+      ? row.decisionBasis : null;
+    const uncertainty = Array.isArray(row.procResolutionUncertainty)
+      ? row.procResolutionUncertainty.filter(value => typeof value === 'string' && value.trim())
+      : [];
+    const validation = row.inputValidation && typeof row.inputValidation === 'object'
+      && !Array.isArray(row.inputValidation)
+      ? {
+        status: typeof row.inputValidation.status === 'string' ? row.inputValidation.status : null,
+        code: typeof row.inputValidation.code === 'string' ? row.inputValidation.code : null,
+        field: typeof row.inputValidation.field === 'string' ? row.inputValidation.field : null
+      } : null;
+    const deterministic = row.deterministic && typeof row.deterministic === 'object'
+      && !Array.isArray(row.deterministic)
+      ? {
+        reasonCode: typeof row.deterministic.reasonCode === 'string'
+          ? row.deterministic.reasonCode : null,
+        unresolvedInputs: Array.isArray(row.deterministic.unresolvedInputs)
+          ? row.deterministic.unresolvedInputs.filter(value => typeof value === 'string' && value.trim())
+          : []
+      } : null;
+
+    rankedActions.push({
+      // Return the exact candidate supplied to this world, not the policy's
+      // normalized/action-line projection. LiveHypothesis validates its
+      // contract identity and execution identity against this original row.
+      action: originalAction,
+      rankingEligible: row.rankingEligible,
+      decisionScore: row.rankingEligible ? decisionScore : null,
+      decisionBasis,
+      procResolutionUncertainty: uncertainty,
+      ...(validation ? { inputValidation: validation } : {}),
+      ...(deterministic ? { deterministic } : {})
+    });
+    candidateScores.push({
+      executionKey: LiveHypothesis.candidateExecutionIdentity(originalAction),
+      rankingEligible: row.rankingEligible,
+      decisionScore: row.rankingEligible ? decisionScore : null,
+      decisionBasis,
+      rank: row.rankingEligible ? nextEligibleRank++ : null
+    });
+  }
+  if (seenIndexes.size !== legalActions.length) {
+    fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
+      'StrategicPolicy omitted one or more source candidate rows');
+  }
+  return {
+    rankedActions,
+    candidateScores,
+    decision: {
+      modelVersion: decision.modelVersion,
+      scope: decision.scope,
+      evaluator: decision.evaluator,
+      evaluatorModel: decision.evaluatorModel,
+      evaluatorQualification: decision.evaluatorQualification,
+      selectionStatus: decision.selectionStatus,
+      chosenDecisionBasis: decision.chosenDecisionBasis
+    }
+  };
+}
+
+function scoreStrategicMovesAcrossMechanicsHypotheses({
+  hypothesisSet,
+  actorId,
+  legalActions,
+  candidateSetProvider = null,
+  policyOptions
+} = {}) {
+  if (typeof actorId !== 'string' || !actorId.trim()) {
+    throw new TypeError('actorId must be a nonempty current-viewer actor identity');
+  }
+  if (!Array.isArray(legalActions)) {
+    throw new TypeError('legalActions must be the baseline current-viewer candidate array');
+  }
+  if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
+    throw new TypeError('candidateSetProvider must be the maintained synchronous per-world candidate provider');
+  }
+  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios)
+      || hypothesisSet.scenarios.length === 0) {
+    throw new TypeError('hypothesisSet must contain at least one mechanics world');
+  }
+  const normalized = normalizePolicyOptions(policyOptions);
+  const worldDiagnostics = hypothesisSet.scenarios.map((scenario, worldIndex) => ({
+    worldIndex,
+    scenarioId: String(scenario.scenarioId),
+    status: 'not_scored_no_outcome_resolvable_candidates',
+    modelVersion: null,
+    scope: null,
+    evaluator: null,
+    evaluatorQualification: null,
+    selectionStatus: null,
+    candidateCount: 0,
+    scoreableCandidateCount: 0,
+    rankingEligibleCandidateCount: 0
+  }));
+  const scoreRowsByWorld = hypothesisSet.scenarios.map(() => []);
+
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet,
+    actorId,
+    legalActions,
+    candidateSetProvider,
+    scoreScenario({ initialState, legalActions: worldActions, scenario, worldIndex }) {
+      if (!Number.isSafeInteger(worldIndex) || worldIndex < 0
+          || worldIndex >= worldDiagnostics.length
+          || worldDiagnostics[worldIndex].status !== 'not_scored_no_outcome_resolvable_candidates'
+          || worldDiagnostics[worldIndex].scenarioId !== String(scenario.scenarioId)) {
+        fail('STRATEGIC_HYPOTHESIS_POLICY_WORLD_IDENTITY_INVALID',
+          'the world scorer received a duplicate or mismatched mechanics-world identity');
+      }
+      const scored = scorePolicyWorld({
+        initialState,
+        actorId,
+        legalActions: worldActions,
+        actionResolvers: normalized.actionResolvers,
+        weights: normalized.weights
+      });
+      const diagnostic = worldDiagnostics[worldIndex];
+      diagnostic.status = 'scored';
+      diagnostic.modelVersion = scored.decision.modelVersion;
+      diagnostic.scope = scored.decision.scope;
+      diagnostic.evaluator = scored.decision.evaluator;
+      diagnostic.evaluatorQualification = scored.decision.evaluatorQualification;
+      diagnostic.selectionStatus = scored.decision.selectionStatus;
+      diagnostic.candidateCount = worldActions.length;
+      diagnostic.scoreableCandidateCount = scored.rankedActions.length;
+      diagnostic.rankingEligibleCandidateCount = scored.decision.selectionStatus === 'ranked'
+        ? scored.candidateScores.filter(row => row.rankingEligible).length
+        : scored.candidateScores.filter(row => row.rankingEligible).length;
+      scoreRowsByWorld[worldIndex] = scored.candidateScores;
+      return { rankedActions: scored.rankedActions };
+    }
+  });
+
+  const handleByExecutionKey = new Map(ranking.rankedCandidates.map(row =>
+    [row.executionKey, row.candidateHandle]));
+  const worldPolicyEvaluations = worldDiagnostics.map((diagnostic, worldIndex) => {
+    const coverage = ranking.candidateSetCoverage.allWorlds[worldIndex];
+    const candidateScores = scoreRowsByWorld[worldIndex].map(row => ({
+      candidateHandle: handleByExecutionKey.get(row.executionKey) || null,
+      rankingEligible: row.rankingEligible,
+      decisionScore: row.decisionScore,
+      decisionBasis: row.decisionBasis,
+      rank: row.rank
+    }));
+    return {
+      ...diagnostic,
+      candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
+      scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
+      rankingEligibleCandidateCount: diagnostic.rankingEligibleCandidateCount,
+      candidateScores
+    };
+  });
+  const firstScoredWorld = worldPolicyEvaluations.find(row => row.status === 'scored') || null;
+  return {
+    schema: RESULT_SCHEMA,
+    status: 'conditional_mechanics_hypothesis_analysis',
+    policy: {
+      modelVersion: firstScoredWorld?.modelVersion || null,
+      scope: firstScoredWorld?.scope || 'not_scored',
+      evaluator: firstScoredWorld?.evaluator || 'material_heuristic_v2_reference',
+      evaluatorQualification: POLICY_QUALIFICATION,
+      weights: { ...normalized.weights },
+      luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
+    },
+    ranking,
+    worldPolicyEvaluations,
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false,
+    qualification: 'conditional_mechanics_world_ranking_only_not_source_quality_or_match_win_probability'
+  };
+}
+
+module.exports = {
+  RESULT_SCHEMA,
+  scoreStrategicMovesAcrossMechanicsHypotheses
+};
