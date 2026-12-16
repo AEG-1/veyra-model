@@ -430,9 +430,9 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'the ordinary Native attack path returns the full detached roster');
   }
 
-  // Aegis must consume the exact single Engine-branded snapshot used by the
-  // attack resolver. A stateful descriptor Proxy changes its recipient ID on
-  // a second read; validating and copying the same array slot twice is unsafe.
+  // Aegis consumes one Engine-branded graph for both participant projection
+  // and attack resolution. A stateful descriptor Proxy changes the recipient
+  // ID on repeated reads, so any second reflection must be observable here.
   {
     const actor = makeNativeCombatant('native-aegis-protector', 'ally');
     const recipientA = makeNativeCombatant('native-aegis-recipient-a', 'ally');
@@ -483,7 +483,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       eventKey: 'native-aegis-single-rider-snapshot'
     });
     assert.equal(recipientSlotDescriptorReads, 1,
-      'the Native boundary must snapshot each caller-owned recipient descriptor once');
+      'Native and the Engine must never reread a caller-owned recipient slot');
     const afterById = new Map(nativeResult.afterState.map(unit => [String(unit.id), unit]));
     assert.equal(afterById.get(recipientA.id).aegisProtections.length, 1,
       'Aegis participant projection and Engine resolution must use the same first snapshot recipient');
@@ -493,14 +493,14 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'the single-snapshot Native path mutates only its detached committed roster');
   }
 
-  // Nested Proxy reflection failures must be normalized by the Engine-owned
-  // sanitizer before Native clones or mutates the roster.
+  // Throwing nested Proxy reflection is normalized at the Engine boundary,
+  // before Native clones or mutates the source roster.
   {
     const actor = makeNativeCombatant('native-aegis-throwing-protector', 'ally');
     const defender = makeNativeCombatant('native-aegis-throwing-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
     let nestedDescriptorTrapCalls = 0;
-    const throwingAegis = new Proxy({ recipientIds: ['native-aegis-throwing-protector'] }, {
+    const throwingAegis = new Proxy({ recipientIds: ['native-aegis-recipient'] }, {
       getOwnPropertyDescriptor(target, key) {
         if (key === 'recipientIds') {
           nestedDescriptorTrapCalls += 1;
@@ -517,9 +517,9 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       eventKey: 'native-rider-outcome-nested-proxy-rejection'
     }), error => error.code === 'STRATEGY_RIDER_OUTCOMES_INVALID'
       && error.message === 'riderOutcomes must be a bounded JSON-like own-data record/array graph',
-    'a throwing nested descriptor Proxy must fail through the Engine-owned stable rejection boundary');
+    'a throwing nested descriptor Proxy must use the Engine-owned stable rejection boundary');
     assert.equal(nestedDescriptorTrapCalls, 1,
-      'Native must reflect the nested caller-owned descriptor only inside the one Engine snapshot');
+      'Native must reflect the nested caller-owned descriptor only inside the Engine snapshot');
     assert.deepEqual(roster, before,
       'a nested rider outcome reflection failure must occur before any caller roster mutation');
   }
