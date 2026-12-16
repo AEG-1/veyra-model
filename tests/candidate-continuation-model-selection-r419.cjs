@@ -227,7 +227,18 @@ function r824SyntheticLegalActionsProvider(roster, currentActorId, context = {})
     skill: actionSkill,
     kind: 'atk',
     targetId,
-    turnBonus: 1
+    turnBonus: 1,
+    ...(actionSkill === R824_RESPONSE_SKILL ? {
+      tokenTransition: {
+        cost: 5,
+        gain: 0,
+        max: actor.tokensMax,
+        costPhase: 'after_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      tokenTransitionEvidence: R824_FIXTURE_EVIDENCE
+    } : {})
   }));
   return {
     complete: true,
