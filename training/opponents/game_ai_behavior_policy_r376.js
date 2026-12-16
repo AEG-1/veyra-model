@@ -784,6 +784,45 @@ function applySupportTargetPreference(profile, input, selected) {
     || left.index - right.index);
   return ranked[0].candidate;
 }
+// Revive consumes allied public state just as attack targeting consumes
+// opponent public state. Detach the exact scalar fields through own data
+// descriptors so accessors, inherited values and throwing proxies cannot
+// execute caller code or masquerade as known recipient health.
+function snapshotReviveTargetPublicState(unit) {
+  let wrapperDescriptor;
+  try {
+    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!wrapperDescriptor || wrapperDescriptor.enumerable !== true
+      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
+    return null;
+  }
+
+  const publicSource = wrapperDescriptor.value;
+  let isArray;
+  try {
+    isArray = Array.isArray(publicSource);
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
+
+  const snapshot = Object.create(null);
+  for (const field of ['alive', 'hp', 'maxHP']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(publicSource, field);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    snapshot[field] = descriptor.value;
+  }
+  return snapshot;
+}
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
       || profile.reviveTargetRule === 'first_legal') return selected;
@@ -800,6 +839,7 @@ function applyReviveTargetPreference(profile, input, selected) {
     throw error;
   }
   const byRef = new Map();
+  const publicByRef = new Map();
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('Revive triage requires unique structural observation references');
@@ -807,6 +847,9 @@ function applyReviveTargetPreference(profile, input, selected) {
       throw error;
     }
     byRef.set(unit.ref, unit);
+    if (unit.side === 'self') {
+      publicByRef.set(unit.ref, snapshotReviveTargetPublicState(unit));
+    }
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
@@ -827,7 +870,7 @@ function applyReviveTargetPreference(profile, input, selected) {
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
     const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
     const target = byRef.get(targetRef);
-    const publicState = target?.public;
+    const publicState = publicByRef.get(targetRef);
     const hp = publicState?.hp;
     const maxHP = publicState?.maxHP;
     if (!handleMatch || !handleBoundToCurrentSet
@@ -1266,9 +1309,9 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
         defaultReviveTargetRule: normalizedDefault.reviveTargetRule,
-        reviveTargetRuleQualification: normalizedDefault.reviveTargetRule === 'highest_max_hp'
-          ? 'simulator_assumption_maximizing_catalogued_proportional_revive_hp_and_shield; not_observed_targeting'
-          : 'first_legal_baseline',
+        actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
+          .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
+        reviveTargetRuleQualification: 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
       };
     }
