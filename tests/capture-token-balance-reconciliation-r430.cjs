@@ -52,6 +52,24 @@ function rawSnapshot(kind, timestamp, lastLogId, tokens, matchId = '7001') {
   };
 }
 
+function turnSnapshot(turnNo, timestamp, tokens, matchId = '7001') {
+  return {
+    s: 'turns',
+    d: {
+      matchId,
+      id: 'turn-' + turnNo,
+      turnNo,
+      t: timestamp,
+      units: [
+        { key: 'ally:1', side: 'ally', tok: tokens.alpha },
+        { key: 'ally:2', side: 'ally', tok: tokens.bravo },
+        { key: 'enemy:1', side: 'enemy', tok: 20 }
+      ]
+    },
+    _source: { archiveMember: 'fixture/turns.ndjson' }
+  };
+}
+
 function action(logId, actorKey, actorSide, skillName, cost, kind = 'attack') {
   const skill = { name: skillName };
   if (cost !== 'absent') skill.cost = cost;
@@ -166,9 +184,38 @@ function build(records) {
   assert.equal(alpha.costEvidence.actorActionRows[0].costSemantics,
     'observed_skill_cost_field_not_proven_token_debit');
   const turnCycleBundle = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(records);
+  const ledgerSet = CaptureTickReconciler.buildCaptureObservationTickLedgerSetResearch430([
+    { matchId: '7001', records }
+  ]);
+  assert.equal(ledgerSet.counts.tokenSnapshotPairs, 1,
+    'the multi-match aggregate counts adjacent snapshot pairs, not actor transitions');
+  assert.equal(ledgerSet.counts.observedTokenBalanceDeltas, 3);
+  assert.equal(ledgerSet.matches['7001'].counts.actorTransitions, 3);
   assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.transitions.length, 3,
     'R439 retains the R430 token reconciliation within its capture turn-cycle bundle');
+  assert.equal(turnCycleBundle.tickLedger.counts.tokenSnapshotPairs, 1);
   assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.qualification.decisionEligible, false);
+}
+
+// Turn snapshots support time-window balance deltas, but unlike raw
+// cursor-certified snapshots they never establish a complete action-cost sum.
+{
+  const { ledger } = build([
+    manifest(),
+    turnSnapshot(1, 100, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:1', 'ally', 'Slash', 3),
+    turnSnapshot(2, 200, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'turns' && row.unitKey === 'ally:1');
+  assert.equal(alpha.observedBalanceDelta, -3);
+  assert.equal(alpha.costEvidence.status, 'timestamp_window_actions_observed_not_complete');
+  assert.equal(alpha.costEvidence.actorActionRows.length, 1);
+  assert.equal(alpha.costEvidence.actorActionRows[0].observedTokenCost, 3);
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null);
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.sourceSnapshotPairs, 1);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.reconciledSnapshotPairs, 1);
 }
 
 // A missing cost on a different, fully actor-resolved action must not
