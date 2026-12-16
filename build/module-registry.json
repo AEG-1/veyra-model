@@ -515,8 +515,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 39313,
-      "sha256": "2115353c64714499a658a7a99d4d4b3a2b886af2d844883f47d01799a8f87a39"
+      "bytes": 62981,
+      "sha256": "9d460637204ce8f7c95e04a62964f48e315aa48bb148e87e2dd161e826316745"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",
