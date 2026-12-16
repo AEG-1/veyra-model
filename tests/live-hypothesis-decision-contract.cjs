@@ -263,21 +263,22 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
-  const unmodeledSet = {
-    ...set,
-    coverage: {
-      ...set.coverage,
-      mechanicCoverageComplete: false,
-      unmodeledMechanics: [{
-        mechanic: 'Bleed',
-        recipientId: 'recipient',
-        disposition: 'unbounded_application_or_refresh_clock',
-        rationale: 'A refresh may preserve a longer prior clock.',
-        eventLogIds: [41],
-        evidenceRefs: ['live-response:7001:log:41']
-      }]
-    }
-  };
+  const unmodeledSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: groups,
+    unmodeledMechanics: [{
+      mechanic: 'Bleed',
+      recipientId: 'recipient',
+      disposition: 'unbounded_application_or_refresh_clock',
+      rationale: 'A refresh may preserve a longer prior clock.',
+      eventLogIds: [41],
+      evidenceRefs: ['live-response:7001:log:41']
+    }]
+  });
   const result = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: unmodeledSet,
     actorId: 'actor',
