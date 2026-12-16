@@ -896,6 +896,7 @@ function snapshotTargetProviderResult(value, skillName) {
   }
 
   const active = new WeakSet();
+  const metadataGraphRoots = [];
   let nodeCount = 0;
   const maxNodes = 4096;
   const maxDepth = 32;
@@ -960,6 +961,9 @@ function snapshotTargetProviderResult(value, skillName) {
   }
 
   function snapshot(node, path, depth) {
+    if (path.endsWith('.metadata') && node && typeof node === 'object') {
+      metadataGraphRoots.push(node);
+    }
     const identityCode = identityErrorCode(path);
     if (identityCode) {
       if (node == null || node === undefined) return node;
@@ -1122,6 +1126,17 @@ function snapshotTargetProviderResult(value, skillName) {
   try {
     structuredClone(value);
   } catch (_cloneError) {
+    // Locate a failed clone within target metadata so the boundary keeps its
+    // typed metadata error contract without rereading any caller property.
+    // structuredClone rejects Proxy graphs without invoking their traps.
+    for (const metadata of metadataGraphRoots) {
+      try {
+        structuredClone(metadata);
+      } catch (_metadataCloneError) {
+        fail('STRATEGY_TARGET_METADATA_INVALID',
+          skillName + ' target metadata must be an ordinary cloneable own-data graph');
+      }
+    }
     failResult('root', 'must be an ordinary cloneable own-data graph, not a Proxy or unsupported host object');
   }
   return result;
