@@ -472,7 +472,7 @@ const seenAegisLogIds = new Set();
     }
     if (currentStatusStateKnown) continue;
 
-    if (statusPatchEligible) {
+    {
       const key = row.effect + ':' + recipientId;
       let sensitivity = statusSensitivityByMechanicRecipient.get(key);
       if (!sensitivity) {
