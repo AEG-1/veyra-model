@@ -361,6 +361,14 @@ function buildLiveHypothesisSet({
   };
 }
 
+function candidateContractIdentity(action) {
+  record(action, 'candidate action');
+  const material = clone(action);
+  delete material.actionId;
+  delete material.legalityEvidence;
+  return stableJson(material);
+}
+
 function candidateExecutionIdentity(action) {
   record(action, 'candidate action');
   const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
@@ -501,7 +509,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
           'a mechanics world cannot create a candidate for another actor');
       }
-      const contractKey = candidateIdentity(action);
+      const contractKey = candidateContractIdentity(action);
       const executionKey = candidateExecutionIdentity(action);
       if (executionKeys.has(executionKey)) {
         fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
