@@ -386,26 +386,25 @@ const trackedGameAiDescriptor = {
     assert.equal(simultaneous.rows.length, 0,
       'simultaneous elimination is not silently accepted as a draw');
     assert.equal(simultaneous.blocked.length, 1);
-    // This fixture starts with both combatants already defeated, so there is
-    // no root decision or candidate branch whose terminal outcome can be
-    // excluded locally. The action oracle must block before comparison. The
-    // direct simulator contract above separately verifies simultaneous
-    // elimination is an unresolved terminal outcome, never a confirmed draw.
-    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_BLOCKED');
+    // The initial fixture has living combatants and a real candidate root;
+    // the simultaneous-elimination tuple is produced at the end of each
+    // candidate/paired-seed branch. Keep those comparisons visible as
+    // unresolved outcomes and exclude candidates when none remain scoreable.
+    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
     assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
-      expectedComparisonCount: 0,
-      comparisonsAttempted: 0,
+      expectedComparisonCount: 4,
+      comparisonsAttempted: 4,
       matchedCount: 0,
       rejectedCount: 0,
-      unresolvedCount: 0,
-      disposition: 'root_quarantined_before_terminal_utility_comparison'
+      unresolvedCount: 4,
+      disposition: 'root_quarantined_unresolved_outcome'
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
-    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 0,
-      'pre-decision root blocks do not count as candidate/scenario terminal outcomes');
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 4,
+      'the run summary counts unresolved candidate/scenario comparisons, not just unresolved candidates');
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
