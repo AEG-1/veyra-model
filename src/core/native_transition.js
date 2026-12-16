@@ -1191,7 +1191,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // boundary. Restrict it to pre-existing rows so an effect granted by
       // this non-attack action is not consumed by its own casting action.
       const expiredSourceEffects = advanceApplierAction(output.afterState, actor.id, {
-        eligibleEffectRows: preActionTimedEffectRows
+        eligibleEffectRows: preActionTimedEffectRows,
+        advanceAegis: false
       });
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
