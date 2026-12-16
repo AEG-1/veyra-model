@@ -441,8 +441,23 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
       'R494_MODEL_SELECTION_TRAINING_ROOT_SOURCE_MISMATCH');
   }
 
-  const seedManifest = Stack.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
-  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === 'training');
+  const seedInventory = Stack.RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
+  if (!isRecord(seedInventory)
+      || seedInventory.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1'
+      || seedInventory.rootGeneratorId !== lock.r557.rootGeneratorId
+      || seedInventory.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
+      || seedInventory.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
+      || seedInventory.seedProtocol !== 'deterministic_no_luck'
+      || seedInventory.splitProtocol !== 'frozen_root_cluster_partition_v4'
+      || seedInventory.splitPartitionScope !== 'training'
+      || seedInventory.seedManifestSha256 !== lock.r557.seedManifestSha256
+      || !Array.isArray(seedInventory.seeds)
+      || seedInventory.seeds.length !== TRAINING_ROOT_COUNT
+      || seedInventory.seeds.some(row => row.splitPartition !== 'training')) {
+    fail('R557.4 source API did not return the exact pinned training-only seed inventory',
+      'R494_MODEL_SELECTION_TRAINING_SEED_INVENTORY_MISMATCH');
+  }
+  const trainingSeeds = seedInventory.seeds;
   const expectedSeedIds = sortedUnique(lock.r557.trainingSeedIds, 'lock.r557.trainingSeedIds');
   const seedById = new Map(trainingSeeds.map(row => [row.seedId, row]));
   if (trainingSeeds.length !== TRAINING_ROOT_COUNT
@@ -1480,6 +1495,40 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
 }
 
 function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules()) {
+  if (IS_R557_V4) {
+    const selection = seedManifest?.seeds;
+    if (!isRecord(seedManifest)
+        || seedManifest.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1'
+        || seedManifest.rootGeneratorId !== lock.r557.rootGeneratorId
+        || seedManifest.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
+        || seedManifest.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
+        || seedManifest.seedProtocol !== 'deterministic_no_luck'
+        || seedManifest.splitProtocol !== 'frozen_root_cluster_partition_v4'
+        || seedManifest.splitPartitionScope !== 'model_selection'
+        || seedManifest.seedManifestSha256 !== lock.r557.seedManifestSha256
+        || !Array.isArray(selection) || selection.length !== 12
+        || selection.some(row => !isRecord(row) || row.splitPartition !== 'model_selection'
+          || typeof row.seedId !== 'string' || !row.seedId.trim()
+          || !Number.isSafeInteger(row.seed) || row.seed < 1 || row.seed > 0xffffffff)) {
+      fail('R557.4 model-selection source API must return exactly its pinned 12-row partition',
+        'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
+    }
+    if (Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION) !== lock.r557.seedManifestSha256) {
+      fail('current source seed manifest differs from the training preregistration',
+        'R494_MODEL_SELECTION_SEED_MANIFEST_MISMATCH');
+    }
+    const ids = selection.map(row => row.seedId);
+    const values = selection.map(row => row.seed);
+    const trainingIds = lock.r557.trainingSeedIds;
+    if (!Array.isArray(trainingIds) || trainingIds.length !== TRAINING_ROOT_COUNT
+        || new Set(ids).size !== 12 || new Set(values).size !== 12
+        || new Set(trainingIds).size !== TRAINING_ROOT_COUNT
+        || ids.some(id => trainingIds.includes(id))) {
+      fail('model-selection seed inventory overlaps or duplicates the preregistered training set',
+        'R494_MODEL_SELECTION_PARTITION_OVERLAP');
+    }
+    return selection.slice().sort((a, b) => a.seedId.localeCompare(b.seedId));
+  }
   if (!isRecord(seedManifest) || !Array.isArray(seedManifest.seeds)) {
     fail('R557 seed manifest is invalid', 'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
   }
@@ -1588,9 +1637,10 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
   const preselectionGate = IS_R557_V4
     ? buildR557V4PreselectionGate(training, lock, shortlist, runtime)
     : null;
-  const selectionSeeds = validateSelectionSeedInventory(
-    runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION), lock, runtime
-  );
+  const selectionInventory = IS_R557_V4
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, preselectionGate)
+    : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
     fail('no trained policy-bound WPR models exist for a finite model-selection shortlist',
       'R494_MODEL_SELECTION_NO_CANDIDATES');
@@ -2030,10 +2080,11 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
   const trainingClusters = new Set(
     training.source.rootClusterManifest.splitManifest.trainingClusters
   );
-  const selectionSeeds = runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION).seeds
-    .filter(row => frozenPlan.modelSelectionSeeds.some(seed => seed.seedId === row.seedId));
+  const selectionInventory = IS_R557_V4
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, frozenPlan.preselectionGate)
+    : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (selectionSeeds.length !== 12
-      || selectionSeeds.some(row => row.splitPartition !== 'model_selection')
       || selectionSeeds.some(row => !frozenPlan.modelSelectionSeeds.some(seed =>
         seed.seedId === row.seedId && seed.seed === row.seed))) {
     fail('exact twelve model-selection seed set changed after shortlist freeze',
