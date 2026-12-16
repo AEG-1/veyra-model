@@ -86,6 +86,15 @@ export function mountVeyraStatusPanel({
     return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
   }
 
+  function isDisplayRecord(value) {
+    if (!value || typeof value !== 'object') return false;
+    try {
+      return !Array.isArray(value);
+    } catch (_) {
+      return false;
+    }
+  }
+
   const SELECTION_BASIS_LABELS = Object.freeze({
     configured_policy: 'configured policy',
     live_hypothesis_robust_min_score: 'robust choice across modeled worlds',
@@ -96,7 +105,7 @@ export function mountVeyraStatusPanel({
 
   function renderDecisionPreview(snapshot) {
     const result = ownDataValue(snapshot, 'lastResult');
-    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    if (!isDisplayRecord(result)) {
       decisionPreviewText.textContent = 'No decision preview yet. Start Shadow to inspect a current response.';
       return;
     }
@@ -106,12 +115,12 @@ export function mountVeyraStatusPanel({
     const turnNo = boundedDisplayInteger(ownDataValue(result, 'turnNo'));
     if (actorTurnStatus === 'current_viewer_actor_verified') {
       lines.push(turnNo === null
-        ? 'Controlled actor: verified for this response.'
-        : 'Controlled actor: verified for turn ' + String(turnNo) + '.');
+        ? 'Actor mapping: verified for this response.'
+        : 'Actor mapping: verified for turn ' + String(turnNo) + '.');
     } else if (actorTurnStatus === 'not_eligible') {
-      lines.push('Controlled actor: not eligible to act on this response.');
+      lines.push('Actor and turn: not eligible to act on this response.');
     } else {
-      lines.push('Controlled actor and turn binding: not established.');
+      lines.push('Actor mapping and turn binding: not established.');
     }
 
     const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
@@ -125,6 +134,11 @@ export function mountVeyraStatusPanel({
       lines.push('Engine candidates: count not observed.');
     }
 
+    const hypothesis = ownDataValue(result, 'hypothesisAnalysis');
+    const hypothesisRecommendation = ownDataValue(hypothesis, 'recommendation');
+    const hypothesisRecommendationStatus = ownDataValue(hypothesisRecommendation, 'status');
+    const multiWorld = ownDataValue(result, 'multiWorldAnalysis');
+    const plannerRecommendationStatus = ownDataValue(multiWorld, 'recommendationStatus');
     const selectedAction = ownDataValue(result, 'selectedAction');
     const selectedStatus = ownDataValue(selectedAction, 'status');
     if (selectedStatus === 'selected') {
@@ -137,15 +151,17 @@ export function mountVeyraStatusPanel({
           : targetCount > 1 ? ' to ' + String(targetCount) + ' targets' : ' with no target';
       lines.push('Preview selection: ' + actionLabel + targetLabel + '.');
       const selectionBasis = ownDataValue(selectedAction, 'selectionBasis');
-      const basisLabel = SELECTION_BASIS_LABELS[selectionBasis];
+      const basisLabel = Object.prototype.hasOwnProperty.call(SELECTION_BASIS_LABELS, selectionBasis)
+        ? SELECTION_BASIS_LABELS[selectionBasis] : null;
       lines.push('Selection basis: ' + (basisLabel || 'not established') + '.');
-    } else if (selectedStatus === 'withheld_unresolved_outcome') {
+    } else if (selectedStatus === 'withheld_unresolved_outcome'
+        || hypothesisRecommendationStatus === 'withheld_unresolved_action_outcomes') {
       lines.push('Engine abstained: action outcomes remain unresolved.');
+    } else if (plannerRecommendationStatus === 'withheld_robust_tie') {
+      lines.push('Engine abstained: robust multi-world comparison was tied.');
     } else {
       lines.push('Engine did not select an action for this response.');
     }
-
-    const hypothesis = ownDataValue(result, 'hypothesisAnalysis');
     if (hypothesis && typeof hypothesis === 'object') {
       const hypothesisWorldCount = boundedDisplayInteger(ownDataValue(hypothesis, 'worldCount'), 1, 256);
       if (hypothesisWorldCount !== null) {
@@ -158,11 +174,9 @@ export function mountVeyraStatusPanel({
         lines.push('Mechanics hypotheses: ' + String(hypothesisWorldCount) + ' worlds; '
           + setStatus + '; ' + probabilityStatus + '.');
       }
-      const recommendation = ownDataValue(hypothesis, 'recommendation');
-      const recommendationStatus = ownDataValue(recommendation, 'status');
-      if (recommendationStatus === 'conditional_live_candidate_in_incomplete_hypothesis_set') {
+      if (hypothesisRecommendationStatus === 'conditional_live_candidate_in_incomplete_hypothesis_set') {
         lines.push('Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.');
-      } else if (recommendationStatus === 'withheld_unresolved_action_outcomes') {
+      } else if (hypothesisRecommendationStatus === 'withheld_unresolved_action_outcomes') {
         lines.push('No hypothesis recommendation: modeled action outcomes are unresolved.');
       }
 
@@ -181,7 +195,6 @@ export function mountVeyraStatusPanel({
       }
     }
 
-    const multiWorld = ownDataValue(result, 'multiWorldAnalysis');
     if (multiWorld && typeof multiWorld === 'object') {
       const stateWorldCount = boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 1, 256);
       const opponentPolicyCount = boundedDisplayInteger(ownDataValue(multiWorld, 'opponentPolicyCount'), 1, 256);
@@ -220,7 +233,7 @@ export function mountVeyraStatusPanel({
       }
     }
 
-    const stateAge = boundedDisplayInteger(ownDataValue(result, 'localStateReadAgeMs'), 0, 86400000);
+    const stateAge = boundedDisplayInteger(ownDataValue(snapshot, 'localStateReadAgeMs'), 0, 86400000);
     if (stateAge !== null) lines.push('Last decoded state response: ' + String(stateAge) + ' ms ago (local elapsed time).');
 
     const requestOutcome = ownDataValue(result, 'requestOutcome');
