@@ -270,8 +270,8 @@
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 162723,
-      "sha256": "80f32e2cd046eef7e6956b3f406effc0c16ca07818ec7240f08f2ad27c631ec8"
+      "bytes": 162852,
+      "sha256": "3b17317f8820f3a6324f7bb357d56b644508ade2d9d55afe9f5b7bf545b67ac6"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -284,8 +284,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 51248,
-      "sha256": "ff11bbcbe5024ec99ad39aeff5a1a39331f2dea7161782cba5ed7357f13927c8"
+      "bytes": 63983,
+      "sha256": "3ea7da903290fa24af86b50f29a86642338ba0c761cfee73bfa46ab8d17c9ad0"
     },
     {
       "id": "src/core/native_turn_preparation.js",
@@ -515,8 +515,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 39313,
-      "sha256": "2115353c64714499a658a7a99d4d4b3a2b886af2d844883f47d01799a8f87a39"
+      "bytes": 62981,
+      "sha256": "9d460637204ce8f7c95e04a62964f48e315aa48bb148e87e2dd161e826316745"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",

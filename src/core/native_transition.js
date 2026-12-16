@@ -5,7 +5,7 @@
 // combat kernel for attacks and insists on explicit token/resource ledgers.
 // It deliberately does not import the legacy 2.9.21 damage or turn simulator.
 
-const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/engine.js");
+const { resolveAttack, collectProcResolutionUncertainty, snapshotRiderOutcomes } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
@@ -709,6 +709,298 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   return [event];
 }
 
+const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean'
+});
+const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
+  'chaosMarks', ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
+]);
+// The maintained R244 Native producer emits at most 22 source tags:
+// 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
+// fields + alive. Keep this consumer ceiling aligned with that producer.
+const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
+// Combatant records carry the full Engine simulation state as well as the
+// bounded R246 mechanic sidecar. Keep a wider but finite outer reflection
+// envelope; only the fixed mechanic/source fields below receive descriptors.
+const NATIVE_COMBATANT_MAX_KEYS = 128;
+const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
+  ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS),
+  'chaosMarks',
+  'sourceFieldStates'
+]);
+
+function nativeMechanicStateFailure(field, reason) {
+  const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
+  error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function validateNativeMechanicState(roster) {
+  const uncertainty = [];
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      nativeMechanicStateFailure('roster', 'unit_not_record');
+    }
+
+    let ownKeys;
+    try {
+      ownKeys = Reflect.ownKeys(unit);
+    } catch (_reflectionError) {
+      nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+    // Check the complete caller-reported key list before asking for any
+    // per-key descriptor. Combatants are larger than the 22-field R246
+    // sidecar, but must still fit within a fixed reflection envelope.
+    if (ownKeys.length > NATIVE_COMBATANT_MAX_KEYS) {
+      nativeMechanicStateFailure('roster', 'too_many_members');
+    }
+    if (ownKeys.some(key => typeof key !== 'string' || key.length > 128)) {
+      nativeMechanicStateFailure('roster', 'invalid_member');
+    }
+    const ownKeySet = new Set(ownKeys);
+    const descriptors = Object.create(null);
+    // Only fields consumed by this validator are reflected, exactly once.
+    // The rest of the detached combatant record is handled by the Engine's
+    // ordinary clone/semantic boundaries after this bounded preflight.
+    for (const field of NATIVE_COMBATANT_MECHANIC_FIELDS) {
+      if (!ownKeySet.has(field)) continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        nativeMechanicStateFailure(field, 'reflection_failure');
+      }
+      if (!descriptor) {
+        nativeMechanicStateFailure(field, 'descriptor_missing');
+      }
+      descriptors[field] = descriptor;
+    }
+
+    const values = Object.create(null);
+    const knownness = Object.create(null);
+    const missing = new Set();
+    const hasInheritedField = field => {
+      let prototype;
+      try {
+        prototype = Object.getPrototypeOf(unit);
+      } catch (_reflectionError) {
+        nativeMechanicStateFailure(field, 'prototype_reflection_failure');
+      }
+      const visited = new Set();
+      for (let depth = 0; prototype !== null; depth += 1) {
+        if (depth >= 64 || visited.has(prototype)) {
+          nativeMechanicStateFailure(field, 'prototype_chain_invalid');
+        }
+        visited.add(prototype);
+        let inherited;
+        try {
+          inherited = Object.getOwnPropertyDescriptor(prototype, field);
+        } catch (_reflectionError) {
+          nativeMechanicStateFailure(field, 'prototype_descriptor_failure');
+        }
+        if (inherited) return true;
+        try {
+          prototype = Object.getPrototypeOf(prototype);
+        } catch (_reflectionError) {
+          nativeMechanicStateFailure(field, 'prototype_reflection_failure');
+        }
+      }
+      return false;
+    };
+    const validateMechanicField = (field, valueType, descriptor) => {
+      if (!descriptor) {
+        if (hasInheritedField(field)) nativeMechanicStateFailure(field, 'inherited');
+        missing.add(field);
+        return;
+      }
+      if (!descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        nativeMechanicStateFailure(field, 'accessor_or_non_enumerable');
+      }
+      const value = descriptor.value;
+      if (valueType === 'boolean') {
+        if (typeof value !== 'boolean') nativeMechanicStateFailure(field, 'invalid_value');
+        knownness[field] = value ? 'boolean_true' : 'boolean_false';
+      } else {
+        if (!Number.isSafeInteger(value) || value < 0) {
+          nativeMechanicStateFailure(field, 'invalid_value');
+        }
+        knownness[field] = value === 0 ? 'number_zero' : 'number_positive';
+      }
+      values[field] = value;
+    };
+
+    // Older simulator fixtures may omit these optional mechanics. Missing
+    // values remain absent (never filled with zero/false); any supplied value
+    // must be own, enumerable, data-only and correctly typed.
+    for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
+      validateMechanicField(field, valueType, descriptors[field]);
+    }
+    // chaosMarks is still required only by the existing acting-unit contract,
+    // but if present it must be own safe data and its R246 sidecar must agree.
+    validateMechanicField('chaosMarks', 'nonnegative_safe_integer', descriptors.chaosMarks);
+
+    // R246's sidecar is an explicit provenance claim. When present it must be
+    // a plain own-data string map. Known values must match exact source tags;
+    // absent/unknown tags remain unknown and are surfaced as uncertainty.
+    const sourceDescriptor = descriptors.sourceFieldStates;
+    let sourceStates = null;
+    if (sourceDescriptor) {
+      if (!sourceDescriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')) {
+        nativeMechanicStateFailure('sourceFieldStates', 'accessor_or_non_enumerable');
+      }
+      sourceStates = sourceDescriptor.value;
+      if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
+      }
+      let sourcePrototype;
+      let sourceKeys;
+      try {
+        sourcePrototype = Object.getPrototypeOf(sourceStates);
+        sourceKeys = Reflect.ownKeys(sourceStates);
+      } catch (_reflectionError) {
+        nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+      }
+      if (sourcePrototype !== Object.prototype && sourcePrototype !== null) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_prototype');
+      }
+      if (sourceKeys.length > NATIVE_SOURCE_FIELD_STATES_MAX_KEYS) {
+        nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
+      }
+      // Reject symbols before any per-key descriptor trap. The R244 producer
+      // emits string-keyed JSON field states only.
+      if (sourceKeys.some(key => typeof key !== 'string')) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+      }
+      // Snapshot each bounded own descriptor exactly once. Do not use
+      // Object.getOwnPropertyDescriptors here: it fetches every descriptor
+      // before the caller-reported key count can be bounded.
+      const sourceDescriptors = Object.create(null);
+      for (const key of sourceKeys) {
+        if (key.length > 128) {
+          nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+        }
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(sourceStates, key);
+        } catch (_reflectionError) {
+          nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+        }
+        if (!descriptor || !descriptor.enumerable
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || typeof descriptor.value !== 'string') {
+          nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+        }
+        sourceDescriptors[key] = descriptor;
+      }
+      for (const field of NATIVE_R246_MECHANIC_FIELDS) {
+        const stateDescriptor = sourceDescriptors[field];
+        if (!stateDescriptor) nativeMechanicStateFailure(field, 'source_state_missing');
+        if (knownness[field]) {
+          if (stateDescriptor.value !== knownness[field]) {
+            nativeMechanicStateFailure(field, 'source_state_mismatch');
+          }
+        } else {
+          // A source tag that claims a concrete zero/positive/boolean value
+          // cannot be paired with an absent projected property.
+          if (['number_zero', 'number_positive', 'boolean_true', 'boolean_false'].includes(stateDescriptor.value)) {
+            nativeMechanicStateFailure(field, 'source_state_mismatch');
+          }
+          uncertainty.push('native_mechanic_state_unknown:' + field);
+        }
+      }
+    }
+
+    for (const field of missing) {
+      uncertainty.push('native_mechanic_state_unknown:' + field);
+    }
+
+    const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+      .every(field => Object.prototype.hasOwnProperty.call(values, field));
+    if (burnTupleKnown) {
+      const turns = values.burnTurns;
+      const penaltyActive = values.burnDamagePenaltyActive;
+      const actionPending = values.burnActionPending;
+      if (turns === 0 && penaltyActive === true) {
+        nativeMechanicStateFailure('burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+      }
+      const validPendingBurnTuple = (turns === 0 && penaltyActive === false)
+        || (turns === 1 && penaltyActive === true);
+      if (actionPending === true && !validPendingBurnTuple) {
+        nativeMechanicStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+      }
+    } else if (sourceStates) {
+      for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
+        if (missing.has(field)) {
+          uncertainty.push('native_mechanic_state_unknown:' + field);
+        }
+      }
+    }
+  }
+  return [...new Set(uncertainty)];
+}
+
+function readNativeActionRiderOutcomes(action) {
+  const fail = reason => {
+    const error = new TypeError(
+      'native action riderOutcomes must be an own data property when present'
+    );
+    error.code = 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID';
+    error.reason = reason;
+    throw error;
+  };
+  if (!action || typeof action !== 'object' || Array.isArray(action)) {
+    fail('action_not_record');
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
+  } catch (_error) {
+    fail('own_descriptor_unavailable');
+  }
+  if (descriptor) {
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('own_accessor');
+    }
+    return descriptor.value == null ? {} : descriptor.value;
+  }
+
+  // A missing field retains the legacy empty-outcome behavior, but an
+  // inherited value is never allowed to supply action effects. Walk only
+  // descriptors: inherited accessors are identified without invoking them.
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(action);
+  } catch (_error) {
+    fail('prototype_unavailable');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 64) fail('prototype_chain_too_deep');
+    let inherited;
+    try {
+      inherited = Object.getOwnPropertyDescriptor(prototype, 'riderOutcomes');
+    } catch (_error) {
+      fail('prototype_descriptor_unavailable');
+    }
+    if (inherited) fail('inherited');
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_error) {
+      fail('prototype_unavailable');
+    }
+    depth += 1;
+  }
+  return {};
+}
+
 /**
  * Create a native V4 action transition callback for chooseStrategicMoveStochastic.
  *
@@ -728,6 +1020,19 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
+    // Snapshot the entire caller-owned graph once at the Native boundary.
+    // The exact Engine-branded value drives both Aegis participant selection
+    // and resolveAttack(), which will reuse it without reflecting the caller.
+    const riderOutcomes = snapshotRiderOutcomes(readNativeActionRiderOutcomes(action));
+    // The Native result projector and resolver diagnostics also snapshot the
+    // action object. Do not let either path reach the original caller-owned
+    // rider graph after validation; preserve the exact Engine-branded value.
+    const actionSnapshot = structuredClone({ ...action, riderOutcomes: undefined });
+    Object.defineProperty(actionSnapshot, 'riderOutcomes', {
+      value: riderOutcomes, enumerable: true, configurable: true, writable: true
+    });
+    action = actionSnapshot;
+    const mechanicStateUncertainty = validateNativeMechanicState(rosterInput);
     const detachedRoster = structuredClone(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
@@ -752,10 +1057,6 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     }
     if (action.skill?.name === 'Aegis Intervention') {
       aegisParticipantIds.add(String(action.actorId));
-      const riderOutcomesDescriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
-      const riderOutcomes = riderOutcomesDescriptor
-        && Object.prototype.hasOwnProperty.call(riderOutcomesDescriptor, 'value')
-        ? riderOutcomesDescriptor.value : null;
       const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
         ? Object.getOwnPropertyDescriptor(riderOutcomes, 'aegisProtection') : null;
       const aegisOutcome = aegisDescriptor
@@ -799,7 +1100,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
-    let uncertainty = [];
+    let uncertainty = mechanicStateUncertainty.slice();
     let lifecycleUncertainty = [];
     if (action.skill.kind === 'atk') {
       const defender = byId(roster, action.targetId, 'target');
@@ -818,9 +1119,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         procConfig: action.procConfig || [],
         combatants: roster,
         resourceTransition: action.resourceTransition ?? null,
-        riderOutcomes: action.riderOutcomes ?? {}
+        riderOutcomes
       });
-      uncertainty = Array.isArray(result.uncertainty) ? result.uncertainty.slice() : [];
+      uncertainty = [...new Set([
+        ...mechanicStateUncertainty,
+        ...(Array.isArray(result.uncertainty) ? result.uncertainty : [])
+      ])];
       // Lifecycle-only Aegis uncertainty is event metadata, not a deterministic
       // action failure: the current hit is fully resolved and remains evaluable.
       if (Array.isArray(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
@@ -888,7 +1192,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       }
       if (!Array.isArray(output.uncertainty)) {
         uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
-      } else uncertainty = output.uncertainty.slice();
+      } else uncertainty = [...new Set([...mechanicStateUncertainty, ...output.uncertainty])];
       // A dead Aegis protector can be revived while its source-action clock is
       // still pending. Captures establish the dead-protector no-redirect case,
       // but do not establish whether Revive restores interception. Continue the

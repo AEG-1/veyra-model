@@ -8,6 +8,7 @@ global.nativeRequire = require;
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
 
@@ -612,6 +613,267 @@ const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
 assert.equal(receipts.length, 16);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+// R376 only applies its historical Taunt target preference when the
+// current public counter is own, enumerable, numeric and nonnegative.
+function makeR376TauntTargetInput(targetOnePublic) {
+  return {
+    ply: 1,
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: { alive: true, hp: 100, maxHP: 100, role: 'Warrior', class: 'Warrior' }
+        },
+        { ref: 'opponent:1', side: 'opponent', public: targetOnePublic },
+        {
+          ref: 'opponent:2',
+          side: 'opponent',
+          public: { alive: true, hp: 20, maxHP: 100, role: 'Warrior', class: 'Warrior' }
+        }
+      ]
+    },
+    candidates: [
+      { handle: 'r376-taunt:candidate-0', skill: 'Slash', kind: 'atk', target: 'opponent:1' },
+      { handle: 'r376-taunt:candidate-1', skill: 'Slash', kind: 'atk', target: 'opponent:2' }
+    ]
+  };
+}
+function selectR376TauntTarget(targetOnePublic) {
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-taunt-own-data-contract',
+    version: 'r376-taunt-own-data-contract-v1',
+    seed: 37682,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  return policy.selectAction(makeR376TauntTargetInput(targetOnePublic));
+}
+{
+  const active = selectR376TauntTarget({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 2
+  });
+  assert.equal(active, 'r376-taunt:candidate-0',
+    'an own numeric active Taunt counter keeps the current preference');
+
+  const inactive = selectR376TauntTarget({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 0
+  });
+  assert.equal(inactive, 'r376-taunt:candidate-1',
+    'a known zero Taunt counter does not narrow the legal target set');
+
+  for (const [label, value] of [
+    ['numeric string', '2'],
+    ['boolean', true],
+    ['fractional', 2.5],
+    ['negative', -1],
+    ['null', null]
+  ]) {
+    assert.equal(selectR376TauntTarget({
+      alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+      tauntTurnsRemaining: value
+    }), 'r376-taunt:candidate-1',
+    label + ' Taunt data must remain unknown instead of activating the preference');
+  }
+
+  let getterCalls = 0;
+  const accessorPublic = {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  };
+  Object.defineProperty(accessorPublic, 'tauntTurnsRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  assert.equal(selectR376TauntTarget(accessorPublic), 'r376-taunt:candidate-1',
+    'an accessor-backed Taunt counter must remain unknown');
+  assert.equal(getterCalls, 0,
+    'the R376 selector must inspect the Taunt counter without invoking a getter');
+
+  const throwingDescriptorPublic = new Proxy({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tauntTurnsRemaining') {
+        throw new Error('synthetic Taunt descriptor reflection failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.equal(selectR376TauntTarget(throwingDescriptorPublic), 'r376-taunt:candidate-1',
+    'a throwing Taunt descriptor trap must fail closed to the existing legal target policy');
+
+  const inheritedPublic = Object.create({ tauntTurnsRemaining: 2 });
+  Object.assign(inheritedPublic, {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  });
+  assert.equal(selectR376TauntTarget(inheritedPublic), 'r376-taunt:candidate-1',
+    'an inherited Taunt counter must remain unknown');
+
+  const hiddenPublic = {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  };
+  Object.defineProperty(hiddenPublic, 'tauntTurnsRemaining', {
+    value: 2, enumerable: false, configurable: true
+  });
+  assert.equal(selectR376TauntTarget(hiddenPublic), 'r376-taunt:candidate-1',
+    'a non-enumerable Taunt counter must remain unknown');
+}
+
+// The target's public wrapper and every consumed nested field must come
+// from one descriptor snapshot. A Proxy get trap advertises a divergent
+// second public record; the maintained selector must never read it.
+{
+  const input = makeR376TauntTargetInput({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    stunTurns: 0, tauntTurnsRemaining: 2
+  });
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'opponent:1');
+  const originalUnit = input.observation.units[targetIndex];
+  const divergentPublic = {
+    alive: false, hp: 0, maxHP: 100, role: 'Mage', class: 'Mage',
+    stunTurns: 0, tauntTurnsRemaining: 0
+  };
+  const descriptorReads = Object.create(null);
+  let wrapperGetCalls = 0;
+  let nestedGetCalls = 0;
+  let wrapperDescriptorCalls = 0;
+  const detachedPublicSource = new Proxy({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    stunTurns: 0, tauntTurnsRemaining: 2
+  }, {
+    get(target, key, receiver) {
+      nestedGetCalls += 1;
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads[key] = (descriptorReads[key] || 0) + 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  input.observation.units[targetIndex] = new Proxy(originalUnit, {
+    get(target, key, receiver) {
+      if (key === 'public') {
+        wrapperGetCalls += 1;
+        return divergentPublic;
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'public') {
+        wrapperDescriptorCalls += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: detachedPublicSource
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-taunt-single-public-snapshot',
+    version: 'r376-taunt-single-public-snapshot-v1',
+    seed: 37683,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  assert.equal(policy.selectAction(input), 'r376-taunt:candidate-0',
+    'HP/alive/role and active Taunt must derive from the single detached public record');
+  assert.equal(wrapperGetCalls, 0,
+    'the R376 target selector must never read unit.public through its get trap');
+  assert.equal(wrapperDescriptorCalls, 1,
+    'each opponent unit public wrapper must be captured exactly once');
+  assert.equal(nestedGetCalls, 0,
+    'nested public fields must be read only through own property descriptors');
+  for (const field of [
+    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+  ]) {
+    assert.equal(descriptorReads[field], 1,
+      'each consumed public field descriptor must be captured exactly once: ' + field);
+  }
+}
+
+// Nested accessor and throwing descriptor fields remain unavailable. The
+// getters/traps cannot be used to supply valid HP or target preference state.
+{
+  let accessorCalls = 0;
+  const accessorPublic = {
+    alive: true, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  };
+  Object.defineProperty(accessorPublic, 'hp', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      accessorCalls += 1;
+      return 80;
+    }
+  });
+  Object.defineProperty(accessorPublic, 'tauntTurnsRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      accessorCalls += 1;
+      return 2;
+    }
+  });
+  assert.equal(selectR376TauntTarget(accessorPublic), 'r376-taunt:candidate-1',
+    'accessor-backed HP and Taunt must remain unavailable to candidate ranking');
+  assert.equal(accessorCalls, 0,
+    'the R376 target snapshot must never invoke nested accessors');
+
+  const throwingPublic = new Proxy({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 2
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tauntTurnsRemaining') {
+        throw new Error('synthetic target public descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.equal(selectR376TauntTarget(throwingPublic), 'r376-taunt:candidate-1',
+    'a throwing nested status descriptor must remain unknown without discarding the target');
+}
+
+// An accessor-backed public wrapper is not invoked and cannot create a
+// synthetic candidate from caller code.
+{
+  const input = makeR376TauntTargetInput({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 2
+  });
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'opponent:1');
+  const target = input.observation.units[targetIndex];
+  let wrapperGetterCalls = 0;
+  const accessorUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(accessorUnit, 'public', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      wrapperGetterCalls += 1;
+      return target.public;
+    }
+  });
+  input.observation.units[targetIndex] = accessorUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-taunt-public-wrapper-accessor',
+    version: 'r376-taunt-public-wrapper-accessor-v1',
+    seed: 37684,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  assert.equal(policy.selectAction(input), 'r376-taunt:candidate-1',
+    'an accessor-backed public wrapper must not become a candidate');
+  assert.equal(wrapperGetterCalls, 0,
+    'the R376 target selector must not invoke a public wrapper getter');
+}
 
 console.log(
   'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, the maintained R173 scheduler reaches that restored actor at its still-unpassed natural initiative slot, and the Reviver then continues with Power Slash on its next turn; synthetic-only.'
