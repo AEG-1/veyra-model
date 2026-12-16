@@ -1287,22 +1287,20 @@ async function runScenario({
     assert.equal(candidateCoverage?.evaluatedTargetEntries,
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
-    assert.equal(result?.selectedAction.status, 'selected',
-      'the maintained R455 decision policy selected a generated candidate; '
-      + JSON.stringify({
-        selectedAction: result?.selectedAction,
-        selectionStatus: result?.selectionStatus,
-        decisionSelectionStatus: result?.decision?.selectionStatus,
-        blockers: result?.decision?.selectionBlockers,
-        validation: result?.decision?.rankedActions?.map(row => ({
-          decisionScore: row.decisionScore,
-          inputValidation: row.inputValidation,
-          decisionBasis: row.decisionBasis
-        })),
-        surfacedError: installed.getStatus().lastError
-      }));
+    assert.equal(result?.selectedAction?.status, 'not_selected',
+      'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
+    assert.equal(result?.decision?.selectionStatus, 'abstain_incomplete_mechanic_state');
+    assert.ok(result?.decision?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
+      'the missing source-backed mechanic state remains an explicit blocker');
+    assert.equal(result?.decision?.rankedActions?.length, result?.legalActionCount);
+    assert.ok(result?.decision?.rankedActions?.every(row =>
+      row.rankingEligible === false && row.decisionScore === null),
+    'legal candidates remain diagnostic but unscored without source mechanic state');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
-      'production submission remains disabled after the successful shadow decision');
+      'mechanic-state abstention remains read-only and never sends an action request');
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false);
   } else if (expectedStatus === 'actor_identity_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unbound current-turn roster actor never reaches decision evaluation');
