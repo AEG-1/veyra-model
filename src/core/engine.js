@@ -2848,6 +2848,7 @@ function snapshotRiderOutcomeNode(value, state, depth) {
       }
 
       const keys = Reflect.ownKeys(value);
+      const items = new Map();
       for (const key of keys) {
         if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
         state.stringUnits += key.length;
@@ -2861,16 +2862,17 @@ function snapshotRiderOutcomeNode(value, state, depth) {
             || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
           rejectRiderOutcomeSnapshot();
         }
+        // Read each caller-owned array slot descriptor once. Re-querying a
+        // stateful Proxy during the copy pass could snapshot a different value
+        // from the one that passed the own-data validation above.
+        items.set(key, descriptor.value);
       }
 
       const copy = new Array(length);
       for (let index = 0; index < length; index += 1) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-        if (!descriptor || !descriptor.enumerable
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-          rejectRiderOutcomeSnapshot();
-        }
-        copy[index] = snapshotRiderOutcomeNode(descriptor.value, state, depth + 1);
+        const key = String(index);
+        if (!items.has(key)) rejectRiderOutcomeSnapshot();
+        copy[index] = snapshotRiderOutcomeNode(items.get(key), state, depth + 1);
       }
       return Object.freeze(copy);
     }
