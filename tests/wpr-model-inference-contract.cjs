@@ -2624,6 +2624,22 @@ assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
   'prepared-session predictions must exactly match one-shot population-bound evaluation');
 assert.equal(inference.isTrustedWprBeliefProjectionResult(sessionParityResult), true,
   'a projection result is trusted only when emitted by the maintained model-bound session');
+assert.equal(Object.isFrozen(sessionParityResult), true);
+assert.equal(Object.isFrozen(sessionParityResult.decisionPointIdentity), true);
+assert.equal(Object.isFrozen(sessionParityResult.decisionPointIdentity.decisionCursor), true);
+assert.equal(Object.isFrozen(sessionParityResult.predictions), true);
+assert.equal(Object.isFrozen(sessionParityResult.predictions[0]), true);
+assert.equal(Object.isFrozen(sessionParityResult.predictions[0].opponentPolicyIdentity), true);
+assert.equal(Object.isFrozen(sessionParityResult.worldInventory), true);
+assert.throws(() => {
+  sessionParityResult.predictions[0].probability = 0.0001;
+}, TypeError, 'a trusted probability cell cannot be rewritten after evaluation');
+assert.throws(() => {
+  sessionParityResult.decisionPointIdentity.decisionCursor.turnNo = 999;
+}, TypeError, 'trusted decision-cursor provenance cannot be rewritten after evaluation');
+assert.throws(() => {
+  sessionParityResult.predictions.push(sessionParityResult.predictions[0]);
+}, TypeError, 'the trusted matrix cannot have cells appended after evaluation');
 assert.equal(inference.isTrustedWprBeliefProjectionResult(coldCallResult), true,
   'the one-shot maintained entrypoint delegates through the same trusted session path');
 assert.equal(inference.isTrustedWprBeliefProjectionResult({ ...sessionParityResult }), false,

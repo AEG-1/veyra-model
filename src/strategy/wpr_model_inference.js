@@ -2003,7 +2003,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
   const worldInventoryComplete = coverage.worldsComplete === true
     && coverage.worldCount === coverage.theoreticalWorldCount
     && coverage.worldsOmitted === 0;
-  const trustedResult = Object.freeze({
+  const trustedResult = immutableSnapshot({
     ...matrix,
     worldPolicyGridComplete,
     beliefProviderIdentity,
