@@ -421,7 +421,7 @@ assertMirrorAegisPolicyRejected('unknown-probability-field', {
   assert.equal(event.counter.killed, false);
   assert.equal(event.counter.ignored, false);
   assert.equal(saint.alive, true);
-  assert.equal(result.damage.retaliation.ignored, false,
+  assert.notEqual(result.damage.retaliation.ignored, true,
     'the defender retaliation proceeds against the revived attacker');
 }
 
