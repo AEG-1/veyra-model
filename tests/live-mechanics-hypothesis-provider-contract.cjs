@@ -16,7 +16,8 @@ const roster = [
     id: 'warrior-2', side: 'ally', position: 2, hp: 70, alive: true,
     sourceFieldStates: {
       poisonTurns: 'absent', poisoned: 'absent',
-      bleedStacks: 'absent', bleedTurns: 'absent'
+      bleedStacks: 'absent', bleedTurns: 'absent',
+      burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
     }
   },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
@@ -1515,18 +1516,6 @@ assert.equal(roster[1].bleedStacks, undefined,
 }
 
 
-const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
-assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
-assert.equal(burnOnly.coverage.generatedScenarioCount, 1);
-assert.equal(burnOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
-  row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
-]), [[
-  'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43],
-  ['live-response:7001:log:43']
-]], 'Burn remains unmodeled because its clock and two penalty latches are one incomplete state contract');
-assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
-
 // Repeated events for the same status/recipient have no trusted refresh order.
 // Both events must be retained in unmodeled coverage and neither may be reduced
 // to a max/min row to create a single-event state hypothesis.
@@ -1936,8 +1925,9 @@ for (const configure of [
   if (typeof readCount === 'function') assert.equal(readCount(), 0);
 }
 
-  // The same no-truncation rule applies to the existing Aegis groups:
-  // four eligible recipients each have three clock alternatives (81 worlds).
+  // Four eligible Aegis recipients produce 81 duration combinations; the
+  // independent two-policy allocation axis makes 162 complete worlds, which
+  // fit under the provider's explicit 256-world ceiling.
   {
     const manyAegisRoster = [
       ...structuredClone(roster),
@@ -1968,7 +1958,7 @@ for (const configure of [
       effectObservations: []
     };
     const builderCalls = [];
-    const oversizedAegisSet = buildLiveMechanicsHypothesisSet({
+    const expandedAegisSet = buildLiveMechanicsHypothesisSet({
       ...input,
       currentRoster: manyAegisRoster,
       nativeIdToBattleKey: manyAegisNativeMap,
@@ -1981,9 +1971,52 @@ for (const configure of [
       }
     });
     assert.deepEqual(builderCalls, [5],
-      'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the global scenario-count guard');
-    assert.equal(oversizedAegisSet, null,
-      '81 complete worlds are refused rather than truncating one eligible Aegis recipient');
+      'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the decision builder');
+    assert.ok(expandedAegisSet,
+      'the complete 162-world Aegis lifecycle/allocation product fits under the 256-world ceiling');
+    assert.equal(expandedAegisSet.coverage.hypothesisGroupCount, 5);
+    assert.equal(expandedAegisSet.coverage.generatedScenarioCount, 162);
+    assert.equal(expandedAegisSet.coverage.optionCoverageComplete, true);
+    assert.equal(expandedAegisSet.coverage.truncated, false);
+    assert.equal(expandedAegisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+    // Aegis × allocation × Poison × Bleed × Burn exceeds the global cap when
+    // all four Aegis recipients are eligible. It must still withhold the
+    // entire set; do not return an order-dependent prefix of worlds.
+    const overBudgetEvidence = {
+      ...manyAegisEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 47, status: 'contiguous_response_batch_only' },
+      logRows: [
+        ...manyAegisEvidence.logRows,
+        { logId: 45, kind: 'status', hasDetails: true, hasFormula: true },
+        { logId: 46, kind: 'status', hasDetails: true, hasFormula: true },
+        { logId: 47, kind: 'status', hasDetails: true, hasFormula: true }
+      ],
+      effectObservations: [
+        { ...poisonObservation, logId: 45 },
+        { ...bleedObservation, logId: 46 },
+        { ...burnObservation, logId: 47 }
+      ]
+    };
+    const overBudgetCalls = [];
+    const overBudgetSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: manyAegisRoster,
+      nativeIdToBattleKey: manyAegisNativeMap,
+      eventEvidence: overBudgetEvidence,
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          overBudgetCalls.push({
+            groupCount: options.hypothesisGroups.length,
+            maxScenarioCount: options.maxScenarioCount
+          });
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.deepEqual(overBudgetCalls, [{ groupCount: 8, maxScenarioCount: 256 }]);
+    assert.equal(overBudgetSet, null,
+      'the 6,480-world Aegis/status cross-product is withheld instead of truncating below the 256-world ceiling');
   }
 
   // Six unresolved Aegis recipients (three on each side) each have two
@@ -2052,7 +2085,7 @@ for (const configure of [
       decisionModule: LiveHypothesisDecision
     });
     assert.equal(fullSixRecipientSet, null,
-      'six recipient groups plus the separate two-option overkill policy exceed the 64-world bound; no truncated prefix is returned');
+      'six recipient groups exceed the five-recipient session limit even though their full two-policy product is below the global 256-world ceiling; no prefix is scored');
     let builderCalls = 0;
     const sixRecipientSession = createLiveMechanicsHypothesisSession({
       decisionModule: {
@@ -2075,6 +2108,280 @@ for (const configure of [
     assert.equal(sixRecipientSession.getStatus().coverageFailure, 'aegis_recipient_tracking_limit_exceeded');
     assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
+
+// The public live builder also rejects partial, malformed and accessor-backed
+// Burn tuple writes. The three fields are one source-bound state contract.
+{
+  const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  const buildWithPatch = (baselineState, value, path = fields) =>
+    LiveHypothesisDecision.buildLiveHypothesisSet({
+      matchId: input.matchId,
+      turnNo: input.turnNo,
+      actorId: input.actorId,
+      baselineState,
+      sourceCursor: input.eventEvidence.cursor,
+      hypothesisGroups: [{
+        id: 'burn-atomic-tuple-contract',
+        rationale: 'Validate a complete Burn status hypothesis tuple.',
+        evidenceRefs: ['live-response:7001:log:43'],
+        options: [
+          {
+            id: 'invalid-burn-tuple',
+            assumption: 'Invalid tuple must be rejected before scenario creation.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{ unitId: 'warrior-2', path, op: 'set', value }]
+          },
+          {
+            id: 'valid-burn-tuple',
+            assumption: 'Valid control tuple remains representable.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'warrior-2',
+              path: fields,
+              op: 'set',
+              value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+            }]
+          }
+        ]
+      }]
+    });
+  assert.throws(() => buildWithPatch(structuredClone(input.currentRoster), {
+    burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false
+  }), /incoherent clock and penalty-latch state/,
+  'an exhausted Burn clock cannot retain an active outgoing penalty');
+  assert.throws(() => buildWithPatch(structuredClone(input.currentRoster), {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  }), /incoherent clock and penalty-latch state/,
+  'the one-action latch is only valid on the final active Burn turn');
+
+  const zeroClockPending = buildWithPatch(structuredClone(input.currentRoster), {
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  assert.deepEqual(zeroClockPending.scenarios.map(scenario => {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return [recipient.burnTurns, recipient.burnDamagePenaltyActive, recipient.burnActionPending];
+  }), [[0, false, true], [2, true, false]],
+  'the Engine accepts a cleansable zero-clock pending latch and applies its outgoing penalty until owner-end/cleanse');
+  assert.throws(() => buildWithPatch(structuredClone(input.currentRoster), {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  }, ['burnTurns']), error => error?.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+  'a single-field Burn clock write cannot bypass the atomic tuple contract');
+
+  let getterCalls = 0;
+  const accessorTuple = { burnDamagePenaltyActive: true, burnActionPending: false };
+  Object.defineProperty(accessorTuple, 'burnTurns', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  assert.throws(() => buildWithPatch(structuredClone(input.currentRoster), accessorTuple),
+    /own data properties/,
+    'accessor-backed Burn tuples are rejected without invoking their getters');
+  assert.equal(getterCalls, 0);
+
+  const sourcePresent = structuredClone(input.currentRoster);
+  sourcePresent[1].burnTurns = 2;
+  sourcePresent[1].sourceFieldStates.burnTurns = 'number_positive';
+  assert.throws(() => buildWithPatch(sourcePresent, {
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'a hypothesis cannot overwrite a source-present Burn clock');
+
+  const incompleteSource = structuredClone(input.currentRoster);
+  delete incompleteSource[1].sourceFieldStates.burnActionPending;
+  assert.throws(() => buildWithPatch(incompleteSource, {
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+  'a missing Burn source-state sidecar entry is unknown, not explicit absence');
+}
+
+
+// Partial or malformed Burn state must remain visible as unresolved evidence;
+// it must never be completed from the event duration or copied into the world.
+{
+  const partialBurnRoster = structuredClone(roster);
+  partialBurnRoster[1].burnTurns = 1;
+  partialBurnRoster[1].sourceFieldStates.burnTurns = 'number_positive';
+  const partial = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: partialBurnRoster, eventEvidence: burnEvidence
+  });
+  assert.equal(partial.coverage.hypothesisGroupCount, 0);
+  assert.equal(partial.coverage.generatedScenarioCount, 1);
+  assert.equal(partial.coverage.unmodeledMechanics[0].mechanic, 'Burn');
+
+  const partialContradiction = structuredClone(roster);
+  partialContradiction[1].burnTurns = 0;
+  partialContradiction[1].burnDamagePenaltyActive = true;
+  partialContradiction[1].sourceFieldStates.burnTurns = 'number_zero';
+  partialContradiction[1].sourceFieldStates.burnDamagePenaltyActive = 'boolean_true';
+  const contradictoryPartial = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: partialContradiction, eventEvidence: burnEvidence
+  });
+  assert.equal(contradictoryPartial, null,
+    'known zero-clock and active-penalty fields invalidate a partial tuple even when the pending latch is absent');
+
+  const partialPendingContradiction = structuredClone(roster);
+  partialPendingContradiction[1].burnTurns = 2;
+  partialPendingContradiction[1].burnActionPending = true;
+  partialPendingContradiction[1].sourceFieldStates.burnTurns = 'number_positive';
+  partialPendingContradiction[1].sourceFieldStates.burnActionPending = 'boolean_true';
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: partialPendingContradiction, eventEvidence: burnEvidence
+  }), null,
+  'a pending one-action latch contradicts a known multi-turn clock even when penalty state is absent');
+
+  // The Engine's accepted transient final-action boundary is
+  // [burnTurns=0, penaltyActive=false, actionPending=true]. A partial
+  // observation of the zero clock and pending latch is not contradictory when
+  // the penalty flag is absent; it remains unresolved rather than poisoning
+  // independent Aegis worlds.
+  {
+    const boundaryEvidence = {
+      ...eventEvidence,
+      cursor: { ...eventEvidence.cursor, lastLogId: 43 },
+      logRows: [...eventEvidence.logRows, ...burnEvidence.logRows],
+      effectObservations: burnEvidence.effectObservations
+    };
+    const partialFinalActionRoster = structuredClone(roster);
+    partialFinalActionRoster[1].burnTurns = 0;
+    partialFinalActionRoster[1].burnActionPending = true;
+    Object.assign(partialFinalActionRoster[1].sourceFieldStates, {
+      burnTurns: 'number_zero',
+      burnActionPending: 'boolean_true'
+    });
+    const partialFinalAction = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: partialFinalActionRoster,
+      eventEvidence: boundaryEvidence
+    });
+    assert.equal(partialFinalAction.coverage.hypothesisGroupCount, 2);
+    assert.equal(partialFinalAction.coverage.generatedScenarioCount, 6,
+      'a partial but potentially coherent Burn final-action tuple must not suppress independent Aegis worlds');
+    assert.ok(partialFinalAction.coverage.unmodeledMechanics.some(row =>
+      row.mechanic === 'Burn' && row.eventLogIds.includes(43)),
+    'the incomplete Burn tuple remains explicitly unresolved');
+    assert.equal(partialFinalAction.scenarios.every(scenario =>
+      scenario.hypothesisTrace.every(row => row.groupId.startsWith('aegis-'))), true,
+    'the partial Burn observation must not create a Burn patch or scenario axis');
+
+    const completeFinalActionRoster = structuredClone(roster);
+    Object.assign(completeFinalActionRoster[1], {
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: true
+    });
+    Object.assign(completeFinalActionRoster[1].sourceFieldStates, {
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_true'
+    });
+    const completeFinalAction = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: completeFinalActionRoster,
+      eventEvidence: boundaryEvidence
+    });
+    assert.equal(completeFinalAction.coverage.hypothesisGroupCount, 2);
+    assert.equal(completeFinalAction.coverage.generatedScenarioCount, 6,
+      'the complete Engine-valid zero-clock pending tuple must coexist with independent Aegis worlds');
+    assert.equal(completeFinalAction.coverage.unmodeledMechanics.some(row =>
+      row.mechanic === 'Burn'), false,
+    'a complete current Burn tuple supersedes event-derived sensitivity and needs no Burn uncertainty record');
+    assert.equal(completeFinalAction.scenarios.every(scenario =>
+      scenario.initialState.find(unit => unit.id === 'warrior-2').burnActionPending === true), true,
+    'the source-present final-action latch remains identical in every independent Aegis scenario');
+  }
+
+  const currentBurnRoster = structuredClone(roster);
+  Object.assign(currentBurnRoster[1], {
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  Object.assign(currentBurnRoster[1].sourceFieldStates, {
+    burnTurns: 'number_positive',
+    burnDamagePenaltyActive: 'boolean_true',
+    burnActionPending: 'boolean_false'
+  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: currentBurnRoster, eventEvidence: burnEvidence
+  }), null, 'a complete current Burn tuple supersedes event-derived sensitivity worlds');
+
+  const incoherentBurnRoster = structuredClone(currentBurnRoster);
+  incoherentBurnRoster[1].burnTurns = 0;
+  incoherentBurnRoster[1].sourceFieldStates.burnTurns = 'number_zero';
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: incoherentBurnRoster, eventEvidence: burnEvidence
+  }), null, 'an incoherent observed Burn tuple invalidates the projection rather than being overwritten');
+
+  let getterCalls = 0;
+  const accessorBurnRoster = structuredClone(roster);
+  const sourceStates = { ...accessorBurnRoster[1].sourceFieldStates };
+  Object.defineProperty(sourceStates, 'burnTurns', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Burn knownness accessor must not execute');
+    }
+  });
+  accessorBurnRoster[1].sourceFieldStates = sourceStates;
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: accessorBurnRoster, eventEvidence: burnEvidence
+  }), null);
+  assert.equal(getterCalls, 0, 'Burn source-sidecar accessors remain non-executable');
+}
+
+
+const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
+assert.equal(burnOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(burnOnly.coverage.generatedScenarioCount, 5);
+assert.equal(burnOnly.coverage.optionCoverageComplete, true);
+assert.equal(burnOnly.coverage.mechanicCoverageComplete, false);
+assert.equal(burnOnly.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(burnOnly.scenarios.map(scenario => {
+  const unit = scenario.initialState.find(row => row.id === 'warrior-2');
+  return {
+    option: scenario.hypothesisTrace[0].optionId,
+    tuple: [unit.burnTurns, unit.burnDamagePenaltyActive, unit.burnActionPending],
+    evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+    evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+  };
+}), [
+  { option: 'expired-before-decision-cursor', tuple: [0, false, false],
+    evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:43'] },
+  { option: 'active-at-applied-duration', tuple: [2, true, false],
+    evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:43'] },
+  { option: 'one-recipient-owner-turn-already-consumed', tuple: [1, true, false],
+    evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:43'] },
+  { option: 'final-action-penalty-pending', tuple: [1, true, true],
+    evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:43'] },
+  { option: 'outgoing-penalty-cleansed-clock-remains', tuple: [2, false, false],
+    evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:43'] }
+], 'Burn alternatives preserve the clock and two latches as one evidence-bound tuple');
+assert.equal(burnOnly.scenarios.every(scenario => scenario.hypothesisTrace[0].evidenceRefs.includes(
+  'live-response:7001:log:43')), true);
+assert.equal(burnOnly.coverage.unmodeledMechanics.length, 1,
+  'bounded alternatives do not promote the Burn event into corroborated mechanics');
+
+// The pending final-action latch is consumed by the actual outgoing-damage
+// modifier even though it is distinct from the ordinary positive-clock flag.
+const burnOutgoingMultiplierByOption = new Map(burnOnly.scenarios.map(scenario => {
+  const state = scenario.initialState.find(row => row.id === 'warrior-2');
+  const actor = effects.makeCombatant({
+    id: state.id, side: state.side, maxHP: 100, hp: 100,
+    burnTurns: state.burnTurns,
+    burnDamagePenaltyActive: state.burnDamagePenaltyActive,
+    burnActionPending: state.burnActionPending
+  });
+  return [scenario.hypothesisTrace[0].optionId, effects.activeOutgoingDamageModifier(actor)];
+}));
+assert.deepEqual([...burnOutgoingMultiplierByOption], [
+  ['expired-before-decision-cursor', 1],
+  ['active-at-applied-duration', 0.9],
+  ['one-recipient-owner-turn-already-consumed', 0.9],
+  ['final-action-penalty-pending', 0.9],
+  ['outgoing-penalty-cleansed-clock-remains', 1]
+], 'the live Engine damage modifier distinguishes active, pending-final-action and cleansed Burn states');
+
 
 // Poison/Bleed/Burn refresh and the Judgment Seal candidate-application
 // event must not erase independent Aegis alternatives, but they withhold a
@@ -2103,22 +2410,22 @@ for (const configure of [
     ...input,
     eventEvidence: combinedEvidence
   });
-  assert.equal(combined.coverage.hypothesisGroupCount, 4,
-    'Aegis, Poison and Bleed remain independent source-linked hypothesis groups');
-  assert.equal(combined.coverage.generatedScenarioCount, 48,
-    'three Aegis duration worlds cross with two allocation policies, two Poison and four Bleed alternatives');
+  assert.equal(combined.coverage.hypothesisGroupCount, 5,
+    'Aegis lifecycle/allocation plus Poison, Bleed and Burn remain independent source-linked groups');
+  assert.equal(combined.coverage.generatedScenarioCount, 240,
+    '3 Aegis lifecycle × 2 allocation × 2 Poison × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap');
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   const combinedOptionCoverage = combined.coverage.optionCoverageByGroup;
   const combinedAllocationGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
     groupId === 'aegis-redirect-overkill-allocation');
-  assert.ok(combinedAllocationGroup, 'the allocation ambiguity remains a distinct fourth group');
+  assert.ok(combinedAllocationGroup, 'the allocation ambiguity remains a separate hypothesis group');
   assert.deepEqual(combinedAllocationGroup[1], [
     'cap_each_participant_at_available_hp', 'redistribute_overflow_to_other_participant'
   ]);
   assert.equal(combined.coverage.probabilitiesAssigned, false,
-    'the four-group product remains unweighted simulator assumptions');
-  assert.equal(Object.keys(combinedOptionCoverage).length, 4);
+    'the complete cross-product remains unweighted simulator assumptions');
+  assert.equal(Object.keys(combinedOptionCoverage).length, 5);
   const combinedPoisonGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
     groupId.startsWith('poison-recipient-warrior-2-log-42'));
   const combinedBleedGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
@@ -2133,6 +2440,16 @@ for (const configure of [
     'active-1-stack-at-applied-duration',
     'active-2-stack-at-applied-duration',
     'active-3-stack-at-applied-duration'
+  ]);
+  const combinedBurnGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId.startsWith('burn-recipient-warrior-2-log-44'));
+  assert.ok(combinedBurnGroup, 'the combined response retains the independent Burn tuple alternatives');
+  assert.deepEqual(combinedBurnGroup[1], [
+    'expired-before-decision-cursor',
+    'active-at-applied-duration',
+    'one-recipient-owner-turn-already-consumed',
+    'final-action-penalty-pending',
+    'outgoing-penalty-cleansed-clock-remains'
   ]);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   assert.deepEqual(combined.coverage.unmodeledMechanics.map(row => [
@@ -2150,6 +2467,9 @@ for (const configure of [
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
+  assert.equal(Object.hasOwn(input.currentRoster[1], 'burnTurns'), false);
+  assert.equal(Object.hasOwn(input.currentRoster[1], 'burnDamagePenaltyActive'), false);
+  assert.equal(Object.hasOwn(input.currentRoster[1], 'burnActionPending'), false);
   const legalActions = [
     { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
     { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, kind: 'atk', targetId: 'paladin-1' }
@@ -2165,7 +2485,7 @@ for (const configure of [
     }
   });
   assert.equal(ranking.hypothesisSet.scenarioCoverage.complete, true,
-    'all emitted Aegis, Poison and Bleed cross-product worlds remain fully enumerated');
+    'all emitted Aegis, Poison, Bleed and Burn cross-product worlds remain fully enumerated');
   assert.equal(ranking.hypothesisSet.mechanicCoverage.complete, false);
   assert.equal(ranking.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
   assert.equal(ranking.recommendation.candidateHandle, 'candidate:0');
@@ -2178,7 +2498,7 @@ for (const configure of [
   assert.equal(ranking.rankedCandidates.every(row => row.worstCaseScore === null), true,
     'an incomplete mechanic inventory cannot be reported as a worst-case score');
   assert.equal(ranking.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true,
-    'scores from the independently modeled Aegis, Poison and Bleed worlds remain available as scoped evidence');
+    'scores from the independently modeled Aegis, Poison, Bleed and Burn worlds remain available as scoped evidence');
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 

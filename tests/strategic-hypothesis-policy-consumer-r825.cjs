@@ -11,6 +11,8 @@ global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const SourceEffects = require('../src/core/effects.js');
+const { getSkill } = require('../src/core/skill_rules.js');
 
 const baselineState = [
   {
@@ -186,6 +188,201 @@ assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) 
   'one hypothesized enemy poison turn changes the same candidate score by the configured reference penalty');
 assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   'world scoring never mutates the observed baseline roster');
+
+// The integrated Aegis × allocation × Poison × Bleed × Burn product has
+// 240 complete worlds. The downstream Native/StrategicPolicy consumer must
+// visit every world, retain the exact source candidate objects, and remain
+// diagnostic-only; it must not impose the old 64-world provider ceiling.
+{
+  const axes = [
+    ['aegis-lifecycle', ['expired', 'one-owner-action', 'two-owner-actions']],
+    ['aegis-allocation', ['cap', 'redistribute']],
+    ['poison-clock', ['expired', 'active']],
+    ['bleed-clock', ['expired', 'one-stack', 'two-stacks', 'three-stacks']],
+    ['burn-clock-and-latches', [
+      'expired', 'active', 'one-owner-turn-consumed',
+      'final-action-pending', 'penalty-cleansed'
+    ]]
+  ];
+  const groups = axes.map(([id, options]) => ({
+    id,
+    rationale: 'An independent bounded mechanics dimension used to verify the downstream world consumer.',
+    evidenceRefs: ['live-response:82503:log:41'],
+    options: options.map(optionId => ({
+      id: optionId,
+      assumption: 'Unweighted consumer-capacity fixture: ' + id + '/' + optionId + '.',
+      evidenceClass: 'simulator_assumption',
+      patches: []
+    }))
+  }));
+  const largeBaselineState = structuredClone(baselineState);
+  // The status-aware material evaluator requires a source-known Poison clock
+  // for every unit, including the enemy whose Poison axis is varied in worlds.
+  largeBaselineState.find(unit => unit.id === 'enemy').poisonTurns = 0;
+  const largeHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 82503,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: largeBaselineState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: groups,
+    maxScenarioCount: 256
+  });
+  assert.equal(largeHypothesisSet.coverage.generatedScenarioCount, 240);
+  assert.equal(largeHypothesisSet.coverage.optionCoverageComplete, true);
+  assert.equal(largeHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+  const sourceBaseline = structuredClone(largeBaselineState);
+  let providerCalls = 0;
+  let firstWorld = null;
+  let lastWorld = null;
+  const largeResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: largeHypothesisSet,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ scenario, worldIndex }) {
+      providerCalls += 1;
+      if (worldIndex === 0) firstWorld = scenario.scenarioId;
+      if (worldIndex === 239) lastWorld = scenario.scenarioId;
+      assert.equal(scenario.hypothesisTrace.length, 5,
+        'every policy call receives all five integrated mechanics dimensions');
+      return { legalActions, complete: true };
+    },
+    policyOptions: {
+      weights: { poisonTurnPenalty: 0.1 },
+      actionResolvers: {
+        Heal({ state, action }) {
+          const afterState = structuredClone(state);
+          const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+          assert.ok(target);
+          const amount = target.id === 'actor' ? 20 : 10;
+          target.hp = Math.min(target.maxHP, target.hp + amount);
+          target.alive = target.hp > 0;
+          return { afterState };
+        }
+      }
+    }
+  });
+  assert.equal(providerCalls, 240);
+  assert.ok(firstWorld && lastWorld && firstWorld !== lastWorld,
+    'the per-world provider is called from the first through the final Cartesian world');
+  assert.equal(largeResult.worldPolicyEvaluations.length, 240);
+  assert.equal(largeResult.candidateProvider.totalWorlds, 240);
+  assert.equal(largeResult.ranking.candidateSetCoverage.allWorlds.length, 240);
+  assert.equal(largeResult.ranking.candidateSetCoverage.complete, true);
+  assert.ok(largeResult.worldPolicyEvaluations.every(row =>
+    row.status === 'scored'
+      && row.candidateCount === 2
+      && row.scoreableCandidateCount === 2
+      && row.candidateScores.length === 2
+      && row.evaluatorQualification === 'heuristic_reference_only_not_win_probability'));
+  assert.equal(largeResult.ranking.rankedCandidates.length, 2);
+  assert.equal(largeResult.probabilitiesAssigned, false);
+  assert.equal(largeResult.liveSubmissionAuthorized, false);
+  assert.deepEqual(largeBaselineState, sourceBaseline,
+    'scoring the full 240-world product never mutates the observed baseline');
+}
+
+// Aegis allocation is an Engine assumption, not just trace metadata.
+// The exact sanitized scenario must reach StrategicPolicy so cap and
+// redistribution actually change deterministic Engine damage resolution.
+{
+  const attacker = SourceEffects.makeCombatant({
+    id: 'allocation-attacker', side: 'enemy', class: 'Paladin',
+    hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
+    chaosMarks: 0, petDefenseRaw: 0, attackCore: 10,
+    attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const recipient = SourceEffects.makeCombatant({
+    id: 'allocation-recipient', side: 'ally', class: 'Paladin',
+    hp: 1, maxHP: 100, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+    attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const protector = SourceEffects.makeCombatant({
+    id: 'allocation-protector', side: 'ally', class: 'Paladin',
+    hp: 200, maxHP: 200, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
+    attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  SourceEffects.applyAegisProtection(recipient, protector, { sacredOathExtended: false });
+  const allocationBaseline = [attacker, recipient, protector];
+  const baselineBeforeScoring = structuredClone(allocationBaseline);
+  const allocationAction = {
+    actionId: 'same-aegis-allocation-candidate',
+    actorId: attacker.id,
+    targetId: recipient.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    kind: 'atk'
+  };
+  const allocationHypotheses = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 82504,
+    turnNo: 4,
+    actorId: attacker.id,
+    baselineState: allocationBaseline,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The source does not select a participant overkill allocation policy.',
+      evidenceRefs: ['live-response:82504:log:41'],
+      options: [{
+        id: 'cap_each_participant_at_available_hp',
+        assumption: 'Simulator assumption: cap each initial Aegis participant share at available HP.',
+        evidenceClass: 'simulator_assumption',
+        engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' },
+        patches: []
+      }, {
+        id: 'redistribute_overflow_to_other_participant',
+        assumption: 'Simulator assumption: transfer participant overflow to the other participant when capacity remains.',
+        evidenceClass: 'simulator_assumption',
+        engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' },
+        patches: []
+      }]
+    }]
+  });
+  const allocationResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: allocationHypotheses,
+    actorId: attacker.id,
+    legalActions: [allocationAction]
+  });
+  assert.equal(allocationResult.worldPolicyEvaluations.length, 2);
+  assert.deepEqual(
+    allocationResult.worldPolicyEvaluations.map(row => row.status),
+    ['scored', 'scored'],
+    'both trusted allocation alternatives must reach the Engine resolver rather than fail as unresolved overkill'
+  );
+  const capScore = allocationResult.worldPolicyEvaluations[0].candidateScores[0].decisionScore;
+  const redistributeScore = allocationResult.worldPolicyEvaluations[1].candidateScores[0].decisionScore;
+  assert.ok(Number.isFinite(capScore) && Number.isFinite(redistributeScore));
+  assert.notEqual(capScore, redistributeScore,
+    'the Engine allocation alternatives must produce different material policy scores');
+  assert.equal(allocationResult.probabilitiesAssigned, false);
+  assert.equal(allocationResult.liveSubmissionAuthorized, false);
+  assert.deepEqual(allocationBaseline, baselineBeforeScoring,
+    'Engine policy scoring must leave the detached observed baseline unchanged');
+}
 
 // A legal action with explicit but unresolved outcome mechanics remains
 // in the union and available in each world, but no deterministic score may
