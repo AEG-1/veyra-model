@@ -152,6 +152,8 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     modelSelectionRunner.includes('function buildCandidateShortlist('),
     modelSelectionRunner.includes('R494_MODEL_SELECTION_BASELINE_RETRAIN_MISMATCH'),
     modelSelectionRunner.includes('function validateSelectionSeedInventory('),
+    modelSelectionRunner.includes('function validateCurrentMainSourceAgainstTrainingLock('),
+    selectionPlan.includes('validateCurrentMainSourceAgainstTrainingLock(lock)'),
     modelSelectionRunner.includes('training.length !== 12'),
     modelSelectionRunner.includes('selection.length !== 12'),
     modelSelectionRunner.includes("splitPartitionScope: 'model_selection'"),
@@ -220,6 +222,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     wprSelectionPlanFrozenBeforeRootGeneration: selectionPlan.includes("status: 'frozen_pre_read'")
       && selectionExecution.indexOf('validateSelectionPlan(') < selectionExecution.indexOf('buildModelSelectionRootBundle('),
     wprSelectionUsesPolicyMatchedRollouts: selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
+    wprSelectionRejectsStaleTrainingSource: selectionPlan.includes('validateCurrentMainSourceAgainstTrainingLock(lock)'),
     wprSelectionPreservesCalibrationAndFinalTestPartitions: selectionPlan.includes('calibration: false')
       && selectionPlan.includes('finalTest: false')
       && selectionExecution.includes('calibrationPartitionAccessed: false')
