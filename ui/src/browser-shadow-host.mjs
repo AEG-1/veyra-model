@@ -736,6 +736,18 @@ export function createVeyraBrowserShadowHost({
     'GAME_CLIENT_ENGINE_NATIVE_CLASS_MISMATCH',
     'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
     'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+    'GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
+    'GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_VERIFIED_WORLD_SET',
+    'GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
+    'LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+    'LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
+    'LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
+    'LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
+    'LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED',
+    'LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE',
+    'LIVE_HYPOTHESIS_SCORE_ROW_MALFORMED',
+    'LIVE_HYPOTHESIS_SCORE_CONTRACT_MISMATCH',
+    'LIVE_HYPOTHESIS_SCORE_VALUE_INVALID',
     'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED',
     'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
     'VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE',
@@ -990,7 +1002,9 @@ export function createVeyraBrowserShadowHost({
       });
     const chosenDecisionBasis = result?.decision?.chosenDecisionBasis;
     const isRecognizedHypothesisSelection = chosenDecisionBasis === 'live_hypothesis_robust_min_score'
-      || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score';
+      || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score'
+      || chosenDecisionBasis === 'live_hypothesis_world_union_robust_min_score'
+      || chosenDecisionBasis === 'live_hypothesis_conditional_world_union_min_score';
     const recommendedCandidateHandle = rawHypothesis?.recommendation?.candidateHandle;
     const selectedCandidateHandle = chosenAction && isRecognizedHypothesisSelection
       && typeof recommendedCandidateHandle === 'string'
