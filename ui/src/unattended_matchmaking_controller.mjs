@@ -27,10 +27,13 @@ export function createUnattendedMatchmakingController({
   clearTimeoutImpl = globalThis.clearTimeout,
   createRequestId = null,
   pollIntervalMs = 2500,
+  requestTimeoutMs = 15000,
   onStatus = () => {}
 } = {}) {
   const MIN_POLL_INTERVAL_MS = 1000;
   const MAX_POLL_INTERVAL_MS = 30000;
+  const MIN_REQUEST_TIMEOUT_MS = 1000;
+  const MAX_REQUEST_TIMEOUT_MS = 60000;
   const MATCH_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
   const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
   const ADAPTER_STATUSES = new Set([
@@ -68,13 +71,17 @@ export function createUnattendedMatchmakingController({
     && typeof createRequestId === 'function'
     && Number.isSafeInteger(pollIntervalMs)
     && pollIntervalMs >= MIN_POLL_INTERVAL_MS
-    && pollIntervalMs <= MAX_POLL_INTERVAL_MS);
+    && pollIntervalMs <= MAX_POLL_INTERVAL_MS
+    && Number.isSafeInteger(requestTimeoutMs)
+    && requestTimeoutMs >= MIN_REQUEST_TIMEOUT_MS
+    && requestTimeoutMs <= MAX_REQUEST_TIMEOUT_MS);
 
   let enabled = false;
   let generation = 0;
   let timer = null;
   let inFlightGeneration = null;
   let abortController = null;
+  const activeInvocationTimeouts = new Set();
   let pending = null;
   const usedRequestIds = new Set();
   let matchedMatchId = null;
@@ -150,6 +157,8 @@ export function createUnattendedMatchmakingController({
     if (!enabled || generation !== expectedGeneration || !abortController?.signal) return null;
     const method = methods[name];
     if (!method) return null;
+    const sessionSignal = abortController.signal;
+    const previousPending = pending;
     const actionOperation = name === 'joinQueue' ? 'join'
       : name === 'startMatch' ? 'start' : null;
     if (actionOperation && typeof args.requestId === 'string') {
@@ -163,10 +172,49 @@ export function createUnattendedMatchmakingController({
       });
       lastRequestOutcome = 'pending';
     }
+
+    let timeoutHandle = null;
+    let timeoutRecord = null;
+    let resolveTimeout;
+    const timeoutToken = Object.freeze({ kind: 'timeout' });
+    const timeoutPromise = new Promise(resolve => { resolveTimeout = resolve; });
     try {
-      const value = await reflectApplyImpl(method, adapter, [{ ...args, signal: abortController.signal }]);
+      timeoutHandle = setTimeoutImpl(() => resolveTimeout(timeoutToken), requestTimeoutMs);
+      if (timeoutHandle == null) throw new Error('request timeout scheduler returned no handle');
+      timeoutRecord = { handle: timeoutHandle, resolve: resolveTimeout };
+      activeInvocationTimeouts.add(timeoutRecord);
+    } catch (_) {
+      // No adapter method has been called yet, so a new action request is
+      // known not to have been sent. Existing pending operations stay pending.
+      if (actionOperation) pending = previousPending;
+      status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
+      lastErrorCode = 'MATCHMAKING_REQUEST_TIMEOUT_UNAVAILABLE';
+      lastRequestOutcome = pending ? 'ambiguous' : 'not_sent';
+      return null;
+    }
+
+    try {
+      const operationPromise = Promise.resolve(
+        reflectApplyImpl(method, adapter, [{ ...args, signal: sessionSignal }])
+      ).then(
+        value => ({ kind: 'value', value }),
+        () => ({ kind: 'error' })
+      );
+      const outcome = await Promise.race([operationPromise, timeoutPromise]);
       if (!enabled || generation !== expectedGeneration) return null;
-      const result = readAdapterResult(value, { requireMatchId: true });
+      if (outcome === timeoutToken) {
+        status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
+        lastErrorCode = 'MATCHMAKING_ADAPTER_TIMEOUT';
+        if (pending) lastRequestOutcome = 'ambiguous';
+        return null;
+      }
+      if (outcome.kind === 'error') {
+        status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
+        lastErrorCode = 'MATCHMAKING_ADAPTER_CALL_FAILED';
+        if (pending) lastRequestOutcome = 'ambiguous';
+        return null;
+      }
+      const result = readAdapterResult(outcome.value, { requireMatchId: true });
       if (!result) {
         status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
         lastErrorCode = 'MATCHMAKING_ADAPTER_RESULT_INVALID';
@@ -180,6 +228,11 @@ export function createUnattendedMatchmakingController({
       lastErrorCode = 'MATCHMAKING_ADAPTER_CALL_FAILED';
       if (pending) lastRequestOutcome = 'ambiguous';
       return null;
+    } finally {
+      if (timeoutRecord) activeInvocationTimeouts.delete(timeoutRecord);
+      if (timeoutHandle != null) {
+        try { clearTimeoutImpl(timeoutHandle); } catch (_) { /* timeout cleanup must not block recovery */ }
+      }
     }
   }
 
@@ -412,6 +465,13 @@ export function createUnattendedMatchmakingController({
     enabled = false;
     generation += 1;
     cancelTimer();
+    // A page adapter may ignore AbortSignal and never settle its Promise.
+    // Free this generation's in-flight slot immediately; any possibly-sent
+    // request identity remains pending and must be reconciled before a new write.
+    inFlightGeneration = null;
+    for (const invocation of activeInvocationTimeouts) {
+      try { invocation.resolve(Object.freeze({ kind: 'cancelled' })); } catch (_) {}
+    }
     const controller = abortController;
     abortController = null;
     if (controller && controller.signal?.aborted !== true) {
