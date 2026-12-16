@@ -715,9 +715,9 @@ const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
   burnDamagePenaltyActive: 'boolean',
   burnActionPending: 'boolean'
 });
-const NATIVE_R246_MECHANIC_FIELDS = Object.freeze(
-  Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
-);
+const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
+  'chaosMarks', ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
+]);
 
 function nativeMechanicStateFailure(field, reason) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
@@ -802,6 +802,9 @@ function validateNativeMechanicState(roster) {
     for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
       validateMechanicField(field, valueType, descriptors[field]);
     }
+    // chaosMarks is still required only by the existing acting-unit contract,
+    // but if present it must be own safe data and its R246 sidecar must agree.
+    validateMechanicField('chaosMarks', 'nonnegative_safe_integer', descriptors.chaosMarks);
 
     // R246's sidecar is an explicit provenance claim. When present it must be
     // a plain own-data string map. Known values must match exact source tags;
