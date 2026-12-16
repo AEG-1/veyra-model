@@ -812,7 +812,8 @@ function snapshotR824ResponsePolicyDescriptorOptions(options, allowedKeys, label
     }
     return snapshot;
   } catch (error) {
-    if (error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID') throw error;
+    if (error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID'
+        || error?.code === 'R376_TARGET_POSTERIOR_INVALID') throw error;
     fail(String(error?.message || 'could not be safely inspected'));
   }
 }
