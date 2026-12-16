@@ -2137,6 +2137,9 @@ function createNativeLegalActionProvider({
       actor, actorId, decisionContext, classKitSkillNames, requireRuntimeSkillInventory, inventoryOverride
     );
     if (decisionBinding) runtimeInventory.sourceBinding = structuredClone(decisionBinding);
+    currentViewerSkillDescriptorMetadataR422.assertCurrentViewerSkillInventoryBinding(
+      decisionContext, actorId, runtimeInventory.skillNames
+    );
     const legal = [];
     const skillNames = runtimeInventory.candidateSkillNames || runtimeInventory.skillNames;
     // Preserve why every class-kit skill entered or did not enter the native

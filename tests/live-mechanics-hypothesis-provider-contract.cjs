@@ -830,17 +830,63 @@ const judgmentSealEvidence = {
   ]
 };
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
-assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
-assert.equal(poisonOnly.coverage.generatedScenarioCount, 1);
-assert.equal(poisonOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(poisonOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Poison'],
-  'an observed Poison application/refresh is explicitly carried as unmodeled coverage');
+assert.equal(poisonOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(poisonOnly.coverage.generatedScenarioCount, 2);
+assert.equal(poisonOnly.coverage.optionCoverageComplete, true);
+assert.equal(poisonOnly.coverage.mechanicCoverageComplete, false,
+  'the generated alternatives do not close unknown refresh and owner-turn chronology');
+assert.equal(poisonOnly.hiddenStateSet.complete, false);
+assert.equal(poisonOnly.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(poisonOnly.scenarios.map(row => ({
+  option: row.hypothesisTrace[0].optionId,
+  poisonTurns: row.initialState.find(unit => unit.id === 'warrior-2').poisonTurns,
+  evidenceClass: row.hypothesisTrace[0].evidenceClass,
+  evidenceRefs: row.hypothesisTrace[0].evidenceRefs
+})), [
+  {
+    option: 'expired-before-decision-cursor',
+    poisonTurns: 0,
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:41']
+  },
+  {
+    option: 'active-at-applied-duration',
+    poisonTurns: 2,
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:41']
+  }
+], 'a single status event with explicitly absent source counters yields bounded expired/active Poison sensitivities');
+assert.deepEqual(poisonOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.sourceActorId, row.recipientId, row.eventLogIds
+]), [['Poison', 'rogue-1', 'warrior-2', [41]]],
+  'the source actor and unresolved lifecycle coverage remain attached to the sensitivity group');
+assert.equal(roster[1].poisonTurns, undefined,
+  'hypothesis construction must not mutate the source roster');
+
 const bleedOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: bleedEvidence });
-assert.equal(bleedOnly.coverage.hypothesisGroupCount, 0);
-assert.equal(bleedOnly.coverage.generatedScenarioCount, 1);
+assert.equal(bleedOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(bleedOnly.coverage.generatedScenarioCount, 4);
+assert.equal(bleedOnly.coverage.optionCoverageComplete, true);
 assert.equal(bleedOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(bleedOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Bleed'],
-  'an observed Bleed application/refresh is explicitly carried as unmodeled coverage');
+assert.equal(bleedOnly.hiddenStateSet.complete, false);
+assert.equal(bleedOnly.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(bleedOnly.scenarios.map(row => ({
+  option: row.hypothesisTrace[0].optionId,
+  bleed: [
+    row.initialState.find(unit => unit.id === 'warrior-2').bleedStacks,
+    row.initialState.find(unit => unit.id === 'warrior-2').bleedTurns
+  ],
+  evidenceClass: row.hypothesisTrace[0].evidenceClass,
+  evidenceRefs: row.hypothesisTrace[0].evidenceRefs
+})), [
+  { option: 'expired-before-decision-cursor', bleed: [0, 0], evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:42'] },
+  { option: 'active-1-stack-at-applied-duration', bleed: [1, 2], evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:42'] },
+  { option: 'active-2-stack-at-applied-duration', bleed: [2, 2], evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:42'] },
+  { option: 'active-3-stack-at-applied-duration', bleed: [3, 2], evidenceClass: 'simulator_assumption', evidenceRefs: ['live-response:7001:log:42'] }
+], 'Bleed alternatives must preserve the counter pair atomically across expiry and all three supported stack values');
+assert.equal(roster[1].bleedStacks, undefined,
+  'Bleed hypothesis construction must not mutate the source roster');
+
 const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
 assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(burnOnly.coverage.generatedScenarioCount, 1);
@@ -850,10 +896,61 @@ assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
 ]), [[
   'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43],
   ['live-response:7001:log:43']
-]], 'a verified Burn application/refresh is retained as unmodeled evidence, not a finite duration world');
-assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
-assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
+]], 'Burn remains unmodeled because its clock and two penalty latches are one incomplete state contract');
 assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
+
+// Repeated events for the same status/recipient have no trusted refresh order.
+// Both events must be retained in unmodeled coverage and neither may be reduced
+// to a max/min row to create a single-event state hypothesis.
+const repeatedPoisonEvidence = {
+  ...poisonEvidence,
+  cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+  logRows: [41, 42].map(logId => ({
+    logId, kind: 'status', hasDetails: true, hasFormula: true
+  })),
+  effectObservations: [
+    poisonObservation,
+    { ...poisonObservation, logId: 42, durationFullTurns: 5 }
+  ]
+};
+const repeatedPoison = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: repeatedPoisonEvidence
+});
+assert.equal(repeatedPoison.coverage.hypothesisGroupCount, 0);
+assert.equal(repeatedPoison.coverage.generatedScenarioCount, 1);
+assert.deepEqual(repeatedPoison.coverage.unmodeledMechanics.map(row => [
+  row.sourceActorId, row.eventLogIds, row.evidenceRefs
+]), [[
+  'rogue-1', [41, 42], ['live-response:7001:log:41', 'live-response:7001:log:42']
+]], 'repeated Poison rows stay bound to their source actor and complete event set without invented refresh order');
+
+// A partial source projection is not the same as explicit absence. An own
+// legacy poisoned flag with a missing counter remains unmodeled and is never
+// overwritten by a speculative poisonTurns patch.
+const partialPoisonRoster = structuredClone(roster);
+partialPoisonRoster[1].poisoned = true;
+partialPoisonRoster[1].sourceFieldStates.poisoned = 'present';
+const partialPoison = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: partialPoisonRoster, eventEvidence: poisonEvidence
+});
+assert.equal(partialPoison.coverage.hypothesisGroupCount, 0);
+assert.equal(partialPoison.coverage.generatedScenarioCount, 1);
+assert.equal(partialPoison.coverage.unmodeledMechanics[0].disposition,
+  'unbounded_application_or_refresh_clock');
+
+// Bleed clocks outside the live hypothesis patch boundary are retained as
+// unmodeled evidence instead of being clamped to the maximum supported clock.
+const longBleedEvidence = {
+  ...bleedEvidence,
+  effectObservations: [{ ...bleedObservation, durationFullTurns: 21 }]
+};
+const longBleed = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: longBleedEvidence
+});
+assert.equal(longBleed.coverage.hypothesisGroupCount, 0);
+assert.equal(longBleed.coverage.generatedScenarioCount, 1);
+assert.equal(longBleed.coverage.unmodeledMechanics[0].mechanic, 'Bleed');
+
 const malformedJudgmentSealAttack = {
   ...judgmentSealEvidence,
   attackObservations: [{

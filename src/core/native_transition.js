@@ -15,7 +15,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
-  advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
+  advanceAegisProtectionAction, advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
@@ -1152,6 +1152,31 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // the mutable working roster, so passing `roster` itself as the baseline
       // would alias in-place mutations and defeat the manifest validator.
       const resolverBefore = structuredClone(roster);
+      // Snapshot source-owned effect rows by recipient and exact own-data
+      // record. This survives resolvers that return a cloned state graph while
+      // distinguishing a new grant, which has no pre-action snapshot.
+      const preActionTimedEffectSnapshots = new Map();
+      for (const unit of roster) {
+        const idField = Object.getOwnPropertyDescriptor(unit, 'id');
+        const effectsField = Object.getOwnPropertyDescriptor(unit, 'effects');
+        if (!idField || !Object.prototype.hasOwnProperty.call(idField, 'value')
+            || !effectsField || !Object.prototype.hasOwnProperty.call(effectsField, 'value')
+            || !Array.isArray(effectsField.value)) continue;
+        const lengthField = Object.getOwnPropertyDescriptor(effectsField.value, 'length');
+        if (!lengthField || !Object.prototype.hasOwnProperty.call(lengthField, 'value')
+            || !Number.isSafeInteger(lengthField.value) || lengthField.value < 0) continue;
+        const snapshots = [];
+        for (let index = 0; index < lengthField.value; index += 1) {
+          const slot = Object.getOwnPropertyDescriptor(effectsField.value, String(index));
+          if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
+              || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) continue;
+          const applierField = Object.getOwnPropertyDescriptor(slot.value, 'applierId');
+          if (!applierField || !Object.prototype.hasOwnProperty.call(applierField, 'value')
+              || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
+          snapshots.push(structuredClone(slot.value));
+        }
+        if (snapshots.length) preActionTimedEffectSnapshots.set(String(idField.value), snapshots);
+      }
       const output = resolver({
         state: roster,
         action: structuredClone(action),
@@ -1168,6 +1193,49 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         throw new TypeError(`native resolver for ${action.skill.name} must return { afterState, uncertainty, mutations }`);
       }
       validateResolverMutation(resolverBefore, output.afterState, output, action, token);
+      // Match the attack resolver's source-action clock at the post-action
+      // boundary. Restrict it to pre-existing rows so an effect granted by
+      // this non-attack action is not consumed by its own casting action.
+      const eligibleEffectRows = new WeakSet();
+      for (const [unitId, snapshots] of preActionTimedEffectSnapshots) {
+        const unit = output.afterState.find(row => String(row.id) === unitId);
+        const effectsField = unit ? Object.getOwnPropertyDescriptor(unit, 'effects') : null;
+        if (!effectsField || !Object.prototype.hasOwnProperty.call(effectsField, 'value')
+            || !Array.isArray(effectsField.value)) continue;
+        const lengthField = Object.getOwnPropertyDescriptor(effectsField.value, 'length');
+        if (!lengthField || !Object.prototype.hasOwnProperty.call(lengthField, 'value')
+            || !Number.isSafeInteger(lengthField.value) || lengthField.value < 0) continue;
+        const outputRows = [];
+        for (let index = 0; index < lengthField.value; index += 1) {
+          const slot = Object.getOwnPropertyDescriptor(effectsField.value, String(index));
+          if (slot && Object.prototype.hasOwnProperty.call(slot, 'value')
+              && slot.value && typeof slot.value === 'object' && !Array.isArray(slot.value)) {
+            outputRows.push(slot.value);
+          }
+        }
+        const groups = [];
+        for (const snapshot of snapshots) {
+          const group = groups.find(row => isDeepStrictEqual(row.snapshot, snapshot));
+          if (group) group.count += 1;
+          else groups.push({ snapshot, count: 1 });
+        }
+        for (const group of groups) {
+          const matches = outputRows.filter(row => isDeepStrictEqual(row, group.snapshot));
+          if (matches.length !== 0 && matches.length !== group.count) {
+            const error = new Error(
+              'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row'
+            );
+            error.code = 'STRATEGY_NATIVE_TIMED_EFFECT_IDENTITY_UNRESOLVED';
+            error.unitId = unitId;
+            throw error;
+          }
+          for (const row of matches) eligibleEffectRows.add(row);
+        }
+      }
+      const expiredSourceEffects = advanceApplierAction(output.afterState, actor.id, {
+        eligibleEffectRows,
+        advanceAegis: false
+      });
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
       // Resolver outputs are detached simulation records, not Engine-branded
@@ -1209,7 +1277,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             Number(link.actionsRemaining) > 0 && String(link.protectorId) === protectorId));
         if (hasPendingAegis) lifecycleUncertainty.push(`aegis_protector_revival_reactivation_unresolved:${protectorId}`);
       }
-      result = { ...output, uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
+      result = { ...output, expiredSourceEffects,
+        uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
       return finish(output.afterState, action, result, token, uncertainty, rosterInput, publicEventProjector, context, lifecycleUncertainty);
