@@ -168,7 +168,7 @@ function buildUserscript() {
       mode: 'shadow_only',
       allowedRequestMethods: ['GET'],
       productionSubmissionEnabled: false,
-      productionActivationEnabled: false
+      modelAccepted: false
     }
   });
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
@@ -183,7 +183,7 @@ function buildUserscript() {
     mode: 'shadow_only',
     methodsAllowed: ['GET'],
     productionSubmissionEnabled: false,
-    productionActivationEnabled: false,
+    modelAccepted: false,
     browserDecisionKernelEmbedded: true,
     browserStatusControlPanelEmbedded: true
   });
