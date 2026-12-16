@@ -816,8 +816,8 @@ function snapshotGameAiActorProfile(profile, label) {
   }
   const snapshot = {};
   for (const key of keys) {
-    if (typeof key !== 'string') {
-      gameAiProfileInputError(label, 'contains an unsupported symbol property');
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      gameAiProfileInputError(label, 'contains an unsupported object property');
     }
     let descriptor;
     try {

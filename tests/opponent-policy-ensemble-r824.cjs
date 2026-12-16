@@ -361,6 +361,19 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 assert.equal(directProfileGetterCalls, 0,
   'R376 nested profile snapshotting must not execute array getters');
 
+const prototypePollutingProfile = {};
+Object.defineProperty(prototypePollutingProfile, '__proto__', {
+  value: { rotationSlots: ['Judgment Bash'] },
+  enumerable: true,
+  configurable: true,
+  writable: true
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-prototype-key-profile',
+  defaultProfile: prototypePollutingProfile
+}), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+'R376 direct factory must reject prototype-mutating actor-profile keys');
+
 const revokedProfile = Proxy.revocable({}, {});
 revokedProfile.revoke();
 assert.throws(() => GameAI.createGameAiBehaviorPolicy({
