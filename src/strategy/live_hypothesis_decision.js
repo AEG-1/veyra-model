@@ -364,8 +364,13 @@ function buildLiveHypothesisSet({
 function candidateContractIdentity(action) {
   record(action, 'candidate action');
   const material = clone(action);
+  // Decision keys, callback echoes and source receipts are invocation-bound
+  // evidence, not execution semantics. Compare the actual action contract:
+  // actor/skill/target, gates already validated by the caller, resource/token
+  // transitions, proc rules and action parameters.
   delete material.actionId;
   delete material.legalityEvidence;
+  delete material.evidence;
   return stableJson(material);
 }
 
