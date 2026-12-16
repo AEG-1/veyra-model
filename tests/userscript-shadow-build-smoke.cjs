@@ -1182,7 +1182,9 @@ async function runScenario({
       'incomplete mechanic state is reported as a shadow abstention, not a runtime error');
     assert.equal(result?.status, 'shadow_only');
     assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
-    assert.equal(result?.hypothesisAnalysis?.recommendation, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
     assert.equal(result?.selectedAction?.status, 'not_selected');
     assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false,
@@ -1256,7 +1258,9 @@ async function runScenario({
     assert.equal(installed.getStatus().lastError, null);
     assert.equal(result?.status, 'shadow_only');
     assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
-    assert.equal(result?.hypothesisAnalysis?.recommendation, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
     assert.equal(result?.selectedAction?.status, 'not_selected');
     assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false);

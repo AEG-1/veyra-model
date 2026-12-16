@@ -5560,8 +5560,9 @@ async function main() {
         && ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
           .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
       'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
-    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
-      'the test proves abstention even when an independently legal sibling action is scoreable; '
+    assert.equal(rankedSlash.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+      'legal Slash candidates remain visible but unscored when source-backed mechanic state is absent; '
       + JSON.stringify({
         selectionStatus: mixedDecision.selectionStatus,
         blockers: mixedDecision.selectionBlockers,
@@ -5577,7 +5578,10 @@ async function main() {
             .map(field => [field, unit[field], unit.sourceFieldStates?.[field]])
         }))
       }));
-    assert.equal(mixedDecision.selectionBlockers.length, 5);
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5,
+      'all five unresolved Heal outcomes remain explicit global-selection blockers');
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1,
+      'the independent missing mechanic-state blocker is retained alongside the Heal outcomes');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,
