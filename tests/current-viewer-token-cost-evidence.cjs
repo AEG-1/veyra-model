@@ -1047,6 +1047,12 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(legal.length, 0,
     'the actual R244 current-viewer provider must exclude the unaffordable Fireball');
   const metadata = legal._nativeDecisionMetadata;
+  assert.equal(metadata.runtimeInventory.mode, 'decision_bound_runtime_inventory',
+    'the public current-viewer factory must not fall back to the canonical class kit');
+  assert.equal(metadata.runtimeInventory.evidence.complete, true);
+  assert.equal(metadata.runtimeInventory.evidence.actorId, bridge.actorId,
+    'the inventory evidence must bind the current Engine-local actor');
+  assert.deepEqual(metadata.runtimeInventory.evidence.skillNames, ['Fireball']);
   assert.ok(metadata.runtimeInventory.evidence.source.includes(
     'server-returned pvp_battle_state.php me.skills'),
   'the decision must be bound to the same-response R244 current-viewer inventory');
