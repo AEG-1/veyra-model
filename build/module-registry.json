@@ -403,8 +403,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 125865,
-      "sha256": "4be4120e5a2c74a456a10aedd7b05b9224f42c5d68d7968cf7b7e4133c54c6bb"
+      "bytes": 166303,
+      "sha256": "eedac51d908f045ef7810ba417ab6035a5cd03bdecb97be59c697d57510f4fa9"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -417,8 +417,8 @@
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 197080,
-      "sha256": "53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b"
+      "bytes": 227965,
+      "sha256": "aa1821677533b7655ab747bf6eb5bde6dfeffa4d03f568f0ef37b5daa9b8d1c5"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
