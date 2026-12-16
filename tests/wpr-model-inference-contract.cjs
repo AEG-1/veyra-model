@@ -189,6 +189,35 @@ assert.throws(() => Learning.trainWpr({
 }), error => error.code === 'SELFPLAY_SIMULATOR_IDENTITY_DIGEST_MISMATCH',
 'WPR training must reject a rollout whose full simulator identity digest is forged');
 
+const evaluationRowsV2 = makeRows(boundV2.domain).map(row => {
+  const initialStateSnapshot = { ...row.initialStateSnapshot, evaluationHoldout: 'r419-v2-runtime-contract' };
+  return {
+    ...row,
+    initialStateCluster: 'heldout-' + row.initialStateCluster,
+    initialStateSnapshot,
+    initialStateSha256: digest(initialStateSnapshot)
+  };
+});
+const v2Evaluation = Learning.evaluateWpr({
+  model: boundV2.model,
+  rollouts: evaluationRowsV2
+});
+assert.equal(v2Evaluation.simulatorVersion, simulatorIdentity.version);
+assert.equal(v2Evaluation.count, evaluationRowsV2.filter(row => row.outcome !== 'draw').length,
+  'WPR v7 evaluation must consume independent-root rollouts carrying the same full simulator identity');
+const mismatchedEvaluationRowsV2 = structuredClone(evaluationRowsV2);
+mismatchedEvaluationRowsV2[0].simulatorIdentity = {
+  ...simulatorIdentity,
+  sourceSha256: 'f'.repeat(64)
+};
+mismatchedEvaluationRowsV2[0].simulatorIdentitySha256 =
+  digest(mismatchedEvaluationRowsV2[0].simulatorIdentity);
+assert.throws(() => Learning.evaluateWpr({
+  model: boundV2.model,
+  rollouts: mismatchedEvaluationRowsV2
+}), error => error.code === 'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH',
+'WPR v7 evaluation must reject an independently valid but different simulator implementation');
+
 assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.modelSha256);
 assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
   boundA.boundModel.populationContractSha256);
