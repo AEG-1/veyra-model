@@ -491,6 +491,66 @@ function combatant(id, side) {
   }]);
 }
 
+// The Native non-attack transition must leave Aegis to its dedicated
+// commit path: an existing two-action link is consumed once, not twice.
+{
+  const applier = effects.makeCombatant({
+    id: 'r553-native-aegis-applier', side: 'ally', class: 'Cleric',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  const recipient = effects.makeCombatant({
+    id: 'r553-native-aegis-recipient', side: 'ally', class: 'Paladin',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  const enemy = effects.makeCombatant({
+    id: 'r553-native-aegis-enemy', side: 'enemy', class: 'Warrior',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  recipient.aegisProtections = [{
+    protectorId: applier.id,
+    actionsRemaining: 2,
+    sacredOathExtended: true,
+    source: 'Aegis Intervention'
+  }];
+
+  const transition = api.nativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      'Synthetic Aegis Support': ({ state }) => ({
+        afterState: state,
+        uncertainty: [],
+        mutations: []
+      })
+    }
+  });
+  const result = transition(
+    [applier, recipient, enemy],
+    {
+      actorId: applier.id,
+      skill: { name: 'Synthetic Aegis Support', kind: 'support', cost: 0, ultimate: false },
+      targetId: recipient.id,
+      targetIds: [],
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      }
+    },
+    { rng: new api.triggers.RandomStream(553104) }
+  );
+  const afterRecipient = result.afterState.find(unit => unit.id === recipient.id);
+  assert.deepEqual(afterRecipient.aegisProtections, [{
+    protectorId: applier.id,
+    actionsRemaining: 1,
+    sacredOathExtended: true,
+    source: 'Aegis Intervention'
+  }], 'Native non-attack support consumes the dedicated Aegis protector clock exactly once');
+}
+
 console.log(
   'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; Native non-attack actions consume only pre-existing source effects across in-place/cloned resolver outputs; new grants retain their first-action duration; applier-death retention remains unresolved and is quarantined by R173'
 );
