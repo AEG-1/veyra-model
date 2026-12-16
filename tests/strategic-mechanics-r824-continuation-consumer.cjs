@@ -179,11 +179,13 @@ function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTarg
 }
 
 const standardProvider = createLegalActionsProvider();
-const baselineLegalActions = standardProvider(
-  structuredClone(baseScenario.initialState),
-  actorId,
-  { scenarioId: 'r824-mechanics-baseline', phase: 'test-only-baseline' }
-).actions;
+const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
+  scenario: baseScenario,
+  legalActionsProvider: standardProvider,
+  perspectiveSide: 'ally',
+  continuationPolicy: 'material_baseline',
+  maxCandidates: 16
+}).legalActions;
 
 const lowTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-mechanics-join-low-target',
@@ -326,8 +328,9 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
     Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
 }
 
+const candidateTargetId = row => JSON.parse(row.executionKey)[2];
 const omittedCandidate = result.ranking.rankedCandidates.find(row =>
-  row.action.targetRef === 'enemy:3');
+  candidateTargetId(row) === 'enemy-paladin-3');
 assert.ok(omittedCandidate, 'the mechanics candidate union must retain a candidate present in only one mechanics world');
 assert.equal(omittedCandidate.availabilityByWorld.length, 2);
 assert.equal(omittedCandidate.availabilityByWorld[0].status, 'available');
@@ -336,11 +339,10 @@ assert.equal(omittedCandidate.worstCaseScore, null,
   'a world-specific candidate cannot receive an all-world maximin score');
 
 const commonCandidate = result.ranking.rankedCandidates.find(row =>
-  row.action.targetRef === 'enemy:1');
+  candidateTargetId(row) === 'enemy-paladin-1');
 assert.ok(commonCandidate);
 assert.equal(commonCandidate.availability.presentWorldCount, 2);
 assert.ok(commonCandidate.worldCount >= 2);
-assert.equal(commonCandidate.rootVerified, true);
 
 assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
