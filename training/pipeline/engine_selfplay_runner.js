@@ -15,10 +15,10 @@ const { buildPublicStateValueObservation } = __require("src/strategy/strategic_v
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   'veyra-public-state-win-features': Object.freeze({
-    moduleId: 'training/wpr/policy_win_features.js',
+    moduleId: 'src/strategy/public_state_win_feature_provider.js',
     exportName: 'buildPublicStateWinFeatures',
     version: '1.0.0',
-    sourceSha256: '6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b'
+    sourceSha256: '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87'
   })
 });
 
