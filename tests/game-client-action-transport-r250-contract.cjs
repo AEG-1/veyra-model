@@ -5504,7 +5504,14 @@ async function main() {
       ...unit,
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      // Explicit test-only mechanic inputs satisfy the maintained
+      // deterministic forecast contract; these neutral values are not
+      // source observations or a R509 evidence claim.
       chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
