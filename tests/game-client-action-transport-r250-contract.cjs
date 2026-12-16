@@ -8459,11 +8459,10 @@ async function main() {
   // boundary: retain its R244 sidecar before the page Engine-input callback.
   // A callback may mutate its raw payload object, but that replacement must
   // not become the inventory consumed by R420/R385/R423 or the Native catalog.
+  // Since Revive's prior-shield/owner-turn inputs remain unresolved, the
+  // complete inventory must fail closed rather than selecting a legal sibling.
   {
     const payload = structuredClone(currentGetRevive.payload);
-    // Keep a legitimate independently legal sibling in the pre-callback set:
-    // it must remain selectable even though the raw Revive descriptor is later
-    // rewritten to duplicate Slash.
     payload.me.skills.push({
       id: 'live-slash-before-callback',
       name: 'Slash',
@@ -8477,7 +8476,8 @@ async function main() {
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     let observedInventoryNames = null;
     let observedNativeInventoryNames = null;
-    const result = await actionTransport.runGameClientEngineTurn({
+    let incompleteLegalSetError = null;
+    await assert.rejects(actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8515,28 +8515,31 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    });
+    }), error => {
+      incompleteLegalSetError = error;
+      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+        && error.runtimeSkillCount === 2
+        && Array.isArray(error.unresolvedSkillNames)
+        && error.unresolvedSkillNames.includes('Revive')
+        && error.emptySetHasExplicitExclusions === false;
+    }, 'an unresolved inventoried Revive blocks the whole decision even when Slash is legal');
     assert.equal(descriptor.name, 'Slash',
       'the fixture proves the page callback did mutate the raw descriptor');
     assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
       'R244 preserves the exact pre-callback rows instead of rereading the duplicate-name raw response');
-    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
-      'Native R420/R385 consume the same pre-callback inventory observation');
-    assert.equal(result.status, 'shadow_only');
-    assert.ok(result.legalActionCount > 0,
-      'the independent source-observed Slash sibling remains available while Revive retains its prior-shield/clock blocker');
-    assert.ok(result.chosenAction,
-      'the chooser selects only from the pre-callback legal sibling set');
-    assert.equal(result.submission.requestSent, false);
+    assert.equal(observedNativeInventoryNames, null,
+      'Native rejects the incomplete inventory before it can return a candidate list');
+    assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive'],
+      'the unresolved Revive disposition remains visible instead of being converted to an exclusion');
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
-    }, 'the page callback mutation cannot replace source inventory or reach live submission');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'pre-callback inventory reuse must not weaken complete-set abstention or reach submission');
   }
 
   // A descriptor removed from the mutable raw response after R244 capture
   // remains present in the sealed same-response inventory. The Native catalog
   // must use the complete pre-callback set rather than a smaller callback-mutated
-  // copy, then preserve ordinary candidate/decision behavior under the write lock.
+  // copy, and must still abstain while the retained Revive row is unresolved.
   {
     const payload = structuredClone(currentGetRevive.payload);
     payload.me.skills.push({
@@ -8551,7 +8554,8 @@ async function main() {
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     let observedInventoryNames = null;
     let observedNativeInventoryNames = null;
-    const result = await actionTransport.runGameClientEngineTurn({
+    let incompleteLegalSetError = null;
+    await assert.rejects(actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8583,22 +8587,24 @@ async function main() {
           throw new Error('shadow release lock must prevent submission');
         }
       }
-    });
+    }), error => {
+      incompleteLegalSetError = error;
+      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+        && error.runtimeSkillCount === 2
+        && Array.isArray(error.unresolvedSkillNames)
+        && error.unresolvedSkillNames.includes('Revive')
+        && error.emptySetHasExplicitExclusions === false;
+    }, 'removing a raw inventory row after capture cannot hide unresolved Revive');
     assert.equal(payload.me.skills.length, 1,
       'the fixture proves that the page callback removed the raw Slash row');
     assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
       'the normalizer-owned R244 sidecar retains the complete pre-callback inventory');
-    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
-      'Native inventory reconciliation uses the same unshrunk pre-callback set');
-    assert.equal(result.status, 'shadow_only');
-    assert.ok(result.legalActionCount > 0,
-      'the source-observed Slash sibling remains available after the callback removes it from the raw payload');
-    assert.ok(result.chosenAction,
-      'the selected action comes from the complete pre-callback inventory candidate set');
-    assert.equal(result.submission.requestSent, false);
+    assert.equal(observedNativeInventoryNames, null,
+      'Native rejects the incomplete inventory before returning candidate metadata');
+    assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive']);
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
-    });
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'callback-side inventory removal must not bypass complete-set abstention or reach submission');
   }
 
   // Event-only R246 extraction must not re-read the display roster after
