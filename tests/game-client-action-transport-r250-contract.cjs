@@ -7090,8 +7090,14 @@ async function main() {
     });
     assert.ok(postCallbackMutation.state.me.skills.some(skill => skill.name === 'Revive'));
     assert.equal(Object.isFrozen(postCallbackMutation.state), true);
-    assert.equal(postCallbackMutation.legalActions.some(action => action.skill?.name === 'Revive'), true,
-      'the Native inventory/availability/target/envelope consumers use the original pre-callback R244 snapshot');
+    const sealedInventoryDisposition = postCallbackMutation.legalActions._nativeDecisionMetadata
+      .skillDispositionReport.find(row => row.skillName === 'Revive');
+    assert.ok(sealedInventoryDisposition,
+      'the Native catalog retains the original pre-callback Revive inventory row');
+    assert.equal(sealedInventoryDisposition.status, 'unresolved',
+      'the original Revive row remains visible and unresolved when prior shield-clock evidence is absent');
+    assert.equal(sealedInventoryDisposition.reasonCode, 'target_set_input_unknown',
+      'R423 consumes the same pre-callback R244 roster while retaining the unrelated missing prior-state blocker');
     assert.deepEqual(traps, { get: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0, has: 0 },
       'no Native consumer may inspect the callback-replaced raw me.skills graph');
   }
