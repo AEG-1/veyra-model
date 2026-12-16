@@ -597,6 +597,35 @@ assert.equal(r383AvoidanceDescriptor.version, 'r383-stun-avoidance-v1');
 const r383Description = r383AvoidanceDescriptor.createPolicy().describe();
 assert.equal(r383Description.targetStatusField, 'actor_observable_public.stunTurns');
 assert.equal(r383Description.unknownStatus, 'retained_as_unresolved_candidate_not_assumed_inactive');
+
+// R383 must also update sticky targeting when the prior legal target becomes
+// known stunned. The singleton first decision records the old target; on the
+// next decision, that target remains in the Engine legal list but is removed
+// from R383's preference subset, so the policy moves to the other legal target.
+const r383StickyPolicy = r383AvoidanceDescriptor.createPolicy();
+const r383StickyInitialInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-previous', position: 1, hp: 80, maxHP: 100, stunTurns: 0 }
+  ]
+});
+assert.equal(r383StickyPolicy.selectAction(r383StickyInitialInput), 'candidate:0',
+  'R383 must record the only current legal target as its previous target');
+const r383StickyPriorSnapshot = r383StickyPolicy.snapshotState();
+const r383NewlyStunnedInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-previous', position: 1, hp: 80, maxHP: 100, stunTurns: 2 },
+    { id: 'r383-alternative', position: 2, hp: 90, maxHP: 100, stunTurns: 0 }
+  ]
+});
+const r383StickyFork = r383AvoidanceDescriptor.createPolicy();
+r383StickyFork.restoreState(r383StickyPriorSnapshot);
+assert.equal(r383StickyFork.selectAction(r383NewlyStunnedInput), 'candidate:1',
+  'R383 must switch from its previous target when that target becomes known stunned and another legal target remains');
+assert.deepEqual(r383StickyPolicy.snapshotState(), r383StickyPriorSnapshot,
+  'advancing the R383 switch branch must not mutate the original sticky-target snapshot');
+assert.equal(r383StickyPolicy.selectAction(r383StickyInitialInput), 'candidate:0',
+  'the original R383 branch must retain its own previous target after another branch switches');
+
 const r383KnownAlternativesInput = makeR382Input({
   targetRows: [
     { id: 'r383-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3 },
