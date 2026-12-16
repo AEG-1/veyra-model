@@ -166,10 +166,23 @@ function evaluateTerminalState(input = {}) {
       'winnerSide'
     );
   }
+  if (explicitDraw === true && matchEnded !== true) {
+    throw terminalInputError(
+      'explicitDraw true requires matchEnded true',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'explicitDraw'
+    );
+  }
 
   if (matchEnded === true) {
     const knownWinner = winnerSide === 'ally' || winnerSide === 'enemy';
-    if (explicitDraw === true && knownWinner) throw new TypeError('A confirmed draw cannot also have a winning side');
+    if (explicitDraw === true && knownWinner) {
+      throw terminalInputError(
+        'A confirmed draw cannot also have a winning side',
+        'ENGINE_TERMINAL_INPUT_INVALID',
+        'winnerSide'
+      );
+    }
     return {
       terminal: true,
       reason: explicitDraw ? 'captured_match_draw' : 'captured_match_terminal',

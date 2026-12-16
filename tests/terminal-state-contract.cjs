@@ -505,6 +505,24 @@ assert.throws(() => evaluateTerminalState({
   matchEnded: true,
   winnerSide: 'ally',
   explicitDraw: true
-}), /cannot also have a winning side/);
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'winnerSide');
+
+assert.throws(() => evaluateTerminalState({
+  combatants: activeRoster,
+  explicitDraw: true
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'explicitDraw');
+assert.throws(() => evaluateTerminalState({
+  combatants: activeRoster,
+  matchEnded: false,
+  explicitDraw: true
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'explicitDraw');
+assert.equal(evaluateTerminalState({
+  combatants: activeRoster,
+  matchEnded: false,
+  explicitDraw: false
+}).terminal, false);
 
 process.stdout.write('Plan 07 terminal predicate and terminal outcome resolver contract passed\\n');
