@@ -10,6 +10,22 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'dist/veyra-shadow-controller-r508.user.js');
+const MATCHMAKING_API_FIXTURE = Object.freeze({
+  createUnattendedMatchmakingController() {
+    return Object.freeze({
+      start() { return false; },
+      stop() { return false; },
+      getStatus() {
+        return Object.freeze({
+          status: 'adapter_unavailable',
+          adapterAvailable: false,
+          enabled: false
+        });
+      }
+    });
+  }
+});
+
 execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')], {
   cwd: ROOT,
   stdio: 'pipe'
@@ -383,11 +399,13 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
-    __VEYRA_STATUS_PANEL_R508: panelApi
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.ok(client, 'the maintained entry mounts the panel client against the host');
+  assert.ok(client, 'the maintained entry mounts the panel client against the host (bootstrap='
+    + (body.children[0]?.attributes?.['data-veyra-bootstrap-status'] || 'no-fallback') + ')');
   const pin = { pageUserId: '4401', myBattleSide: 'ally' };
   const validPayload = () => ({
     me: { user_id: 4401 },
@@ -511,7 +529,8 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
-    __VEYRA_STATUS_PANEL_R508: panelApi
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
@@ -593,6 +612,7 @@ function exercisePagehideStopsShadowSession() {
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener(name, callback, options) {
       listeners.set(name, { callback, once: options?.once === true });
     },
@@ -653,7 +673,8 @@ function exerciseLifecycleMethodAccessorBoundary() {
     },
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
-    }
+    },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   };
   Object.defineProperty(sandbox, 'addEventListener', {
     configurable: true,
@@ -703,6 +724,7 @@ function exerciseLifecycleMethodPrototypeWalkBounded() {
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
     },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     __VEYRA_LIFECYCLE_COUNTERS: counters
   };
   const context = vm.createContext(sandbox);
@@ -780,6 +802,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener(name, callback, options) {
       listeners.set(name, { callback, once: options?.once === true });
     },
@@ -849,6 +872,7 @@ function exerciseRemoveLifecycleMethodAccessorBoundary() {
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
     },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener() { addCalls += 1; }
   };
   Object.defineProperty(sandbox, 'removeEventListener', {

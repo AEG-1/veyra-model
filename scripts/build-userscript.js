@@ -21,7 +21,8 @@ const PROVENANCE_PATHS = Object.freeze([
   'scripts/build-userscript.js',
   'src/userscript/entry.js',
   'ui/src/browser-shadow-host.mjs',
-  'ui/src/panel.mjs'
+  'ui/src/panel.mjs',
+  'ui/src/unattended_matchmaking_controller.mjs'
 ]);
 
 function readSource(relativePath) {
@@ -83,6 +84,10 @@ function buildUserscript() {
     'ui/src/panel.mjs',
     ['mountVeyraStatusPanel']
   );
+  const matchmakingModule = browserModuleExpression(
+    'ui/src/unattended_matchmaking_controller.mjs',
+    ['createUnattendedMatchmakingController']
+  );
   const entry = readSource('src/userscript/entry.js');
 
   const metadata = [
@@ -106,6 +111,8 @@ function buildUserscript() {
     "  Object.defineProperty(root, '__VEYRA_BROWSER_SHADOW_HOST_R508', { value: hostApi, configurable: true, enumerable: false, writable: false });",
     '  var panelApi = ' + panelModule + ';',
     "  Object.defineProperty(root, '__VEYRA_STATUS_PANEL_R508', { value: panelApi, configurable: true, enumerable: false, writable: false });",
+    '  var matchmakingApi = ' + matchmakingModule + ';',
+    "  Object.defineProperty(root, '__VEYRA_MATCHMAKING_CONTROLLER_R508', { value: matchmakingApi, configurable: true, enumerable: false, writable: false });",
     '})(globalThis);',
     entry
   ].join('\n\n');
@@ -152,6 +159,12 @@ function buildUserscript() {
         export: 'mountVeyraStatusPanel',
         embedded: true,
         isolation: 'Shadow DOM'
+      },
+      unattendedMatchmakingController: {
+        source: 'ui/src/unattended_matchmaking_controller.mjs',
+        export: 'createUnattendedMatchmakingController',
+        embedded: true,
+        pageAdapter: 'unavailable_without_approved_matchmaking_contract'
       }
     },
     engine: {
