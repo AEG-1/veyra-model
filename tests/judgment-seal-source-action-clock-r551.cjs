@@ -276,6 +276,159 @@ function combatant(id, side) {
   assert.equal(deadApplierScenario.initialState[1].effects[0].applierId, 'r551-inquisitor-applier');
 }
 
+// Native non-attack resolvers share the same applier-owned clock as attacks.
+// A captured Heal consumes only the acting source's pre-existing modifiers.
+{
+  function makeUnit(id, side, className, hp = 1000) {
+    return effects.makeCombatant({
+      id, side, class: className, maxHP: 1000, hp, shield: 0,
+      tokens: 20, tokensMax: 40
+    });
+  }
+
+  const applier = makeUnit('r553-native-heal-applier', 'ally', 'Cleric');
+  const healedAlly = makeUnit('r553-native-heal-recipient', 'ally', 'Paladin', 500);
+  const sealedEnemy = makeUnit('r553-native-heal-sealed-enemy', 'enemy', 'Warrior');
+  const unrelatedApplier = makeUnit('r553-native-heal-unrelated-applier', 'ally', 'Saint');
+
+  effects.applyTimedModifier(
+    sealedEnemy, 'damage_taken', 1.32, 1, 'Judgment Seal', applier.id
+  );
+  effects.applyTimedModifier(
+    sealedEnemy, 'outgoing_damage', 0.85, 2, 'long source modifier', applier.id
+  );
+  effects.applyTimedModifier(
+    sealedEnemy, 'crit_damage_add', -0.20, 2, 'unrelated source modifier', unrelatedApplier.id
+  );
+
+  let observedExpired = null;
+  const transition = api.nativeTransition.createNativeActionTransition({
+    publicEventProjector: ({ result }) => {
+      observedExpired = result.expiredSourceEffects;
+      return [];
+    }
+  });
+  const actionResult = transition(
+    [applier, healedAlly, sealedEnemy, unrelatedApplier],
+    {
+      actorId: applier.id,
+      skill: { name: 'Heal', kind: 'heal', cost: 5, ultimate: false },
+      targetId: healedAlly.id,
+      targetIds: [],
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 5,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      healMultiplier: 1,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    },
+    { rng: new api.triggers.RandomStream(553101) }
+  );
+
+  const after = new Map(actionResult.afterState.map(unit => [unit.id, unit]));
+  assert.equal(after.get(healedAlly.id).hp, 550,
+    'the built-in Native Heal resolver still performs its captured heal');
+  assert.equal(after.get(applier.id).tokens, 15);
+  assert.equal(after.get(sealedEnemy.id).effects.length, 2);
+  assert.equal(after.get(sealedEnemy.id).effects[0].source, 'long source modifier');
+  assert.equal(after.get(sealedEnemy.id).effects[0].turns, 1,
+    'a second applier-owned modifier decrements once after the same non-attack action');
+  assert.equal(after.get(sealedEnemy.id).effects[1].source, 'unrelated source modifier');
+  assert.equal(after.get(sealedEnemy.id).effects[1].turns, 2,
+    'an unrelated applier clock remains unchanged');
+  assert.equal(effects.activeDamageTakenModifier(after.get(sealedEnemy.id)), 1,
+    'the one-action Judgment Seal modifier expires after the applier Heal action');
+  assert.deepEqual(observedExpired, [{
+    targetId: sealedEnemy.id,
+    source: 'Judgment Seal',
+    key: 'damage_taken'
+  }], 'Native non-attack results expose the exact modifier expirations to the event projector');
+
+  assert.equal(sealedEnemy.effects[0].turns, 1,
+    'Native transition operates on a detached state and does not mutate the caller roster');
+}
+
+// A non-attack resolver may grant a timed modifier. The source action clock
+// must consume only rows that predate the action, not a newly granted effect.
+{
+  const applier = effects.makeCombatant({
+    id: 'r553-native-support-applier', side: 'ally', class: 'Cleric',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  const recipient = effects.makeCombatant({
+    id: 'r553-native-support-recipient', side: 'ally', class: 'Paladin',
+    maxHP: 1000, hp: 1000
+  });
+  const enemy = effects.makeCombatant({
+    id: 'r553-native-support-enemy', side: 'enemy', class: 'Warrior',
+    maxHP: 1000, hp: 1000
+  });
+  effects.applyTimedModifier(
+    recipient, 'damage_taken', 1.32, 1, 'pre-existing source modifier', applier.id
+  );
+
+  let observedExpired = null;
+  const transition = api.nativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      'Synthetic Support': ({ state, actor, target }) => {
+        effects.applyTimedModifier(
+          target, 'outgoing_damage', 1.10, 1, 'fresh support modifier', actor.id
+        );
+        return {
+          afterState: state,
+          uncertainty: [],
+          mutations: [{ unitId: target.id, fields: ['effects'] }]
+        };
+      }
+    },
+    publicEventProjector: ({ result }) => {
+      observedExpired = result.expiredSourceEffects;
+      return [];
+    }
+  });
+
+  const result = transition(
+    [applier, recipient, enemy],
+    {
+      actorId: applier.id,
+      skill: { name: 'Synthetic Support', kind: 'support', cost: 0, ultimate: false },
+      targetId: recipient.id,
+      targetIds: [],
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      }
+    },
+    { rng: new api.triggers.RandomStream(553102) }
+  );
+
+  const afterRecipient = result.afterState.find(unit => unit.id === recipient.id);
+  assert.equal(afterRecipient.effects.length, 1);
+  assert.equal(afterRecipient.effects[0].source, 'fresh support modifier');
+  assert.equal(afterRecipient.effects[0].turns, 1,
+    'a timed modifier created by this support action retains its full first-action duration');
+  assert.deepEqual(observedExpired, [{
+    targetId: recipient.id,
+    source: 'pre-existing source modifier',
+    key: 'damage_taken'
+  }], 'only the pre-action modifier is consumed');
+}
+
 console.log(
+  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; the applier action does; applier-death retention remains unresolved and is quarantined by R173'
+);console.log(
   'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; the applier action does; applier-death retention remains unresolved and is quarantined by R173'
 );
