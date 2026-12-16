@@ -757,7 +757,7 @@ function snapshotR824PolicyDescriptorValue(value, label, state = { nodes: 0 }, d
         || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
         || lengthDescriptor.value > 10000 || keys.length !== lengthDescriptor.value + 1
         || keys.some(key => key !== 'length' && (typeof key !== 'string'
-          || !/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= lengthDescriptor.value))) {
+          || !/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= lengthDescriptor.value))) {
       throw new TypeError(label + ' must be a dense ordinary array');
     }
     const result = [];
