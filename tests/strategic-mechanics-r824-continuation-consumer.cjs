@@ -513,13 +513,20 @@ const { performance } = require('node:perf_hooks');
 
 // Keep the original focused two-world consumer proof above, then exercise a
 // second independent root-reach dimension at integrated representative scale.
-// The Cartesian product preserves all four mechanics worlds and their exact
-// 10/8/5/4 root candidate denominators.
+// The benchmark uses a distinct, explicitly synthetic owner baseline: the
+// controlled actor's stronger attack is part of the one shared source state,
+// not a per-mechanics-world patch. This permits a real Slash to remove the
+// durable target within the unchanged 32-ply continuation while all four
+// mechanics worlds retain byte-identical controlled-side state.
+const scaleBaseState = structuredClone(baseScenario.initialState);
+const scaleRootActor = scaleBaseState.find(unit => String(unit.id) === actorId);
+if (!scaleRootActor) throw new Error('R824 scale baseline is missing its controlled actor');
+scaleRootActor.attackCore = 260000;
 const scaleHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
   matchId: 824,
   turnNo: 5,
   actorId,
-  baselineState: baseScenario.initialState,
+  baselineState: scaleBaseState,
   sourceCursor: {
     sinceLogId: 200,
     lastLogId: 201,
@@ -739,7 +746,10 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
         hp: 380000,
         maxHP: 380000,
         opponentAttackCore: 1000,
-        controlledSideStatePreserved: true
+        sharedControlledActorAttackCore: 260000,
+        slashDamageBeforeTargetModifiers: 130000,
+        maximumOwnerActionsWithinHorizon: 4,
+        controlledSideStatePreservedAcrossMechanicsWorlds: true
       }
     },
     dimensions: {
