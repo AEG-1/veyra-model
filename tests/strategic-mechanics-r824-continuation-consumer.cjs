@@ -80,6 +80,16 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+// Match the maintained R824 continuation fixture: preserve one durable
+// opposing responder so each forced root-target branch can reach a later
+// controlled-actor decision, while the other living target slots remain in
+// the world and can still produce a terminal match outcome.
+const designatedResponder = baseScenario.initialState.find(unit =>
+  String(unit.id) === 'enemy-paladin-1');
+assert.ok(designatedResponder);
+designatedResponder.hp = 1000000000;
+designatedResponder.maxHP = 1000000000;
+designatedResponder.alive = true;
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
