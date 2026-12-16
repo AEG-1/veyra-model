@@ -263,15 +263,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 286195,
-      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
+      "bytes": 293726,
+      "sha256": "42555249f0c782a1ff8de7b5e8bc1ee2c24c2506550e8cd99052e82a266c7b99"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 154593,
-      "sha256": "0e6d76746beef6b9230d7e36468dbf3325ea0ddcc040a32a01d4767b5932d74f"
+      "bytes": 157369,
+      "sha256": "2cb6cbb96bd341ca9a0b31381a8e2b0682fab3251b7bcb6171d5463d6ac52d2a"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -368,8 +368,8 @@
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
-      "bytes": 13063,
-      "sha256": "8e70fdc9cf9ead9c9818f5f422a69fe5f4e45144aa43f7cb87b1e3705a3a7d45"
+      "bytes": 18651,
+      "sha256": "5fd9410dee70fca5dce1fe792bdc8263c05c1bee1c45af80f8eeae67ad2623e8"
     },
     {
       "id": "src/strategy/engine_simulator_identity.js",
