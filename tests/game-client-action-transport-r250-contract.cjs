@@ -8527,10 +8527,12 @@ async function main() {
       'the fixture proves the page callback did mutate the raw descriptor');
     assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
       'R244 preserves the exact pre-callback rows instead of rereading the duplicate-name raw response');
-    assert.equal(observedNativeInventoryNames, null,
-      'Native rejects the incomplete inventory before it can return a candidate list');
+    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
+      'Native receives the same complete pre-callback inventory, including unresolved Revive');
     assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive'],
       'the unresolved Revive disposition remains visible instead of being converted to an exclusion');
+    assert.equal(incompleteLegalSetError.emptySetHasExplicitExclusions, false,
+      'the unresolved Revive is not rewritten as an explicit exclusion');
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
     }, 'pre-callback inventory reuse must not weaken complete-set abstention or reach submission');
@@ -8599,9 +8601,11 @@ async function main() {
       'the fixture proves that the page callback removed the raw Slash row');
     assert.deepEqual(observedInventoryNames, ['Revive', 'Slash'],
       'the normalizer-owned R244 sidecar retains the complete pre-callback inventory');
-    assert.equal(observedNativeInventoryNames, null,
-      'Native rejects the incomplete inventory before returning candidate metadata');
+    assert.deepEqual(observedNativeInventoryNames, ['Revive', 'Slash'],
+      'Native receives the same complete pre-callback inventory even after the raw Slash row is removed');
     assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive']);
+    assert.equal(incompleteLegalSetError.emptySetHasExplicitExclusions, false,
+      'the retained unresolved Revive is not converted into an explicit exclusion');
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
     }, 'callback-side inventory removal must not bypass complete-set abstention or reach submission');
