@@ -371,7 +371,12 @@ function candidateContractIdentity(action) {
   delete material.actionId;
   delete material.legalityEvidence;
   delete material.tokenTransitionEvidence;
-  delete material.evidence;
+  delete material.currentViewerSkillDescriptor;
+  delete material.providerCallbackBinding;
+  delete material.decisionBinding;
+  if (material.skill && typeof material.skill === 'object') {
+    delete material.skill.costEvidence;
+  }
   delete material.outcomeStatus;
   delete material.outcomeReasonCode;
   delete material.outcomeUnresolvedInputs;
