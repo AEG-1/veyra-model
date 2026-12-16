@@ -1914,6 +1914,7 @@ async function runGameClientEngineTurn({
   let worldCandidateActionsByExecution = new Map();
   let worldCandidateAnalysisEnabled = false;
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
+  let hypothesisAnalysisStage = 'not_started';
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
       throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
@@ -1923,6 +1924,7 @@ async function runGameClientEngineTurn({
       // The action-turn response has already passed exact match/turn/own-actor
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
+      hypothesisAnalysisStage = 'source_projection';
       const observed = extractLiveCombatStatObservationsResearch246(payload, {
         sinceLogId,
         includeRosterState: false
@@ -2013,6 +2015,7 @@ async function runGameClientEngineTurn({
         supportObservationCount: observed.supportObservations.length,
         unmatchedLogRows: observed.logRows.filter(row => !row.hasDetails).length
       };
+      hypothesisAnalysisStage = 'hypothesis_provider';
       const hypothesisSet = await hypothesisAnalysisProvider({
         matchId: matchIdentity.matchId,
         turnNo: turn.turnNo,
@@ -2033,6 +2036,7 @@ async function runGameClientEngineTurn({
         && hypothesisSet.coverage.unmodeledMechanics.length > 0;
       if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
         worldCandidateAnalysisEnabled = true;
+        hypothesisAnalysisStage = 'per_world_candidate_enumeration_and_scoring';
         const baselineInventory = nativeDecisionMetadata.runtimeInventory;
         const baselineProviderBinding = nativeDecisionMetadata.decisionBinding;
         const perWorldCandidateProvider = ({ initialState, worldIndex }) => {
@@ -2101,6 +2105,7 @@ async function runGameClientEngineTurn({
           scenarioScoreBasis: hypothesisScoreBasis,
           sourceCursorStatus: liveEventSummary.cursor.status
         };
+        hypothesisAnalysisStage = 'recommendation_binding';
         const recommendation = rankedAnalysis.recommendation;
         if (typeof recommendation.candidateHandle === 'string') {
           const candidateRow = rankedAnalysis.rankedCandidates.find(row =>
@@ -2168,7 +2173,8 @@ async function runGameClientEngineTurn({
       const coverageIncomplete = error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
       liveHypothesisAnalysisStatus = {
         status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
-        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
+        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED',
+        stage: hypothesisAnalysisStage
       };
       if (worldCandidateAnalysisEnabled) {
         chosen = null;
@@ -2187,6 +2193,17 @@ async function runGameClientEngineTurn({
       } else if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
+  }
+  if (hypothesisAnalysisProvider != null && !worldCandidateAnalysisEnabled
+      && liveHypothesisAnalysisStatus.status === 'no_actionable_hypothesis_worlds') {
+    if (!baselineCandidateSetComplete) {
+      fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'the baseline action set is incomplete and no actionable mechanics-world candidate enumeration repaired it');
+    }
+    if (legalActions.length === 0) {
+      fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+        'the current viewer has no legal candidates and no actionable mechanics world proposes a candidate');
+    }
   }
   if (chosen == null) {
     if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
