@@ -206,6 +206,76 @@ async function main() {
   assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
     'R244 carries the raw alive flag representation into the native target contract');
 
+  const bridgeTauntState = fields => {
+    const payload = battlePayload();
+    Object.assign(payload.teams.ally.players_by_num['1'], fields);
+    return gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }).roster.find(unit => unit.id === 'game-client:ally:1');
+  };
+  const activeTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
+  });
+  assert.deepEqual([
+    activeTaunt.tauntTurnsRemaining, activeTaunt.tauntSkipNextOwnerEnd, activeTaunt.tauntSource
+  ], [1, false, 'Taunt'],
+  'R244 must preserve a complete caster-owned Taunt tuple without rewriting its clock or latch');
+  assert.deepEqual([
+    activeTaunt.sourceFieldStates.tauntTurnsRemaining,
+    activeTaunt.sourceFieldStates.tauntSkipNextOwnerEnd,
+    activeTaunt.sourceFieldStates.tauntSource
+  ], ['number_positive', 'boolean_false', 'nonempty_string']);
+  const empoweredTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: true, tauntSource: 'Rampage Howl'
+  });
+  assert.deepEqual([
+    empoweredTaunt.tauntTurnsRemaining, empoweredTaunt.tauntSkipNextOwnerEnd,
+    empoweredTaunt.tauntSource
+  ], [2, true, 'Rampage Howl'],
+  'R244 must preserve the supported two-owner-action Rampage Howl Taunt state');
+  const expiredTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+  });
+  assert.deepEqual([
+    expiredTaunt.tauntTurnsRemaining, expiredTaunt.tauntSkipNextOwnerEnd, expiredTaunt.tauntSource
+  ], [0, false, null],
+  'R244 must preserve the explicit expired Taunt tuple, including its null source');
+  const partialTaunt = bridgeTauntState({ tauntTurnsRemaining: 1 });
+  assert.deepEqual([
+    Object.hasOwn(partialTaunt, 'tauntTurnsRemaining'),
+    Object.hasOwn(partialTaunt, 'tauntSkipNextOwnerEnd'),
+    Object.hasOwn(partialTaunt, 'tauntSource')
+  ], [false, false, false],
+  'R244 must not complete a partial Taunt tuple from per-field Engine defaults');
+  assert.deepEqual([
+    partialTaunt.sourceFieldStates.tauntTurnsRemaining,
+    partialTaunt.sourceFieldStates.tauntSkipNextOwnerEnd,
+    partialTaunt.sourceFieldStates.tauntSource
+  ], ['number_positive', 'absent', 'absent'],
+  'R244 must retain exact partial source-field knowledge while withholding the atomic tuple');
+  const malformedTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 3, tauntSkipNextOwnerEnd: 'false', tauntSource: 'Taunt'
+  });
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntTurnsRemaining'), false);
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntSkipNextOwnerEnd'), false);
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntSource'), false,
+    'out-of-range clocks and malformed latch values must not enter the Engine tuple');
+  const accessorTauntPayload = battlePayload();
+  let tauntGetterCalls = 0;
+  Object.defineProperty(accessorTauntPayload.teams.ally.players_by_num['1'], 'tauntSource', {
+    enumerable: true, configurable: true,
+    get() { tauntGetterCalls += 1; return 'Taunt'; }
+  });
+  const accessorTaunt = gameClientState.buildGameClientNativeEngineInput({
+    payload: accessorTauntPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }).roster.find(unit => unit.id === 'game-client:ally:1');
+  assert.equal(tauntGetterCalls, 0,
+    'R244 must never execute an accessor while inspecting the Taunt tuple');
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntTurnsRemaining'), false);
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntSkipNextOwnerEnd'), false);
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntSource'), false);
+  assert.equal(accessorTaunt.sourceFieldStates.tauntSource, 'accessor');
+
   // Party-wide permissions are separate from the owner's personal turn.
   // The approved GET-only current-client receipt does not establish a JSON
   // viewer object or values for these flags; only exact boolean fields in a

@@ -867,6 +867,41 @@ for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSourc
     'the logged target must not be assigned inferred Taunt aura state: ' + field);
 }
 
+const observedTauntRoster = structuredClone(roster);
+const observedTauntCaster = observedTauntRoster.find(unit => unit.id === 'rogue-1');
+assert.ok(observedTauntCaster);
+Object.assign(observedTauntCaster, {
+  tauntTurnsRemaining: 1,
+  tauntSkipNextOwnerEnd: false,
+  tauntSource: 'Taunt'
+});
+observedTauntCaster.sourceFieldStates = {
+  ...observedTauntCaster.sourceFieldStates,
+  tauntTurnsRemaining: 'number_positive',
+  tauntSkipNextOwnerEnd: 'boolean_false',
+  tauntSource: 'nonempty_string'
+};
+const tauntWithObservedCasterState = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: observedTauntRoster, eventEvidence: tauntEvidence
+});
+assert.equal(tauntWithObservedCasterState.coverage.hypothesisGroupCount, 0);
+assert.equal(tauntWithObservedCasterState.coverage.generatedScenarioCount, 1);
+const tauntCasterInWorld = tauntWithObservedCasterState.scenarios[0].initialState
+  .find(unit => unit.id === 'rogue-1');
+assert.deepEqual([
+  tauntCasterInWorld.tauntTurnsRemaining,
+  tauntCasterInWorld.tauntSkipNextOwnerEnd,
+  tauntCasterInWorld.tauntSource
+], [1, false, 'Taunt'],
+'R267 must preserve an observed caster-owned Taunt tuple while keeping its event lifecycle unresolved');
+const loggedTargetInWorld = tauntWithObservedCasterState.scenarios[0].initialState
+  .find(unit => unit.id === 'warrior-2');
+for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+  assert.equal(Object.hasOwn(loggedTargetInWorld, field), false,
+    'a logged target must not inherit the caster-owned Taunt tuple: ' + field);
+}
+
+
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 1);
 assert.equal(poisonOnly.coverage.generatedScenarioCount, 2);
