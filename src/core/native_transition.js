@@ -722,6 +722,15 @@ const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
 // 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
 // fields + alive. Keep this consumer ceiling aligned with that producer.
 const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
+// Combatant records carry the full Engine simulation state as well as the
+// bounded R246 mechanic sidecar. Keep a wider but finite outer reflection
+// envelope; only the fixed mechanic/source fields below receive descriptors.
+const NATIVE_COMBATANT_MAX_KEYS = 128;
+const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
+  ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS),
+  'chaosMarks',
+  'sourceFieldStates'
+]);
 
 function nativeMechanicStateFailure(field, reason) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
@@ -739,11 +748,38 @@ function validateNativeMechanicState(roster) {
       nativeMechanicStateFailure('roster', 'unit_not_record');
     }
 
-    let descriptors;
+    let ownKeys;
     try {
-      descriptors = Object.getOwnPropertyDescriptors(unit);
+      ownKeys = Reflect.ownKeys(unit);
     } catch (_reflectionError) {
       nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+    // Check the complete caller-reported key list before asking for any
+    // per-key descriptor. Combatants are larger than the 22-field R246
+    // sidecar, but must still fit within a fixed reflection envelope.
+    if (ownKeys.length > NATIVE_COMBATANT_MAX_KEYS) {
+      nativeMechanicStateFailure('roster', 'too_many_members');
+    }
+    if (ownKeys.some(key => typeof key !== 'string' || key.length > 128)) {
+      nativeMechanicStateFailure('roster', 'invalid_member');
+    }
+    const ownKeySet = new Set(ownKeys);
+    const descriptors = Object.create(null);
+    // Only fields consumed by this validator are reflected, exactly once.
+    // The rest of the detached combatant record is handled by the Engine's
+    // ordinary clone/semantic boundaries after this bounded preflight.
+    for (const field of NATIVE_COMBATANT_MECHANIC_FIELDS) {
+      if (!ownKeySet.has(field)) continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        nativeMechanicStateFailure(field, 'reflection_failure');
+      }
+      if (!descriptor) {
+        nativeMechanicStateFailure(field, 'descriptor_missing');
+      }
+      descriptors[field] = descriptor;
     }
 
     const values = Object.create(null);
