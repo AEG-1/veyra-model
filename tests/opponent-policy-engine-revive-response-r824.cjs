@@ -1033,6 +1033,25 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
   const input = structuredClone(reviveTargetChoiceInput);
   const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
   const target = input.observation.units[targetIndex];
+  const detachedUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(detachedUnit, 'public', {
+    value: target.public,
+    enumerable: false
+  });
+  input.observation.units[targetIndex] = detachedUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-nonenumerable-public-wrapper',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  assert.equal(policy.selectAction(input), 'candidate:1',
+    'a non-enumerable own-data public wrapper may establish ordinary HP/alive fields, matching R376 attack-target semantics');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
   let nestedGetterCalls = 0;
   const publicState = { alive: false };
   Object.defineProperty(publicState, 'hp', {
