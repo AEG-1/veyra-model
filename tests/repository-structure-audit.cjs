@@ -112,7 +112,16 @@ assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must no
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
 assert.ok(operatingPlan.includes('**Live action eligibility:** stale/mismatched/malformed/ambiguous state'));
-assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit that action'));
+assert.ok(operatingPlan.includes('Missing game-mechanic semantics are not a blanket stop'),
+  'hypothesis-derived candidate generation and legality inference must remain part of live decision-making');
+assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'),
+  'the policy may submit an inferred candidate when operational runtime safeguards pass');
+assert.ok(operatingPlan.includes('actual required server permission flags'),
+  'actual platform permissions remain an independent live-write safeguard');
+assert.ok(operatingPlan.includes('Each world starts from the same current state but may derive its **own candidate set**'),
+  'hypothesis worlds may generate different candidate sets');
+assert.ok(agentInstructions.includes('**Hypothesis-driven candidates:**'));
+assert.ok(agentInstructions.includes('**Operational authority remains separate:**'));
 assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
 assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
 assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
