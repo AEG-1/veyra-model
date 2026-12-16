@@ -1328,6 +1328,13 @@ assert.equal(baseline.initialState[0].side, 'ally',
   assert.equal(expiryWorld.engineTransitions[0].transition, 'expire_on_applier_death');
   assert.equal(expiryWorld.engineTransitions[0].evidenceClass, 'simulator_assumption');
   assert.deepEqual(expiryWorld.engineTransitions[0].evidenceRefs, evidenceRefs);
+  for (const world of [baselineWorld, expiryWorld]) {
+    assert.throws(
+      () => runner.runEngineSelfPlayMatch({ scenario: world }),
+      error => error?.code === 'R267_SCENARIO_TRANSITIONS_UNSUPPORTED_BY_ENGINE_SELF_PLAY',
+      'R557 self-play must reject transition worlds until it records their typed transition/evidence provenance'
+    );
+  }
   const unsupportedTransition = R267.buildHypothesisCompletionSetR267({
     hypothesisSetId: 'r267-unsupported-engine-transition',
     baselineScenario,

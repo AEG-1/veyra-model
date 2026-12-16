@@ -3083,6 +3083,13 @@ function runEngineSelfPlayMatch({
   attackPreviewResolver = resolveDeterministicAttackPreview
 } = {}) {
   validateScenario(scenario, 0);
+  if (scenario.engineTransitions?.length) {
+    const error = new Error(
+      'runEngineSelfPlayMatch cannot execute hypothesis-only Engine transitions; use the hypothesis-aware counterfactual runner'
+    );
+    error.code = 'R267_SCENARIO_TRANSITIONS_UNSUPPORTED_BY_ENGINE_SELF_PLAY';
+    throw error;
+  }
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required');
   if (typeof attackPreviewResolver !== 'function') throw new TypeError('attackPreviewResolver must be a function');
   requireText(legalActionProviderId, 'legalActionProviderId');
