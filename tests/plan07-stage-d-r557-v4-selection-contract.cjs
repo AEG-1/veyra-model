@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const ROOT = path.resolve(__dirname, '..');
 process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
 global.nativeRequire = require;
 global.__nativeRequire = require;
@@ -62,4 +64,26 @@ assert.throws(() => selectionRunner.validateSelectionSeedInventory({
   ...manifest,
   seeds: manifest.seeds.filter(row => row.splitPartition !== 'training')
 }, lock, runtime), /seed inventory|partition counts|manifest/i);
+assert.equal(selectionRunner.ATTEMPT_SCHEMA,
+  'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1');
+assert.equal(selectionRunner.RECEIPT_SCHEMA,
+  'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1');
+
+// The dedicated v4 command rejects implicit partition reads and malformed
+// commands before any attempt marker or selection-root generation.
+const selectionCli = path.join(ROOT, 'scripts/run_stage_d_model_selection_r557_v4.js');
+const implicitSelection = spawnSync(process.execPath, [selectionCli], {
+  cwd: ROOT, encoding: 'utf8', timeout: 15000
+});
+assert.equal(implicitSelection.error, undefined);
+assert.equal(implicitSelection.status, 2);
+assert.match(implicitSelection.stderr, /requires an explicit/i);
+
+const malformedSelection = spawnSync(process.execPath, [selectionCli, '--not-a-command'], {
+  cwd: ROOT, encoding: 'utf8', timeout: 15000
+});
+assert.equal(malformedSelection.error, undefined);
+assert.equal(malformedSelection.status, 1);
+assert.match(malformedSelection.stderr, /R494_MODEL_SELECTION_ARGUMENT_INVALID/);
+
 process.stdout.write('R557 v4 model-selection prerequisite contract passed\n');

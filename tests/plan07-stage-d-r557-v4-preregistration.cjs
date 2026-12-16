@@ -55,6 +55,12 @@ assert.equal(new Set(generatedTrainingRoots.map(root => root.clusterId)).size, 2
 assert.ok(generatedTrainingRoots.every(root =>
   root.seedEntry.splitPartition === 'training'
   && root.rootGeneratorVersion === 'r557.4'));
+assert.ok(generatedTrainingRoots.every(root =>
+  root.initialState.every(unit => unit.tokens === 40 && unit.tokensMax === 40)),
+'v4 preserves the exact 40/40 v3 match-start token baseline');
+assert.ok(generatedTrainingRoots.every(root =>
+  root.sourceRootReceipt.schema === RootSource.getReceiptSchemas('r557.4').sourceReceipt),
+'v4 source roots use their own receipt schema');
 
 const generatedV3Training = v3Manifest.seeds.filter(row => row.splitPartition === 'training')
   .map(row => RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: 'r557.3' }));

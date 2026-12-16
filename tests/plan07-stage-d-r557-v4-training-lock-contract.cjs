@@ -1,7 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const ROOT = path.resolve(__dirname, '..');
 process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
 global.nativeRequire = require;
 global.__nativeRequire = require;
@@ -28,8 +32,12 @@ assert.equal(lock.dataAccess.productionSubmission, false);
 for (const file of [
   'config/engine-module-inventory.json',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
+  'scripts/run_stage_d_training.js',
   'scripts/run_stage_d_training_r557_v4.js',
-  'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs'
+  'scripts/run_stage_d_model_selection.js',
+  'scripts/run_stage_d_model_selection_r557_v4.js',
+  'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
+  'tests/plan07-stage-d-r557-v4-selection-contract.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
@@ -38,5 +46,39 @@ assert.equal(second.lockSha256, lock.lockSha256,
   'v4 preregistration is deterministic for an unchanged source tree');
 assert.equal(lock.r557.trainingRootCount, 20,
   'manifest inventory is not evidence of valid rows; calibration preflight still requires >=12 actual distinct valid clusters');
+
+// Exercise the separate v4 CLI entry point. Lock writing/checking remain
+// preregistration-only; no-argument execution must not start training.
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-v4-lock-'));
+try {
+  const lockPath = path.join(tempDir, 'training-lock.json');
+  const runnerPath = path.join(ROOT, 'scripts/run_stage_d_training_r557_v4.js');
+  const write = spawnSync(process.execPath, [runnerPath, '--write-lock', lockPath], {
+    cwd: ROOT, encoding: 'utf8', timeout: 60000
+  });
+  assert.equal(write.error, undefined, 'v4 lock writer must spawn');
+  assert.equal(write.status, 0, 'v4 lock writer must succeed: ' + (write.stderr || write.stdout));
+  const written = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  assert.equal(written.schema, 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1');
+  assert.equal(written.lockSha256, lock.lockSha256);
+
+  const verify = spawnSync(process.execPath, [runnerPath, '--check-lock', '--lock-path', lockPath], {
+    cwd: ROOT, encoding: 'utf8', timeout: 60000
+  });
+  assert.equal(verify.error, undefined, 'v4 lock verifier must spawn');
+  assert.equal(verify.status, 0, 'v4 lock verifier must succeed: ' + (verify.stderr || verify.stdout));
+  const verified = JSON.parse(verify.stdout);
+  assert.equal(verified.schema, written.schema);
+  assert.equal(verified.lockSha256, written.lockSha256);
+
+  const implicit = spawnSync(process.execPath, [runnerPath], {
+    cwd: ROOT, encoding: 'utf8', timeout: 15000
+  });
+  assert.equal(implicit.error, undefined, 'v4 default invocation must spawn');
+  assert.equal(implicit.status, 2);
+  assert.match(implicit.stderr, /training execution is not implicit/i);
+} finally {
+  fs.rmSync(tempDir, { recursive: true, force: true });
+}
 
 process.stdout.write('R557 v4 training preregistration lock contract passed\n');
