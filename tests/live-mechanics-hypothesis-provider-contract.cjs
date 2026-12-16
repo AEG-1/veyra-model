@@ -683,6 +683,30 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assertRetainedActionCoverageFailure(formulaLessAttackBatch,
     'an attack log with details but no formula/attack observation');
 
+  // R246 groups support-family subtypes under one typed support-observation
+  // collection; the source log retains the original subtype. A formula-less
+  // heal with an attributable actor and skill is still countable.
+  const healActionSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  healActionSession(input);
+  const attributedHealBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'heal', hasDetails: true, hasFormula: false }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42,
+      actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'ally:2', side: 'ally' },
+      skill: { name: 'Blessed Recovery' }
+    }]
+  };
+  const afterAttributedHeal = healActionSession({
+    ...input, turnNo: 5, eventEvidence: attributedHealBatch
+  });
+  assert.equal(afterAttributedHeal.coverage.generatedScenarioCount, 4,
+    'an attributed R246 heal subkind counts as a protector action even when its formula is absent');
+
   const incompleteSupportBatch = {
     ...otherActorBatch,
     logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],

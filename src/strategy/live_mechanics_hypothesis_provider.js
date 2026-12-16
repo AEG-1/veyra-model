@@ -129,14 +129,17 @@ function reconcileAegisSessionActionRows({
     if (!kindField.valid) return null;
     const kind = kindField.value;
     if (kind === 'passive' || kind === 'status' || kind === 'advanced_resource') continue;
-    if (kind !== 'attack' && kind !== 'support') return null;
+    const observationKind = kind === 'attack' ? 'attack'
+      : ['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'].includes(kind)
+        ? 'support' : null;
+    if (observationKind == null) return null;
 
     const logIdField = readOwnDataValue(sourceRow, 'logId');
     const logId = logIdField.value;
     if (!logIdField.valid || !Number.isSafeInteger(logId)
         || logId <= cursor.sinceLogId || logId > cursor.lastLogId
         || actionLogsById.has(logId)) return null;
-    actionLogsById.set(logId, kind);
+    actionLogsById.set(logId, observationKind);
   }
 
   const recognizedAegisLogIds = new Set(recognizedAegisRows.map(row => row.logId));
