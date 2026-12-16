@@ -1159,6 +1159,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
         'R494_PRESELECTION_GATE_POLICY_IDENTITY_DUPLICATE');
     }
     const dispositions = [];
+    const summaryGroups = [];
     let readyInCell = 0;
     let candidateCountInCell = 0;
     for (const expected of expectedPolicies) {
@@ -1231,6 +1232,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
         readyPolicyCount += 1;
         readyInCell += 1;
         candidateCountInCell += group.candidates.length;
+        summaryGroups.push(group.descriptor);
         groupsByKey.delete(groupKey);
         dispositions.push({
           policyRole: expected.policyRole,
@@ -1281,6 +1283,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
         || summary.candidateCount !== candidateCountInCell
         || !Array.isArray(summary.policyGroups)
         || summary.policyGroups.length !== readyInCell
+        || !same(summary.policyGroups, summaryGroups)
         || summary.disposition !== (readyInCell ? 'CANDIDATE_SET_FROZEN' : 'NOT_RUN_NO_TRAINED_WPR_MODELS')) {
       fail('cell shortlist aggregate differs from its complete two-policy disposition set: ' + cellKey,
         'R494_PRESELECTION_GATE_CELL_AGGREGATE_MISMATCH');
