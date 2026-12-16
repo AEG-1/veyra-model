@@ -1139,13 +1139,18 @@ function generateActionValueRows({
               throw error;
             }
             trace = comparison.traces[row.traceIndex];
+            const fullBranchRow = comparison.rows?.[row.traceIndex];
+            const expectedTerminalEventId = `${row.branchId}:terminal`;
             if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
-                || !Array.isArray(trace.events) || trace.events.length === 0) {
-              const error = new Error(`terminal trace identity/final state missing for action ${ranked.actionKey}`);
+                || !Array.isArray(trace.events) || trace.events.length === 0
+                || !fullBranchRow || fullBranchRow.branchId !== row.branchId
+                || fullBranchRow.terminalEventId !== expectedTerminalEventId
+                || fullBranchRow.finalStateHash !== row.finalStateHash) {
+              const error = new Error(`terminal trace/full branch receipt identity missing or mismatched for action ${ranked.actionKey}`);
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
               throw error;
             }
-            terminalEvent = validatePrimaryActionTerminalTrace(row, trace, ranked.actionKey);
+            terminalEvent = validatePrimaryActionTerminalTrace(fullBranchRow, trace, ranked.actionKey);
             // Only after the final event is proven to be the terminal event
             // bound to this branch and final state may explicit unknownness be
             // classified as a candidate-level exclusion.
