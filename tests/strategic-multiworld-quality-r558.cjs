@@ -96,6 +96,54 @@ function referenceNdcgAtKOracle(predictedValues, referenceValues, requestedK) {
   return { ndcg: idcg === 0 ? 1 : dcg / idcg, effectiveK };
 }
 
+function rankingAgreementOracle(predictedValues, referenceValues) {
+  const predictedTopScore = Math.max(...predictedValues);
+  const referenceTopScore = Math.max(...referenceValues);
+  const predictedTop = predictedValues
+    .map((value, index) => value === predictedTopScore ? index : -1)
+    .filter(index => index >= 0);
+  const referenceTop = referenceValues
+    .map((value, index) => value === referenceTopScore ? index : -1)
+    .filter(index => index >= 0);
+  const intersectionCount = predictedTop.filter(index => referenceTop.includes(index)).length;
+  const unionCount = predictedTop.length + referenceTop.length - intersectionCount;
+
+  let comparable = 0;
+  let concordant = 0;
+  let predictionTies = 0;
+  let discordant = 0;
+  let referenceTies = 0;
+  for (let left = 0; left < predictedValues.length; left += 1) {
+    for (let right = left + 1; right < predictedValues.length; right += 1) {
+      const referenceDifference = referenceValues[left] - referenceValues[right];
+      if (referenceDifference === 0) {
+        referenceTies += 1;
+        continue;
+      }
+      comparable += 1;
+      const predictedDifference = predictedValues[left] - predictedValues[right];
+      if (predictedDifference === 0) predictionTies += 1;
+      else if (Math.sign(predictedDifference) === Math.sign(referenceDifference)) concordant += 1;
+      else discordant += 1;
+    }
+  }
+
+  return {
+    topChoiceAgreement: referenceTop.length === referenceValues.length
+      ? null : intersectionCount / unionCount,
+    predictedTopCandidateCount: predictedTop.length,
+    referenceTopCandidateCount: referenceTop.length,
+    topChoiceIntersectionCount: intersectionCount,
+    topChoiceUnionCount: unionCount,
+    pairwiseAgreement: comparable === 0 ? null : (concordant + 0.5 * predictionTies) / comparable,
+    pairwiseComparablePairCount: comparable,
+    pairwiseConcordantPairCount: concordant,
+    pairwisePredictionTiePairCount: predictionTies,
+    pairwiseDiscordantPairCount: discordant,
+    pairwiseReferenceTiePairCount: referenceTies
+  };
+}
+
 function makeFixtures(values = plannerUtilities) {
   const plannerCells = [];
   const referenceCells = [];
@@ -340,12 +388,20 @@ for (let cellIndex = 0; cellIndex < fixtures.multiWorldEvaluation.worldCells.len
     ndcg: result.ranking.perCell[cellIndex].ndcgAtK,
     effectiveK: result.ranking.perCell[cellIndex].effectiveK
   }, expectedPlannerNdcg);
+  const expectedPlannerAgreement = rankingAgreementOracle(plannerValues, referenceValues);
+  assert.deepEqual(Object.fromEntries(Object.keys(expectedPlannerAgreement).map(key => [
+    key, result.ranking.perCell[cellIndex][key]
+  ])), expectedPlannerAgreement);
   for (let comparisonIndex = 0; comparisonIndex < fixtures.comparisonEvaluations.length; comparisonIndex += 1) {
     const scores = fixtures.comparisonEvaluations[comparisonIndex].worldCells[cellIndex].candidateScores
       .map(row => row.score);
     const expected = referenceNdcgAtKOracle(scores, referenceValues, 2);
     const actual = result.comparisonEvaluations.evaluators[comparisonIndex].ranking.perCell[cellIndex];
     assert.deepEqual({ ndcg: actual.ndcgAtK, effectiveK: 2 }, expected);
+    const expectedAgreement = rankingAgreementOracle(scores, referenceValues);
+    assert.deepEqual(Object.fromEntries(Object.keys(expectedAgreement).map(key => [
+      key, actual[key]
+    ])), expectedAgreement);
   }
 }
 assert.equal(result.schema, Quality.RESULT_SCHEMA);
@@ -360,6 +416,14 @@ assert.equal(result.grid.enumeratedGridComplete, true);
 assert.equal(result.grid.fullWorldInventoryComplete, false);
 assert.equal(result.ranking.metric, 'NDCG@k');
 assert.equal(result.ranking.effectiveK, 2);
+assert.equal(result.ranking.topChoiceAgreement.metric, 'tie_aware_top_candidate_jaccard');
+assert.equal(result.ranking.topChoiceAgreement.summary.count, 3);
+assert.equal(result.ranking.topChoiceAgreement.informativeCellCount, 3);
+assert.equal(result.ranking.topChoiceAgreement.uninformativeCellCount, 1);
+assert.equal(result.ranking.pairwiseAgreement.metric,
+  'pairwise_accuracy_half_credit_for_prediction_ties');
+assert.equal(result.ranking.pairwiseAgreement.comparableCandidatePairCount, 8);
+assert.equal(result.ranking.pairwiseAgreement.referenceTieCandidatePairCount, 4);
 assert.equal(result.comparisonEvaluations.baselineCount, 1);
 assert.equal(result.comparisonEvaluations.ablationCount, 1);
 assert.equal(result.comparisonEvaluations.evaluators.length, 2);
@@ -477,6 +541,32 @@ comparisonEvaluatorReuse.comparisonEvaluations[0].id = plannerUtilityEvaluatorId
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(comparisonEvaluatorReuse),
   /distinct from the planner and independent reference evaluators/);
 
+const uninformativeReferenceCell = result.ranking.perCell[2];
+assert.equal(uninformativeReferenceCell.topChoiceAgreement, null,
+  'an all-tied reference has no top-choice preference');
+assert.equal(uninformativeReferenceCell.pairwiseAgreement, null,
+  'an all-tied reference has no orderable candidate pairs');
+assert.equal(uninformativeReferenceCell.pairwiseComparablePairCount, 0);
+assert.equal(result.ranking.perCell[3].topChoiceAgreement, 0.5,
+  'a two-way reference top tie receives partial Jaccard agreement when only one is predicted');
+
+const predictedTieValues = plannerUtilities.map(values => values.slice());
+predictedTieValues[0] = [10, 10, 5];
+const predictedTieResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(predictedTieValues),
+  k: 2
+});
+const predictedTieCell = predictedTieResult.ranking.perCell[0];
+assert.equal(predictedTieCell.topChoiceAgreement, 0.5,
+  'a two-candidate predicted top tie has half Jaccard overlap with a single reference winner');
+assert.equal(predictedTieCell.predictedTopCandidateCount, 2);
+assert.equal(predictedTieCell.pairwiseComparablePairCount, 3);
+assert.equal(predictedTieCell.pairwiseConcordantPairCount, 1);
+assert.equal(predictedTieCell.pairwisePredictionTiePairCount, 1);
+assert.equal(predictedTieCell.pairwiseDiscordantPairCount, 1);
+assert.equal(predictedTieCell.pairwiseAgreement, 0.5,
+  'a predicted pairwise tie receives half credit, with inversions still penalized');
+
 const tieValues = Array.from({ length: 4 }, () => [1, 1, 1]);
 const tieFixtures = makeFixtures(tieValues);
 const tieResult = Quality.evaluateStrategicMultiWorldQuality(tieFixtures);
@@ -485,5 +575,3 @@ assert.equal(tieResult.selectedCandidate.candidateHandle, null);
 assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
 assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
 assert.equal(tieFixtures.plannerResult.chosenAction, null);
-
-console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');
