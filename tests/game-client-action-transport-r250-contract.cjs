@@ -6303,10 +6303,10 @@ async function main() {
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
-      row.mechanic, row.recipientId, row.disposition, row.eventLogIds
+      row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
     ]), [
-      ['Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
-      ['Taunt', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]]
+      ['Poison', 'game-client:enemy:1', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
+      ['Taunt', 'game-client:enemy:1', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]]
     ]);
     assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario =>
       scenario.initialState.find(unit => unit.id === 'game-client:ally:2')?.poisonTurns), [0, 3],
