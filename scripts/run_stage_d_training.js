@@ -6,7 +6,22 @@ const crypto = require('node:crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const BUNDLE_PATH = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
-const ROOT_GENERATOR_VERSION = 'r557.3';
+const REQUESTED_PROTOCOL_VERSION = process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION || 'r557.3';
+if (!['r557.3', 'r557.4'].includes(REQUESTED_PROTOCOL_VERSION)) {
+  throw new TypeError('unsupported Stage D root protocol version: ' + REQUESTED_PROTOCOL_VERSION);
+}
+const ROOT_GENERATOR_VERSION = REQUESTED_PROTOCOL_VERSION;
+const IS_R557_V4 = ROOT_GENERATOR_VERSION === 'r557.4';
+const TRAINING_ROOT_COUNT = IS_R557_V4 ? 20 : 12;
+const TRAINING_LOCK_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1'
+  : 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
+const TRAINING_RECEIPT_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.training_run.r557_v4.v1'
+  : 'veyra.plan07.stage_d.training_run.r557_v3.v1';
+const TRAINING_RUN_SCOPE = IS_R557_V4
+  ? 'r557_v4_training_partition_only'
+  : 'r557_v3_training_partition_only';
 const TRAINING_SPLIT = 'training';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -321,10 +336,17 @@ function makePopulationContract(populationId, matchMode, policies) {
   };
   return Stack.R419.validatePopulationDomain(contract);
 }
-const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
-const DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');
+const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', IS_R557_V4
+  ? 'plan07_stage_d_training_run_lock_r557_v4.json'
+  : 'plan07_stage_d_training_run_lock_r557_v3.json');
+const DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH = path.join(ROOT, 'data', IS_R557_V4
+  ? 'plan07_stage_d_candidate_coverage_receipt_r489_v4.json'
+  : 'plan07_stage_d_candidate_coverage_receipt_r489.json');
 const CANDIDATE_COVERAGE_SCHEMA = 'veyra.plan07.stage_d.candidate_coverage_receipt.r489.v1';
-const CANDIDATE_COVERAGE_SCOPE = 'r557_v3_training_only';
+const CANDIDATE_COVERAGE_SCOPE = IS_R557_V4 ? 'r557_v4_training_only' : 'r557_v3_training_only';
+const CANDIDATE_COVERAGE_APPROVAL_SCOPE = IS_R557_V4
+  ? 'r557_v4_training_only_candidate_coverage'
+  : 'r557_v3_training_only_candidate_coverage';
 const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'src/entry/headless_automator_entry.js',
   'scripts/candidate_coverage_bridge.js',
@@ -446,6 +468,16 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'package-lock.json',
   '.github/workflows/plan07-stage-d-training.yml'
 ]);
+const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
+  ...LOCKED_SOURCE_PATHS,
+  'config/engine-module-inventory.json',
+  'data/plan07_simulator_root_seed_manifest_r557_v4.json',
+  'scripts/run_stage_d_training_r557_v4.js',
+  'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs'
+]);
+function lockedSourcePathsForProtocol() {
+  return IS_R557_V4 ? LOCKED_SOURCE_PATHS_V4 : LOCKED_SOURCE_PATHS;
+}
 function sha256File(relativePath) {
   const absolutePath = path.resolve(ROOT, relativePath);
   if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
@@ -457,8 +489,9 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
-  if (trainingSeeds.length !== 12) {
-    fail('training lock requires exactly 12 pinned R557 v3 training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
+  if (trainingSeeds.length !== TRAINING_ROOT_COUNT) {
+    fail('training lock requires exactly ' + TRAINING_ROOT_COUNT + ' pinned '
+      + ROOT_GENERATOR_VERSION + ' training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
   }
   const cells = [];
   for (const populationId of POPULATIONS) {
@@ -488,11 +521,11 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   if (new Set(actionFeatureNames).size !== actionFeatureNames.length) {
     fail('action feature schema has colliding feature names', 'STAGE_D_LOCK_ACTION_FEATURE_COLLISION');
   }
-  const sourceSha256 = Object.fromEntries(LOCKED_SOURCE_PATHS.map(relativePath => [
+  const sourceSha256 = Object.fromEntries(lockedSourcePathsForProtocol().map(relativePath => [
     relativePath, sha256File(relativePath)
   ]));
   const lockIdentityCore = {
-    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2',
+    schema: TRAINING_LOCK_SCHEMA,
     version: 1,
     frozenScope: 'training_only_development',
     protocolIdentity: {
@@ -828,7 +861,7 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
   const acceptedAt = typeof approval?.acceptedAt === 'string' ? Date.parse(approval.acceptedAt) : NaN;
   const expectedFields = [
     ['Decision', 'ACCEPTED'],
-    ['Scope', 'r557_v3_training_only_candidate_coverage'],
+    ['Scope', CANDIDATE_COVERAGE_APPROVAL_SCOPE],
     ['Receipt SHA-256', receiptSha256],
     ['Reviewed Stage D Identity SHA-256', binding.stageDLockIdentitySha256],
     ['Reviewed Stage D Protocol SHA-256', binding.stageDProtocolSha256],
@@ -1362,7 +1395,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
   }
   const approval = receipt.approval;
   if (!approval || approval.issueNumber !== 489 || approval.decision !== 'ACCEPTED'
-      || approval.scope !== 'r557_v3_training_only_candidate_coverage'
+      || approval.scope !== CANDIDATE_COVERAGE_APPROVAL_SCOPE
       || !isProjectReviewerLogin(approval.reviewerLogin)
       || approval.reviewedReceiptSha256 !== receipt.receiptSha256
       || approval.reviewedStageDIdentitySha256 !== binding.stageDLockIdentitySha256
@@ -1411,7 +1444,10 @@ function buildTrainingOnlyRootBundle(populationContracts) {
   const seedManifest = RootSource.getSeedManifest(version);
   const seedManifestSha256 = RootSource.getSeedManifestSha256(version);
   const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
-  if (trainingSeeds.length !== 12) fail('Pinned R557 v3 manifest must contain exactly 12 training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
+  if (trainingSeeds.length !== TRAINING_ROOT_COUNT) {
+    fail('Pinned ' + ROOT_GENERATOR_VERSION + ' manifest must contain exactly '
+      + TRAINING_ROOT_COUNT + ' training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
+  }
   const expectedKeys = POPULATIONS.flatMap(populationId => MODES.map(matchMode => populationId + '::' + matchMode));
   const contractsByCell = new Map(populationContracts.map(descriptor => [
     descriptor.contract.populationId + '::' + descriptor.contract.matchMode, descriptor
@@ -1516,7 +1552,7 @@ function buildTrainingOnlyRootBundle(populationContracts) {
     sourceRootCount: sourceRoots.length,
     populationCellCount: sortedCells.length,
     populationScenarioCount: sortedCells.length * sourceRoots.length,
-    rootsPerSplit: { training: 12, modelSelection: 0, calibration: 0, finalTest: 0 },
+    rootsPerSplit: { training: TRAINING_ROOT_COUNT, modelSelection: 0, calibration: 0, finalTest: 0 },
     rootGeneratorVersion: version,
     splitPartitionScope: TRAINING_SPLIT,
     sourceDomain: 'engine_simulator',
@@ -1970,12 +2006,12 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
   }
   const bundle = buildTrainingOnlyRootBundle(contracts);
   const rootsPerSplit = bundle.rootClusterManifest.splitManifest;
-  if (bundle.summary.sourceRootCount !== 12
-      || bundle.summary.rootsPerSplit.training !== 12
+  if (bundle.summary.sourceRootCount !== TRAINING_ROOT_COUNT
+      || bundle.summary.rootsPerSplit.training !== TRAINING_ROOT_COUNT
       || bundle.summary.rootsPerSplit.modelSelection !== 0
       || bundle.summary.rootsPerSplit.calibration !== 0
       || bundle.summary.rootsPerSplit.finalTest !== 0
-      || rootsPerSplit.trainingClusters.length !== 12
+      || rootsPerSplit.trainingClusters.length !== TRAINING_ROOT_COUNT
       || rootsPerSplit.modelSelectionClusters.length !== 0
       || rootsPerSplit.calibrationClusters.length !== 0
       || rootsPerSplit.finalTestClusters.length !== 0) {
@@ -1991,7 +2027,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
         fail('accepted R489 receipt is missing the exact population/mode cell scope: ' + key,
           'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
       }
-      if (!Array.isArray(scenarios) || scenarios.length !== 12
+      if (!Array.isArray(scenarios) || scenarios.length !== TRAINING_ROOT_COUNT
           || scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
             || scenario.rootClusterManifestSha256 !== bundle.rootClusterManifest.sha256)) {
         fail('R557 cell scenario list is not exactly training-only and bound to the training manifest', 'STAGE_D_TRAINING_CELL_ROOT_MISMATCH');
@@ -2526,7 +2562,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     });
   });
   const receiptCore = {
-    schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
+    schema: TRAINING_RECEIPT_SCHEMA,
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
     candidateCoverage: candidateCoverage ? {
@@ -2547,7 +2583,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
-    runScope: 'r557_v3_training_partition_only',
+    runScope: TRAINING_RUN_SCOPE,
     evidenceClassification: 'engine_simulator_self_play_development',
     qualificationEligible: false,
     finalTestAccessed: false,
@@ -2701,5 +2737,6 @@ module.exports = Object.freeze({
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runTrainingRun,
-  parseArgs
+  parseArgs,
+  main
 });
