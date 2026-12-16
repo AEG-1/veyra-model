@@ -2,12 +2,20 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const PublicStateWinFeatures = __require('src/strategy/public_state_win_feature_provider.js');
 const { assertSimulatorCreatedContinuationReceipt } = __require(
   'src/strategy/candidate_continuation_receipt_verifier.js'
 );
 const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
   sourceSha256: 'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b'
 });
+// This registry is tied to the generated source manifest entry for the
+// maintained R273 public-state WPR feature provider. Model metadata alone is
+// not permission to substitute an arbitrary function with the same descriptor.
+const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+  sourceSha256: '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87'
+});
+const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256 = sha256Hex(PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY);
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -1642,11 +1650,170 @@ function validateWprFeatureProjectionRows(features) {
   }
 }
 
+
+const R558_PUBLIC_STATE_FEATURE_SOURCE_FIELDS = Object.freeze({
+  hp: 'hp',
+  maxHP: 'hp_max',
+  alive: 'alive',
+  shield: 'shield',
+  tokens: 'tokens',
+  tokensMax: 'tokens_max',
+  resource: 'advanced_resource',
+  resourceMax: 'advanced_resource_max',
+  damageDealt: 'damage_dealt',
+  poisonTurns: 'poison_turns',
+  bleedStacks: 'bleed_stacks',
+  bleedTurns: 'bleed_turns',
+  burnTurns: 'burn_turns',
+  stunTurns: 'stun_turns',
+  tauntTurnsRemaining: 'taunt_turns_remaining',
+  debuffCount: 'debuff_count'
+});
+
+function buildTrustedR558PublicStateWinFeatures(observation) {
+  if (!isRecord(observation)
+      || observation.schema !== R558_BELIEF_WORLD_OBSERVATION_SCHEMA
+      || !Array.isArray(observation.features)) {
+    fail('trusted R558 WPR features require a typed source-bound world observation',
+      'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+  }
+  const decisionPoint = validateDecisionPoint(observation.decisionPointIdentity);
+  if (!['ally', 'enemy'].includes(decisionPoint.side)) {
+    fail('trusted public-state WPR projection requires an authenticated ally/enemy decision side',
+      'WPR_RUNTIME_DECISION_POINT_INVALID');
+  }
+  const actors = new Map();
+  const controlledActorRefs = new Set();
+  for (const row of observation.features) {
+    if (!row.field.startsWith('public.')) continue;
+    const field = row.field.slice('public.'.length);
+    const sourceField = R558_PUBLIC_STATE_FEATURE_SOURCE_FIELDS[field];
+    // Role/class/effect labels and any field not consumed by the registered
+    // numeric provider are deliberately not forwarded.
+    if (!sourceField) continue;
+    const actorMatch = /^(ally|enemy):([1-9][0-9]*)$/.exec(row.actorRef || '');
+    if (!actorMatch || !['controlled_actor', 'teammate', 'opponent'].includes(row.actorRole)) {
+      fail('public WPR feature rows require structural actor references and authenticated roster roles',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    const sourceSide = actorMatch[1];
+    const slot = actorMatch[2];
+    const isSelf = sourceSide === decisionPoint.side;
+    if ((isSelf && !['controlled_actor', 'teammate'].includes(row.actorRole))
+        || (!isSelf && row.actorRole !== 'opponent')) {
+      fail('public WPR actor side/role differs from the exclusive decision-point perspective',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    if (row.actorRole === 'controlled_actor') {
+      if (!isSelf) {
+        fail('the controlled actor must belong to the decision-point side',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+      controlledActorRefs.add(row.actorRef);
+    }
+    if (row.evidenceClass !== 'observed_context'
+        || row.temporalScope !== 'current_decision_state'
+        || row.sourcePath !== 'teams.' + sourceSide + '.players_by_num.' + slot + '.' + sourceField) {
+      fail('public WPR rows must retain their exact same-response roster source path and temporal scope',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    let actor = actors.get(row.actorRef);
+    if (!actor) {
+      actor = { side: isSelf ? 'self' : 'opponent', role: row.actorRole,
+        ref: (isSelf ? 'self:' : 'opponent:') + slot, fields: Object.create(null) };
+      actors.set(row.actorRef, actor);
+    } else if (actor.role !== row.actorRole) {
+      fail('public WPR rows for one actor must retain one consistent roster role',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    if (Object.prototype.hasOwnProperty.call(actor.fields, field)) {
+      fail('public WPR roster projection contains a duplicate actor field',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    if (typeof row.knownness !== 'string') {
+      fail('public WPR rows require explicit field knownness',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    if (row.knownness.startsWith('observed_')) {
+      if (row.value === null || row.value === undefined) {
+        fail('observed public WPR values cannot be null or absent',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+      if (field === 'alive') {
+        if (typeof row.value !== 'boolean'
+            || !['observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)) {
+          fail('public alive values require a typed observed boolean',
+            'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+        }
+      } else if (typeof row.value !== 'number' || !Number.isFinite(row.value) || row.value < 0
+          || (['maxHP', 'tokensMax', 'resourceMax'].includes(field) && row.value <= 0)
+          || (['tokens', 'tokensMax', 'poisonTurns', 'bleedStacks', 'bleedTurns',
+            'burnTurns', 'stunTurns', 'tauntTurnsRemaining', 'debuffCount'].includes(field)
+            && !Number.isSafeInteger(row.value))
+          || !['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)) {
+        fail('public numeric WPR values require their exact nonnegative observed type',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+      actor.fields[field] = row.value;
+    } else {
+      // Only true source absence/nullness may be represented as missingness.
+      // Malformed types, accessor failures and other invalid states fail closed.
+      if (row.value !== null
+          || !['absent', 'explicit_null', 'explicit_undefined'].includes(row.knownness)) {
+        fail('malformed or unclassified public WPR fields cannot become missing-value placeholders',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+    }
+  }
+  if (controlledActorRefs.size !== 1) {
+    fail('trusted R558 WPR projection requires exactly one source-bound controlled actor',
+      'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+  }
+  const units = [...actors.values()].map(actor => ({
+    side: actor.side,
+    ref: actor.ref,
+    ...actor.fields
+  }));
+  try {
+    return PublicStateWinFeatures.buildPublicStateWinFeatures({
+      schema: 'veyra_public_state_value_observation_v3',
+      perspectiveSide: 'self',
+      units
+    });
+  } catch (_) {
+    fail('source-bound R558 roster cannot satisfy the registered R273 public-state WPR feature contract',
+      'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+  }
+}
+
+function resolveTrustedPublicStateWprFeatureProvider(modelIdentity, label) {
+  const provider = validateFeatureProviderIdentity(
+    modelIdentity.featureProviderIdentity,
+    modelIdentity.featureProviderIdentitySha256,
+    label + '.featureProviderIdentity'
+  );
+  if (provider.identitySha256 !== PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256
+      || !same(provider.identity, PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY)) {
+    fail('trained WPR feature-provider identity has no registered maintained runtime implementation',
+      'WPR_RUNTIME_FEATURE_PROVIDER_UNAVAILABLE');
+  }
+  if (!same(modelIdentity.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES)) {
+    fail('trained WPR feature names differ from the registered public-state provider schema',
+      'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+  }
+  return Object.freeze({
+    identity: provider.identity,
+    identitySha256: provider.identitySha256,
+    featureNames: PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES,
+    featureProvider: buildTrustedR558PublicStateWinFeatures
+  });
+}
+
 /**
- * Run the population-bound WPR models directly over #823's maintained
- * decision-time world projection. The callback remains the exact R273-trained
- * feature provider; this adapter only validates source/world/cutoff identity
- * and schedules one prediction for every supplied world x opponent-policy.
+ * Run population-bound WPR models over #823's decision-time world
+ * projection. The trusted path resolves the exact registered R273 provider
+ * from the model's pinned provider identity and derives only typed public
+ * roster features; callback-backed evaluation has a separate diagnostic API.
  *
  * R419 v6 stores simulatorVersion, not the simulator source/config digest.
  * This adapter therefore checks the complete runtime simulator descriptor
@@ -1654,7 +1821,8 @@ function validateWprFeatureProjectionRows(features) {
  * historical training artifact is bound to the simulator source digest.
  */
 function prepareWprBeliefProjectionModels({
-  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS,
+  trustedProviderOnly = false
 } = {}) {
   if (!Array.isArray(modelBundles) || modelBundles.length < 2 || modelBundles.length > 8) {
     fail('modelBundles must contain from 2 through 8 opponent-policy-bound WPR models',
@@ -1676,10 +1844,10 @@ function prepareWprBeliefProjectionModels({
   let commonFeatureNames = null;
   for (let index = 0; index < modelBundles.length; index++) {
     const bundle = modelBundles[index];
-    exactKeys(bundle, [
-      'id', 'boundModel', 'featureProvider',
-      'featureProviderIdentity', 'featureProviderIdentitySha256'
-    ], 'modelBundles[' + index + ']');
+    exactKeys(bundle, trustedProviderOnly
+      ? ['id', 'boundModel']
+      : ['id', 'boundModel', 'featureProvider', 'featureProviderIdentity', 'featureProviderIdentitySha256'],
+    'modelBundles[' + index + ']');
     const bundleId = text(bundle.id, 'modelBundles[' + index + '].id');
     if (bundles.some(row => row.id === bundleId)) {
       fail('modelBundles contains a duplicate bundle id', 'WPR_RUNTIME_MODEL_BUNDLE_DUPLICATE');
@@ -1712,16 +1880,24 @@ function prepareWprBeliefProjectionModels({
         'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED');
     }
     commonSimulatorTrainingBinding = simulatorTrainingBinding;
-    if (typeof bundle.featureProvider !== 'function') {
-      fail('every model bundle must use a featureProvider function',
+    const runtimeProvider = trustedProviderOnly
+      ? resolveTrustedPublicStateWprFeatureProvider(verified.modelIdentity, 'modelBundles[' + index + ']')
+      : validateFeatureProviderIdentity(
+        bundle.featureProviderIdentity, bundle.featureProviderIdentitySha256,
+        'modelBundles[' + index + '].featureProviderIdentity'
+      );
+    const runtimeFeatureProvider = trustedProviderOnly
+      ? runtimeProvider.featureProvider : bundle.featureProvider;
+    if (typeof runtimeFeatureProvider !== 'function') {
+      fail('every model bundle must resolve to a maintained feature-provider implementation',
         'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
     }
     if (commonFeatureProviderImplementation
-        && bundle.featureProvider !== commonFeatureProviderImplementation) {
+        && runtimeFeatureProvider !== commonFeatureProviderImplementation) {
       fail('all opponent-policy WPR models must use one exact runtime feature-provider implementation',
         'WPR_RUNTIME_FEATURE_PROVIDER_IMPLEMENTATION_MIXED');
     }
-    commonFeatureProviderImplementation = bundle.featureProvider;
+    commonFeatureProviderImplementation = runtimeFeatureProvider;
     const modelFeatureNames = verified.modelIdentity.featureNames;
     if (commonFeatureNames && !same(commonFeatureNames, modelFeatureNames)) {
       fail('all opponent-policy WPR models must share one exact feature-name schema',
@@ -1730,9 +1906,9 @@ function prepareWprBeliefProjectionModels({
     commonFeatureNames = modelFeatureNames;
     const evaluator = createPopulationBoundWprEvaluator({
       boundModel: bundle.boundModel,
-      featureProvider: bundle.featureProvider,
-      featureProviderIdentity: bundle.featureProviderIdentity,
-      featureProviderIdentitySha256: bundle.featureProviderIdentitySha256,
+      featureProvider: runtimeFeatureProvider,
+      featureProviderIdentity: runtimeProvider.identity,
+      featureProviderIdentitySha256: runtimeProvider.identitySha256,
       id: bundleId
     });
     const opponentPolicyIdentity = verified.domain.opponentPolicyIdentity;
@@ -1773,6 +1949,10 @@ function prepareWprBeliefProjectionModels({
       fail('all opponent-policy WPR models must use the same trained feature provider',
         'WPR_RUNTIME_FEATURE_PROVIDER_MIXED');
     }
+    if (trustedProviderOnly && !same(providerIdentity, runtimeProvider.identity)) {
+      fail('trained WPR model identity is not the exact registered runtime provider identity',
+        'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
+    }
     commonFeatureProvider = providerIdentity;
     bundles.push({
       id: bundleId,
@@ -1802,7 +1982,8 @@ function prepareWprBeliefProjectionModels({
     commonFeatureProvider,
     commonFeatureProviderImplementation,
     commonFeatureNames,
-    featureContext
+    featureContext,
+    trustedProviderOnly
   });
 }
 
@@ -2029,16 +2210,47 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     simulatorTrainingBinding: prepared.simulatorTrainingBinding,
     qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
   }, { preserveObjectPrototype: true });
-  TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
+  if (prepared.trustedProviderOnly === true) {
+    TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
+  }
   return trustedResult;
 }
 
+
+function createDiagnosticWprBeliefProjectionEvaluator({
+  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+} = {}) {
+  const prepared = prepareWprBeliefProjectionModels({
+    modelBundles, simulatorIdentity, maxWorldPolicyCells, trustedProviderOnly: false
+  });
+  // Callback-backed evaluation remains available for explicitly diagnostic
+  // comparison/tests, but it never receives the same-realm trust capability
+  // consumed by Strategic Move.
+  return Object.freeze({
+    schema: 'veyra.wpr.diagnostic_world_evaluator_session.r558.v1',
+    trustDisposition: 'untrusted_caller_supplied_feature_provider_diagnostic_only',
+    modelBundleCount: prepared.bundles.length,
+    simulatorIdentity: prepared.simulator,
+    maxWorldPolicyCells: prepared.maxWorldPolicyCells,
+    evaluate(featureProjection) {
+      return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared);
+    }
+  });
+}
+
+function evaluateDiagnosticWprBeliefProjection({
+  featureProjection, modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+} = {}) {
+  return createDiagnosticWprBeliefProjectionEvaluator({
+    modelBundles, simulatorIdentity, maxWorldPolicyCells
+  }).evaluate(featureProjection);
+}
 
 function createWprBeliefProjectionEvaluator({
   modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
 } = {}) {
   const prepared = prepareWprBeliefProjectionModels({
-    modelBundles, simulatorIdentity, maxWorldPolicyCells
+    modelBundles, simulatorIdentity, maxWorldPolicyCells, trustedProviderOnly: true
   });
   const session = Object.freeze({
     schema: 'veyra.wpr.population_bound_world_evaluator_session.r558.v1',
@@ -2240,6 +2452,8 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
 
 module.exports = Object.freeze({
   CANDIDATE_CONTINUATION_FEATURE_PROVIDER,
+  PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY,
+  PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256,
   buildCandidateContinuationFeatures: CandidateContinuationFeatures.buildCandidateContinuationFeatures,
   WPR_MODEL_OUTCOME_TARGET,
   WPR_MODEL_DRAW_TREATMENT,
@@ -2257,10 +2471,12 @@ module.exports = Object.freeze({
   evaluateCandidateContinuation: evaluateCandidateContinuationReceipt,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
+  createDiagnosticWprBeliefProjectionEvaluator,
   isTrustedWprBeliefProjectionEvaluatorSession,
   isTrustedWprBeliefProjectionResult,
   assertTrustedWprBeliefProjectionEvaluatorSession,
   assertTrustedWprBeliefProjectionResult,
   evaluateWprConditionalWorldMatrix,
-  evaluateWprBeliefProjection
+  evaluateWprBeliefProjection,
+  evaluateDiagnosticWprBeliefProjection
 });
