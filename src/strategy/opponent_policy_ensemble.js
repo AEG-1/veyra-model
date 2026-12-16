@@ -2314,11 +2314,15 @@ function runOpponentPolicyEnsemble({
   enableCellResultCache = false,
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
+  reusePrevalidatedRootActionSet = false,
   weights = {
   }
 }
 = {
 }) {
+  if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
+  }
   const point = validateDecisionPoint(decisionPointIdentity);
   if (! Array.isArray(worlds) || worlds.length < 2)throw new TypeError('worlds must contain at least two state worlds');
   if (! Array.isArray(opponentPolicies) || opponentPolicies.length < 2) {
@@ -2502,6 +2506,7 @@ function runOpponentPolicyEnsemble({
     maxCandidates,
     maxCells,
     maxTotalBranches,
+    reusePrevalidatedRootActionSet,
     weights
   };
   if (enableCellResultCache) {
@@ -2693,6 +2698,7 @@ function runOpponentPolicyEnsemble({
         maxPlies: horizonPlies,
         maxCandidates,
         maxTotalBranches: remainingBranchBudget,
+        reusePrevalidatedRootActionSet,
         weights
       });
       if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
