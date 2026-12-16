@@ -4,6 +4,12 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 global.__nativeRequire = require;
 global.nativeRequire = require;
+require('../scripts/test-support/register-source-loader.cjs');
+const r824Api = require('../dist/veyra-headless-runtime-r508.cjs');
+const r824Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const r824Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const r376GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
+const r824SkillRules = global.__require('src/core/skill_rules.js');
 const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
 
 const digest = value => String(value).repeat(64);
@@ -484,6 +490,421 @@ function compose(enginePolicy, gameManagedPolicy) {
     assert.equal(replacementCalls, 0,
       'replacement game-managed restore must fail before invocation');
   }
+}
+
+// R377 is also a maintained R824 response policy: the Engine component owns
+// one structural actor slot, while an independently stateful R376 game-managed
+// component controls the other same-side teammates. Exercise both routes
+// through the actual per-world Engine rollout and source-bound receipt path.
+{
+  const ROOT_ID = 'r824-r377-owner-paladin';
+  const ENGINE_ENEMY_ID = 'r824-r377-engine-opponent';
+  const MANAGED_ENEMY_ID = 'r824-r377-managed-opponent';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R377 hybrid response fixture; not R509 source coverage or observed opponent policy';
+  const scenario = (scenarioId, responseAttackCore) => {
+    const fighter = ({ id, side, position, hp, attackCore, defenseCore }) => {
+      const unit = r824Api.effects.makeCombatant({
+        id,
+        side,
+        class: 'Paladin',
+        position,
+        hp,
+        maxHP: hp,
+        shield: 0,
+        tokens: 1000,
+        tokensMax: 1000,
+        advancedResourceName: 'Oath',
+        resource: 100,
+        resourceMax: 100,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0
+      });
+      unit.position = position;
+      return unit;
+    };
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 37701 + responseAttackCore,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENGINE_ENEMY_ID, MANAGED_ENEMY_ID],
+      initialStateCluster: 'r824-r377-hybrid-synthetic-paired-state',
+      syntheticOnly: true,
+      initialState: [
+        fighter({
+          id: ROOT_ID,
+          side: 'ally',
+          position: 1,
+          hp: 800000,
+          attackCore: 12000,
+          defenseCore: 1000
+        }),
+        fighter({
+          id: ENGINE_ENEMY_ID,
+          side: 'enemy',
+          position: 1,
+          hp: 500000,
+          attackCore: responseAttackCore,
+          defenseCore: 1000
+        }),
+        fighter({
+          id: MANAGED_ENEMY_ID,
+          side: 'enemy',
+          position: 2,
+          hp: 500000,
+          attackCore: responseAttackCore,
+          defenseCore: 1000
+        })
+      ]
+    };
+  };
+
+  const worlds = [
+    {
+      worldId: 'r824-r377-hybrid-standard',
+      scenario: scenario('r824-r377-hybrid-standard', 180000),
+      evidenceRef: 'fixture://r824/r377-hybrid/standard-response-state',
+      evidenceSha256: 'a'.repeat(64)
+    },
+    {
+      worldId: 'r824-r377-hybrid-higher-opponent-attack',
+      scenario: scenario('r824-r377-hybrid-higher-opponent-attack', 190000),
+      evidenceRef: 'fixture://r824/r377-hybrid/higher-opponent-attack-state',
+      evidenceSha256: 'b'.repeat(64)
+    }
+  ].map(world => ({
+    ...world,
+    evidenceClass: 'simulator_assumption'
+  }));
+  assert.deepEqual(
+    worlds[0].scenario.initialState.find(unit => unit.id === ROOT_ID),
+    worlds[1].scenario.initialState.find(unit => unit.id === ROOT_ID),
+    'paired opponent-state worlds must preserve the exact controlled-owner actor state'
+  );
+
+  const declaredSkillNames = r824Runner.listCatalogAttackSkills('Paladin');
+  const declaredNativeActionNames = r824Runner.listCatalogNativeActionSkills('Paladin');
+  assert.ok(declaredSkillNames.includes('Power Slash'));
+  assert.ok(declaredSkillNames.includes('Slash'));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r824_r377_fixture_native_action_exclusion',
+    reason: 'This synthetic fixture isolates the Engine/game-managed attack-response composition.',
+    evidence: FIXTURE_EVIDENCE
+  }));
+
+  function legalActionsProvider(roster, currentActorId, context = {}) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R824 R377 fixture received an unknown actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const eligibleSet = new Set(eligibleTargetIds);
+    const excludedUnits = roster
+      .filter(unit => !eligibleSet.has(String(unit.id)))
+      .map(unit => ({
+        unitId: String(unit.id),
+        reasonCode: String(unit.side) === String(actor.side)
+          ? 'R824_R377_FIXTURE_SAME_SIDE'
+          : 'R824_R377_FIXTURE_TARGET_NOT_LIVING',
+        reason: 'Only a living opposing actor is an eligible attack target in this fixture.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const isOwner = String(currentActorId) === ROOT_ID;
+    const activeSkills = isOwner ? ['Slash'] : ['Power Slash', 'Slash'];
+    const activeSkillSet = new Set(activeSkills);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkillSet.has(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'R824_R377_FIXTURE_SYNTHETIC_SKILL_SCOPE',
+        reason: 'The actor fixture exposes only the attack skills declared for this rollout.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = r824SkillRules.getSkill(skillName);
+      if (skill.kind !== 'atk') throw new Error('R824 R377 response candidates must remain attacks');
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: [
+            'r824-r377-hybrid',
+            String(context.scenarioId || 'scenario'),
+            String(context.phase || 'phase'),
+            String(context.ply ?? 0),
+            String(currentActorId),
+            skillName,
+            targetId
+          ].join(':'),
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          cost: skill.cost,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits,
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions: structuredClone(excludedNativeActions),
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(worlds[0].scenario.initialState),
+    ROOT_ID,
+    { scenarioId: worlds[0].scenario.scenarioId, phase: 'r824_r377_root_preflight', ply: 0 }
+  );
+  const rootCandidates = r824Runner.validateActionSet(
+    worlds[0].scenario.initialState,
+    ROOT_ID,
+    rootProvided
+  );
+  assert.equal(rootCandidates.length, 2);
+  assert.ok(rootCandidates.every(action => action.skill === 'Slash'));
+  const decisionPointIdentity = {
+    schema: r824Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: r824Runner.hashJson(worlds[0].scenario.initialState),
+    candidateSetSha256: r824Runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r377-hybrid-synthetic-legal-actions',
+    version: 'v1',
+    configSha256: r824Runner.hashJson({
+      ownerSkills: ['Slash'],
+      responseSkills: ['Power Slash', 'Slash'],
+      responseRouting: { engineActorRef: 'self:1', gameManagedActorRefs: 'self:2..self:5' },
+      evidence: FIXTURE_EVIDENCE
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r377-hybrid-synthetic-opponent-worlds',
+    version: 'v1',
+    configSha256: r824Runner.hashJson({ worlds: worlds.map(row => row.worldId) }),
+    sourceSha256: r824Runner.hashJson(FIXTURE_EVIDENCE)
+  };
+
+  const engineComponentInstances = [];
+  const engineComponentConfigSha256 = r824Runner.hashJson({
+    selector: 'prefer_engine_generated_Power_Slash_then_first_current_candidate',
+    legalBoundary: 'current_actor_observable_candidate_handles_only'
+  });
+  const hybridPolicy = r824Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-engine-self1-game-managed-teammates',
+    version: 'r377-engine-plus-game-managed-r824-response-v1',
+    engineActorRef: 'self:1',
+    rosterSize: 5,
+    enginePolicyFactory: () => {
+      const state = { selections: 0 };
+      engineComponentInstances.push(state);
+      return {
+        id: 'r377-engine-power-slash-component',
+        version: 'r377-engine-power-slash-component-v1',
+        configSha256: engineComponentConfigSha256,
+        selectAction(input) {
+          if (!Array.isArray(input?.candidates) || input.candidates.length === 0) {
+            throw new TypeError('R377 Engine component requires the current candidate set');
+          }
+          const selected = input.candidates.find(candidate => candidate.skill === 'Power Slash')
+            || input.candidates[0];
+          state.selections += 1;
+          return selected.handle;
+        },
+        snapshotState: () => ({ selections: state.selections }),
+        restoreState(snapshot) {
+          state.selections = snapshot.selections;
+        }
+      };
+    },
+    gameManagedPolicyFactory: () => r376GameAI.createGameAiBehaviorPolicy({
+      id: 'r377-game-managed-slash-component',
+      version: 'r376-game-managed-slash-component-v1',
+      seed: 37702,
+      defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+    })
+  });
+  const gameManagedControl = r824Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-all-game-managed-control',
+    version: 'r376-all-game-managed-control-v1',
+    seed: 37602,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  assert.notEqual(hybridPolicy.configSha256, gameManagedControl.configSha256,
+    'the R377 composition and all-game-managed control require distinct immutable policy identities');
+
+  const capturedComparisons = [];
+  const originalRunCounterfactualActionComparison = r824Runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    r824Runner.runCounterfactualActionComparison = function captureR377HybridComparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      capturedComparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = r824Ensemble.runOpponentPolicyEnsemble({
+      worlds,
+      opponentPolicies: [hybridPolicy, gameManagedControl],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 2,
+      maxCells: 4,
+      maxTotalBranches: 8
+    });
+  } finally {
+    r824Runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R377 must complete both policies in both paired opponent-state worlds: '
+    + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.worldCells.length, 4);
+  assert.equal(capturedComparisons.length, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 8);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 8);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+  const comparisonByCell = new Map(capturedComparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]));
+  for (const cell of evaluation.evaluation.worldCells) {
+    const expectedScenario = worlds.find(world => world.worldId === cell.worldId).scenario;
+    const comparison = comparisonByCell.get(
+      expectedScenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R377 world-policy cell must retain its exact R173 Engine run');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, rootCandidates.length);
+    for (const trace of comparison.traces) {
+      const engineResponses = trace.events.filter(event =>
+        event.type === 'attack_action' && event.actorId === ENGINE_ENEMY_ID);
+      const managedResponses = trace.events.filter(event =>
+        event.type === 'attack_action' && event.actorId === MANAGED_ENEMY_ID);
+      assert.ok(engineResponses.length > 0,
+        'the designated Engine-controlled teammate must receive a natural response turn');
+      assert.ok(managedResponses.length > 0,
+        'a separate game-managed teammate must receive a natural response turn');
+      if (cell.opponentPolicyIdentity.id === hybridPolicy.id) {
+        assert.equal(engineResponses[0].skill, 'Power Slash',
+          'R377 must route self:1 to the Engine component and preserve its current legal Power Slash choice');
+        assert.equal(managedResponses[0].skill, 'Slash',
+          'R377 must route self:2 to its independent game-managed R376 component');
+      } else {
+        assert.equal(engineResponses[0].skill, 'Slash',
+          'the all-game-managed control must use its declared Slash rotation for self:1');
+        assert.equal(managedResponses[0].skill, 'Slash',
+          'the all-game-managed control must use its declared Slash rotation for self:2');
+      }
+      const terminal = trace.events.filter(event => event.type === 'terminal').at(-1);
+      assert.ok(terminal && terminal.outcomeKnown === true,
+        'every R377 response branch must reconcile a known terminal Engine result');
+    }
+  }
+
+  assert.ok(engineComponentInstances.length >= 3,
+    'descriptor identity and distinct world cells must each obtain a component policy instance');
+  const simulationEngineInstances = engineComponentInstances.slice(1);
+  assert.ok(simulationEngineInstances.length >= 2);
+  assert.ok(simulationEngineInstances.every(state => state.selections > 0),
+    'each world-local Engine component must execute independently through the hybrid response path');
+
+  const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
+  );
+  assert.equal(receipts.length, 8);
+  for (const receipt of receipts) {
+    assert.ok(r824Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
+    assert.strictEqual(r824Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+      rootDecisionPointSha256: r824Runner.hashJson(receipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      trajectorySha256: receipt.trajectorySha256,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationCursor: receipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), receipt);
+    assert.equal(receipt.opponentPolicyIdentity.id, hybridPolicy.id
+      || receipt.opponentPolicyIdentity.id === gameManagedControl.id);
+  }
+  process.stdout.write(
+    'R824 R377 Engine hybrid integration passed: 2 paired opponent-state worlds × Engine/game-managed and all-game-managed policies; actor routing, independent component instances, 4 complete cells and 8 branded continuation receipts; synthetic-only.\n'
+  );
 }
 
 process.stdout.write('R377 component callback identity contract passed.\n');
