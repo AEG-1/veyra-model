@@ -739,7 +739,8 @@ function verifyCalibrationBinding(binding, modelIdentity, domain) {
       'WPR_RUNTIME_CALIBRATION_BINDING_MISMATCH');
   }
   const core = {
-    schema: R419_CALIBRATION_BINDING_SCHEMA,
+    schema: domain.identityBound
+      ? R419_CALIBRATION_BINDING_SCHEMA_V2 : R419_CALIBRATION_BINDING_SCHEMA,
     modelSha256: binding.modelSha256,
     trainingRowsSha256: binding.trainingRowsSha256,
     featureNamesSha256: binding.featureNamesSha256,
