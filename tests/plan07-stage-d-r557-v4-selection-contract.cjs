@@ -258,6 +258,7 @@ assert.equal(selectionRunner.validateTrainingModelRows(
   checkedLineageLockCell,
   lineageManifestCell,
   runtime,
+  featureProviderIdentity,
   rootInventory
 ), true);
 
@@ -270,6 +271,7 @@ assert.throws(() => selectionRunner.validateTrainingModelRows(
   checkedLineageLockCell,
   lineageManifestCell,
   runtime,
+  featureProviderIdentity,
   rootInventory
 ), error => error.code === 'R494_MODEL_SELECTION_INDEPENDENT_TRAINING_CLUSTER_FLOOR');
 
@@ -285,6 +287,7 @@ assert.throws(() => selectionRunner.validateTrainingModelRows(
   checkedLineageLockCell,
   lineageManifestCell,
   runtime,
+  featureProviderIdentity,
   rootInventory
 ), error => error.code === 'R494_MODEL_SELECTION_TRAINING_ROW_LINEAGE_MISMATCH');
 
