@@ -8871,6 +8871,11 @@ async function main() {
         return {
           selectionStatus: 'abstained_unresolved_proc_outcomes',
           chosenAction: null,
+          selectionBlockers: [{
+            skillName: 'Slash',
+            reasonCode: 'unknown_shield_rate',
+            unresolvedInputs: ['Mana Shield:unknown_shield_rate']
+          }],
           rankedActions: legalActions.map(action => ({
             action,
             rankingEligible: false,
