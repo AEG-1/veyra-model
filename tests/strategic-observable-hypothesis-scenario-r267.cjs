@@ -1835,36 +1835,61 @@ assertNestedSpecialStatePathRejected(
  // The coverage-aware consumer must not promote the minimum over these eleven
  // historical alternatives to a global worst case while the current actor
  // Frostfire rate remains unauthenticated.
- const coverageRanking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
-  hypothesisSet:{
-   scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),
-   hiddenStateSet:{
-    schema:'veyra.research.hidden_state_completion_set.r267.v1',
-    complete:false,
-    probabilitiesAssigned:false,
-    evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
-   },
-   coverage:{
-    truncated:false,
-    generatedScenarioCount:worlds.scenarios.length,
-    theoreticalScenarioCount:worlds.scenarios.length,
-    optionCoverageComplete:true,
-    mechanicCoverageComplete:false,
-    unmodeledMechanics:[{
-     mechanic:'Frostfire current actor rate',
-     recipientId:'ally-2',
-     disposition:'current_actor_loadout_not_authenticated',
-     rationale:'The historical cohort rates are sensitivity alternatives only; exact current actor/loadout is not authenticated.',
-     evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
-    }]
-   }
+ // Exercise the coverage-aware consumer through its immutable, source-cursor
+ // builder. The modeled Aegis recipient alternatives are supported by this
+ // live consumer; the unauthenticated Frostfire rate remains explicitly
+ // unmodeled and therefore prevents a global worst-case claim.
+ const liveAegisHypothesisSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+  matchId:267,
+  turnNo:5,
+  actorId:'paladin-1',
+  baselineState:baseline.initialState,
+  sourceCursor:{
+   status:'contiguous_response_batch_only',
+   sinceLogId:120,
+   lastLogId:122
   },
+  hypothesisGroups:[{
+   id:'aegis-recipient-ledger',
+   rationale:'The observed response omits the recipient/protector ledger; evaluate two supported recipient alternatives without asserting either is authentic.',
+   evidenceRefs:['docs/PLAN07_MECHANICS_TO_ENGINE_GAP_MAP.md#aegis-completeness-boundary'],
+   options:[{
+    id:'ally-2-protected',
+    assumption:'Explore a world where paladin-1 protects ally-2 for one protector action.',
+    evidenceClass:'simulator_assumption',
+    patches:[{
+     unitId:'ally-2',path:['aegisProtections'],op:'set',
+     value:[{protectorId:'paladin-1',actionsRemaining:1,sacredOathExtended:false,source:'Aegis Intervention'}]
+    }]
+   },{
+    id:'ally-3-protected',
+    assumption:'Explore a world where paladin-1 protects ally-3 for one protector action.',
+    evidenceClass:'simulator_assumption',
+    patches:[{
+     unitId:'ally-3',path:['aegisProtections'],op:'set',
+     value:[{protectorId:'paladin-1',actionsRemaining:1,sacredOathExtended:false,source:'Aegis Intervention'}]
+    }]
+   }]
+  }],
+  unmodeledMechanics:[{
+   mechanic:'Frostfire current actor rate',
+   recipientId:'ally-2',
+   disposition:'current_actor_loadout_not_authenticated',
+   rationale:'Historical cohort rates remain sensitivity alternatives only; exact current actor/loadout is not authenticated.',
+   eventLogIds:[120,121,122],
+   evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+  }]
+ });
+ assert.ok(liveAegisHypothesisSet && Object.isFrozen(liveAegisHypothesisSet));
+ const coverageRanking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:liveAegisHypothesisSet,
   actorId:'paladin-1',
   legalActions:candidates,
   scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
  });
+
  assert.equal(coverageRanking.status,'conditional_live_analysis');
- assert.equal(coverageRanking.worldCount,11);
+ assert.equal(coverageRanking.worldCount,2);
  assert.equal(coverageRanking.hypothesisSet.scenarioCoverage.complete,true);
  assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.complete,false);
  assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
@@ -1872,7 +1897,7 @@ assertNestedSpecialStatePathRejected(
  assert.equal(coverageRanking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
  assert.equal(coverageRanking.recommendation.candidateHandle,'candidate:0');
  assert.equal(coverageRanking.recommendation.mechanicCoverageComplete,false);
- assert.equal(coverageRanking.recommendation.modeledWorldCount,11);
+ assert.equal(coverageRanking.recommendation.modeledWorldCount,2);
  assert.equal(coverageRanking.recommendation.conditionalModeledScore,1);
  assert.equal(Object.hasOwn(coverageRanking.recommendation,'worstCaseScore'),false);
  assert.equal(coverageRanking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
