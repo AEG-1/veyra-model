@@ -1564,6 +1564,40 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   {
     const probe = structuredClone(baseline);
     const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledger = Object.create(null);
+    Object.defineProperty(ledger, 'frostfireEffects', {
+      configurable: true, enumerable: true, writable: true, value: 'absent'
+    });
+    let unrelatedGetterCalls = 0;
+    Object.defineProperty(ledger, 'burnTurns', {
+      configurable: true, enumerable: true,
+      get() { unrelatedGetterCalls += 1; return 'absent'; }
+    });
+    const frostfireStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects');
+    const unrelatedStateDescriptor = Object.getOwnPropertyDescriptor(ledger, 'burnTurns');
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    const ledgerKeysBefore = Reflect.ownKeys(ledger);
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'unrelated-ledger-member-accessor'),
+      /requires own enumerable string data in Frostfire sourceFieldStates for burnTurns/
+    );
+    assert.equal(unrelatedGetterCalls, 0,
+      'an unrelated accessor anywhere in sourceFieldStates must reject before the later baseline clone');
+    assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'sourceFieldStates').value, ledger,
+      'pre-clone rejection must retain the caller ledger identity');
+    assert.deepEqual(Reflect.ownKeys(ledger), ledgerKeysBefore,
+      'pre-clone rejection must not add or remove ledger members');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'frostfireEffects'), frostfireStateDescriptor,
+      'the valid Frostfire absence marker must remain unchanged');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'burnTurns'), unrelatedStateDescriptor,
+      'the unrelated getter descriptor must remain unchanged');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
     let getterCalls = 0;
     Object.defineProperty(target, 'frostfireEffects', {
       configurable: true, enumerable: true,

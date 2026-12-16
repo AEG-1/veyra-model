@@ -208,6 +208,50 @@ function normalizeR267ScenarioEngineTransitions(transitions, {
   });
 }
 
+function snapshotOwnStringDataRecord(record, groupId, optionId, mechanic) {
+  let isArray = false;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(record);
+    if (!isArray) prototype = Object.getPrototypeOf(record);
+    if (record && typeof record === 'object' && !isArray) keys = Reflect.ownKeys(record);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect ${mechanic} sourceFieldStates provenance`);
+  }
+  if (!record || typeof record !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)
+      || !keys || keys.length > 128 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed ${mechanic} sourceFieldStates provenance`);
+  }
+
+  const sourceStates = Object.create(null);
+  for (const key of keys) {
+    let descriptor;
+    try { descriptor = Object.getOwnPropertyDescriptor(record, key); }
+    catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect ${mechanic} sourceFieldStates field ${key}`);
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true || typeof descriptor.value !== 'string') {
+      if (mechanic === 'Frostfire' && key === 'frostfireEffects') {
+        throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire provenance for frostfireEffects`);
+      }
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own enumerable string data in ${mechanic} sourceFieldStates for ${key}`);
+    }
+    sourceStates[key] = descriptor.value;
+  }
+  try {
+    // A Proxy cannot provide a stable clone. Every ordinary own member has
+    // already been proven enumerable data, so this rejects Proxy records
+    // without invoking a caller accessor.
+    structuredClone(record);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an ordinary cloneable ${mechanic} sourceFieldStates record`);
+  }
+  return sourceStates;
+}
+
 function assertBleedProvenanceDescriptorsSafe(unit, groupId, optionId) {
   const expectedPath = ['bleedStacks', 'bleedTurns'];
   for (const field of expectedPath) {
@@ -233,44 +277,7 @@ function assertBleedProvenanceDescriptorsSafe(unit, groupId, optionId) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance for Bleed`);
   }
 
-  const ledger = ledgerDescriptor.value;
-  let isArray = false;
-  let prototype;
-  let keys;
-  try {
-    isArray = Array.isArray(ledger);
-    if (!isArray) prototype = Object.getPrototypeOf(ledger);
-    if (ledger && typeof ledger === 'object' && !isArray) keys = Reflect.ownKeys(ledger);
-  } catch (_reflectionError) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect Bleed sourceFieldStates provenance`);
-  }
-  if (!ledger || typeof ledger !== 'object' || isArray
-      || (prototype !== Object.prototype && prototype !== null)
-      || !keys || keys.length > 128 || keys.some(key => typeof key !== 'string')) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed Bleed sourceFieldStates provenance`);
-  }
-
-  const sourceStates = Object.create(null);
-  for (const key of keys) {
-    let descriptor;
-    try { descriptor = Object.getOwnPropertyDescriptor(ledger, key); }
-    catch (_reflectionError) {
-      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect Bleed sourceFieldStates field ${key}`);
-    }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || descriptor.enumerable !== true || typeof descriptor.value !== 'string') {
-      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own enumerable string data in Bleed sourceFieldStates for ${key}`);
-    }
-    sourceStates[key] = descriptor.value;
-  }
-  try {
-    // structuredClone rejects Proxy records. All own enumerable members have
-    // already been proven to be data strings, so this cannot invoke an accessor.
-    structuredClone(ledger);
-  } catch (_reflectionError) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an ordinary cloneable Bleed sourceFieldStates record`);
-  }
-  return sourceStates;
+  return snapshotOwnStringDataRecord(ledgerDescriptor.value, groupId, optionId, 'Bleed');
 }
 
 function validateBleedSourceProvenance(unit, groupId, optionId) {
@@ -551,20 +558,14 @@ function assertFrostfireProvenanceDescriptorsSafe(unit, groupId, optionId) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire sourceFieldStates`);
   }
   const ledger = ledgerDescriptor.value;
-  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed Frostfire sourceFieldStates provenance`);
-  }
-  const effectDescriptor = ownDescriptorForFrostfireProvenance(ledger, 'frostfireEffects', groupId, optionId);
-  if (!effectDescriptor) {
+  const sourceStates = snapshotOwnStringDataRecord(ledger, groupId, optionId, 'Frostfire');
+  if (!Object.prototype.hasOwnProperty.call(sourceStates, 'frostfireEffects')) {
     if (inheritedDescriptorForFrostfireProvenance(ledger, 'frostfireEffects', groupId, optionId)) {
       throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Frostfire provenance for frostfireEffects`);
     }
     throw new TypeError(`hypothesis ${groupId}/${optionId} requires own-data absent Frostfire provenance for frostfireEffects`);
   }
-  if (!Object.prototype.hasOwnProperty.call(effectDescriptor, 'value') || !effectDescriptor.enumerable) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire provenance for frostfireEffects`);
-  }
-  if (effectDescriptor.value !== 'absent') {
+  if (sourceStates.frostfireEffects !== 'absent') {
     throw new TypeError(`hypothesis ${groupId}/${optionId} requires explicit absent Frostfire provenance`);
   }
 }
