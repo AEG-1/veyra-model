@@ -65,6 +65,77 @@ for (const field of FIELDS) {
   }
 }
 
+// Cursor inputs cross callback boundaries. Snapshot each required field
+// through one own-data descriptor read: accessors and inherited values must not
+// execute or be promoted to cursor state, and a hostile reflection failure
+// must be normalized without inspecting the arbitrary thrown value.
+{
+  let getterCalls = 0;
+  const accessorCursor = { turnNo: 1, eventOrder: 3 };
+  Object.defineProperty(accessorCursor, 'actionIndex', {
+    enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  assert.throws(() => compareBranchHistoryCursor(accessorCursor, cursor()), RangeError);
+  assert.throws(() => compareBranchHistoryCursor(cursor(), accessorCursor), RangeError);
+  assert.equal(getterCalls, 0, 'cursor accessors must never execute on either comparator operand');
+
+  const inheritedCursor = Object.create({ turnNo: 1 });
+  inheritedCursor.actionIndex = 2;
+  inheritedCursor.eventOrder = 3;
+  assert.throws(() => compareBranchHistoryCursor(inheritedCursor, cursor()), RangeError,
+    'inherited cursor fields are not source-owned data');
+}
+
+{
+  let getCalls = 0;
+  const descriptorReads = [];
+  const proxiedCursor = new Proxy(cursor({ turnNo: 1, actionIndex: 2, eventOrder: 3 }), {
+    get(target, key, receiver) {
+      getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads.push(key);
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.equal(compareBranchHistoryCursor(proxiedCursor, cursor({ turnNo: 1, actionIndex: 2, eventOrder: 3 })), 0);
+  assert.deepEqual(descriptorReads, FIELDS,
+    'each cursor field must be captured from exactly one own descriptor');
+  assert.equal(getCalls, 0, 'cursor validation must not invoke the Proxy get trap');
+}
+
+{
+  let thrownValueGetterCalls = 0;
+  const hostileThrownValue = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'code') {
+        thrownValueGetterCalls += 1;
+        throw new Error('thrown-value property access is forbidden');
+      }
+      return undefined;
+    }
+  });
+  const throwingCursor = new Proxy(cursor(), {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'eventOrder') throw hostileThrownValue;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => compareBranchHistoryCursor(throwingCursor, cursor()), RangeError,
+    'hostile descriptor failures must become typed cursor validation errors');
+  assert.equal(thrownValueGetterCalls, 0,
+    'cursor validation must not inspect arbitrary values thrown by reflection traps');
+}
+
+{
+  const revoked = Proxy.revocable(cursor(), {});
+  revoked.revoke();
+  assert.throws(() => compareBranchHistoryCursor(revoked.proxy, cursor()), TypeError,
+    'a revoked cursor Proxy must fail as an invalid cursor container');
+}
+
 // The projector path applies the same safe-integer contract to its exclusive
 // next cursor and to each event cursor, not only to direct comparator calls.
 for (const field of FIELDS) {

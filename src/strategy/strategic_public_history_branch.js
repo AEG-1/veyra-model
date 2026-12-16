@@ -18,15 +18,30 @@ const UNAVAILABLE_BRANCH_HISTORY = Object.freeze({
 });
 
 function cursor(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
     throw new TypeError(`${label} must be a cursor object`);
   }
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    throw new TypeError(`${label} must be a cursor object`);
+  }
+  if (isArray) throw new TypeError(`${label} must be a cursor object`);
+
   const result = {};
   for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
-    if (!Number.isSafeInteger(value[field]) || value[field] < 0) {
-      throw new RangeError(`${label}.${field} must be a nonnegative safe integer`);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
     }
-    result[field] = value[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
+    }
+    result[field] = descriptor.value;
   }
   return result;
 }
