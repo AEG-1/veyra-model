@@ -132,10 +132,10 @@ jobs:
         env:
           PREREG_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-preregistration.json
         run: |
-          node scripts/run_stage_d_training.js --write-lock "$DRAFT_LOCK_PATH"
+          node scripts/run_stage_d_training.js --write-lock "$PREREG_LOCK_PATH"
           node -e "
             const fs = require('node:fs');
-            const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
+            const lock = JSON.parse(fs.readFileSync(process.env.PREREG_LOCK_PATH, 'utf8'));
             if (lock.status !== 'preregistered'
                 || lock.frozenScope !== 'training_only_development'
                 || lock.r557.rootGeneratorVersion !== 'r557.3'
@@ -162,7 +162,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-training-preregistration-${{ github.sha }}
-          path: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+          path: ${{ runner.temp }}/plan07-r557-v3-training-preregistration.json
           if-no-files-found: error
           retention-days: 30
 
