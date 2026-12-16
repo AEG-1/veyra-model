@@ -1575,13 +1575,14 @@ try {
   assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
     /supported balanced 1v1 or 5v5 roster/);
 
-  const providerRegistry = require('../build/module-registry.json');
-  const providerEntry = providerRegistry.modules.find(row =>
-    row.id === 'training/wpr/policy_win_features.js');
-  assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
-    'the feature provider source digest must be pinned by the module registry');
+  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
+  const registeredPublicStateFeatureProvider =
+    R273.resolveRegisteredRolloutFeatureProvider('veyra-public-state-win-features');
+  assert.ok(registeredPublicStateFeatureProvider
+    && /^[a-f0-9]{64}$/.test(registeredPublicStateFeatureProvider.sourceSha256),
+    'the exact shared provider source digest must come from the Engine registry');
   const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
-    sourceSha256: providerEntry.sha256
+    sourceSha256: registeredPublicStateFeatureProvider.sourceSha256
   });
   assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
   assert.equal(providerIdentity.version, '1.0.0');
@@ -1592,7 +1593,6 @@ try {
   // Exercise the existing R273 feature-provider adapter with a synthetic
   // match/decision record. This calls the pure row builder only: no simulator
   // match is run, no rollout artifact is written, and no model is trained.
-  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
   const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner.js').SIMULATION_VERSION;
 
   // Research274 candidate-composition boundary: the action-value model remains
@@ -2632,7 +2632,7 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: mismatchedSourceIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(mismatchedSourceIdentity),
     pairId: 'synthetic-public-state-feature-bad-source'
@@ -2655,7 +2655,7 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
@@ -2670,13 +2670,13 @@ try {
   // both the training and held-out evaluation callback slots.
   const EngineLearningPipeline = require('../training/pipeline/engine_learning_pipeline.js');
   const r369ProviderBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
-    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    provider: registeredPublicStateFeatureProvider.provider,
     providerId: providerIdentity.id,
     providerVersion: providerIdentity.version,
     providerConfigSha256: providerIdentity.configSha256
   });
   assert.equal(r369ProviderBinding.sourceAttested, true);
-  assert.strictEqual(r369ProviderBinding.provider, PublicStateWinFeatures.buildPublicStateWinFeatures);
+  assert.strictEqual(r369ProviderBinding.provider, registeredPublicStateFeatureProvider.provider);
   assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
   assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
   assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
@@ -2793,7 +2793,7 @@ try {
     match: syntheticMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
@@ -2812,7 +2812,7 @@ try {
     match: drawMatch,
     initialState: publicRoster,
     scenario: syntheticScenario,
-    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProvider: registeredPublicStateFeatureProvider.provider,
     rolloutFeatureProviderIdentity: providerIdentity,
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-draw-pair'
