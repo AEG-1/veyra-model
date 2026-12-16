@@ -105,8 +105,14 @@ assert.deepEqual(manifest.components, {
     export: 'mountVeyraStatusPanel',
     embedded: true,
     isolation: 'Shadow DOM'
+  },
+  unattendedMatchmakingController: {
+    source: 'ui/src/unattended_matchmaking_controller.mjs',
+    export: 'createUnattendedMatchmakingController',
+    embedded: true,
+    pageAdapter: 'unavailable_without_approved_matchmaking_contract'
   }
-}, 'the installable browser artifact explicitly contains the decision kernel, host and UI panel');
+}, 'the installable browser artifact explicitly contains the decision kernel, host, UI panel and typed matchmaking controller');
 assert.deepEqual(manifest.build, {
   commitSha: process.env.GITHUB_SHA || null,
   sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
@@ -138,7 +144,8 @@ assert.deepEqual(manifest.sources.map(row => row.path), [
   'scripts/build-userscript.js',
   'src/userscript/entry.js',
   'ui/src/browser-shadow-host.mjs',
-  'ui/src/panel.mjs'
+  'ui/src/panel.mjs',
+  'ui/src/unattended_matchmaking_controller.mjs'
 ]);
 for (const source of manifest.sources) {
   const bytes = fs.readFileSync(path.join(root, source.path));
@@ -153,12 +160,16 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'createUnattendedMatchmakingController',
+  '__VEYRA_MATCHMAKING_CONTROLLER_R508',
+  'Enable unattended matchmaking',
   'VEYRA controller status',
   'Start shadow',
   'data-veyra-account-pin',
   'data-veyra-side-pin',
   'Read-only shadow mode',
-  '__VEYRA_SHADOW_CONTROLLER_R508__'
+  '__VEYRA_SHADOW_CONTROLLER_R508__',
+  'matchmakingAdapter: null'
 ]) {
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
 }
