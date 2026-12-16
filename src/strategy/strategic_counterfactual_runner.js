@@ -3537,6 +3537,7 @@ function runCounterfactualActionComparison({
       error.totalBranches = totalBranches;
       error.maxTotalBranches = maxTotalBranches;
       throw error;
+    }
 
     const keyedActions = rootActions.map(action => ({
       action,
