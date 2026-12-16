@@ -121,10 +121,24 @@ function indexSourceLogRows(logRows) {
 // retained Aegis action clock, require every attack/support log in the batch
 // to join exactly once to a matching, own-data actor+skill observation.
 function reconcileAegisSessionActionRows({
-  logRows, attackObservations, supportObservations, cursor, recognizedAegisRows
+  logRows, attackObservations, supportObservations, cursor, recognizedAegisRows,
+  actionIntervals
 }) {
+  if (!Array.isArray(actionIntervals)) return null;
+  const intervalStarts = actionIntervals.map(interval => interval?.afterLogId);
+  if (!intervalStarts.every(logId => Number.isSafeInteger(logId))) return null;
+  const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
+
   const actionLogsById = new Map();
   for (const sourceRow of logRows) {
+    // Read identity first. Rows before every active relation/event boundary
+    // cannot consume a protector clock and must not poison a later relation.
+    const logIdField = readOwnDataValue(sourceRow, 'logId');
+    const logId = logIdField.value;
+    if (!logIdField.valid || !Number.isSafeInteger(logId)
+        || logId <= cursor.sinceLogId || logId > cursor.lastLogId) return null;
+    if (!relevantToAnyRelation(logId)) continue;
+
     const kindField = readOwnDataValue(sourceRow, 'kind');
     if (!kindField.valid) return null;
     const kind = kindField.value;
@@ -132,19 +146,13 @@ function reconcileAegisSessionActionRows({
     const observationKind = kind === 'attack' ? 'attack'
       : ['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'].includes(kind)
         ? 'support' : null;
-    if (observationKind == null) return null;
+    if (observationKind == null || actionLogsById.has(logId)) return null;
     const hasDetailsField = readOwnDataValue(sourceRow, 'hasDetails');
     if (!hasDetailsField.valid || hasDetailsField.value !== true) return null;
     if (observationKind === 'attack') {
       const hasFormulaField = readOwnDataValue(sourceRow, 'hasFormula');
       if (!hasFormulaField.valid || hasFormulaField.value !== true) return null;
     }
-
-    const logIdField = readOwnDataValue(sourceRow, 'logId');
-    const logId = logIdField.value;
-    if (!logIdField.valid || !Number.isSafeInteger(logId)
-        || logId <= cursor.sinceLogId || logId > cursor.lastLogId
-        || actionLogsById.has(logId)) return null;
     actionLogsById.set(logId, observationKind);
   }
 
@@ -155,8 +163,9 @@ function reconcileAegisSessionActionRows({
       const logIdField = readOwnDataValue(row, 'logId');
       const logId = logIdField.value;
       if (!logIdField.valid || !Number.isSafeInteger(logId)
-          || logId <= cursor.sinceLogId || logId > cursor.lastLogId
-          || !actionLogsById.has(logId)) return false;
+          || logId <= cursor.sinceLogId || logId > cursor.lastLogId) return false;
+      if (!relevantToAnyRelation(logId)) continue;
+      if (!actionLogsById.has(logId)) return false;
 
       const actorField = readOwnDataValue(row, 'actor');
       const skillField = readOwnDataValue(row, 'skill');
@@ -1022,18 +1031,32 @@ function createLiveMechanicsHypothesisSession({
       recognizedAegisSourceRows.add(row);
       recognizedAegisRows.push(resolved);
     }
-    let actionRows = [];
-    const hasRetainedActionClock = [...relations.keys()].some(recipientId => {
+    const actionIntervals = [];
+    for (const [recipientId, relation] of relations) {
       const recipient = units.get(recipientId);
-      return !recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections');
-    });
-    if (hasRetainedActionClock || recognizedAegisRows.length > 0) {
+      if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+        actionIntervals.push({
+          afterLogId: Math.max(relation.lastProcessedLogId, relation.eventLogId)
+        });
+      }
+    }
+    for (const row of recognizedAegisRows) {
+      const recipient = units.get(row.recipientId);
+      if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+        // A new cast starts a fresh relation clock; earlier rows in the same
+        // contiguous response predate this relation and cannot consume it.
+        actionIntervals.push({ afterLogId: row.logId });
+      }
+    }
+    let actionRows = [];
+    if (actionIntervals.length > 0) {
       actionRows = reconcileAegisSessionActionRows({
         logRows: evidence.logRows,
         attackObservations: evidence.attackObservations,
         supportObservations: evidence.supportObservations,
         cursor,
-        recognizedAegisRows
+        recognizedAegisRows,
+        actionIntervals
       });
       if (!actionRows) {
         markCoverageIncomplete('aegis_action_observation_unresolved');

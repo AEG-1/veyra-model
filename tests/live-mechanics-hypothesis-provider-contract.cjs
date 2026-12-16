@@ -663,6 +663,59 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       label + ': no hypothesis builder may run after an unattributed action row');
   }
 
+  // A new Aegis event starts its own action interval. An action before
+  // that event cannot consume its clock, and an incomplete pre-event action
+  // projection must not make the later relation look unresolved.
+  {
+    let capturedOptions = null;
+    const laterRelationSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          capturedOptions = options;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    const laterAegisBatch = {
+      ...structuredClone(eventEvidence),
+      turnNo: 4,
+      cursor: {
+        sinceLogId: 41, lastLogId: 44,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [
+        { logId: 42, kind: 'attack', hasDetails: true, hasFormula: true },
+        { logId: 43, kind: 'attack', hasDetails: true, hasFormula: false },
+        { logId: 44, kind: 'support', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [{
+        logId: 42,
+        actor: { key: 'ally:1', side: 'ally' },
+        skill: { name: 'Slash' }
+      }],
+      supportObservations: [{
+        ...eventEvidence.supportObservations[0],
+        logId: 44
+      }]
+    };
+    const laterRelation = laterRelationSession({
+      ...input,
+      eventEvidence: laterAegisBatch
+    });
+    assert.equal(laterRelation.coverage.generatedScenarioCount, 6,
+      'pre-cast action evidence, including an unprojected attack, cannot reduce or invalidate the later Aegis relation');
+    assert.equal(laterRelationSession.getStatus().lastCursor, 44,
+      'the verified cursor advances after the new relation interval reconciles');
+    const laterDurationGroup = capturedOptions.hypothesisGroups.find(group =>
+      group.id === 'aegis-recipient-warrior-2-44');
+    assert.ok(laterDurationGroup, 'the later Aegis event must retain its own event cursor');
+    assert.deepEqual(laterDurationGroup.options.map(option => option.id), [
+      'no-active-protection-at-current-cursor',
+      'protector-action-duration-1',
+      'protector-action-duration-2'
+    ], 'an action before this Aegis event must not consume its duration clock');
+  }
+
   const conflictingBatch = structuredClone(otherActorBatch);
   conflictingBatch.attackObservations = [{
     logId: 42, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
