@@ -786,6 +786,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // The exact Engine-branded value drives both Aegis participant selection
     // and resolveAttack(), which will reuse it without reflecting the caller.
     const riderOutcomes = snapshotRiderOutcomes(readNativeActionRiderOutcomes(action));
+    // The Native result projector and resolver diagnostics also snapshot the
+    // action object. Do not let either path reach the original caller-owned
+    // rider graph after validation; preserve the exact Engine-branded value.
+    const actionSnapshot = structuredClone({ ...action, riderOutcomes: undefined });
+    Object.defineProperty(actionSnapshot, 'riderOutcomes', {
+      value: riderOutcomes, enumerable: true, configurable: true, writable: true
+    });
+    action = actionSnapshot;
     const detachedRoster = structuredClone(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
