@@ -960,6 +960,90 @@ assert.deepEqual(bleedOnly.scenarios.map(row => ({
 assert.equal(roster[1].bleedStacks, undefined,
   'Bleed hypothesis construction must not mutate the source roster');
 
+// Exercise the exact provider-emitted Poison/Bleed worlds through the maintained
+// Engine owner-start/owner-end transition. The event duration is only the
+// sensitivity value already emitted by the provider; damage and clock movement
+// below come exclusively from the Engine helpers.
+{
+  for (const scenario of poisonOnly.scenarios) {
+    const sourceTarget = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    const target = effects.makeCombatant({
+      id: sourceTarget.id,
+      side: sourceTarget.side,
+      maxHP: 1000,
+      hp: 1000,
+      poisonTurns: sourceTarget.poisonTurns
+    });
+    const initialTurns = sourceTarget.poisonTurns;
+    assert.equal(scenario.hypothesisTrace[0].evidenceRefs[0], 'live-response:7001:log:41');
+    for (let cycle = 0; cycle < initialTurns; cycle += 1) {
+      const ownerStart = effects.tickStartOfOwnerTurn(target);
+      const poisonTicks = ownerStart.filter(event => event.tag === 'poison_tick');
+      assert.equal(poisonTicks.length, 1,
+        'each active provider-emitted Poison turn produces one maintained owner-start tick');
+      assert.equal(poisonTicks[0].dealt, 10,
+        'the maintained Poison tick is 1% of the recipient max HP');
+      assert.equal(target.poisonTurns, initialTurns - cycle,
+        'Poison remains active through the owner action and is not decremented at owner-start');
+      const ownerEnd = effects.advanceOwnerTurn(target);
+      assert.equal(ownerEnd.dotDurationClock, 'recipient_owner_turn_end');
+      assert.equal(target.poisonTurns, initialTurns - cycle - 1,
+        'Poison duration is consumed at the recipient owner-end only after its tick/action');
+    }
+    const expiredOwnerStart = effects.tickStartOfOwnerTurn(target);
+    assert.equal(expiredOwnerStart.some(event => event.tag === 'poison_tick'), false,
+      'the Engine must stop Poison ticks once the provider world clock reaches zero');
+    effects.advanceOwnerTurn(target);
+    assert.equal(target.poisonTurns, 0);
+  }
+
+  for (const scenario of bleedOnly.scenarios) {
+    const sourceTarget = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    const target = effects.makeCombatant({
+      id: sourceTarget.id,
+      side: sourceTarget.side,
+      maxHP: 1000,
+      hp: 1000,
+      bleedStacks: sourceTarget.bleedStacks,
+      bleedTurns: sourceTarget.bleedTurns
+    });
+    const initialStacks = sourceTarget.bleedStacks;
+    const initialTurns = sourceTarget.bleedTurns;
+    assert.equal(scenario.hypothesisTrace[0].evidenceRefs[0], 'live-response:7001:log:42');
+    for (let cycle = 0; cycle < initialTurns; cycle += 1) {
+      const ownerStart = effects.tickStartOfOwnerTurn(target);
+      const bleedTicks = ownerStart.filter(event => event.tag === 'bleed_tick');
+      if (initialStacks === 0) {
+        assert.equal(bleedTicks.length, 0,
+          'the explicitly expired Bleed sensitivity world produces no damage tick');
+      } else {
+        assert.equal(bleedTicks.length, 1,
+          'each active Bleed turn produces one maintained owner-start tick');
+        assert.equal(bleedTicks[0].dealt, initialStacks * 10,
+          'the maintained Bleed tick is 1% max HP multiplied by its scenario stack count');
+      }
+      assert.equal(target.bleedStacks, initialStacks,
+        'Bleed stacks persist through the recipient action and first owner-end');
+      assert.equal(target.bleedTurns, initialTurns - cycle,
+        'Bleed duration is not consumed at owner-start');
+      const ownerEnd = effects.advanceOwnerTurn(target);
+      assert.equal(ownerEnd.dotDurationClock, 'recipient_owner_turn_end');
+      assert.equal(target.bleedTurns, initialTurns - cycle - 1,
+        'Bleed duration is consumed at the recipient owner-end');
+      assert.equal(target.bleedStacks,
+        initialTurns - cycle - 1 === 0 ? 0 : initialStacks,
+        'Bleed stacks clear exactly when the Engine clock expires');
+    }
+    const expiredOwnerStart = effects.tickStartOfOwnerTurn(target);
+    assert.equal(expiredOwnerStart.some(event => event.tag === 'bleed_tick'), false,
+      'the Engine must stop Bleed ticks after the duration expires');
+    effects.advanceOwnerTurn(target);
+    assert.equal(target.bleedStacks, 0);
+    assert.equal(target.bleedTurns, 0);
+  }
+}
+
+
 const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
 assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(burnOnly.coverage.generatedScenarioCount, 1);
