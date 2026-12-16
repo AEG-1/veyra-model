@@ -323,14 +323,9 @@ export function createUnattendedMatchmakingController({
         lastRequestOutcome = 'accepted';
         return;
       }
-      if (result.status === 'matched' && result.matchId) {
-        pending = null;
-        matchedMatchId = result.matchId;
-        status = 'matched';
-        queueState = 'matched';
-        lastRequestOutcome = 'not_applied';
-        return;
-      }
+      // startMatch is bound to the match selected by the preceding readStatus.
+      // A "matched" response is outside the adapter contract; leave the original
+      // request pending so only reconciliation can establish its outcome.
     } else if (operation === 'reconcile') {
       if (result.status === 'not_applied') {
         pending = null;
@@ -349,6 +344,16 @@ export function createUnattendedMatchmakingController({
         return;
       }
       if (result.status === 'matched' && result.matchId) {
+        // A pending start is permanently bound to the match ID captured before
+        // the write. A reconcile response may discover a new match after join,
+        // but it cannot retarget an already-issued start request.
+        const expectedMatchId = pending?.operation === 'start' ? pending.matchId : null;
+        if (expectedMatchId !== null && result.matchId !== expectedMatchId) {
+          status = 'ambiguous_reconciliation_required';
+          lastErrorCode = 'MATCHMAKING_ADAPTER_RESULT_INVALID';
+          lastRequestOutcome = 'ambiguous';
+          return;
+        }
         pending = null;
         matchedMatchId = result.matchId;
         status = 'matched';
