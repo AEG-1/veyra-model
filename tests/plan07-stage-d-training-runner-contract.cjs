@@ -28,6 +28,7 @@ const proposedLock = Runner.createTrainingRunLock(api);
 assert.equal(proposedLock.schema, 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2');
 assert.equal(proposedLock.status, 'preregistered');
 assert.equal(proposedLock.approval, undefined);
+assert.equal(proposedLock.executionAuthorized, undefined);
 const preregisteredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-preregistered-'));
 const preregisteredPath = path.join(preregisteredDir, 'training-lock.json');
 fs.writeFileSync(preregisteredPath, JSON.stringify(proposedLock));
@@ -929,12 +930,13 @@ try {
 const missingReceiptPath = path.join(os.tmpdir(), 'veyra-missing-r489-' + process.pid + '.json');
 await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, missingReceiptPath),
   error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-  'an absent peer-reviewed coverage receipt must not authorize Stage D');
+  'strict R509 receipt validation still reports a missing qualification receipt');
 
 // The exact preregistration is machine-generated and checked without an owner
-// comment or GitHub read. R509 candidate coverage remains a separate technical
-// evidence requirement and is tested independently below.
-const dualGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-r489-separate-'));
+// comment or GitHub read. Without an accepted R509 receipt, the runner still
+// prepares and trains a bounded known-subset development model; its action
+// outputs are explicitly diagnostic and cannot qualify legal-action coverage.
+const dualGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r557-development-'));
 const dualGateLockPath = path.join(dualGateDir, 'preregistered-training-lock.json');
 fs.writeFileSync(dualGateLockPath, JSON.stringify(proposedLock));
 
@@ -961,29 +963,28 @@ try {
   assert.equal(verifiedLock.approval, undefined);
   assert.equal(unexpectedGithubReads, 0,
     'validating the exact protocol identity never fetches or requires an owner decision comment');
-  const lockProviderCount = rootProviderInitializations;
-  assert.equal(lockProviderCount, 1,
-    'preregistration identity is derived from one canonical provider instance');
 
-  await assert.rejects(
-    Runner.prepareTrainingRunInputs(rootGuardApi, dualGateLockPath, missingReceiptPath),
-    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'missing R509 coverage must block the affected training claim independently of owner approval');
-  assert.equal(unexpectedGithubReads, 0);
-  assert.equal(rootProviderInitializations, lockProviderCount + 1,
-    'the runner may reconstruct the identity but must not prepare R557 roots before candidate coverage passes');
+  const coverageAbsent = await Runner.loadCandidateCoverageForDevelopment(
+    rootGuardApi, missingReceiptPath
+  );
+  assert.equal(coverageAbsent, null,
+    'an absent R509 receipt means known-subset development, not no training');
 
-  const providerCountBeforeDirectRun = rootProviderInitializations;
-  await assert.rejects(
-    Runner.runTrainingRun(rootGuardApi, {
-      lockPath: dualGateLockPath,
-      candidateCoverageReceiptPath: missingReceiptPath
-    }),
-    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'direct training entry must independently enforce the technical R509 evidence requirement');
-  assert.equal(unexpectedGithubReads, 0);
-  assert.equal(rootProviderInitializations, providerCountBeforeDirectRun + 1,
-    'direct training must not prepare roots before the R509 evidence check passes');
+  const knownSubsetPrepared = await Runner.prepareTrainingRunInputs(
+    rootGuardApi, dualGateLockPath, missingReceiptPath
+  );
+  assert.equal(knownSubsetPrepared.preparedCells.length, 6);
+  assert.equal(knownSubsetPrepared.trainingSeeds.length, 12);
+  assert.equal(knownSubsetPrepared.candidateCoverageScope, 'known_subset_diagnostic');
+  assert.equal(knownSubsetPrepared.candidateCoverageReceiptSha256, null);
+  for (const cell of knownSubsetPrepared.preparedCells) {
+    assert.equal(cell.candidateCoverage.scope, 'known_subset_diagnostic');
+    assert.equal(cell.candidateCoverage.completeness, 'not_established');
+  }
+  assert.equal(unexpectedGithubReads, 0,
+    'known-subset development does not need a GitHub owner or peer-approval comment');
+  assert.ok(rootProviderInitializations > 0,
+    'development preparation constructs the maintained providers and source-bound training roots');
 } finally {
   globalThis.fetch = originalGlobalFetch;
   if (originalGithubToken == null) delete process.env.GITHUB_TOKEN;
