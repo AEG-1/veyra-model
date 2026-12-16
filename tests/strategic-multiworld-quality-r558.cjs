@@ -898,10 +898,7 @@ const joinedAliasPublicStateObservation = StrategicValueObservation.buildPublicS
   }
 ], 'ally');
 const joinedAliasPublicStateObservationSha256 = WprLearning.digest(joinedAliasPublicStateObservation);
-const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()].map(world => ({
-  ...world,
-  publicStateObservationSha256: joinedAliasPublicStateObservationSha256
-}));
+const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()];
 assert.equal(joinedAliasWprWorlds.length, 2);
 assert.equal(joinedAliasWprWorlds[0].worldStateSha256, joinedAliasWprWorlds[1].worldStateSha256);
 assert.equal(joinedAliasWprWorlds[0].knownnessSha256, joinedAliasWprWorlds[1].knownnessSha256);
