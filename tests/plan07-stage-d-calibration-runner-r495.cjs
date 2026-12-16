@@ -459,5 +459,15 @@ assert.equal(workflowSource.split('VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.trai
   'plan, reservation and execution must all load the exact R557 source snapshot');
 assert.equal(workflowSource.includes('VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}'), false,
   'current main must not silently substitute its later simulator source for the frozen training source');
+// R494 can execute only once. A later pre-read failed selector probe or newer
+// R557 training push cannot invalidate its already-frozen successful receipt.
+// Resolve the successful one-shot selection and exact training source carried
+// by its immutable plan rather than gating on globally latest workflow runs.
+assert.ok(workflowSource.includes('[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | max_by(.run_number)'));
+assert.ok(workflowSource.includes('veyra-plan07-r557-v3-model-selection-r494-once'));
+assert.ok(workflowSource.includes('[.workflow_runs[] | select(.head_sha == $training_sha and .status == "completed" and .conclusion == "success")] | max_by(.run_number)'));
+assert.ok(workflowSource.includes('The exact R557 training source does not match the R494 plan.'));
+assert.equal(workflowSource.includes('LATEST_TRAINING_SHA'), false,
+  'a newer unrelated main training run must not supersede the exact training source frozen by R494');
 
 process.stdout.write('R495 gated calibration runner contract passed (synthetic cross-fit only; no calibration or final-test roots generated).\\n');
