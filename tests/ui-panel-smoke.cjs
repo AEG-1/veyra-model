@@ -58,6 +58,11 @@ assert.match(injectedStyle.textContent, /button\{margin:4px;padding:6px 10px\}/)
 assert.equal(fs.existsSync(path.join(__dirname,'../ui/src/panel.css')),false,
   'the unused panel stylesheet sidecar remains removed');
 const pinControls = host.children[2];
+const decisionPreview = pinControls.children[3];
+assert.equal(decisionPreview.attrs['aria-label'], 'Latest decision preview');
+const decisionPreviewText = decisionPreview.children[1];
+assert.match(decisionPreviewText.textContent, /No decision preview yet/,
+  'the panel clearly distinguishes an idle preview from a decision');
 const accountInput = pinControls.children[0].children[0];
 const sideSelect = pinControls.children[1].children[0];
 const controls=host.children[4].children;
@@ -251,6 +256,33 @@ assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
+const readablePreview = decisionPreviewText.textContent;
+for (const expected of [
+  'Controlled actor: verified for turn 4.',
+  'Engine candidates: 2 returned; candidate-set completeness unverified.',
+  'Preview selection: skill action to 1 target.',
+  'Selection basis: conditional choice across modeled worlds.',
+  'Mechanics hypotheses: 3 worlds; set incomplete; no probabilities assigned.',
+  'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
+  'Top modeled rank range: 1–2.',
+  'Continuation grid: 2 state worlds × 3 opponent policies; 6/6 cells completed (complete); 12 candidate outcomes.',
+  'Continuation horizon: 4 plies.',
+  'Cross-world comparison: maximin over enumerated cells.',
+  'Continuation scenarios are unweighted; no probabilities are assigned.',
+  'Planner status: research-only and unqualified.',
+  'Last decoded state response: 175 ms ago (local elapsed time).',
+  'Gameplay action request: not sent.'
+]) {
+  assert.ok(readablePreview.includes(expected), 'decision preview should explain: ' + expected);
+}
+for (const privateValue of [
+  'candidate:0', 'private-world-id-1', 'private-provider-id',
+  'private-simulator-id', 'private-evaluator-id', 'Poison may be absent',
+  'PRIVATE_ACCOUNT_DETAIL'
+]) {
+  assert.equal(readablePreview.includes(privateValue), false,
+    'the readable preview must not expose candidate/world identities, assumptions or private details');
+}
 
 // Check the complete rendered diagnostic contract rather than only searching
 // the JSON text for a few labels. This protects the operator-facing distinctions
@@ -341,6 +373,20 @@ assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
 assert.equal(renderedStatus.policy,'R455');
 status={...status,lastResult:{
   ...status.lastResult,
+  multiWorldAnalysis:{
+    ...status.lastResult.multiWorldAnalysis,
+    completedCellCount:5,
+    gridComplete:false,
+    missingCellCount:1
+  }
+}};
+panel.refresh();
+assert.match(decisionPreviewText.textContent,
+  /Continuation grid: 2 state worlds × 3 opponent policies; 5\/6 cells completed; 1 cell\(s\) missing; 12 candidate outcomes\./,
+  'the preview reports an incomplete continuation grid without implying coverage');
+assert.doesNotMatch(decisionPreviewText.textContent, /6\/6 cells completed \(complete\)/);
+status={...status,lastResult:{
+  ...status.lastResult,
   selectedAction:{
     status:'withheld_unresolved_outcome',
     actionType:'not_observed',
@@ -381,6 +427,10 @@ assert.deepEqual(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.rankedC
 assert.equal(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.recommendation.status,
   'withheld_unresolved_action_outcomes');
 assert.equal(renderedUnresolvedOutcome.lastResult.requestOutcome.requestSent,false);
+assert.match(decisionPreviewText.textContent, /Engine abstained: action outcomes remain unresolved\./,
+  'an unresolved outcome is presented as an abstention, not a failed or selected action');
+assert.match(decisionPreviewText.textContent, /No hypothesis recommendation: modeled action outcomes are unresolved\./);
+assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
 
 assert.deepEqual(renderedStatus.turnCycleObservation,turnCycleSummary,
   'the mounted panel renders only the bounded, pre-sanitized R439 turn-cycle summary');
@@ -389,6 +439,9 @@ assert.equal(renderedStatus.turnCycleObservation.schedulerOrderCertified,false,
   'the panel does not promote an observed turn-cycle order to scheduler authority');
 assert.equal(renderedStatus.turnCycleObservationError,null);
 
+const completedGridPreview = readablePreview;
+assert.ok(completedGridPreview.includes('6/6 cells completed (complete)'));
+assert.ok(completedGridPreview.includes('candidate-set completeness unverified'));
 status={...status,turnCycleObservationError:{
   status:'rejected_observation_only',
   phase:'r439_turn_cycle',
@@ -472,6 +525,9 @@ const recoveryStatus = recoveryHost.children[3];
 const recoveryButtons = Object.fromEntries(
   recoveryHost.children[4].children.map(button => [button.textContent, button])
 );
+assert.match(recoveryHost.children[2].children[3].children[1].textContent,
+  /Decision preview unavailable because current status could not be read/,
+  'the decision preview degrades safely with the operational status panel');
 assert.match(recoveryStatus.textContent, /VEYRA_PANEL_STATUS_UNAVAILABLE/,
   'a status accessor failure becomes a fixed symbolic panel diagnostic');
 assert.equal(recoveryButtons.Start.disabled, true);
