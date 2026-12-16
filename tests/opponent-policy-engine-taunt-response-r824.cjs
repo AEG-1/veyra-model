@@ -416,6 +416,10 @@ for (const cell of evaluation.evaluation.worldCells) {
   const secondEnemyResponse = enemyResponses[1];
   const ownerContinuation = rootActions.find(event =>
     event.skill === 'Slash' && events.indexOf(event) > events.indexOf(tauntEvent));
+  const ownerEnds = events.filter(event =>
+    event.type === 'owner_turn_end' && event.actorId === ROOT_ID);
+  const tauntCastingOwnerEnd = ownerEnds[0];
+  const continuationOwnerEnd = ownerEnds[1];
 
   assert.ok(tauntEvent, 'the verified controlled-owner Taunt candidate must execute through the maintained Engine');
   assert.ok(firstEnemyResponse && secondEnemyResponse,
@@ -426,9 +430,18 @@ for (const cell of evaluation.evaluation.worldCells) {
   const tauntAfter = tauntEvent.stateAfterSnapshot.find(unit => String(unit.id) === ROOT_ID);
   assert.equal(tauntAfter.tauntTurnsRemaining, 1,
     'the Engine must retain the newly applied caster-owned Taunt through the casting action end');
-  assert.equal(tauntAfter.tauntSkipNextOwnerEnd, false,
-    'the fresh-Taunt clock skip must be consumed by the casting action finalizer');
+  assert.equal(tauntAfter.tauntSkipNextOwnerEnd, true,
+    'the attack event snapshot precedes owner-end finalization and must retain the fresh-Taunt skip latch');
   assert.equal(tauntAfter.tauntSource, 'Taunt');
+  assert.ok(tauntCastingOwnerEnd,
+    'the Engine must emit a distinct owner-end boundary after the Taunt casting action');
+  const afterTauntFinalizer = tauntCastingOwnerEnd.stateAfterSnapshot.find(unit =>
+    String(unit.id) === ROOT_ID);
+  assert.equal(afterTauntFinalizer.tauntTurnsRemaining, 1,
+    'the caster action finalizer must consume the fresh skip without decrementing the one-turn aura');
+  assert.equal(afterTauntFinalizer.tauntSkipNextOwnerEnd, false,
+    'the casting action finalizer must clear the fresh-Taunt skip latch');
+  assert.equal(afterTauntFinalizer.tauntSource, 'Taunt');
 
   const firstRootBefore = firstEnemyResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
   assert.equal(firstRootBefore.tauntTurnsRemaining, 1,
@@ -436,15 +449,24 @@ for (const cell of evaluation.evaluation.worldCells) {
   assert.ok(firstEnemyResponse.stateBeforeSnapshot.find(unit => String(unit.id) === LOW_HP_ID).hp > 0,
     'both allied response targets must remain living during the initial Taunt choice');
 
-  assert.ok(events.indexOf(tauntEvent) < events.indexOf(firstEnemyResponse)
+  assert.ok(continuationOwnerEnd,
+    'the Engine must emit a distinct owner-end boundary after the caster follow-up action');
+  assert.ok(events.indexOf(tauntEvent) < events.indexOf(tauntCastingOwnerEnd)
+    && events.indexOf(tauntCastingOwnerEnd) < events.indexOf(firstEnemyResponse)
     && events.indexOf(firstEnemyResponse) < events.indexOf(ownerContinuation)
-    && events.indexOf(ownerContinuation) < events.indexOf(secondEnemyResponse),
-  'Taunt must cover one complete opposing response before expiring at the caster next owner-action end');
+    && events.indexOf(ownerContinuation) < events.indexOf(continuationOwnerEnd)
+    && events.indexOf(continuationOwnerEnd) < events.indexOf(secondEnemyResponse),
+  'Taunt must cover one complete opposing response and expire only at the caster next owner-action end');
 
-  const ownerAfterContinuation = ownerContinuation.stateAfterSnapshot.find(unit =>
+  const ownerAfterContinuationAction = ownerContinuation.stateAfterSnapshot.find(unit =>
+    String(unit.id) === ROOT_ID);
+  assert.equal(ownerAfterContinuationAction.tauntTurnsRemaining, 1,
+    'the caster follow-up attack snapshot must still precede its owner-end Taunt decrement');
+  assert.equal(ownerAfterContinuationAction.tauntSkipNextOwnerEnd, false);
+  const ownerAfterContinuation = continuationOwnerEnd.stateAfterSnapshot.find(unit =>
     String(unit.id) === ROOT_ID);
   assert.equal(ownerAfterContinuation.tauntTurnsRemaining, 0,
-    'Taunt must expire at the caster owner-action end after the full opposing turn');
+    'the separate caster owner-end event must expire Taunt after the full opposing turn');
   assert.equal(ownerAfterContinuation.tauntSource, null);
   const secondRootBefore = secondEnemyResponse.stateBeforeSnapshot.find(unit =>
     String(unit.id) === ROOT_ID);
