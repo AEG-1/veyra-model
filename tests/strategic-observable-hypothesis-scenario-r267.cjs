@@ -544,6 +544,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
 }
 
+{
   // Bleed pair hypotheses use the same source-bound descriptor discipline as
   // Burn/Frostfire. Missing remains unknown; a present ledger must explicitly
   // establish both paired fields as absent before a conditional completion.
