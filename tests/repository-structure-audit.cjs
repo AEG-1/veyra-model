@@ -16,7 +16,9 @@ assert.ok(agentInstructions.includes('PLAN.md defines product acceptance and rel
 assert.ok(agentInstructions.includes('#492 is the stable priority/ownership index'));
 assert.ok(agentInstructions.includes('Do not preload full issue histories'));
 assert.ok(agentInstructions.includes('Missing server proof for an inferred mechanic is not a reason to stop'));
-assert.ok(agentInstructions.includes('implement bounded alternatives and compare them'));
+assert.ok(agentInstructions.includes('implement bounded alternatives from the same starting state'));
+assert.ok(agentInstructions.includes('each world may derive its own candidate set, availability and consequences'));
+assert.ok(agentInstructions.includes('Compare candidate possibilities across worlds'));
 assert.ok(agentInstructions.includes('one accountable owner and one canonical PR per deliverable'));
 assert.ok(agentInstructions.includes('Never create a [VALIDATION ONLY] carrier PR just to run CI'));
 assert.ok(agentInstructions.includes('Never create a [RESTACK ONLY] PR just to merge a parent into a child'));
