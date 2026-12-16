@@ -97,7 +97,7 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
 
 function createLegalActionsProvider({
   enableRootPowerSlash = false,
-  enableRootJudgmentBash = false,
+  excludeRootTargetId = null,
   markUnresolvedTargetId = null
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
@@ -122,40 +122,38 @@ function createLegalActionsProvider({
         && unit.hp > 0)
       .map(unit => String(unit.id))
       .sort();
-    const eligibleTargetIds = allLivingTargetIds;
+    const isRootActor = String(currentActorId) === actorId;
+    const eligibleTargetIds = allLivingTargetIds.filter(targetId =>
+      !(isRootActor && excludeRootTargetId != null && targetId === excludeRootTargetId));
     const eligibleSet = new Set(eligibleTargetIds);
     const excludedUnits = roster
       .filter(unit => !eligibleSet.has(String(unit.id)))
       .map(unit => ({
         unitId: String(unit.id),
-        reasonCode: 'TEST_TARGET_NOT_LIVING',
-        reason: 'The target is defeated, vacant or on the same side.',
+        reasonCode: isRootActor && String(unit.id) === excludeRootTargetId
+          ? 'TEST_MECHANICS_WORLD_TARGET_REACH_GATE'
+          : 'TEST_TARGET_NOT_LIVING',
+        reason: isRootActor && String(unit.id) === excludeRootTargetId
+          ? 'This synthetic mechanics world restricts the controlled root actor target reach.'
+          : 'The target is defeated, vacant or on the same side.',
         evidence: FIXTURE_EVIDENCE
       }));
-    const isRootActor = String(currentActorId) === actorId;
     const actionSkill = isRootActor ? rootSkill : responseSkill;
     const availableSkillNames = new Set([actionSkill]);
-    if (isRootActor && eligibleTargetIds.length > 0) {
-      if (enableRootPowerSlash === true) availableSkillNames.add('Power Slash');
-      if (enableRootJudgmentBash === true) availableSkillNames.add(responseSkill);
+    if (isRootActor && eligibleTargetIds.length > 0 && enableRootPowerSlash === true) {
+      availableSkillNames.add('Power Slash');
     }
     const excludedSkills = declaredSkillNames
       .filter(skillName => !availableSkillNames.has(skillName))
       .map(skillName => ({
         skillName,
         status: 'excluded',
-        reasonCode: isRootActor && skillName === 'Power Slash'
-          && !enableRootPowerSlash
+        reasonCode: isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
           ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
-          : isRootActor && skillName === responseSkill && !enableRootJudgmentBash
-            ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
-            : 'test_fixture_inventory_exclusion',
-        reason: isRootActor && skillName === 'Power Slash'
-          && !enableRootPowerSlash
+          : 'test_fixture_inventory_exclusion',
+        reason: isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
           ? 'This synthetic mechanics world withholds the optional root Power Slash candidate.'
-          : isRootActor && skillName === responseSkill && !enableRootJudgmentBash
-            ? 'This synthetic mechanics world withholds the optional root Judgment Bash candidate.'
-            : 'This actor fixture exposes only its selected synthetic attack slot.',
+          : 'This actor fixture exposes only its selected synthetic attack slot.',
         evidence: FIXTURE_EVIDENCE
       }));
     const actions = [];
@@ -278,10 +276,11 @@ function createRolloutContextProvider({
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
       ? scenario.hypothesisTrace.map(row => row.optionId) : [];
     const enableRootPowerSlash = hypothesisOptions.includes('power-slash-available');
-    const enableRootJudgmentBash = hypothesisOptions.includes('judgment-bash-available');
+    const excludeRootTargetId = hypothesisOptions.includes('root-target-5-restricted')
+      ? 'enemy-paladin-5' : null;
     const legalActionsProvider = createLegalActionsProvider({
       enableRootPowerSlash,
-      enableRootJudgmentBash
+      excludeRootTargetId
     });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
@@ -517,19 +516,19 @@ const scaleHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
       ]
     },
     {
-      id: 'scale-root-judgment-bash-availability',
-      rationale: 'A separate bounded synthetic mechanics alternative controls whether the root actor may use the catalogued Judgment Bash family.',
-      evidenceRefs: ['fixture://r824/scale/judgment-bash'],
+      id: 'scale-root-target-reach',
+      rationale: 'A second independent synthetic mechanics alternative changes whether the controlled root actor can reach the fifth opposing unit while leaving the full actor-state roster intact.',
+      evidenceRefs: ['fixture://r824/scale/root-target-reach'],
       options: [
         {
-          id: 'judgment-bash-available',
-          assumption: 'The root actor has the conditional Judgment Bash candidate family.',
+          id: 'root-target-5-reachable',
+          assumption: 'The controlled root actor can target the fifth opposing unit.',
           evidenceClass: 'simulator_assumption',
           patches: []
         },
         {
-          id: 'judgment-bash-unavailable',
-          assumption: 'The root actor does not have the conditional Judgment Bash candidate family.',
+          id: 'root-target-5-restricted',
+          assumption: 'A synthetic root-specific reach gate excludes the fifth opposing unit from the controlled actor candidate set.',
           evidenceClass: 'simulator_assumption',
           patches: []
         }
@@ -579,7 +578,7 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   const afterMemory = process.memoryUsage();
   const expectedCellsPerMechanicsWorld = stateWorldCount * policyCount;
   const expectedCellCount = scaleHypothesisSet.scenarios.length * expectedCellsPerMechanicsWorld;
-  const expectedCandidateCounts = [15, 10, 10, 5];
+  const expectedCandidateCounts = [10, 8, 5, 4];
   assert.equal(result.worldPolicyEvaluations.length, scaleHypothesisSet.scenarios.length);
   assert.equal(result.probabilitiesAssigned, false);
   assert.equal(result.liveSubmissionAuthorized, false);
@@ -673,6 +672,14 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
     evidenceClass: 'simulator_assumption',
     syntheticOnly: true,
     horizonPlies: 32,
+    mechanics: {
+      independentDimensions: [
+        'root Power Slash candidate availability',
+        'root target-5 reach eligibility'
+      ],
+      candidateFamilies: ['Slash', 'Power Slash'],
+      terminalReceiptCompletenessRequired: true
+    },
     dimensions: {
       mechanicsWorldCount: scaleHypothesisSet.scenarios.length,
       actorStateWorldsPerMechanicsWorld: stateWorldCount,
@@ -727,8 +734,8 @@ const stressScale = runIntegratedR824ScaleBenchmark({
   policyCount: 8
 });
 assert.equal(representativeScale.dimensions.completedCells, 64);
-assert.equal(representativeScale.coverage.issuedContinuationReceiptCount, 640);
+assert.equal(representativeScale.coverage.issuedContinuationReceiptCount, 432);
 assert.equal(stressScale.dimensions.completedCells, 256);
-assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 2560);
+assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
