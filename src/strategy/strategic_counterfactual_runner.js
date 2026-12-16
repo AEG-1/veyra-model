@@ -21,7 +21,8 @@ const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 const { resolveDeterministicAttackPreview, REQUIRED_UNIT_FIELDS } = __require("src/strategy/deterministic_forecast.js");
-const { evaluateTerminalState } = __require("src/core/terminal_state.js");
+const TerminalState = __require("src/core/terminal_state.js");
+const { evaluateTerminalState } = TerminalState;
 const { getSkill, classesForSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparation.js");
 const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
@@ -2739,13 +2740,24 @@ function mapKnownTerminalOutcomeToUtility(row, perspectiveSide) {
   throw new TypeError('terminal utility requires a consistent known win/loss/draw tuple');
 }
 
-const TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256 = hashJson({
-  schema: 'veyra.r173.terminal_utility_source.v1',
-  terminalPredicateEvaluatorSource: evaluateTerminalState.toString(),
+// R173 utility identity binds the full maintained terminal predicate boundary,
+// including its own-data reader and roster snapshot helpers when the source module
+// exports that descriptor. The fallback is explicitly predicate-only and exists
+// only while an older current-main TerminalState module is still deployed.
+const TERMINAL_STATE_EVALUATOR_SOURCE = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE
+  || Object.freeze({
+    schema: 'veyra.core.terminal_state_evaluator_source.predicate_only_legacy.v1',
+    evaluateTerminalState: evaluateTerminalState.toString()
+  });
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR = Object.freeze({
+  schema: 'veyra.r173.terminal_utility_source.v2',
+  terminalPredicateEvaluatorSource: TERMINAL_STATE_EVALUATOR_SOURCE,
   knownOutcomeResolverSource: resolveKnownTerminalOutcome.toString(),
   unresolvedOutcomeResolverSource: resolveActionComparisonTerminalOutcome.toString(),
   outcomeToUtilityMapperSource: mapKnownTerminalOutcomeToUtility.toString()
 });
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256 =
+  hashJson(TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR);
 
 function resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   if (terminal && terminal.terminal === true && terminal.outcomeKnown === false
@@ -3988,6 +4000,8 @@ function runPairedCounterfactualSimulations({
 module.exports = {
   TERMINAL_UTILITY_SCALE,
   terminalUtilityEvaluatorSourceSha256: TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256,
+  terminalUtilityEvaluatorSourceDescriptor: TERMINAL_UTILITY_EVALUATOR_SOURCE_DESCRIPTOR,
+  terminalStateEvaluatorSourceDescriptor: TERMINAL_STATE_EVALUATOR_SOURCE,
   mapKnownTerminalOutcomeToUtility,
   SIMULATION_VERSION,
   ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,

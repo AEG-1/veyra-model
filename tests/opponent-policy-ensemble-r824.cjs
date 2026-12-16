@@ -1654,6 +1654,42 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
     /^[a-f0-9]{64}$/
   );
+  const terminalStateSourceModule = global.__require('src/core/terminal_state.js');
+  const expectedTerminalSourceDescriptor = terminalStateSourceModule.TERMINAL_STATE_EVALUATOR_SOURCE
+    || Object.freeze({
+      schema: 'veyra.core.terminal_state_evaluator_source.predicate_only_legacy.v1',
+      evaluateTerminalState: terminalStateSourceModule.evaluateTerminalState.toString()
+    });
+  assert.deepEqual(runner.terminalStateEvaluatorSourceDescriptor,
+    expectedTerminalSourceDescriptor,
+    'R173 must bind the exact maintained terminal-state source descriptor');
+  assert.deepEqual(runner.terminalUtilityEvaluatorSourceDescriptor.terminalPredicateEvaluatorSource,
+    expectedTerminalSourceDescriptor,
+    'terminal helper identity must be included inside the R173 utility source digest');
+  assert.equal(runner.terminalUtilityEvaluatorSourceSha256,
+    runner.hashJson(runner.terminalUtilityEvaluatorSourceDescriptor),
+    'the published R173 utility digest must hash its complete source descriptor');
+  if (terminalStateSourceModule.TERMINAL_STATE_EVALUATOR_SOURCE) {
+    for (const field of ['terminalInputError', 'readTerminalOwnData',
+      'snapshotTerminalCombatants', 'evaluateTerminalState']) {
+      assert.equal(typeof expectedTerminalSourceDescriptor[field], 'string');
+      assert.ok(expectedTerminalSourceDescriptor[field].length > 0);
+    }
+    assert.ok(expectedTerminalSourceDescriptor.evaluateTerminalState.includes('readTerminalOwnData'));
+    assert.ok(expectedTerminalSourceDescriptor.snapshotTerminalCombatants.includes('readTerminalOwnData'));
+  }
+  const changedTerminalHelperSource = {
+    ...expectedTerminalSourceDescriptor,
+    snapshotTerminalCombatants: expectedTerminalSourceDescriptor.snapshotTerminalCombatants
+      + '\\n// helper-only source change'
+  };
+  const changedTerminalUtilityDescriptor = {
+    ...runner.terminalUtilityEvaluatorSourceDescriptor,
+    terminalPredicateEvaluatorSource: changedTerminalHelperSource
+  };
+  assert.notEqual(runner.hashJson(changedTerminalUtilityDescriptor),
+    runner.terminalUtilityEvaluatorSourceSha256,
+    'a helper-only terminal implementation change must invalidate the R173 utility source identity');
   assert.equal(runner.mapKnownTerminalOutcomeToUtility({
     outcomeKnown: true, winnerSide: 'ally', draw: false
   }, 'ally'), runner.TERMINAL_UTILITY_SCALE.win);
