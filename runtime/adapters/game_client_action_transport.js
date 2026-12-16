@@ -2075,11 +2075,12 @@ async function runGameClientEngineTurn({
               const prior = worldCandidateActionsByExecution.get(executionKey);
               if (!prior) worldCandidateActionsByExecution.set(executionKey, action);
             }
-            return { legalActions: worldActions, complete: true };
+            return { legalActions: worldActions, complete: true, metadata: worldMetadata };
           } catch (error) {
             return {
               legalActions: [],
               complete: false,
+              metadata: null,
               reasonCode: typeof error?.code === 'string'
                 ? error.code : 'GAME_CLIENT_HYPOTHESIS_WORLD_CANDIDATE_SET_UNAVAILABLE'
             };
