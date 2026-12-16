@@ -154,10 +154,19 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
       || !recipientHp.valid || typeof recipientHp.value !== 'number'
       || !Number.isFinite(recipientHp.value) || recipientHp.value <= 0) return invalid();
 
-  const observedActionsValue = readOwnDataValue(row, 'observedProtectorActions');
-  const observedProtectorActions = observedActionsValue.valid
-    && Number.isSafeInteger(observedActionsValue.value)
-    ? Math.max(0, observedActionsValue.value) : 0;
+  // This count is not part of the R246 source projection. It is derived
+  // only by this session after counting same-protector actions across
+  // contiguous response cursors, then carried on an internally retained row.
+  // Ordinary event rows must never narrow the duration hypothesis set with a
+  // caller-supplied value.
+  let observedProtectorActions = 0;
+  if (retained) {
+    const observedActionsValue = readOwnDataValue(row, 'observedProtectorActions');
+    if (!observedActionsValue.valid
+        || !Number.isSafeInteger(observedActionsValue.value)
+        || observedActionsValue.value < 0) return invalid();
+    observedProtectorActions = observedActionsValue.value;
+  }
   return {
     recognized: true, valid: true, logId, protectorId, recipientId,
     actorKey, targetKey, actorSide, targetSide, skillName, observedProtectorActions,
