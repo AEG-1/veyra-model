@@ -134,7 +134,9 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
 {
   const owner = makeOwner('witch-dead-side-accessor-owner');
   const living = makeTarget('witch-live-target-next-to-dead-row', { witchMarks: 4 });
-  const dead = makeTarget('witch-dead-side-accessor', { alive: false, witchMarks: 7 });
+  const dead = makeTarget('witch-dead-side-accessor', { hp: 0, witchMarks: 7 });
+  assert.equal(dead.alive, false,
+    'makeCombatant derives liveness from HP, so this fixture must have zero HP');
   let sideGetterCalls = 0;
   Object.defineProperty(dead, 'side', {
     configurable: true,
@@ -151,7 +153,7 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   assert.deepEqual(result.events, []);
   assert.equal(sideGetterCalls, 0);
   assert.equal(dead.witchMarks, 7);
-  assert.equal(dead.hp, 1000);
+  assert.equal(dead.hp, 0);
   assert.equal(living.witchMarks, 5);
   assert.equal(living.hp, 1000);
 }
