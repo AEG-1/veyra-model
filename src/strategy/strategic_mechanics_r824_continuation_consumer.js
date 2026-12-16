@@ -738,13 +738,7 @@ function evaluateMechanicsWorldWithR824({
         ? 'r824_min_terminal_utility_across_actor_state_and_opponent_policy_cells'
         : unresolvedRootCandidateCount > 0
           ? 'r824_withheld_unresolved_root_candidate_outcomes'
-          : (candidateMatrix.recommendationWithheldReasonCode === 'INSUFFICIENT_STATE_WORLD_DIVERSITY'
-            ? 'r824_withheld_insufficient_state_world_diversity'
-            : (candidateMatrix.recommendationWithheldReasonCode === 'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY'
-              ? 'r824_withheld_insufficient_opponent_policy_diversity'
-              : (candidateMatrix.recommendationWithheldReasonCode === 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY'
-                ? 'r824_withheld_insufficient_state_and_policy_diversity'
-                : 'r824_withheld_incomplete_continuation_or_receipt_coverage')))
+  : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
     };
   });
   return {
