@@ -4255,6 +4255,42 @@ async function main() {
     value: undefined, configurable: true, enumerable: false, writable: true
   });
   try {
+    // A valid-looking token inherited from the page-global prototype is not
+    // an own page credential; it must fall through to the bounded page GET.
+    const originalGlobalPrototype = Object.getPrototypeOf(globalThis);
+    const inheritedGlobalPrototype = Object.create(originalGlobalPrototype);
+    Object.defineProperty(inheritedGlobalPrototype, 'PVP_ACTION_CSRF', {
+      value: 'badc0ffee', configurable: true, enumerable: false, writable: true
+    });
+    const priorOwnGlobalToken = Object.getOwnPropertyDescriptor(globalThis, 'PVP_ACTION_CSRF');
+    try {
+      delete globalThis.PVP_ACTION_CSRF;
+      Object.setPrototypeOf(globalThis, inheritedGlobalPrototype);
+      let inheritedFallbackCalls = 0;
+      const inheritedGlobalTransport = actionTransport.createGameClientActionTransport({
+        fetchImpl: async (url, options) => {
+          inheritedFallbackCalls += 1;
+          assert.match(url, /pvp_battle\.php/);
+          assert.equal(options.credentials, 'same-origin');
+          return {
+            ok: true, status: 200,
+            text: async () => 'var PVP_ACTION_CSRF = "f00baa";'
+          };
+        },
+        csrfProvider: async () => null,
+        requestTimeoutSetTimeoutImpl: callback => ({ callback }),
+        requestTimeoutClearTimeoutImpl: () => {},
+        AbortControllerImpl: FakeAbortController
+      });
+      assert.equal(await inheritedGlobalTransport.readCsrf(7001), 'f00baa');
+      assert.equal(inheritedFallbackCalls, 1,
+        'an inherited page-global token must not bypass the same-origin page GET');
+    } finally {
+      Object.setPrototypeOf(globalThis, originalGlobalPrototype);
+      if (priorOwnGlobalToken) Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', priorOwnGlobalToken);
+      else delete globalThis.PVP_ACTION_CSRF;
+    }
+
     const csrfDeadlineTimers = createManualTimerHarness();
     let csrfTimeoutSignal = null;
     const csrfTimeoutTransport = actionTransport.createGameClientActionTransport({
