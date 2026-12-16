@@ -107,8 +107,9 @@ assert.throws(() => normalizeR550TargetCoveragePartition({
   eligibleUnitIds: ['a|b'],
   excludedUnits: [{ unitId: 'c', reason: 'excluded', evidence: 'synthetic fixture' }]
 }, ['a', 'b|c'], 'delimiter collision fixture'),
-error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID',
-'R550 must compare full roster identities element-by-element, not by a delimiter-joined string');
+error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID'
+  && error.message.includes('eligible and excluded identities do not partition the evaluated roster'),
+'R550 must compare the eligible/excluded identity partition element-by-element before subset checks');
 
 assert.throws(() => buildR550NativeTargetCoverage({
   skillName: 'Heal',
