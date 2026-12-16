@@ -8,7 +8,7 @@ const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 
 
-const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
+const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v3';
 const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
 const DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
 const LABEL_SOURCE = 'r824_same_process_simulator_terminal_state_outcome';
@@ -1047,7 +1047,7 @@ const MODEL_FIELDS = Object.freeze([
 
 function validateCandidateContinuationWprModel(model) {
   exactKeys(model, MODEL_FIELDS, 'candidateContinuationWprModel');
-  if (model.schema !== MODEL_SCHEMA || model.version !== 2
+  if (model.schema !== MODEL_SCHEMA || model.version !== 3
       || model.target !== MODEL_TARGET || model.labelSource !== LABEL_SOURCE
       || model.drawTreatment !== DRAW_TREATMENT
       || model.status !== 'trained_development_only_uncalibrated'
@@ -1171,7 +1171,8 @@ function validateCandidateContinuationWprModel(model) {
 function sameIdentity(left, right) {
   return isRecord(left) && isRecord(right)
     && left.id === right.id && left.version === right.version
-    && left.configSha256 === right.configSha256;
+    && left.configSha256 === right.configSha256
+    && (left.sourceSha256 ?? null) === (right.sourceSha256 ?? null);
 }
 function sameArray(left, right) {
   return Array.isArray(left) && Array.isArray(right)
@@ -1331,7 +1332,7 @@ function fitCandidateContinuationWprModel(input = {}) {
   const splitManifestCore = { ...splitCore, sha256: partition.splitManifestSha256 };
   const modelCore = {
     schema: MODEL_SCHEMA,
-    version: 2,
+    version: 3,
     target: MODEL_TARGET,
     labelSource: LABEL_SOURCE,
     drawTreatment: DRAW_TREATMENT,
@@ -1384,7 +1385,7 @@ function fitCandidateContinuationWprModel(input = {}) {
 
 
 const CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA =
-  'veyra.wpr.candidate_continuation_calibration.r419.v1';
+  'veyra.wpr.candidate_continuation_calibration.r419.v2';
 const CANDIDATE_CONTINUATION_CALIBRATION_METHOD =
   'source_match_cluster_weighted_platt_v1';
 const MINIMUM_CALIBRATION_DECISIVE_ROWS = 20;
@@ -1532,7 +1533,7 @@ function validateCandidateContinuationWprCalibration(calibration, model) {
   exactKeys(calibration, CALIBRATION_FIELDS, 'candidateContinuationWprCalibration');
   const validatedModel = validateCandidateContinuationWprModel(model);
   if (calibration.schema !== CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA
-      || calibration.version !== 1
+      || calibration.version !== 2
       || calibration.target !== MODEL_TARGET
       || calibration.calibrationPartition !== 'calibration'
       || calibration.calibrationMethod !== CANDIDATE_CONTINUATION_CALIBRATION_METHOD
@@ -1711,7 +1712,7 @@ function fitCandidateContinuationWprCalibration(input = {}) {
   const domain = R419.validateCandidateContinuationPopulationContract(populationContract);
   const core = {
     schema: CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA,
-    version: 1,
+    version: 2,
     target: MODEL_TARGET,
     calibrationPartition: 'calibration',
     calibrationMethod: CANDIDATE_CONTINUATION_CALIBRATION_METHOD,

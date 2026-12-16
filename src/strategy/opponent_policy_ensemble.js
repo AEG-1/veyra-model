@@ -16,11 +16,7 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 'simulator_assumption']);
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
-const UTILITY_SCALE = Object.freeze({
-  loss: 0,
-  confirmedDraw: 0.5,
-  win: 1
-});
+const UTILITY_SCALE = R173.TERMINAL_UTILITY_SCALE;
 function isRecord(value) {
   return value !== null && typeof value === 'object' && ! Array.isArray(value);
 }
@@ -3051,6 +3047,12 @@ function runOpponentPolicyEnsemble({
     };
   }
   const rolloutConfigurationSha256 = R173.hashJson(rolloutConfiguration);
+  const utilityEvaluatorIdentity = {
+    id: UTILITY_ID,
+    version: UTILITY_VERSION,
+    configSha256: R173.hashJson(UTILITY_SCALE),
+    sourceSha256: R173.terminalUtilityEvaluatorSourceSha256
+  };
   const scheduleSha256 = R173.hashJson({
     schema: SCHEDULE_CURSOR_SCHEMA,
     decisionPointIdentity: point,
@@ -3077,6 +3079,7 @@ function runOpponentPolicyEnsemble({
       configSha256: policy.configSha256
     })),
     simulatorIdentity,
+    utilityEvaluatorIdentity,
     rolloutConfiguration,
     rolloutConfigurationSha256
   });
@@ -3114,11 +3117,6 @@ function runOpponentPolicyEnsemble({
       branchBudgetDeferredPairs.push(pair);
     }
   }
-  const utilityEvaluatorIdentity = {
-    id: UTILITY_ID,
-    version: UTILITY_VERSION,
-    configSha256: R173.hashJson(UTILITY_SCALE)
-  };
   const worldCells = [];
   const diagnostics = [];
   const candidateActionKeysByIndex = new Map();

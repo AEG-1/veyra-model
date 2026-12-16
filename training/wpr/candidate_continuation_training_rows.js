@@ -65,7 +65,7 @@ function validateCandidateContinuationTrainingContract({
   ].sort();
   if (!isRecord(populationContract)
       || Object.keys(populationContract).sort().join('|') !== contractFields.join('|')
-      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v3'
+      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v4'
       || populationContract.target !== 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
       || populationContract.labelSource !== 'r824_same_process_simulator_terminal_state_outcome'
       || populationContract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
@@ -81,10 +81,11 @@ function validateCandidateContinuationTrainingContract({
   }
   const utilityIdentity = populationContract.utilityEvaluatorIdentity;
   if (!isRecord(utilityIdentity)
-      || Object.keys(utilityIdentity).sort().join('|') !== 'configSha256|id|version'
+      || Object.keys(utilityIdentity).sort().join('|') !== 'configSha256|id|sourceSha256|version'
       || typeof utilityIdentity.id !== 'string' || !utilityIdentity.id.trim()
       || typeof utilityIdentity.version !== 'string' || !utilityIdentity.version.trim()
       || typeof utilityIdentity.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(utilityIdentity.configSha256)
+      || typeof utilityIdentity.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(utilityIdentity.sourceSha256)
       || typeof populationContract.rolloutConfigurationSha256 !== 'string'
       || !/^[a-f0-9]{64}$/i.test(populationContract.rolloutConfigurationSha256)) {
     fail('candidate-continuation utility/rollout identity is malformed',
@@ -256,7 +257,7 @@ function createCandidateContinuationTrainingRow({
     sourceMatchIdSha256
   }));
   const row = WprInference.immutableSnapshot({
-    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v3',
+    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v4',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
     labelSource: populationContract.labelSource,
     receiptSchema: validated.receiptSchema,
