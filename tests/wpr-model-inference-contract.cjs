@@ -1476,7 +1476,7 @@ function publicStateFeatureRow(actorRef, actorRole, field, value, knownness, sou
     value,
     knownness,
     evidenceClass: 'observed_context',
-    temporalScope: 'current_same_response_roster',
+    temporalScope: 'current_decision_state',
     sourcePath: 'teams.' + side + '.players_by_num.' + slot + '.' + sourceField
   };
 }
