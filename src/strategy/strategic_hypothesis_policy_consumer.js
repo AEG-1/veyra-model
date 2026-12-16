@@ -289,11 +289,16 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         weights: normalized.weights
       });
       const diagnostic = worldDiagnostics[worldIndex];
+      const eligibleCount = scored.candidateScores.filter(row => row.rankingEligible).length;
+      const selectionStatus = scored.decision.selectionStatus;
       diagnostic.status = scored.decision.evaluatorQualification === POLICY_QUALIFICATION
-        ? 'scored'
-        : scored.decision.selectionStatus === 'abstain_incomplete_mechanic_state'
+        ? (eligibleCount > 0 ? 'scored'
+          : selectionStatus === 'abstain_unresolved_action_outcomes'
+            ? 'abstained_unresolved_action_outcome'
+            : 'abstained_unresolved_proc_outcome')
+        : selectionStatus === 'abstain_incomplete_mechanic_state'
           ? 'abstained_incomplete_mechanic_state'
-          : scored.decision.selectionStatus === 'abstain_incomplete_engine_input'
+          : selectionStatus === 'abstain_incomplete_engine_input'
             ? 'abstained_incomplete_engine_input'
             : 'abstained_unresolved_action_outcome';
       diagnostic.modelVersion = scored.decision.modelVersion;
