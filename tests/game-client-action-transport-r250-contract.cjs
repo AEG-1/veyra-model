@@ -5674,9 +5674,14 @@ async function main() {
       row.action.skill.name === 'Heal'
     ).every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
-    assert.equal(evidenceOnlyDecision.rankedActions.filter(row =>
-      row.action.skill.name === 'Slash'
-    ).every(row => Number.isFinite(row.decisionScore)), true);
+    const evidenceOnlySlashRows = evidenceOnlyDecision.rankedActions.filter(row =>
+      row.action.skill.name === 'Slash');
+    assert.equal(evidenceOnlySlashRows.length, 5);
+    assert.equal(evidenceOnlySlashRows.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+    'the complete legal Slash sibling set stays visible but cannot be scored from synthetic values without source-backed mechanic state');
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5);
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1);
     assert.equal(evidenceOnlyResolverCalls, 0);
 
     let evidenceOnlySubmitCalls = 0;
