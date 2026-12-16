@@ -15,6 +15,53 @@ const Runner = require('../scripts/run_stage_d_training.js');
 const skillBook = require('../data/skill_book.json');
 const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 
+// Unknown outcomes are excludable only after the final event is proven to be
+// the terminal event for this exact branch and final-state digest. These
+// negative controls must stay independent of any R557 partition access.
+{
+  const finalState = { matchId: 'terminal-contract-fixture', turnNo: 7, winnerSide: null };
+  const finalStateHash = Runner.digest(finalState);
+  const row = { branchId: 'branch-terminal-contract', finalStateHash };
+  const terminalEvent = {
+    type: 'terminal',
+    branchId: row.branchId,
+    finalStateHash,
+    outcomeKnown: false
+  };
+  const trace = {
+    branchId: row.branchId,
+    finalState,
+    events: [terminalEvent]
+  };
+  assert.strictEqual(
+    Runner.validatePrimaryActionTerminalTrace(row, trace, 'fixture-action'),
+    terminalEvent
+  );
+  assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, terminalEvent),
+    error => error?.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, type: 'status' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'an ordinary last event cannot be downgraded to an excluded unresolved terminal outcome');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: []
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a missing terminal event is a root-level trace failure');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    branchId: 'different-branch'
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the candidate branch');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, finalStateHash: Runner.digest({ mismatch: true }) }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the actual final state');
+}
+
 async function main() {
 let prepared = null;
 if (!fs.existsSync(trainingLockPath)) {
