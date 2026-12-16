@@ -18,23 +18,45 @@ const UNAVAILABLE_BRANCH_HISTORY = Object.freeze({
 });
 
 function cursor(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
     throw new TypeError(`${label} must be a cursor object`);
   }
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    throw new TypeError(`${label} must be a cursor object`);
+  }
+  if (isArray) throw new TypeError(`${label} must be a cursor object`);
+
   const result = {};
   for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
-    if (!Number.isInteger(value[field]) || value[field] < 0) {
-      throw new RangeError(`${label}.${field} must be a nonnegative integer`);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
     }
-    result[field] = value[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
+    }
+    result[field] = descriptor.value;
   }
   return result;
 }
 
 function compareCursor(left, right) {
-  return left.turnNo - right.turnNo
-    || left.actionIndex - right.actionIndex
-    || left.eventOrder - right.eventOrder;
+  // This comparator is also exported to consumers. Validate both operands
+  // here instead of relying on advanceBranchPublicHistoryState to have done
+  // so already: unsafe integers can collapse distinct source cursors.
+  const leftCursor = cursor(left, 'left branch public history cursor');
+  const rightCursor = cursor(right, 'right branch public history cursor');
+  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+    if (leftCursor[field] < rightCursor[field]) return -1;
+    if (leftCursor[field] > rightCursor[field]) return 1;
+  }
+  return 0;
 }
 
 function hasEvidence(value) {

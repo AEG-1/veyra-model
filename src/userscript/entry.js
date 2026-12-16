@@ -328,6 +328,8 @@
   let destroyed = false;
   let pageHideListener = null;
   let pageHideRemoveEventListener = null;
+  let visibilityChangeListener = null;
+  let visibilityChangeRemoveEventListener = null;
   try {
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
@@ -400,6 +402,38 @@
     pageHideRemoveEventListener = null;
   }
 
+  // A visibility transition means the page is no longer in the same
+  // foreground interaction context. Stop rather than polling in the
+  // background or trying to inspect a page-controlled visibility getter.
+  // The user can explicitly start a fresh read-only session after returning.
+  const readDocumentLifecycleMethod = name => {
+    const snapshot = readDataProperty(doc, name);
+    return snapshot.status === 'valid' && typeof snapshot.value === 'function'
+      ? snapshot.value : null;
+  };
+  try {
+    const addDocumentLifecycleListener = readDocumentLifecycleMethod('addEventListener');
+    visibilityChangeRemoveEventListener = readDocumentLifecycleMethod('removeEventListener');
+    if (addDocumentLifecycleListener && visibilityChangeRemoveEventListener) {
+      visibilityChangeListener = () => {
+        if (destroyed) return;
+        try { host.stop(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
+        try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
+      };
+      reflectApplyImpl(addDocumentLifecycleListener, doc,
+        ['visibilitychange', visibilityChangeListener]);
+    }
+  } catch (_) {
+    if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
+      try {
+        reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
+          ['visibilitychange', visibilityChangeListener]);
+      } catch (_) {}
+    }
+    visibilityChangeListener = null;
+    visibilityChangeRemoveEventListener = null;
+  }
+
   function cleanupMountedResources() {
     // One failed teardown operation must not strand the remaining resources.
     // Host errors stay private; the panel/listener/mount are independently
@@ -410,6 +444,14 @@
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
+    if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
+      try {
+        reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
+          ['visibilitychange', visibilityChangeListener]);
+      } catch (_) {}
+    }
+    visibilityChangeListener = null;
+    visibilityChangeRemoveEventListener = null;
     try { panel.destroy(); } catch (_) {}
     try { mountRoot.remove(); } catch (_) {}
   }

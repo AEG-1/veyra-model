@@ -508,6 +508,76 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     && receiptCoverage.unavailableReceiptCount === 0
     && receiptCoverage.omittedCellReceiptCount === 0
     && receiptCoverage.notScheduledReceiptCount === 0;
+
+  // worldId is a join key, not evidence of a distinct opponent-state world.
+  // Count semantic identities by the producer-bound state and knownness pair,
+  // and require that every policy cell for one worldId preserves that pair.
+  const worldIdentityById = new Map();
+  const stateWorldIdentityKeys = new Set();
+  const opponentPolicyIdentityKeys = new Set();
+  for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+    const cell = cells[cellIndex];
+    const worldId = cell?.worldId;
+    const worldStateSha256 = cell?.worldStateSha256;
+    const knownnessSha256 = cell?.knownnessSha256;
+    if (typeof worldId !== 'string' || !worldId.trim()
+        || typeof worldStateSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(worldStateSha256)
+        || !(knownnessSha256 === null
+          || (typeof knownnessSha256 === 'string' && /^[a-f0-9]{64}$/i.test(knownnessSha256)))) {
+      fail('STRATEGIC_R824_WORLD_IDENTITY_INVALID',
+        'each R824 cell must retain a valid world-state digest and explicit knownness digest/null');
+    }
+    const stateIdentityKey = JSON.stringify([
+      worldStateSha256.toLowerCase(),
+      knownnessSha256 === null ? null : knownnessSha256.toLowerCase()
+    ]);
+    const priorWorldIdentity = worldIdentityById.get(worldId);
+    if (priorWorldIdentity && priorWorldIdentity.key !== stateIdentityKey) {
+      fail('STRATEGIC_R824_WORLD_IDENTITY_INCONSISTENT',
+        'R824 policy cells disagree on the semantic identity of one worldId');
+    }
+    if (!priorWorldIdentity) {
+      worldIdentityById.set(worldId, {
+        key: stateIdentityKey,
+        worldStateSha256: worldStateSha256.toLowerCase(),
+        knownnessSha256: knownnessSha256 === null ? null : knownnessSha256.toLowerCase()
+      });
+    }
+    stateWorldIdentityKeys.add(stateIdentityKey);
+
+    const policy = cell?.opponentPolicyIdentity;
+    if (!policy || typeof policy.id !== 'string' || !policy.id.trim()
+        || typeof policy.version !== 'string' || !policy.version.trim()
+        || typeof policy.configSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(policy.configSha256)) {
+      fail('STRATEGIC_R824_OPPONENT_POLICY_IDENTITY_INVALID',
+        'each R824 cell must retain its complete opponent-policy identity');
+    }
+    opponentPolicyIdentityKeys.add(JSON.stringify([
+      policy.id, policy.version, policy.configSha256.toLowerCase()
+    ]));
+  }
+
+  // Diversity describes the scope of the conditional comparison; it is not
+  // an admission floor. A complete known-subset matrix remains scoreable with
+  // one semantic state or one opponent policy, without implying broader-world
+  // robustness or assigning likelihoods to duplicated scenario labels.
+  const stateWorldDiversitySufficient = stateWorldIdentityKeys.size >= 2;
+  const opponentPolicyDiversitySufficient = opponentPolicyIdentityKeys.size >= 2;
+  let recommendationWithheldReasonCode = null;
+  if (!gridComplete) {
+    recommendationWithheldReasonCode = 'INCOMPLETE_WORLD_POLICY_GRID';
+  } else if (!receiptGridComplete) {
+    recommendationWithheldReasonCode = 'INCOMPLETE_CONTINUATION_RECEIPT_COVERAGE';
+  }
+  const conditionalScope = {
+    stateWorld: stateWorldDiversitySufficient
+      ? 'multiple_semantic_state_worlds' : 'single_semantic_state_world_conditional',
+    opponentPolicy: opponentPolicyDiversitySufficient
+      ? 'multiple_opponent_policies' : 'single_opponent_policy_conditional'
+  };
+
   const perCandidate = Array.from({ length: candidateCount }, () => []);
   const cellSummaries = [];
   for (const cell of cells) {
@@ -515,6 +585,8 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     if (rows.length !== candidateCount) {
       cellSummaries.push({
         worldId: cell?.worldId ?? null,
+        worldStateSha256: cell?.worldStateSha256 ?? null,
+        knownnessSha256: cell?.knownnessSha256 ?? null,
         opponentPolicyIdentity: cell?.opponentPolicyIdentity ?? null,
         status: 'candidate_rows_incomplete',
         candidateCount: rows.length
@@ -544,6 +616,8 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     }
     cellSummaries.push({
       worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: cell.knownnessSha256,
       opponentPolicyIdentity: cell.opponentPolicyIdentity,
       status: candidateCells.every(row => row.receiptAvailable) ? 'complete' : 'receipt_or_outcome_incomplete',
       candidateOutcomes: candidateCells
@@ -573,11 +647,25 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
     completedCellCount: cells.length,
     continuationReceiptCoverage: receiptCoverage ?? null,
+    worldPolicyDiversity: {
+      stateWorldCount: stateWorldIdentityKeys.size,
+      worldIdCount: worldIdentityById.size,
+      stateWorldDiversitySufficient,
+      opponentPolicyCount: opponentPolicyIdentityKeys.size,
+      opponentPolicyDiversitySufficient,
+      conditionalScope,
+      recommendationWithheldReasonCode,
+      worldKnownness: [...worldIdentityById.entries()].map(([worldId, identity]) => ({
+        worldId,
+        worldStateSha256: identity.worldStateSha256,
+        knownnessSha256: identity.knownnessSha256
+      }))
+    },
+    recommendationWithheldReasonCode,
     candidates,
     cells: cellSummaries
   };
 }
-
 function evaluateMechanicsWorldWithR824({
   context,
   preflight,
@@ -650,7 +738,7 @@ function evaluateMechanicsWorldWithR824({
         ? 'r824_min_terminal_utility_across_actor_state_and_opponent_policy_cells'
         : unresolvedRootCandidateCount > 0
           ? 'r824_withheld_unresolved_root_candidate_outcomes'
-          : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
+  : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
     };
   });
   return {
@@ -660,8 +748,11 @@ function evaluateMechanicsWorldWithR824({
       scenarioId: String(mechanicsScenarioId),
       status: unresolvedRootCandidateCount > 0
         ? 'withheld_unresolved_root_candidate_outcomes'
-        : candidateMatrix.gridComplete && candidateMatrix.receiptGridComplete
-          ? 'complete' : 'incomplete',
+        : (!candidateMatrix.gridComplete || !candidateMatrix.receiptGridComplete)
+          ? 'incomplete'
+          : candidateMatrix.recommendationWithheldReasonCode
+            ? 'withheld_' + candidateMatrix.recommendationWithheldReasonCode.toLowerCase()
+            : 'complete',
       decisionPointIdentity,
       matrix: candidateMatrix,
       producerDiagnostics: rolloutResult.output.diagnostics,

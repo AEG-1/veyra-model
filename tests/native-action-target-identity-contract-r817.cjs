@@ -1,0 +1,1091 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const CurrentViewerSkillDescriptorMetadataR422 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const { skillBook } = require('../src/core/skill_rules.js');
+const { assertCompleteNativeDecisionSet } = require('../runtime/adapters/game_client_action_transport.js');
+
+const AVAILABILITY_GATES = [
+  'cooldown',
+  'charges',
+  'ultimateReadiness',
+  'resourceReadiness',
+  'statusRestrictions',
+  'modeRestrictions',
+  'skillSpecificRestrictions'
+];
+
+function baseRoster({ numericIds = false, aegis = false } = {}) {
+  const actorId = numericIds ? 101 : 'identity-actor';
+  const allyId = numericIds ? 102 : 'identity-ally';
+  const enemyId = numericIds ? 201 : 'identity-enemy';
+  const makeUnit = (id, side, position) => ({
+    id,
+    side,
+    position,
+    class: 'IdentityFixture',
+    alive: true,
+    hp: 100,
+    maxHP: 100,
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    resource: 0,
+    resourceMax: 100,
+    advancedResourceName: 'Rage',
+    stunTurns: 0,
+    attackCore: 30,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 10,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    ...(aegis ? { aegisProtections: [] } : {})
+  });
+  return {
+    actorId,
+    allyId,
+    enemyId,
+    roster: [
+      makeUnit(actorId, 'ally', 1),
+      ...(aegis ? [makeUnit(allyId, 'ally', 2)] : []),
+      makeUnit(enemyId, 'enemy', 1)
+    ]
+  };
+}
+
+function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for this action') {
+  const eligible = new Set(eligibleIds.map(String));
+  return {
+    evaluatedUnitIds: roster.map(unit => unit.id),
+    eligibleUnitIds: eligibleIds,
+    excludedUnits: roster.filter(unit => !eligible.has(String(unit.id))).map(unit => ({
+      unitId: unit.id,
+      reason: excludedReason,
+      evidence: 'synthetic Native-provider contract fixture only'
+    }))
+  };
+}
+
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined }) {
+  const catalog = structuredClone(skillBook());
+  assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
+  catalog.kits.IdentityFixture = [skillName];
+
+  const targetSet = targetSetOverride || {
+    complete: true,
+    evidence: 'synthetic Native target identity boundary fixture; not source legality evidence',
+    targets: [targetSpec],
+    coverage
+  };
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    availabilityProvider() {
+      return {
+        status: 'available',
+        evidence: 'synthetic availability fixture; not source legality evidence',
+        gates: Object.fromEntries(AVAILABILITY_GATES.map(gate => [gate, {
+          status: gate === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+          evidence: 'synthetic explicit gate fixture'
+        }]))
+      };
+    },
+    targetProvider() {
+      return targetSet;
+    },
+    actionEnvelopeProvider({ actor, skill }) {
+      return {
+        turnBonus: 0,
+        resourceTransition: null,
+        tokenTransition: {
+          cost: skill.cost,
+          gain: 0,
+          max: actor.tokensMax,
+          costPhase: 'before_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        },
+        procConfig: [],
+        procCatalogComplete: true,
+        evidence: {
+          turnBonus: 'synthetic envelope fixture',
+          resourceTransition: 'synthetic envelope fixture',
+          tokenTransition: 'synthetic envelope fixture'
+        },
+        ...envelopeOverrides
+      };
+    }
+  });
+  return provider(roster, actorId, decisionContext);
+}
+
+function targetSetFor(roster, targetSpec, eligibleIds, excludedReason) {
+  return makeProvider({
+    ...baseRoster(),
+    roster,
+    actorId: roster[0].id,
+    targetSpec,
+    coverage: coverageFor(roster, eligibleIds, excludedReason)
+  });
+}
+
+function currentViewerDecisionContext(fixture, skillName) {
+  const identity = {
+    matchId: 'r817-synthetic-match',
+    lastLogId: 12,
+    turnNo: 4,
+    actorBattleKey: String(fixture.actorId),
+    viewerUserId: 'r817-synthetic-viewer',
+    viewerSide: 'ally',
+    pageUserId: 'r817-synthetic-viewer',
+    pageUserIdType: 'string'
+  };
+  const sourceSkill = {
+    id: 'r817-synthetic-skill-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    name: skillName
+  };
+  const gameClientState = {
+    ok: true,
+    match_id: identity.matchId,
+    match: { match_id: identity.matchId, turn_no: identity.turnNo, ended: false },
+    last_log_id: identity.lastLogId,
+    me: {
+      user_id: identity.viewerUserId,
+      in_match: true,
+      alive: true,
+      skills: [sourceSkill]
+    },
+    turn: {
+      user_id: identity.viewerUserId,
+      side: identity.viewerSide,
+      key: identity.actorBattleKey
+    }
+  };
+  return {
+    rootConstruction: { ...identity },
+    gameClientState,
+    gameClientNativeIdToBattleKey: { [fixture.actorId]: identity.actorBattleKey },
+    currentViewerSkillDescriptorBinding:
+      CurrentViewerSkillDescriptorMetadataR422.createCurrentViewerSkillDescriptorBinding({
+        ...identity,
+        skills: [sourceSkill]
+      }),
+    gameClientActorId: String(fixture.actorId),
+    gameClientActorBattleKey: identity.actorBattleKey,
+    gameClientActorUserId: identity.viewerUserId,
+    gameClientBattleSide: identity.viewerSide,
+    gameClientPageUserId: identity.pageUserId
+  };
+}
+
+function assertCode(callback, code, label) {
+  assert.throws(callback, error => error && error.code === code, label);
+}
+
+// A complete actor-bound source inventory can contain a skill that is not
+// represented by the canonical kit for this actor class. Preserve known
+// siblings as diagnostics, but quarantine the unmapped skill and keep every
+// decision/search completeness boundary closed.
+function inventoryReconciliationProviderOptions(fixture) {
+  const catalog = structuredClone(skillBook());
+  catalog.kits.IdentityFixture = ['Slash'];
+  return {
+    catalog,
+    requireRuntimeSkillInventory: true,
+    availabilityProvider() {
+      return {
+        status: 'available',
+        evidence: 'synthetic availability fixture; not server legality evidence',
+        gates: Object.fromEntries(AVAILABILITY_GATES.map(gate => [gate, {
+          status: gate === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+          evidence: 'synthetic explicit gate fixture'
+        }]))
+      };
+    },
+    targetProvider() {
+      return {
+        complete: true,
+        evidence: 'synthetic target fixture; not source legality evidence',
+        targets: [{ targetId: fixture.enemyId }],
+        coverage: coverageFor(fixture.roster, [fixture.enemyId])
+      };
+    },
+    actionEnvelopeProvider({ actor, skill }) {
+      return {
+        turnBonus: 0,
+        resourceTransition: null,
+        tokenTransition: {
+          cost: skill.cost,
+          gain: 0,
+          max: actor.tokensMax,
+          costPhase: 'before_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        },
+        procConfig: [],
+        procCatalogComplete: true,
+        evidence: {
+          turnBonus: 'synthetic envelope fixture',
+          resourceTransition: 'synthetic envelope fixture',
+          tokenTransition: 'synthetic envelope fixture'
+        }
+      };
+    }
+  };
+}
+
+function decisionBoundInventoryContext(fixture, skillNames) {
+  const decisionKey = 'r817-inventory-reconciliation-fixture';
+  return {
+    decisionKey,
+    actorSkillInventory: {
+      complete: true,
+      evidence: 'synthetic exact decision-bound inventory contract fixture only',
+      actorId: String(fixture.actorId),
+      decisionKey,
+      skillNames: skillNames.slice()
+    }
+  };
+}
+
+{
+  const fixture = baseRoster();
+  const options = inventoryReconciliationProviderOptions(fixture);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  const inventoryNames = ['Slash', 'Fireball', 'UncataloguedSkill'];
+  const context = decisionBoundInventoryContext(fixture, inventoryNames);
+
+  const actions = provider(fixture.roster, fixture.actorId, context);
+  assert.equal(actions.length, 1,
+    'the canonical sibling remains materialized for diagnostics');
+  assert.equal(actions[0].skill.name, 'Slash',
+    'the unmapped inventory skill never becomes a candidate');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.skillNames, inventoryNames,
+    'the exact complete source inventory remains intact');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.candidateSkillNames, ['Slash']);
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames,
+    ['Fireball', 'UncataloguedSkill']);
+  assert.deepEqual(actions._nativeDecisionMetadata.skillDispositionReport.map(row => row.skillName),
+    ['Slash'],
+    'the canonical class-kit report remains separate for R550 parity consumers');
+  for (const skillName of ['Fireball', 'UncataloguedSkill']) {
+    const disposition = actions._nativeDecisionMetadata.runtimeInventory
+      .unrecognizedSkillDispositions.find(row => row.skillName === skillName);
+    assert.equal(disposition.status, 'unresolved');
+    assert.equal(disposition.reasonCode, 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT');
+    assert.ok(disposition.reason);
+  }
+
+  assert.throws(
+    () => assertCompleteNativeDecisionSet(actions, fixture.actorId),
+    error => error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+      && error.unrecognizedRuntimeSkillNames?.includes('Fireball')
+      && error.unrecognizedRuntimeSkillNames?.includes('UncataloguedSkill')
+      && error.missingInventoryDispositions?.includes('Fireball')
+      && error.missingInventoryDispositions?.includes('UncataloguedSkill'),
+    'R245 must reject the full decision when any exact inventory skill lacks a class-kit mapping'
+  );
+
+  const valueObservation = provider.forValueObservation(
+    fixture.roster, fixture.actorId, 'ally', context, inventoryNames
+  );
+  assert.equal(valueObservation.complete, false);
+  assert.equal(valueObservation.evidence.completeActionSet, false);
+  assert.equal(valueObservation.evidence.actionSetCompleteness,
+    'known_candidates_with_unrecognized_runtime_skills');
+  assert.equal(valueObservation.legalActions.length, 1,
+    'value diagnostics preserve the independently materialized Slash sibling');
+  assert.deepEqual(valueObservation.evidence.unresolvedActionDispositions
+    .filter(row => row.reasonCode === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT')
+    .map(row => row.skillName).sort(), ['Fireball', 'UncataloguedSkill']);
+  assert.equal(valueObservation.evidence.unrecognizedRuntimeSkillDispositions.length, 2);
+
+  const searchRuntime = NativeActionCatalog.createNativeCatalogStochasticSearchRuntime({
+    ...options,
+    combatants: fixture.roster,
+    sideOrder: ['ally', 'enemy'],
+    initialActorId: fixture.actorId,
+    cycleEligibility: 'dynamic',
+    advanceState: state => state
+  });
+  assert.throws(
+    () => searchRuntime.turnProvider(fixture.roster, context),
+    error => error?.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT'
+      && error.unrecognizedSkillNames?.includes('Fireball')
+      && error.unrecognizedSkillNames?.includes('UncataloguedSkill'),
+    'the multi-turn search runtime must not rank a partial action set'
+  );
+}
+
+// Array.isArray throws on a revoked root Proxy; normalize that failure to
+// the fixed reader-result contract error before any candidate construction.
+{
+  const revoked = Proxy.revocable({
+    complete: true, evidence: 'synthetic revoked reader', skillNames: ['Slash']
+  }, {});
+  revoked.revoke();
+  expectRuntimeInventoryReaderRejected('revoked reader result root',
+    revoked.proxy, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID');
+}
+
+// Reject an over-limit ordinary array from its own length descriptor
+// before asking a Proxy to materialize the full own-key list.
+{
+  const oversized = Array.from({ length: 1025 }, (_, index) => 'Skill' + index);
+  let ownKeysCalls = 0;
+  let prototypeCalls = 0;
+  let lengthDescriptorCalls = 0;
+  const skillNames = new Proxy(oversized, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    },
+    getPrototypeOf(target) {
+      prototypeCalls += 1;
+      return Reflect.getPrototypeOf(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('over-limit skill inventory length preflight',
+    { complete: true, evidence: 'synthetic over-limit reader', skillNames },
+    'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+  assert.equal(lengthDescriptorCalls, 1,
+    'the own length descriptor is inspected exactly once');
+  assert.equal(prototypeCalls, 0,
+    'an over-limit inventory must be rejected before prototype reflection');
+  assert.equal(ownKeysCalls, 0,
+    'an over-limit inventory must be rejected before own-key enumeration');
+}
+
+// The configured decision-bound reader result is a separate source trust
+// boundary from caller context.actorSkillInventory. Snapshot it with own
+// descriptors only, including the nested dense skillNames array.
+function runtimeInventoryReaderProvider(fixture, reader) {
+  const options = inventoryReconciliationProviderOptions(fixture);
+  options.runtimeSkillInventoryProvider = reader;
+  options.runtimeSkillInventoryProviderId = 'r817-synthetic-runtime-inventory-reader';
+  options.runtimeSkillInventoryProviderConfigHash = 'a'.repeat(64);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  return provider(fixture.roster, fixture.actorId);
+}
+
+function expectRuntimeInventoryReaderRejected(label, result, expectedCode, getterCount = () => 0) {
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  assertCode(() => runtimeInventoryReaderProvider(fixture, () => result), expectedCode, label);
+  assert.equal(getterCount(), 0, label + ': no caller accessor may execute');
+  assert.deepEqual(fixture.roster, before, label + ': rejection must precede candidate/roster mutation');
+}
+
+// The callback's outer record is also a bounded reflection surface. Reject
+// phantom own keys before requesting any descriptor from the caller Proxy.
+{
+  let descriptorReads = 0;
+  const record = new Proxy({
+    complete: true,
+    evidence: 'synthetic oversized outer reader record',
+    skillNames: ['Slash']
+  }, {
+    ownKeys(target) {
+      return [
+        ...Reflect.ownKeys(target),
+        ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)
+      ];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('oversized outer runtime inventory own-key list',
+    record, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID');
+  assert.equal(descriptorReads, 0,
+    'oversized outer reader key lists must reject before any field descriptor read');
+}
+
+{
+  let getterReads = 0;
+  const result = { complete: true, skillNames: ['Slash'] };
+  Object.defineProperty(result, 'evidence', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return 'synthetic evidence'; }
+  });
+  expectRuntimeInventoryReaderRejected('reader evidence accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let getterReads = 0;
+  const result = { complete: true, evidence: 'synthetic evidence' };
+  Object.defineProperty(result, 'skillNames', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return ['Slash']; }
+  });
+  expectRuntimeInventoryReaderRejected('reader skillNames accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let getterReads = 0;
+  const names = new Array(1);
+  Object.defineProperty(names, '0', {
+    enumerable: true, configurable: true,
+    get() { getterReads += 1; return 'Slash'; }
+  });
+  expectRuntimeInventoryReaderRejected('reader skillNames element accessor', {
+    complete: true, evidence: 'synthetic evidence', skillNames: names
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID', () => getterReads);
+}
+{
+  expectRuntimeInventoryReaderRejected('reader sparse skillNames array', {
+    complete: true, evidence: 'synthetic evidence', skillNames: new Array(1)
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  const result = { complete: true, evidence: 'synthetic evidence', skillNames: ['Slash'] };
+  result[Symbol('unexpected-reader-field')] = true;
+  expectRuntimeInventoryReaderRejected('reader symbol field', result,
+    'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID');
+}
+{
+  const boundedAfterTrim = ' '.repeat(8) + 'S'.repeat(250) + ' '.repeat(8);
+  expectRuntimeInventoryReaderRejected('reader skill name raw length bound', {
+    complete: true, evidence: 'synthetic evidence', skillNames: [boundedAfterTrim]
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  const boundedAfterTrim = ' '.repeat(8) + 'E'.repeat(4090) + ' '.repeat(8);
+  expectRuntimeInventoryReaderRejected('reader evidence raw length bound', {
+    complete: true, evidence: boundedAfterTrim, skillNames: []
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING');
+}
+{
+  const names = ['Slash'];
+  names.extra = 'not a skill';
+  expectRuntimeInventoryReaderRejected('reader extra skillNames property', {
+    complete: true, evidence: 'synthetic evidence', skillNames: names
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  let getterReads = 0;
+  const result = { complete: true, evidence: 'synthetic evidence', skillNames: ['Slash'] };
+  Object.defineProperty(result, 'then', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return () => {}; }
+  });
+  expectRuntimeInventoryReaderRejected('reader then accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let reflectionCalls = 0;
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic evidence', skillNames: ['Slash']
+  }, {
+    ownKeys(target) {
+      reflectionCalls += 1;
+      throw new Error('synthetic reader ownKeys failure');
+    }
+  });
+  expectRuntimeInventoryReaderRejected('reader reflection failure',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID');
+  assert.equal(reflectionCalls, 1);
+}
+// Never inspect an arbitrary value thrown by caller-controlled reflection.
+// A hostile Proxy used as the thrown value must not get its own `code` trap read.
+{
+  let codeReads = 0;
+  const thrown = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'code') {
+        codeReads += 1;
+        throw new Error('unexpected thrown-value property read');
+      }
+      return undefined;
+    }
+  });
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic hostile reflection error', skillNames: ['Slash']
+  }, {
+    ownKeys() { throw thrown; }
+  });
+  expectRuntimeInventoryReaderRejected('hostile thrown reflection value',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID', () => codeReads);
+}
+
+{
+  const names = Object.freeze(['Slash']);
+  const result = Object.freeze(Object.assign(Object.create(null), {
+    complete: true, evidence: 'synthetic frozen null-prototype reader result', skillNames: names
+  }));
+  const fixture = baseRoster();
+  const actions = runtimeInventoryReaderProvider(fixture, () => result);
+  assert.equal(actions.length, 1,
+    'frozen null-prototype own-data reader results remain valid');
+  assert.equal(actions[0].skill.name, 'Slash');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.skillNames, ['Slash']);
+  assert.deepEqual(result.skillNames, ['Slash'],
+    'snapshotting must not mutate the frozen source inventory');
+}
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  let skillNameOwnKeysCalls = 0;
+  const skillNames = new Proxy(['Slash'], {
+    ownKeys(target) {
+      skillNameOwnKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic proxy descriptor snapshot', skillNames
+  }, {
+    get() {
+      getTrapCalls += 1;
+      throw new Error('unexpected reader [[Get]]');
+    },
+    getPrototypeOf(target) {
+      return Reflect.getPrototypeOf(target);
+    }
+  });
+  const actions = runtimeInventoryReaderProvider(fixture, () => result);
+  assert.equal(actions.length, 1);
+  assert.equal(getTrapCalls, 0,
+    'reader result validation must not execute Proxy [[Get]] traps');
+  assert.equal(skillNameOwnKeysCalls, 1,
+    'skillNames own keys are captured exactly once');
+}
+
+// In-limit arrays can still report oversized Proxy own-key lists.
+{
+  const fixture = baseRoster();
+  let indexDescriptorReads = 0;
+  const skillNames = new Proxy(['Slash'], {
+    ownKeys(target) {
+      return [...Reflect.ownKeys(target), ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key !== 'length') indexDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectRuntimeInventoryReaderRejected('in-limit skill inventory with oversized own-key list', {
+    complete: true, evidence: 'synthetic phantom-key inventory', skillNames
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+  assert.equal(indexDescriptorReads, 0,
+    'oversized skill-name key lists must reject before reading any element descriptor');
+}
+
+// A fully reconciled inventory retains existing behavior across the provider,
+// value-observation and native multi-turn search consumers.
+{
+  const fixture = baseRoster();
+  const options = inventoryReconciliationProviderOptions(fixture);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  const inventoryNames = ['Slash'];
+  const context = decisionBoundInventoryContext(fixture, inventoryNames);
+  const actions = provider(fixture.roster, fixture.actorId, context);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames, []);
+  assert.doesNotThrow(() =>
+    assertCompleteNativeDecisionSet(actions, fixture.actorId, { requireDecisionBindingEcho: false })
+  );
+  const valueObservation = provider.forValueObservation(
+    fixture.roster, fixture.actorId, 'ally', context, inventoryNames
+  );
+  assert.equal(valueObservation.complete, true);
+  const searchRuntime = NativeActionCatalog.createNativeCatalogStochasticSearchRuntime({
+    ...options,
+    combatants: fixture.roster,
+    sideOrder: ['ally', 'enemy'],
+    initialActorId: fixture.actorId,
+    cycleEligibility: 'dynamic',
+    advanceState: state => state
+  });
+  const scheduledTurn = searchRuntime.turnProvider(fixture.roster, context);
+  assert.equal(scheduledTurn.actorId, fixture.actorId);
+  assert.equal(scheduledTurn.legalActions.length, 1);
+}
+
+
+// The outer target-provider result is snapshotted before reading complete,
+// evidence, status, targets or the decision-binding echo. Accessors on that
+// outer record must never execute.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const targetSet = {
+    evidence: 'synthetic outer-result accessor fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  Object.defineProperty(targetSet, 'complete', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'outer target-set accessor must fail before target-set field reads');
+  assert.equal(getterCalls, 0, 'outer target-set accessors must not execute');
+}
+
+// The outer target-set targets array is part of the same snapshot boundary,
+// not a later map() over callback-owned data.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const targets = [];
+  targets.length = 1;
+  Object.defineProperty(targets, '0', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return { targetId: fixture.enemyId }; }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic target-array accessor fixture',
+    targets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target array accessor must fail before candidate mapping');
+  assert.equal(getterCalls, 0, 'target array accessors must not execute');
+}
+
+// An in-bound target array with an oversized Proxy own-key list must reject
+// before per-element descriptors are read or candidate validation begins.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let elementDescriptorReads = 0;
+  const targets = new Proxy([{ targetId: fixture.enemyId }], {
+    ownKeys(target) {
+      return [...Reflect.ownKeys(target), ...Array.from({ length: 4096 }, (_, index) => 'phantom_' + index)];
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key !== 'length') elementDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic oversized target-array key inventory',
+    targets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'oversized target-array own-key inventories must fail before descriptor scanning');
+  assert.equal(elementDescriptorReads, 0,
+    'oversized target-array key lists must reject before any element descriptor read');
+  assert.deepEqual(fixture.roster, before,
+    'oversized target-array reflection must not mutate the caller roster');
+}
+
+// Record own-key inventories receive the same early bound as arrays.
+{
+  const fixture = baseRoster();
+  let recordDescriptorReads = 0;
+  const extension = new Proxy({}, {
+    ownKeys() {
+      return Array.from({ length: 4097 }, (_, index) => 'phantom_' + index);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      recordDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic oversized target-record key inventory',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'oversized record own-key inventories must fail before descriptor scanning');
+  assert.equal(recordDescriptorReads, 0,
+    'oversized record key lists must reject before any property descriptor read');
+}
+
+// The target-provider graph snapshot already detaches nested metadata before
+// validateTargetSpec creates targetMetadata. Keep a non-Aegis accessor canary
+// to guard this earlier shared snapshot boundary.
+{
+  const fixture = baseRoster();
+  let getterReads = 0;
+  const metadata = { nested: {} };
+  Object.defineProperty(metadata.nested, 'description', {
+    enumerable: true,
+    get() { getterReads += 1; return 'caller data'; }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic nested metadata accessor',
+    targets: [{ targetId: fixture.enemyId, metadata }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture, targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]), targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'nested metadata accessors must fail at the provider snapshot boundary');
+  assert.equal(getterReads, 0,
+    'nested non-Aegis metadata accessors must not execute during target-metadata cloning');
+}
+
+// The detached result snapshot has finite scalar budgets as well as
+// graph-depth, node and array-count limits. Exercise the failure paths before
+// target validation, so a provider cannot make one large string or a wide set
+// of small strings bypass the structural budget.
+{
+  const fixture = baseRoster();
+  const oversized = {
+    complete: true,
+    evidence: 'x'.repeat(8193),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: oversized
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'an individually oversized result string must fail the scalar snapshot budget');
+}
+{
+  const fixture = baseRoster();
+  const oversized = {
+    complete: true,
+    evidence: 'aggregate string budget fixture',
+    extension: Array.from({ length: 129 }, () => 'x'.repeat(8192)),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: oversized
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'many individually bounded strings must still respect the aggregate string budget');
+}
+
+// A flat record with thousands of primitive fields must be rejected by
+// the per-record property cap before the descriptor walker builds a snapshot.
+{
+  const fixture = baseRoster();
+  const extension = Object.fromEntries(
+    Array.from({ length: 4097 }, (_, index) => ['field_' + index, index])
+  );
+  const wide = {
+    complete: true,
+    evidence: 'wide record fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wide
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'wide own-data records must fail the property-count limit');
+}
+
+// Cycle, depth and node-count limits are applied to the detached graph before
+// any target mapping or action-envelope callback can consume a partial result.
+{
+  const fixture = baseRoster();
+  const cyclic = {
+    complete: true,
+    evidence: 'cyclic graph fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  cyclic.extension = { parent: cyclic };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: cyclic
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'cyclic target-provider result graphs must fail before candidate enumeration');
+}
+{
+  const fixture = baseRoster();
+  let nested = {};
+  for (let index = 0; index < 34; index += 1) nested = { next: nested };
+  const tooDeep = {
+    complete: true,
+    evidence: 'deep graph fixture',
+    extension: nested,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: tooDeep
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target-provider result graphs beyond the depth limit must fail closed');
+}
+{
+  const fixture = baseRoster();
+  const tooManyNodes = {
+    complete: true,
+    evidence: 'node budget fixture',
+    extension: Array.from({ length: 4096 }, () => ({})),
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: tooManyNodes
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target-provider result graphs beyond the node limit must fail closed');
+}
+
+// The aggregate property budget spans many individually valid records,
+// not just the per-record cap. This fixture is below the node and scalar limits
+// but exceeds the total number of graph properties.
+{
+  const fixture = baseRoster();
+  const extension = Array.from({ length: 2048 }, () => ({
+    a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8
+  }));
+  const wideGraph = {
+    complete: true,
+    evidence: 'aggregate property budget fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wideGraph
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'many narrow records must still respect the aggregate property-count budget');
+}
+
+// Enforce the array-length budget before prototype/key reflection. The
+// over-limit Proxy must expose its own length exactly once and must not get a
+// chance to enumerate an attacker-controlled key list.
+{
+  const fixture = baseRoster();
+  const backing = new Array(10001);
+  let lengthDescriptorReads = 0;
+  let prototypeTrapCalls = 0;
+  let ownKeysTrapCalls = 0;
+  const oversizedTargets = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf(target) {
+      prototypeTrapCalls += 1;
+      return Reflect.getPrototypeOf(target);
+    },
+    ownKeys(target) {
+      ownKeysTrapCalls += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'oversized target array length preflight fixture',
+    targets: oversizedTargets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'an over-limit Proxy array must be rejected from its length descriptor before enumeration');
+  assert.equal(lengthDescriptorReads, 1,
+    'the array length descriptor must be inspected exactly once');
+  assert.equal(prototypeTrapCalls, 0,
+    'an over-limit array must be rejected before Proxy getPrototypeOf');
+  assert.equal(ownKeysTrapCalls, 0,
+    'an over-limit array must be rejected before Proxy ownKeys can materialize the key list');
+}
+
+// A revoked root Proxy throws from Array.isArray before descriptors are
+// available. Normalize that reflection failure to the fixed provider contract.
+{
+  const fixture = baseRoster();
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: revocable.proxy
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'revoked root proxies must fail with the normalized target-provider error');
+}
+
+// Inherited fields and reflection failures are rejected without using ordinary
+// property reads. The same fixed transport error is returned for a descriptor
+// Proxy that throws; no target or action callback is reached.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'complete', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return true;
+    }
+  });
+  const inherited = Object.assign(Object.create(prototype), {
+    evidence: 'inherited field fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: inherited
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'custom-prototype target-provider records must be rejected');
+  assert.equal(getterCalls, 0, 'inherited complete accessors must not execute');
+}
+{
+  const fixture = baseRoster();
+  let getCalls = 0;
+  const backing = {
+    complete: true,
+    evidence: 'reflection failure fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  const uninspectable = new Proxy(backing, {
+    getOwnPropertyDescriptor() {
+      throw new Error('untrusted reflection failure');
+    },
+    get() {
+      getCalls += 1;
+      throw new Error('ordinary reads must not be attempted');
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: uninspectable
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'descriptor reflection failures must be normalized to the target-provider error contract');
+  assert.equal(getCalls, 0, 'reflection failure must not fall back to ordinary property reads');
+}
+
+// A Proxy may return a valid complete descriptor and mutate another backing
+// field before the later per-field descriptor lookup. The whole Proxy-backed
+// graph must still be rejected rather than accepting a mixed pre/post-mutation
+// snapshot of completeness and candidate targets.
+{
+  const fixture = baseRoster();
+  let descriptorTrapCalls = 0;
+  const backing = {
+    complete: true,
+    evidence: 'synthetic target-set Proxy fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  const targetSet = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'complete' && descriptor) {
+        descriptorTrapCalls += 1;
+        target.targets = [{ targetId: fixture.actorId }];
+      }
+      return descriptor;
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'cross-field-mutating Proxy target-set results must fail before candidates are returned');
+  assert.ok(descriptorTrapCalls > 0, 'hostile descriptor trap fixture must execute');
+}
+
+
+// The two specialized candidate paths use the same callback-data boundary as
+// the ordinary skill path. Exercise the actual Revive preflight and current-
+// viewer Support branch so later refactors cannot accidentally bypass the
+// descriptor snapshot at either call site.
+for (const skillName of ['Revive', 'Sanctified Breach']) {
+  const fixture = baseRoster({ aegis: true });
+  const targetId = skillName === 'Revive' ? fixture.allyId : fixture.enemyId;
+  if (skillName === 'Revive') {
+    const defeatedAlly = fixture.roster.find(unit => unit.id === fixture.allyId);
+    defeatedAlly.alive = false;
+    defeatedAlly.hp = 0;
+  }
+
+  let getterCalls = 0;
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic specialized-path accessor fixture',
+    targets: [{ targetId }],
+    coverage: coverageFor(fixture.roster, [targetId])
+  };
+  Object.defineProperty(targetSet, 'complete', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return true; }
+  });
+
+  const currentViewerContext = currentViewerDecisionContext(fixture, skillName);
+
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId },
+    coverage: coverageFor(fixture.roster, [targetId]),
+    targetSetOverride: targetSet,
+    decisionContext: currentViewerContext
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  skillName + ' current-viewer target result must be snapshotted before branch-specific target reads');
+  assert.equal(getterCalls, 0,
+    skillName + ' current-viewer target-result accessor must not execute');
+}
+
+
+console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');

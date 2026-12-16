@@ -59,7 +59,7 @@ export function mountVeyraStatusPanel({
   accountInput.addEventListener('input', render);
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
-  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. Unattended matchmaking requires a supported target-page adapter and stays disabled when none is installed.';
+  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change or page navigation stops polling; select Start shadow again when you return. Unattended matchmaking stays disabled without a supported target-page adapter.';
   pinControls.append(accountLabel, sideLabel, readOnlyNote);
 
   const buttons = {};
