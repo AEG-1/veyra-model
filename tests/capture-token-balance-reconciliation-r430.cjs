@@ -311,6 +311,67 @@ function build(records) {
   assert.equal(alpha.netResidualAfterObservedCosts, null);
 }
 
+// A nonempty but foreign event actor key is not an identity. It must resolve
+// uniquely in both snapshots or it blocks every actor's interval attribution.
+{
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:foreign', 'ally', 'Slash', 3),
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  assert.equal(alpha.costEvidence.coverage.allActionActorsResolved, false);
+  assert.equal(alpha.costEvidence.coverage.unresolvedActorActionCount, 1);
+  assert.equal(alpha.costEvidence.actionRows[0].actorIdentityStatus,
+    'actor_identity_not_unique_in_snapshot_pair');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null);
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+}
+
+// Side consistency is checked for every interval action actor, not just the
+// actor whose token balance transition is being reconciled.
+{
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:2', 'enemy', 'Fireball', 2),
+    rawSnapshot('final', 300, 1, { alpha: 40, bravo: 38 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  assert.equal(alpha.costEvidence.coverage.allActionActorsResolved, false);
+  assert.equal(alpha.costEvidence.coverage.unresolvedActorActionCount, 1);
+  assert.equal(alpha.costEvidence.actionRows[0].actorIdentityStatus,
+    'actor_side_identity_mismatch');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null);
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+}
+
+// An action actor whose key occurs more than once in either snapshot is
+// ambiguous even if the key is nonempty and the event-side label looks valid.
+{
+  const first = rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 });
+  const final = rawSnapshot('final', 300, 1, { alpha: 40, bravo: 38 });
+  final.d.state.teams.ally.players_by_num['3'] = {
+    key: 'ally:2', username: 'Duplicate Bravo', hp: 100, tokens: 38
+  };
+  const { ledger } = build([
+    manifest(),
+    first,
+    action(1, 'ally:2', 'ally', 'Fireball', 2),
+    final
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  assert.equal(alpha.costEvidence.coverage.allActionActorsResolved, false);
+  assert.equal(alpha.costEvidence.actionRows[0].actorIdentityStatus,
+    'actor_identity_ambiguous_in_snapshot_pair');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null);
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+}
+
 // A cursor gap keeps visible observations but withholds complete action-cost
 // attribution and any net residual.
 {
