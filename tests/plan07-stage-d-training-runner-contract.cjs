@@ -1115,6 +1115,76 @@ assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain 
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
 
+// Unknown terminal diagnostics must survive the runner-to-receipt boundary
+// without acquiring an outcome or invoking caller-controlled accessors.
+{
+  const diagnostic = {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false },
+    terminalReason: 'simultaneous_elimination',
+    actionCount: 17,
+    aliveBySide: { ally: 0, enemy: 0 }
+  };
+  const projected = Runner.projectSelfPlayBlockedMatch({
+    scenarioId: 'root-003',
+    initialStateCluster: 'cluster-003',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown terminal outcome',
+    terminalDiagnostic: diagnostic
+  });
+  assert.deepEqual(projected, {
+    scenarioId: 'root-003',
+    initialStateCluster: 'cluster-003',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown terminal outcome',
+    terminalDiagnostic: diagnostic
+  });
+  assert.equal(projected.terminalDiagnostic.outcome.winnerSide, null);
+  assert.equal(projected.terminalDiagnostic.outcome.draw, null);
+  assert.equal(projected.terminalDiagnostic.outcome.outcomeKnown, false);
+
+  const ordinary = Runner.projectSelfPlayBlockedMatch({
+    scenarioId: 'root-other',
+    initialStateCluster: 'cluster-other',
+    code: 'ENGINE_SELF_PLAY_BLOCKED',
+    message: 'unrelated mechanics blocker'
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(ordinary, 'terminalDiagnostic'), false,
+    'ordinary blockers do not acquire a terminal attribution record');
+}
+
+{
+  let diagnosticReads = 0;
+  const row = {
+    scenarioId: 'root-accessor',
+    initialStateCluster: 'cluster-accessor',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown'
+  };
+  Object.defineProperty(row, 'terminalDiagnostic', {
+    enumerable: true,
+    get() {
+      diagnosticReads += 1;
+      throw new Error('diagnostic accessor should remain unobserved');
+    }
+  });
+  const projected = Runner.projectSelfPlayBlockedMatch(row);
+  assert.equal(Object.prototype.hasOwnProperty.call(projected, 'terminalDiagnostic'), false);
+  assert.equal(diagnosticReads, 0, 'receipt projection does not execute a diagnostic accessor');
+}
+
+{
+  const invalid = {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: 'ally', draw: false, outcomeKnown: true },
+    terminalReason: 'incorrectly-promoted-winner'
+  };
+  assert.equal(Runner.projectTerminalBlockerDiagnostic(invalid), null,
+    'a diagnostic with a known winner tuple is not accepted as an unknown blocker');
+}
+
 assert.ok(fs.existsSync(path.join(ROOT, 'package-lock.json')),
   'npm ci needs the committed deterministic dependency lockfile');
 assert.throws(() => Runner.parseArgs(['--max-plies', '12']), /unsupported command-line option/,

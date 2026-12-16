@@ -122,6 +122,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-poison-bloom-r824.cjs',
     'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
     'tests/engine-selfplay-hypothesis-only-guard-r267.cjs',
+    'tests/engine-selfplay-terminal-blocker-diagnostics-contract.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
