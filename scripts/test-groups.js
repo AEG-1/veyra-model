@@ -117,6 +117,7 @@ const TEST_GROUPS = Object.freeze({
     // Run the focused mark-lifecycle regression before broader R824 orchestration and rollout fixtures.
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
+    // This contract also runs the actual-consumer R824 capacity profile with receipt-completeness assertions.
     'tests/strategic-mechanics-r824-continuation-consumer.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
     'tests/opponent-policy-r377-component-identity-contract.cjs',
