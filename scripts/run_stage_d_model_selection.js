@@ -619,8 +619,10 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
   return selection.slice().sort((a, b) => a.seedId.localeCompare(b.seedId));
 }
 function sourceDependencies() {
+  // Required runtime/model dependencies must all be represented by the
+  // training lock. The full lock inventory below is then checked, including
+  // Engine mechanics, legal-action adapters, build inputs and training tests.
   return [
-    'scripts/run_stage_d_model_selection.js',
     'scripts/run_stage_d_training.js',
     'training/pipeline/engine_selfplay_runner.js',
     'training/pipeline/engine_selfplay_learning.js',
@@ -630,34 +632,58 @@ function sourceDependencies() {
     'training/opponents/game_ai_behavior_policy_r376.js',
     'training/opponents/engine_hybrid_policy_r377.js',
     'src/core/turn_scheduler.js',
+    'src/core/effects.js',
     'scripts/candidate_coverage_bridge.js',
     'src/strategy/strategic_counterfactual_runner.js',
     'data/skill_book.json',
     'data/plan07_simulator_root_seed_manifest_r557_v3.json'
   ];
 }
-function currentSourceIdentity() {
+function currentSourceIdentity(lock) {
+  if (!isRecord(lock.sourceSha256)) {
+    fail('R557 training lock has no complete source identity inventory',
+      'R494_MODEL_SELECTION_SOURCE_IDENTITY_MISSING');
+  }
+  const lockedPaths = Object.keys(lock.sourceSha256).sort();
+  const lockedSet = new Set(lockedPaths);
+  const missingRequired = sourceDependencies().filter(relative => !lockedSet.has(relative));
+  if (missingRequired.length) {
+    fail('R557 training lock omits required selection dependencies: ' + missingRequired.join(', '),
+      'R494_MODEL_SELECTION_SOURCE_IDENTITY_MISSING');
+  }
   const files = {};
-  for (const relative of sourceDependencies()) {
-    // The selection runner itself is the versioned orchestration layer added
-    // after training. All model/mechanics/provider dependencies are read from
-    // the exact training source tree selected by the immutable R557 receipt.
-    const absolute = relative === 'scripts/run_stage_d_model_selection.js'
-      ? __filename : path.join(ROOT, relative);
+  for (const relative of lockedPaths) {
+    const absolute = path.join(ROOT, relative);
     if (!fs.existsSync(absolute)) {
-      fail('selection dependency is missing: ' + relative, 'R494_MODEL_SELECTION_SOURCE_MISSING');
+      fail('selection source tree is missing a preregistered dependency: ' + relative,
+        'R494_MODEL_SELECTION_SOURCE_MISSING');
     }
     files[relative] = digestFile(absolute);
   }
+  // The selection runner is new orchestration code, so it cannot appear in
+  // the prior R557 training lock. Its exact digest is still retained by plan.
+  files['scripts/run_stage_d_model_selection.js'] = digestFile(__filename);
   return files;
 }
 function validateSourceAgainstTrainingLock(lock, files) {
-  for (const relative of sourceDependencies()) {
-    if (relative === 'scripts/run_stage_d_model_selection.js') continue;
-    const expected = lock.sourceSha256 && lock.sourceSha256[relative];
-    if (typeof expected !== 'string' || expected !== files[relative]) {
-      fail('selection dependency differs from exact R557 training preregistration: ' + relative,
+  for (const relative of Object.keys(lock.sourceSha256).sort()) {
+    const expected = requireSha(lock.sourceSha256[relative], 'lock.sourceSha256.' + relative);
+    if (expected !== files[relative]) {
+      fail('selection source differs from the exact R557 training preregistration: ' + relative,
         'R494_MODEL_SELECTION_SOURCE_IDENTITY_MISMATCH');
+    }
+  }
+}
+function validateCurrentMainSourceAgainstTrainingLock(lock) {
+  // Refuse a stale training candidate when any source the preregistration
+  // depended on has changed on the current main branch since that run.
+  const currentMainRoot = path.resolve(__dirname, '..');
+  for (const relative of Object.keys(lock.sourceSha256).sort()) {
+    const absolute = path.join(currentMainRoot, relative);
+    if (!fs.existsSync(absolute)
+        || requireSha(lock.sourceSha256[relative], 'lock.sourceSha256.' + relative) !== digestFile(absolute)) {
+      fail('current main source no longer matches the latest successful training run: ' + relative,
+        'R494_MODEL_SELECTION_STALE_TRAINING_SOURCE');
     }
   }
 }
@@ -666,8 +692,9 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
   const selectionSeeds = validateSelectionSeedInventory(
     runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION), lock, runtime
   );
-  const sourceFiles = currentSourceIdentity();
+  const sourceFiles = currentSourceIdentity(lock);
   validateSourceAgainstTrainingLock(lock, sourceFiles);
+  validateCurrentMainSourceAgainstTrainingLock(lock);
   const shortlist = buildCandidateShortlist(training, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
     fail('no trained policy-bound WPR models exist for a finite model-selection shortlist',
