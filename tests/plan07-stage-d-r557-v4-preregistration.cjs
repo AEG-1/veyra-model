@@ -54,7 +54,7 @@ assert.equal(generatedTrainingRoots.length, 20);
 assert.equal(new Set(generatedTrainingRoots.map(root => root.clusterId)).size, 20);
 assert.ok(generatedTrainingRoots.every(root =>
   root.seedEntry.splitPartition === 'training'
-  && root.rootGeneratorVersion === 'r557.4'));
+  && root.sourceRootReceipt.identity.rootGeneratorVersion === 'r557.4'));
 assert.ok(generatedTrainingRoots.every(root =>
   root.initialState.every(unit => unit.tokens === 40 && unit.tokensMax === 40)),
 'v4 preserves the exact 40/40 v3 match-start token baseline');
