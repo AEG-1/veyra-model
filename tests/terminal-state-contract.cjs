@@ -267,7 +267,9 @@ assert.throws(
 
 // A supplied vacancy marker is a typed contract, not a truthy flag. Reject
 // string, numeric and null marker values even when the remaining row looks inert.
-for (const slotVacant of ['true', 1, null]) {
+// An omitted vacancy marker is allowed; an explicitly present undefined
+// value is malformed and must not collapse into the omitted case.
+for (const slotVacant of ['true', 1, null, undefined]) {
   const malformedMarker = { ...createVacantSlot('ally', 1), slotVacant };
   assert.throws(
     () => evaluateTerminalState({ combatants: [
