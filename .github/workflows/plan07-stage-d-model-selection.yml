@@ -8,6 +8,9 @@ on:
       - scripts/audit_model_selection_readiness.js
       - tests/plan07-model-selection-readiness-r494.cjs
       - tests/plan07-model-selection-runner-r494.cjs
+      - tests/plan07-stage-d-r557-v4-selection-contract.cjs
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
       - .github/workflows/plan07-stage-d-model-selection.yml
   pull_request:
     paths:
@@ -62,10 +65,11 @@ jobs:
           npm run build:refresh
           npm run build:verify
 
-      - name: Exercise frozen shortlist, sample-floor and one-shot boundary contracts
+      - name: Exercise v3 compatibility and v4 receipt-backed preselection contracts
         run: |
           node tests/plan07-model-selection-runner-r494.cjs
           node tests/plan07-model-selection-readiness-r494.cjs
+          node tests/plan07-stage-d-r557-v4-selection-contract.cjs
 
   execute-model-selection:
     name: Trusted main-only R494 WPR model selection
