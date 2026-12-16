@@ -4,12 +4,13 @@ const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
 const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
 const DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
-const LABEL_SOURCE = 'r824_authenticated_terminal_state_outcome';
+const LABEL_SOURCE = 'r824_same_process_simulator_terminal_state_outcome';
 const MINIMUM_DECISIVE_ROWS = 20;
 const MINIMUM_DECISIVE_MATCH_CLUSTERS = 5;
 const MINIMUM_MODEL_SELECTION_ROWS = 20;
@@ -1825,16 +1826,27 @@ function createCandidateContinuationWprEvaluator(input = {}) {
     error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH';
     throw error;
   }
-  const provider = WprInference.validateFeatureProviderIdentity(
-    featureProviderIdentity, featureProviderIdentitySha256,
-    'candidateContinuation.runtime.featureProviderIdentity'
-  );
-  if (sha(provider.identity) !== sha(immutableModel.featureProviderIdentity)
-      || provider.identitySha256 !== immutableModel.featureProviderIdentitySha256) {
-    const error = new TypeError('candidate-continuation runtime feature provider differs from the calibrated R419 model');
+  const registeredProvider = SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider();
+  const expectedProviderIdentity = CandidateContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
+    sourceSha256: registeredProvider?.sourceSha256
+  });
+  const expectedProviderIdentitySha256 = sha(expectedProviderIdentity);
+  if (!registeredProvider
+      || registeredProvider.provider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures
+      || registeredProvider.schema !== CandidateContinuationFeatures.FEATURE_SCHEMA
+      || featureProvider !== registeredProvider.provider
+      || !same(featureProviderIdentity, expectedProviderIdentity)
+      || featureProviderIdentitySha256 !== expectedProviderIdentitySha256
+      || !same(expectedProviderIdentity, immutableModel.featureProviderIdentity)
+      || expectedProviderIdentitySha256 !== immutableModel.featureProviderIdentitySha256) {
+    const error = new TypeError('candidate-continuation runtime feature provider differs from the registered R419 implementation and calibrated model');
     error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH';
     throw error;
   }
+  const provider = Object.freeze({
+    identity: expectedProviderIdentity,
+    identitySha256: expectedProviderIdentitySha256
+  });
   const evaluatorId = id == null
     ? 'r419-candidate-continuation-' + immutableModel.modelSha256.slice(0, 12)
     : id;

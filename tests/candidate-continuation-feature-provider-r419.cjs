@@ -18,10 +18,10 @@ const sourcePath = path.join(__dirname, '..', 'src/strategy/candidate_continuati
 const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
 const bundle = R419.createCandidateContinuationFeatureProvider({ sourceSha256 });
 assert.equal(bundle.schema, Features.FEATURE_SCHEMA);
-assert.equal(Features.FEATURE_SCHEMA, 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6');
+assert.equal(Features.FEATURE_SCHEMA, 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7');
 assert.equal(bundle.identity.version, '6.0.0');
 assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.version, '6.0.0',
-  'training and browser runtime pin the same v6 feature provider contract');
+  'training and browser runtime pin the same v7 feature provider contract');
 assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
 assert.match(Features.FEATURE_CONFIG.normalizations.publicEffects,
   /conditional on nonempty projections.*lower bound/,
@@ -157,7 +157,7 @@ assert.equal(features.opponent_frostfire_positive_unit_fraction_lower_bound, 0,
 assert.equal(features.opponent_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 0);
 assert.equal(features.opponent_hp_fraction_mean, 0.5);
 
-// Verify the v6 inputs through the maintained source-to-public projection, not
+// Verify the v7 inputs through the maintained source-to-public projection, not
 // only through a hand-built public observation fixture. Raw Engine status rows
 // become the same structural public effects/Frostfire fields consumed by the
 // candidate-continuation provider; participant IDs and actor-private stats do
@@ -243,7 +243,7 @@ for (const name of Object.keys(features).filter(key =>
     name + ' must be computed identically from the real public projector output');
 }
 
-// The same maintained public projection must preserve the v6 effect/Frostfire
+// The same maintained public projection must preserve the v7 effect/Frostfire
 // contract for a complete 5v5 roster, not only the 1v1 source fixture above.
 // These are structural projection fixtures, not real-match or model-quality
 // evidence.

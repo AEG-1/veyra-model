@@ -2117,8 +2117,8 @@
     }
   
 
-    const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v2';
-    const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v2';
+    const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v3';
+    const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v3';
     const CANDIDATE_CONTINUATION_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
     const CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA = 'veyra.wpr.candidate_continuation_split_manifest.r419.v1';
     const CANDIDATE_CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
@@ -2140,7 +2140,7 @@
       ], 'candidateContinuationPopulationContract');
       if (contract.schema !== CANDIDATE_CONTINUATION_POPULATION_SCHEMA
           || contract.target !== CANDIDATE_CONTINUATION_TARGET
-          || contract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+          || contract.labelSource !== 'r824_same_process_simulator_terminal_state_outcome'
           || contract.drawTreatment !== 'excluded_from_binary_fit_and_binary_metrics'
           || contract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
           || contract.targetPolicySemantics !== 'controlled_actor_continuation_policy_after_root_action'
@@ -2191,7 +2191,7 @@
       const normalized = Object.freeze({
         schema: CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
         target: CANDIDATE_CONTINUATION_TARGET,
-        labelSource: 'r824_authenticated_terminal_state_outcome',
+        labelSource: 'r824_same_process_simulator_terminal_state_outcome',
         drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
         rootActionSemantics: 'exogenous_verified_candidate_not_policy_selected',
         targetPolicySemantics: 'controlled_actor_continuation_policy_after_root_action',
@@ -2336,7 +2336,7 @@
         'WPR_CONTINUATION_ROWS_REQUIRED');
       const contract = domain.contract, base = domain.basePopulation;
       const fields = [
-        'schema', 'target', 'receiptSchema', 'rootActionSemantics', 'targetPolicySemantics',
+        'schema', 'target', 'labelSource', 'receiptSchema', 'rootActionSemantics', 'targetPolicySemantics',
         'policyIdentitySource', 'receiptSha256', 'syntheticOnly',
         'terminalOutcome', 'terminalOutcomeSide', 'terminalOutcomeIdentity', 'terminalStateSha256',
         'sourceMatchIdSha256', 'sourceMatchClusterId', 'populationContractSha256',
@@ -2371,6 +2371,7 @@
         continuationExactFields(row, fields, label);
         if (row.schema !== CANDIDATE_CONTINUATION_ROW_SCHEMA
             || row.target !== CANDIDATE_CONTINUATION_TARGET
+            || row.labelSource !== contract.labelSource
             || row.receiptSchema !== CANDIDATE_CONTINUATION_RECEIPT_SCHEMA
             || row.rootActionSemantics !== contract.rootActionSemantics
             || row.targetPolicySemantics !== contract.targetPolicySemantics

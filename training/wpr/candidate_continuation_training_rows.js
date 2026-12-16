@@ -12,6 +12,38 @@ function fail(message, code) { const error = new Error(message); error.code = co
 function isRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function same(left, right) { return sha256Hex(stable(left)) === sha256Hex(stable(right)); }
 
+// This module is Node-only training intake. Validate the original R824 receipt
+// with the producer-owned same-process capability, then project a WPR-facing
+// view locally. The browser/shared WPR inference façade must not import R824,
+// whose dependency graph includes Node-only simulator modules.
+function projectVerifiedR824ContinuationReceipt(receipt) {
+  const terminalOutcome = receipt.terminalOutcome;
+  const continuation = receipt.continuation;
+  return Object.freeze({
+    receiptSchema: receipt.schema,
+    terminalOutcome: terminalOutcome.outcome,
+    terminalOutcomeSide: terminalOutcome.rootActorSide,
+    terminalOutcomeIdentity: terminalOutcome,
+    terminalStateSha256: receipt.terminalStateSha256,
+    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
+    continuationPolicyIdentity: receipt.rolloutConfiguration?.continuationPolicyIdentity,
+    syntheticOnly: receipt.syntheticOnly === true,
+    simulatorIdentity: receipt.simulatorIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
+    candidateHandle: receipt.rootCandidate?.candidateHandle,
+    rootActionSha256: receipt.rootCandidate?.actionSha256,
+    verifiedRootActionSha256: receipt.rootCandidate?.verifiedRootActionSha256,
+    receiptSha256: receipt.receiptSha256,
+    continuationDecisionPointIdentity: continuation?.decisionPointIdentity,
+    continuationCursor: continuation?.cursor,
+    continuationObservationSha256: continuation?.observationSha256,
+    continuationObservation: continuation?.observation
+  });
+}
+
 function validateCandidateContinuationTrainingContract({
   populationContract,
   featureProvider,
@@ -20,7 +52,7 @@ function validateCandidateContinuationTrainingContract({
   featureNames
 } = {}) {
   const failBinding = () => fail(
-    'candidate-continuation rows must use the exact registered v6 provider, identity and feature order',
+    'candidate-continuation rows must use the exact registered v7 provider, identity and feature order',
     'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH'
   );
   const contractFields = [
@@ -33,9 +65,9 @@ function validateCandidateContinuationTrainingContract({
   ].sort();
   if (!isRecord(populationContract)
       || Object.keys(populationContract).sort().join('|') !== contractFields.join('|')
-      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v2'
+      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v3'
       || populationContract.target !== 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
-      || populationContract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+      || populationContract.labelSource !== 'r824_same_process_simulator_terminal_state_outcome'
       || populationContract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
       || populationContract.targetPolicySemantics !== 'controlled_actor_continuation_policy_after_root_action'
       || populationContract.policyIdentitySource !== 'r824_rollout_configuration.continuationPolicyIdentity'
@@ -62,7 +94,12 @@ function validateCandidateContinuationTrainingContract({
   const basePopulationContract = populationContract.basePopulationContract;
   let baseDomain;
   try {
-    baseDomain = WprInference.validatePopulationContract(basePopulationContract);
+    // Candidate-continuation development is bound to the full-identity R419 v2
+    // source domain. The general runtime inference façade deliberately remains
+    // on its compatible v1 model contract; use the maintained population gate
+    // for this v2 source binding without creating a module-load cycle.
+    const Population = __require('training/wpr/engine_selfplay_wpr_population.js');
+    baseDomain = Population.validatePopulationDomain(basePopulationContract);
   } catch (_) {
     fail('candidate-continuation population must contain a valid full-identity R419 v2 base contract',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
@@ -125,13 +162,11 @@ function createCandidateContinuationTrainingRow({
     fail('R824 validator did not preserve original same-process receipt identity',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
   }
-  const validated = WprInference.validateCandidateContinuationReceipt({
-    receipt, expectedBindings
-  });
+  const validated = projectVerifiedR824ContinuationReceipt(authenticReceipt);
   if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
       || validated.terminalOutcomeSide !== validated.rootDecisionPointIdentity.side) {
-    fail('R824 receipt does not yet carry an authenticated terminal outcome label for continuation-WPR training',
+    fail('R824 receipt does not yet carry a same-process simulator terminal outcome label for continuation-WPR development',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE');
   }
   const trainingContract = validateCandidateContinuationTrainingContract({
@@ -159,10 +194,11 @@ function createCandidateContinuationTrainingRow({
     fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
   }
-  if (!same(domain.simulatorIdentity, validated.simulatorIdentity)
-      || domain.opponentPolicyIdentity.id !== validated.opponentPolicyIdentity.id
-      || domain.opponentPolicyIdentity.version !== validated.opponentPolicyIdentity.version
-      || domain.opponentPolicyIdentity.configSha256 !== validated.opponentPolicyIdentity.configSha256) {
+  const baseContract = domain.contract;
+  if (!same(baseContract.simulatorIdentity, validated.simulatorIdentity)
+      || baseContract.opponentPolicyId !== validated.opponentPolicyIdentity.id
+      || baseContract.opponentPolicyVersion !== validated.opponentPolicyIdentity.version
+      || baseContract.opponentPolicyConfigSha256 !== validated.opponentPolicyIdentity.configSha256) {
     fail('candidate-continuation receipt does not match the exact full-identity R419 v2 base population',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
   }
@@ -170,10 +206,14 @@ function createCandidateContinuationTrainingRow({
     fail('candidate-continuation row creation requires its exact feature-provider implementation',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_UNAVAILABLE');
   }
-  const provider = WprInference.validateFeatureProviderIdentity(
-    featureProviderIdentity, featureProviderIdentitySha256,
-    'candidateContinuation.featureProviderIdentity'
-  );
+  // The R419 population gate above already validates this exact provider
+  // identity against the statically registered v7 implementation. Do not route
+  // it through the general R273 validator, which intentionally accepts only
+  // the older R273 provider schema.
+  const provider = Object.freeze({
+    identity: trainingContract.featureProviderIdentity,
+    identitySha256: trainingContract.featureProviderIdentitySha256
+  });
   if (!Array.isArray(featureNames) || featureNames.length < 1
       || featureNames.some(name => typeof name !== 'string' || !name.trim())
       || new Set(featureNames).size !== featureNames.length) {
@@ -216,8 +256,9 @@ function createCandidateContinuationTrainingRow({
     sourceMatchIdSha256
   }));
   const row = WprInference.immutableSnapshot({
-    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v2',
+    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v3',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+    labelSource: populationContract.labelSource,
     receiptSchema: validated.receiptSchema,
     rootActionSemantics: populationContract.rootActionSemantics,
     targetPolicySemantics: populationContract.targetPolicySemantics,

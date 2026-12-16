@@ -22,12 +22,14 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   })
 });
 
-const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
-  moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
-  exportName: 'buildCandidateContinuationFeatures',
-  id: 'veyra-candidate-continuation-public-sequence-features',
-  version: '6.0.0',
-  sourceSha256: 'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b'
+const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS = Object.freeze({
+  'veyra-candidate-continuation-public-sequence-features': Object.freeze({
+    moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
+    exportName: 'buildCandidateContinuationFeatures',
+    version: '7.0.0',
+    schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7',
+    sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
+  })
 });
 
 const clone = value => structuredClone(value);
@@ -151,39 +153,35 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
   // Some Engine test/build hosts provide a module resolver that returns a
   // fresh module instance for each lookup. Cache the exact registered export
   // so a callback returned to a caller remains referentially identical when
-  // normalizeRolloutFeatureProviderIdentity resolves the registry again.
-  resolvedRegisteredRolloutFeatureProviders.set(id, resolved);
-  return resolved;
-}
-
-function resolveRegisteredCandidateContinuationFeatureProvider() {
-  const registered = REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER;
+  // normalizeRolloutFeatureProviderIdentity resolvefunction resolveRegisteredCandidateContinuationFeatureProvider(
+  providerId = 'veyra-candidate-continuation-public-sequence-features'
+) {
+  const id = requireText(providerId, 'candidateContinuationFeatureProviderId');
+  const registered = REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS[id];
+  if (!registered) return null;
   const providerModule = __require(registered.moduleId);
   const provider = providerModule[registered.exportName];
   const configSha256 = Learning.digest(providerModule.FEATURE_CONFIG);
+  const version = providerModule.FEATURE_PROVIDER_VERSION;
+  const schema = providerModule.FEATURE_SCHEMA;
+  const featureNames = providerModule.FEATURE_NAMES;
   if (typeof provider !== 'function'
-      || providerModule.FEATURE_PROVIDER_ID !== registered.id
-      || providerModule.FEATURE_PROVIDER_VERSION !== registered.version
-      || providerModule.FEATURE_SCHEMA !== 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6'
-      || !Array.isArray(providerModule.FEATURE_NAMES)
-      || !providerModule.FEATURE_NAMES.length
-      || typeof configSha256 !== 'string'
-      || !/^[a-f0-9]{64}$/.test(configSha256)) {
-    throw new TypeError('registered candidate-continuation feature provider module/export/config differs from its static registry');
+      || providerModule.FEATURE_PROVIDER_ID !== id
+      || version !== registered.version
+      || schema !== registered.schema
+      || !Array.isArray(featureNames) || !featureNames.length
+      || featureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(featureNames).size !== featureNames.length
+      || !/^[a-f0-9]{64}$/.test(configSha256)
+      || !/^[a-f0-9]{64}$/.test(registered.sourceSha256)) {
+    throw new TypeError('registered candidate-continuation feature provider module/export/config/source differs from its static registry');
   }
   return Object.freeze({
-    id: registered.id,
-    moduleId: registered.moduleId,
-    exportName: registered.exportName,
-    provider,
-    schema: providerModule.FEATURE_SCHEMA,
-    version: registered.version,
-    configSha256,
-    sourceSha256: registered.sourceSha256,
-    featureNames: Object.freeze(providerModule.FEATURE_NAMES.slice())
+    id, moduleId: registered.moduleId, exportName: registered.exportName, provider,
+    version, schema, configSha256, sourceSha256: registered.sourceSha256,
+    featureNames: Object.freeze(featureNames.slice())
   });
 }
-
 function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   if (provider == null) {
     if (identity != null) throw new TypeError('rolloutFeatureProviderIdentity requires a rolloutFeatureProvider callback');
