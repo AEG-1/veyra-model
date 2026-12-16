@@ -672,7 +672,7 @@ function snapshotR376ActorProfile(profile, label) {
     }
     snapshot[key] = key === 'targetPosterior'
       ? GameAI.normalizeTargetPosterior(descriptor.value)
-      : clone(descriptor.value);
+      : snapshotR824PolicyDescriptorValue(descriptor.value, label + '.' + key);
   }
   return snapshot;
 }
@@ -729,7 +729,7 @@ function snapshotR376DescriptorOptions(options) {
       snapshot.defaultProfile = descriptor.value === undefined
         ? undefined : snapshotR376ActorProfile(descriptor.value, 'defaultProfile');
     } else {
-      snapshot[key] = clone(descriptor.value);
+      snapshot[key] = snapshotR824PolicyDescriptorValue(descriptor.value, 'descriptor option ' + key);
     }
   }
   return snapshot;
