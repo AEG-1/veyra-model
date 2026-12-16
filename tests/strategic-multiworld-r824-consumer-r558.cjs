@@ -563,7 +563,7 @@ const candidateContinuationPopulationContract =
   R419Population.validateCandidateContinuationPopulationContract({
     schema: R419Population.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
     target: R419Population.CANDIDATE_CONTINUATION_TARGET,
-    labelSource: 'r824_authenticated_terminal_state_outcome',
+    labelSource: 'r824_same_process_simulator_terminal_state_outcome',
     drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
     receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
     basePopulationContract: normalizedCandidatePopulationBase.contract,
