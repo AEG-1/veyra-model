@@ -1675,7 +1675,10 @@ assert.equal(baseline.initialState[0].side, 'ally',
       horizonPlies: 6,
       maxCandidates: 64,
       maxCells: 4,
-      maxTotalBranches: 32
+      // The R824 page budget is aggregate across all four indivisible cells.
+      // Give each fixed root candidate one branch slot per world/policy cell;
+      // the independent nodeBudget above still bounds search expansions.
+      maxTotalBranches: 10000
     });
 
     assert.equal(r824.evaluation.coverage.expectedCellCount, 4);
