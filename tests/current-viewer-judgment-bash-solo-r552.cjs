@@ -149,7 +149,7 @@ function evaluateCurrentViewerCandidates(payload) {
   };
 }
 
-function assertUnresolvedJudgmentBashScope(payload, label, expectedInput = 'R188R190ExactJudgmentBashModeResourceScope', expectedReasonCode = 'action_envelope_input_unknown') {
+function assertUnresolvedJudgmentBashScope(payload, label, expectedInput = 'resourceReadiness', expectedReasonCode = 'unknown_availability_gate') {
   const result = evaluateCurrentViewerCandidates(payload);
   assert.equal(result.legalActions.length, 0, label + ': unsupported scope must not emit a candidate');
   assert.ok(result.metadata, label + ': native disposition diagnostics must be retained');
@@ -223,6 +223,12 @@ function testUnsupportedResourceValuesRemainUnresolved() {
   }), 'solo 1v1 at 25/100');
 
   assertUnresolvedJudgmentBashScope(battlePayload({
+    sideSize: 1,
+    advancedResource: 0,
+    advancedResourceMax: 90
+  }), 'solo 1v1 at 0/90');
+
+  assertUnresolvedJudgmentBashScope(battlePayload({
     sideSize: 5,
     advancedResource: 0
   }), 'team 5v5 at 0/100');
@@ -243,7 +249,7 @@ function testUnsupportedResourceValuesRemainUnresolved() {
     sideSize: 5,
     advancedResource: 25,
     advancedResourceMax: 90
-  }), 'team 5v5 with non-100 resource maximum', 'actor.resourceMax');
+  }), 'team 5v5 with non-100 resource maximum');
   assertUnresolvedJudgmentBashScope(battlePayload({
     sideSize: 4,
     advancedResource: 25
