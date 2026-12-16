@@ -65,6 +65,88 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
 [[], [], [1], [1], [2], [2]]);
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
+
+
+// A session must persist only the descriptor-validated identity snapshot. The
+// caller's nested Proxies report valid own-data descriptors but return a
+// different cursor, participant pair and skill through ordinary [[Get]].
+{
+  let rowGetCalls = 0;
+  let actorGetCalls = 0;
+  let targetGetCalls = 0;
+  let skillGetCalls = 0;
+  const actor = new Proxy({ key: 'ally:1', side: 'ally' }, {
+    get(target, property, receiver) {
+      if (property === 'key') {
+        actorGetCalls += 1;
+        return 'ally:3';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const target = new Proxy({ key: 'ally:2', side: 'ally' }, {
+    get(target, property, receiver) {
+      if (property === 'key') {
+        targetGetCalls += 1;
+        return 'ally:3';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const skill = new Proxy({ name: 'Aegis Intervention' }, {
+    get(target, property, receiver) {
+      if (property === 'name') {
+        skillGetCalls += 1;
+        return 'Blessed Recovery';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const observedRow = new Proxy({
+    logId: 41, actor, target, skill,
+    temporalScope: 'event_outcome_raw_detail_requires_type_specific_projection',
+    formulaFieldsPresent: ['applied', 'effect']
+  }, {
+    get(target, property, receiver) {
+      if (['logId', 'actor', 'target', 'skill'].includes(property)) {
+        rowGetCalls += 1;
+        if (property === 'logId') return 42;
+        if (property === 'actor') return new Proxy({ key: 'ally:3', side: 'ally' }, {});
+        if (property === 'target') return new Proxy({ key: 'ally:3', side: 'ally' }, {});
+        if (property === 'skill') return { name: 'Blessed Recovery' };
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const captured = [];
+  const session = createLiveMechanicsHypothesisSession({
+    decisionModule: {
+      buildLiveHypothesisSet(options) {
+        captured.push(options);
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    }
+  });
+  const result = session({
+    ...input,
+    eventEvidence: { ...eventEvidence, supportObservations: [observedRow] }
+  });
+  assert.equal(result.coverage.generatedScenarioCount, 6,
+    'the validated Aegis observation still produces the complete conditional world set');
+  assert.equal(session.getStatus().activeRecipientCount, 1);
+  assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
+    'the original observation and nested fields must never be read through ordinary [[Get]]');
+  const persisted = captured[0].eventEvidence.supportObservations;
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].logId, 41,
+    'the session must retain the log cursor accepted by descriptor validation');
+  assert.equal(persisted[0].actor.key, 'ally:1',
+    'the session must retain the protector key accepted by descriptor validation');
+  assert.equal(persisted[0].target.key, 'ally:2',
+    'the session must retain the recipient key accepted by descriptor validation');
+  assert.equal(persisted[0].skill.name, 'Aegis Intervention',
+    'the session must retain the skill identity accepted by descriptor validation');
+}
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
 
