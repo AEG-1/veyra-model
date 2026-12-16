@@ -1285,7 +1285,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
               || descriptor.populationContractSha256 !== lockCell.populationContractSha256
               || descriptor.trainingRowsSha256 !== row.trainingRowsSha256
               || descriptor.baselineTrainingModelSha256 !== row.trainingBaselineModelSha256
-              || descriptor.baselineCandidate !== (expectedLambda === lockCell.budgets?.wprFit?.lambda)
+              || descriptor.baselineCandidate !== (expectedLambda === lock.budgets?.wprFit?.lambda)
               || descriptor.modelSha256 !== model.modelSha256
               || descriptor.featureNamesSha256 !== Stack.Learning.digest(model.featureNames)
               || !same(descriptor.featureProviderIdentity, providerIdentity)
