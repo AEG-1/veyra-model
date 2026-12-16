@@ -901,13 +901,6 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           evidence: FIXTURE_EVIDENCE
         }));
       const healTargetIds = healTargetIdsFor(roster);
-      const healTargetSet = new Set(healTargetIds);
-      const healExcludedUnits = roster.filter(unit => !healTargetSet.has(String(unit.id)))
-        .map(unit => ({
-          unitId: String(unit.id),
-          reason: 'The unit is not a living same-side Heal recipient.',
-          evidence: FIXTURE_EVIDENCE
-        }));
       const actions = attackTargetIds.map(targetId => ({
         actionId: 'r824-cleric-root:Slash:' + targetId,
         actorId,
@@ -964,12 +957,6 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
             : 'The synthetic Cleric fixture does not model this native action.',
           evidence: FIXTURE_EVIDENCE
         }));
-      const nativeActionTargetCoverage = healEnabled ? [{
-        skillName: 'Heal',
-        evaluatedUnitIds: roster.map(unit => String(unit.id)),
-        eligibleUnitIds: healTargetIds,
-        excludedUnits: healExcludedUnits
-      }] : [];
       return {
         complete: true,
         evidence: FIXTURE_EVIDENCE,
@@ -985,7 +972,6 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           nativeActionNames,
           excludedNativeActions,
           unresolvedNativeActions: [],
-          nativeActionTargetCoverage,
           actionSetCompleteness: 'complete',
           trainingEligible: false,
           winProbabilityEligible: false,
