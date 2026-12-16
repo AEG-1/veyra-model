@@ -4,6 +4,64 @@ const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
+ // Exact callback-issued scenario objects carry their Engine assumptions in a
+ // private capability map. Arbitrary caller objects are rejected by identity
+ // without reflecting over them, so getters and Proxy traps cannot execute.
+ const trustedScenarioAegisOverkillPolicy = new WeakMap();
+const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
+const trustedHypothesisSets = new WeakSet();
+
+function freezeHypothesisGraph(value, seen = new WeakSet()) {
+  if (!value || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('built hypothesis output must contain only own data properties');
+    }
+    freezeHypothesisGraph(descriptor.value, seen);
+  }
+  return Object.freeze(value);
+}
+
+ function aegisOverkillPolicyFromTrustedTrace(trace) {
+   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
+   const assumptions = [];
+   for (let index = 0; index < trace.length; index += 1) {
+     if (!Object.hasOwn(trace, index)) {
+       throw new TypeError('trusted hypothesis trace must be dense');
+     }
+     const row = trace[index];
+     if (row && typeof row === 'object' && Object.hasOwn(row, 'engineAssumptions')) {
+       assumptions.push(row);
+     }
+   }
+   if (assumptions.length === 0) return null;
+   if (assumptions.length !== 1) {
+     throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
+   }
+   const row = assumptions[0];
+   const engineAssumptions = row.engineAssumptions;
+   if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
+       || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
+       || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
+         .includes(engineAssumptions.aegisOverkillPolicy)
+       || row.evidenceClass !== 'simulator_assumption') {
+     throw new TypeError('Aegis overkill Engine assumptions require one supported policy marked simulator_assumption');
+   }
+   return engineAssumptions.aegisOverkillPolicy;
+ }
+
+ function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
+   if (scenario == null) return null;
+   if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+       || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
+     throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
+   }
+   return trustedScenarioAegisOverkillPolicy.get(scenario);
+ }
+
+
 function fail(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -288,9 +346,12 @@ function buildLiveHypothesisSet({
       optionId: row.option.id,
       assumption: row.option.assumption,
       evidenceClass: row.option.evidenceClass,
-      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs
+      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
+      ...(row.option.engineAssumptions ? {
+        engineAssumptions: clone(row.option.engineAssumptions)
+      } : {})
     }));
-    scenarios.push({
+    const scenario = {
       scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
         .map(row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + String(matchId),
@@ -304,7 +365,11 @@ function buildLiveHypothesisSet({
       syntheticOnly: false,
       hypothesisOnly: true,
       hypothesisTrace: trace
-    });
+    };
+    trustedBuiltScenarioAegisOverkillPolicy.set(
+      scenario, aegisOverkillPolicyFromTrustedTrace(trace)
+    );
+    scenarios.push(freezeHypothesisGraph(scenario));
   }
   function visit(index) {
     if (index === groups.length) {
@@ -334,7 +399,7 @@ function buildLiveHypothesisSet({
     ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
     ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
   ])].sort();
-  return {
+  const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
     hiddenStateSet: {
@@ -359,6 +424,8 @@ function buildLiveHypothesisSet({
     },
     scenarios
   };
+  trustedHypothesisSets.add(hypothesisSet);
+  return freezeHypothesisGraph(hypothesisSet);
 }
 
 function candidateContractIdentity(action) {
@@ -530,7 +597,13 @@ function scoreLiveCandidatesAcrossHypotheses({
   candidateSetProvider = null,
   scoreScenario
 } = {}) {
-  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null || !trustedHypothesisSets.has(hypothesisSet)) {
+    const error = new TypeError('hypothesisSet must be the exact immutable result of buildLiveHypothesisSet');
+    error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
+    throw error;
+  }
+  if (!Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
   if (!Array.isArray(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
@@ -584,7 +657,21 @@ function scoreLiveCandidatesAcrossHypotheses({
   let anyUnresolvedOutcome = false;
 
   for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
+    if (!trustedBuiltScenarioAegisOverkillPolicy.has(scenario)) {
+      const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
+      error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
+      throw error;
+    }
     const identity = rosterIdentity(scenario.initialState);
+    const scenarioForConsumer = freezeHypothesisGraph({
+      scenarioId: String(scenario.scenarioId),
+      hypothesisTrace: clone(scenario.hypothesisTrace || []),
+      hypothesisOnly: true
+    });
+    trustedScenarioAegisOverkillPolicy.set(
+      scenarioForConsumer,
+      trustedBuiltScenarioAegisOverkillPolicy.get(scenario)
+    );
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
         'live hypothesis worlds cannot change actor identity, side or roster position');
@@ -595,11 +682,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (candidateSetProvider) {
       providerResult = candidateSetProvider({
         initialState: clone(scenario.initialState),
-        scenario: Object.freeze({
-          scenarioId: String(scenario.scenarioId),
-          hypothesisTrace: clone(scenario.hypothesisTrace || []),
-          hypothesisOnly: true
-        }),
+        scenario: scenarioForConsumer,
         worldIndex,
         baselineLegalActions: clone(legalActions)
       });
@@ -710,11 +793,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
       legalActions: clone(scoreableRows.map(row => row.action)),
-      scenario: Object.freeze({
-        scenarioId: String(scenario.scenarioId),
-        hypothesisTrace: clone(scenario.hypothesisTrace || []),
-        hypothesisOnly: true
-      }),
+      scenario: scenarioForConsumer,
       worldIndex
     });
     if (result && typeof result.then === 'function') {
@@ -984,5 +1063,6 @@ module.exports = {
   buildLiveHypothesisSet,
   scoreLiveCandidatesAcrossHypotheses,
   candidateContractIdentity,
-  candidateExecutionIdentity
+  candidateExecutionIdentity,
+  resolveTrustedHypothesisScenarioAegisOverkillPolicy
 };
