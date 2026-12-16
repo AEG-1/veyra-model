@@ -1605,6 +1605,7 @@ function validateRuntimeSkillInventoryReaderResult(result) {
 
   let prototype;
   let keys;
+  const expected = ['complete', 'evidence', 'skillNames'];
   try {
     prototype = Object.getPrototypeOf(result);
     keys = Reflect.ownKeys(result);
@@ -1613,6 +1614,13 @@ function validateRuntimeSkillInventoryReaderResult(result) {
     // value's properties: even reading error.code could invoke another trap.
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
       'runtimeSkillInventoryProvider result descriptors must be inspectable');
+  }
+  // The outer record has an exact three-field schema. Bound a Proxy-reported
+  // key inventory before Promise/prototype classification, filtering, or any
+  // field descriptor read.
+  if (keys.length > expected.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+      'runtimeSkillInventoryProvider result own-key count exceeds its exact three-field schema');
   }
   // Classify real Promises only after reflection has completed successfully;
   // this keeps the catch path independent of caller-controlled thrown values.
@@ -1625,7 +1633,6 @@ function validateRuntimeSkillInventoryReaderResult(result) {
       'runtimeSkillInventoryProvider must return an ordinary or null-prototype record');
   }
 
-  const expected = ['complete', 'evidence', 'skillNames'];
   const missing = expected.filter(key => !keys.includes(key));
   const unknown = keys.filter(key => typeof key !== 'string' || !expected.includes(key));
   if (missing.length || unknown.length) {
