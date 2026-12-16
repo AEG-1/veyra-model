@@ -12,6 +12,22 @@ const CONTINUATION = {
   configSha256: 'a'.repeat(64)
 };
 
+function matchedTerminalBranchAudit(actionId, scenarioId) {
+  return {
+    actionId,
+    scenarioId,
+    branchId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]),
+    finalStateSha256: 'a'.repeat(64),
+    primaryWinnerSide: 'ally',
+    primaryDraw: false,
+    primaryOutcomeKnown: true,
+    primaryUtility: 1,
+    independentWinnerSide: 'ally',
+    independentUtility: 1,
+    agreement: true
+  };
+}
+
 function makeRow(cluster, {
   complete = true,
   reverse = false,
@@ -62,11 +78,8 @@ function makeRow(cluster, {
     candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
     globalOptimalActionLabelEligible: complete,
     terminalUtilityEvaluatorAgreement: (() => {
-      const branchAudits = actions.flatMap(candidate => scenarioIds.map(scenarioId => ({
-        actionId: candidate.actionId,
-        scenarioId,
-        agreement: true
-      })));
+      const branchAudits = actions.flatMap(candidate => scenarioIds.map(scenarioId =>
+        matchedTerminalBranchAudit(candidate.actionId, scenarioId)));
       const comparisonCount = branchAudits.length;
       return {
         schema: 'veyra.action_terminal_utility_agreement.r390.v1',
@@ -271,11 +284,8 @@ function trainModel(
     audit.unresolvedCount -= 1;
     audit.matchedCount += 1;
     audit.comparedBranchCount += 1;
-    audit.branchAudits.push({
-      actionId: excluded.actionId,
-      scenarioId: copy.sourceScenarioProvenance[1].scenarioId,
-      agreement: true
-    });
+    audit.branchAudits.push(matchedTerminalBranchAudit(
+      excluded.actionId, copy.sourceScenarioProvenance[1].scenarioId));
     return copy;
   });
   const partialScenarioModel = Learning.trainActionValueModel({
@@ -288,6 +298,69 @@ function trainModel(
   });
   assert.equal(partialScenarioModel.excludedCandidateOutcomeCount, rows.length,
     'one explicitly unresolved paired scenario is sufficient to exclude a candidate without fabricating the other outcome');
+
+  const malformedBranchReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedBranchReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a matched terminal branch must bind a SHA-256 final-state receipt');
+
+  const evaluatorDisagreement = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].independentUtility = 0;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: evaluatorDisagreement,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a branch marked agreed cannot carry different primary and independent utilities');
+
+  const delimiterCollisionRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const scenarioIds = ['b\\u0000c', 'c'];
+    copy.sourceScenarioProvenance = copy.sourceScenarioProvenance.map((source, index) => ({
+      ...source, scenarioId: scenarioIds[index]
+    }));
+    copy.actions = copy.actions.map((action, index) => ({
+      ...action,
+      actionId: index === 0 ? 'a' : 'a\\u0000b',
+      scenarioUtilities: action.scenarioUtilities.map((sample, sampleIndex) => ({
+        ...sample, scenarioId: scenarioIds[sampleIndex]
+      }))
+    }));
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.branchAudits = copy.actions.flatMap(action => action.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
+    audit.expectedComparisonCount = audit.branchAudits.length;
+    audit.comparisonsAttempted = audit.branchAudits.length;
+    audit.matchedCount = audit.branchAudits.length;
+    audit.comparedBranchCount = audit.branchAudits.length;
+    return copy;
+  });
+  const delimiterCollisionModel = Learning.trainActionValueModel({
+    rows: delimiterCollisionRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(delimiterCollisionModel.trainingRootCount, rows.length,
+    'candidate/scenario pair identities are collision-safe for arbitrary string IDs');
 
   const auditMismatch = rows.map(row => {
     const copy = structuredClone(row);
@@ -362,11 +435,8 @@ function trainModel(
     row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
     row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
     const terminalAudit = row.terminalUtilityEvaluatorAgreement;
-    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => ({
-      actionId: action.actionId,
-      scenarioId: sample.scenarioId,
-      agreement: true
-    })));
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
     terminalAudit.expectedComparisonCount = branchAudits.length;
     terminalAudit.comparisonsAttempted = branchAudits.length;
     terminalAudit.matchedCount = branchAudits.length;
@@ -418,11 +488,8 @@ function trainModel(
     terminalAudit.comparisonsAttempted += addedAction.scenarioUtilities.length;
     terminalAudit.matchedCount += addedAction.scenarioUtilities.length;
     terminalAudit.comparedBranchCount += addedAction.scenarioUtilities.length;
-    terminalAudit.branchAudits.push(...addedAction.scenarioUtilities.map(sample => ({
-      actionId: addedAction.actionId,
-      scenarioId: sample.scenarioId,
-      agreement: true
-    })));
+    terminalAudit.branchAudits.push(...addedAction.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(addedAction.actionId, sample.scenarioId)));
     return row;
   });
   const mixedModel = Learning.trainActionValueModel({

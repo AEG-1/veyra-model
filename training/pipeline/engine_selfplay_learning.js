@@ -246,17 +246,47 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     fail('terminal utility audit does not reconcile scored, excluded and paired outcomes',
       'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
   }
+  const expectedPrimaryEvaluator = { id: 'r173-terminal-predicate-winner-map', version: '1' };
+  const expectedIndependentEvaluator = { id: 'r273-final-roster-survivor-recount', version: '1' };
+  if (stable(terminalAudit.primaryEvaluator) !== stable(expectedPrimaryEvaluator)
+      || stable(terminalAudit.independentEvaluator) !== stable(expectedIndependentEvaluator)) {
+    fail('terminal utility audit evaluator identities do not match the registered independent evaluators',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
   const outcomePairs = new Set();
+  const branchIds = new Set();
+  const branchAuditKeys = [
+    'actionId', 'agreement', 'branchId', 'finalStateSha256',
+    'independentUtility', 'independentWinnerSide', 'primaryDraw',
+    'primaryOutcomeKnown', 'primaryUtility', 'primaryWinnerSide', 'scenarioId'
+  ];
+  const winnerSides = new Set(['ally', 'enemy', 'draw']);
+  const validUtility = value => Number.isFinite(value)
+    && (value === 0 || value === 0.5 || value === 1);
   for (const auditRow of branchAudits) {
-    if (!auditRow || typeof auditRow.actionId !== 'string'
-        || !enumeratedActionIds.has(auditRow.actionId)
-        || typeof auditRow.scenarioId !== 'string'
-        || !reference.includes(auditRow.scenarioId)
+    if (!auditRow || Object.keys(auditRow).sort().join('|') !== branchAuditKeys.join('|')
+        || typeof auditRow.actionId !== 'string' || !enumeratedActionIds.has(auditRow.actionId)
+        || typeof auditRow.scenarioId !== 'string' || !reference.includes(auditRow.scenarioId)
+        || typeof auditRow.branchId !== 'string' || !auditRow.branchId.trim()
+        || branchIds.has(auditRow.branchId)
+        || !/^[a-f0-9]{64}$/i.test(auditRow.finalStateSha256 || '')
+        || !winnerSides.has(auditRow.primaryWinnerSide)
+        || !winnerSides.has(auditRow.independentWinnerSide)
+        || auditRow.primaryOutcomeKnown !== true
+        || typeof auditRow.primaryDraw !== 'boolean'
+        || auditRow.primaryDraw !== (auditRow.primaryWinnerSide === 'draw')
+        || auditRow.independentWinnerSide !== auditRow.primaryWinnerSide
+        || !validUtility(auditRow.primaryUtility)
+        || !validUtility(auditRow.independentUtility)
+        || auditRow.independentUtility !== auditRow.primaryUtility
+        || (auditRow.primaryWinnerSide === 'draw' && auditRow.primaryUtility !== 0.5)
+        || (auditRow.primaryWinnerSide !== 'draw' && ![0, 1].includes(auditRow.primaryUtility))
         || auditRow.agreement !== true) {
-      fail('matched terminal branch audit is malformed or not bound to an enumerated candidate/scenario',
+      fail('matched terminal branch audit is malformed, unbound, or disagrees across evaluators',
         'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
     }
-    const pair = auditRow.actionId + '\\u0000' + auditRow.scenarioId;
+    branchIds.add(auditRow.branchId);
+    const pair = JSON.stringify([auditRow.actionId, auditRow.scenarioId]);
     if (outcomePairs.has(pair)) {
       fail('matched terminal branch audit duplicates a candidate/scenario comparison',
         'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
@@ -265,7 +295,7 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   }
   for (const excluded of excludedOutcomes) {
     for (const entry of excluded.unresolvedScenarioIds) {
-      const pair = excluded.actionId + '\\u0000' + entry.scenarioId;
+      const pair = JSON.stringify([excluded.actionId, entry.scenarioId]);
       if (outcomePairs.has(pair)) {
         fail('a candidate/scenario comparison cannot be both matched and unresolved',
           'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
