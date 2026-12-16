@@ -876,7 +876,6 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   clericHealTarget.hp = 200000;
   for (const unit of clericScenario.initialState.filter(row => row.side === 'ally')) {
     unit.poisonTurns = 0;
-    unit.poisoned = false;
     unit.miracleThreadHealCut = 0;
   }
 
