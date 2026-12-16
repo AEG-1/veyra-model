@@ -1326,7 +1326,7 @@ function normalizeR378TargetObservation(value, row, index) {
     }
     const key = r378RequiredText(candidate.key, candidateLabel + '.key');
     if (key.length > 256 || typeof candidate.hp !== 'number'
-        || !Number.isFinite(candidate.hp) || candidate.hp < 0
+        || !Number.isFinite(candidate.hp) || candidate.hp <= 0
         || !Number.isSafeInteger(candidate.slot) || candidate.slot < 1 || candidate.slot > 5
         || typeof candidate.role !== 'string') {
       throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
