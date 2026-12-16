@@ -344,7 +344,8 @@ assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
 assert.ok(result.actionOracle.generation);
 assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
 assert.equal(result.actionOracle.blockedRootCount, 0,
-  'an unresolved candidate outcome must not block scoreable siblings at root 010');
+  'an unresolved candidate outcome must not block scoreable siblings at root 010; blocked='
+    + JSON.stringify(result.actionOracle.generation.blocked));
 const root010Row = result.actionOracle.rows.find(row =>
   row.initialStateCluster === root010.initialStateCluster);
 assert.ok(root010Row,
