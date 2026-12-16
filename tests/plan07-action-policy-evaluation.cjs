@@ -457,6 +457,21 @@ function trainModel(
     }));
     row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
     row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => ({
+      actionId: action.actionId,
+      scenarioId: sample.scenarioId,
+      agreement: true
+    })));
+    terminalAudit.expectedComparisonCount = branchAudits.length;
+    terminalAudit.comparisonsAttempted = branchAudits.length;
+    terminalAudit.matchedCount = branchAudits.length;
+    terminalAudit.rejectedCount = 0;
+    terminalAudit.unresolvedCount = 0;
+    terminalAudit.comparedBranchCount = branchAudits.length;
+    terminalAudit.allBranchesAgree = true;
+    terminalAudit.disposition = 'all_candidate_seed_branches_matched';
+    terminalAudit.branchAudits = branchAudits;
     return row;
   });
   assert.throws(() => Learning.trainActionValueModel({
