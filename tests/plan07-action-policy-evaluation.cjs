@@ -57,6 +57,7 @@ function makeRow(cluster, {
       globalOptimalActionLabelEligible: complete,
       qualificationEligible: false
     },
+    excludedCandidateOutcomes: [],
     candidateSetComplete: complete,
     candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
     globalOptimalActionLabelEligible: complete,
@@ -113,7 +114,10 @@ function trainModel(
     { complete: false }
   ));
   for (const row of rows) {
-    const scenarioId = row.sourceScenarioProvenance[0].scenarioId;
+    const unresolvedScenarioIds = row.sourceScenarioProvenance.map(source => ({
+      scenarioId: source.scenarioId,
+      reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+    }));
     row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
     row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount = 1;
     row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
@@ -124,10 +128,7 @@ function trainModel(
       skillName: 'Judgment Seal',
       status: 'excluded_unresolved_terminal_outcome',
       reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
-      unresolvedScenarioIds: [{
-        scenarioId,
-        reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
-      }]
+      unresolvedScenarioIds
     }];
   }
   const model = Learning.trainActionValueModel({
@@ -160,6 +161,60 @@ function trainModel(
     candidateSetMode: 'known_subset_diagnostic'
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'excluded terminal outcomes must bind to an actual paired scenario');
+
+  const missing = rows.map(row => {
+    const copy = { ...row };
+    delete copy.excludedCandidateOutcomes;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missing,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a nonzero exclusion count cannot omit its detailed exclusion records');
+
+  const duplicate = rows.map(row => {
+    const excluded = row.excludedCandidateOutcomes[0];
+    return {
+      ...row,
+      candidateOutcomeCoverage: {
+        ...row.candidateOutcomeCoverage,
+        enumeratedCandidateCount: row.actions.length + 2,
+        excludedUnresolvedCandidateCount: 2
+      },
+      excludedCandidateOutcomes: [excluded, { ...excluded }]
+    };
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicate,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate excluded action identities cannot be counted as independent candidates');
+
+  const incomplete = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: excluded.unresolvedScenarioIds.slice(0, 1)
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: incomplete,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an exclusion must bind unknown outcomes for every paired scenario');
 
   const overlap = rows.map(row => ({
     ...row,
