@@ -10,7 +10,12 @@
  * owns the same-origin GET-only transport and requires the locked kernel.
  */
 (function installVeyraShadowUserscript(root) {
-  const INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';
+  // The stable key survives build-version changes. The version-specific
+  // alias preserves the public test/diagnostic handle used by the R508 build.
+  const INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER__';
+  const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';
+  const INSTALL_VERSION = '0.0.0-r508-shadow';
+  const INSTALL_MARKER_KEYS = Object.freeze([INSTALL_KEY, VERSIONED_INSTALL_KEY]);
   const PAGE_ORIGIN = 'https://demonicscans.org';
   const BATTLE_PATH = '/pvp_battle.php';
 
@@ -77,7 +82,132 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
-  if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
+  function installVersionRank(value) {
+    if (typeof value !== 'string') return null;
+    const match = /^0\\.0\\.0-r([0-9]+)-shadow$/.exec(value);
+    if (!match) return null;
+    const rank = Number(match[1]);
+    return Number.isSafeInteger(rank) ? rank : null;
+  }
+
+  const CURRENT_INSTALL_RANK = installVersionRank(INSTALL_VERSION);
+
+  function removeInstallMarkers(installed) {
+    for (const key of INSTALL_MARKER_KEYS) {
+      try {
+        const descriptor = Object.getOwnPropertyDescriptor(root, key);
+        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            && descriptor.value === installed) {
+          delete root[key];
+        }
+      } catch (_) { /* best-effort removal; an inaccessible marker keeps upgrades fail-closed */ }
+    }
+  }
+
+  function registerInstallMarkers(installed) {
+    const registered = [];
+    try {
+      // Never overwrite a marker that appeared after the startup preflight.
+      for (const key of INSTALL_MARKER_KEYS) {
+        if (Object.getOwnPropertyDescriptor(root, key)) return false;
+      }
+      for (const key of INSTALL_MARKER_KEYS) {
+        Object.defineProperty(root, key, {
+          value: installed,
+          configurable: true,
+          enumerable: false,
+          writable: false
+        });
+        registered.push(key);
+      }
+      return true;
+    } catch (_) {
+      removeInstallMarkers(installed);
+      return false;
+    }
+  }
+
+  // Retire only a controller whose own-data destroy method is available.
+  // Unknown/future versions and accessor-backed markers fail closed; never
+  // invoke a page getter or replace a controller that we cannot stop safely.
+  function prepareInstallSlot() {
+    const existing = [];
+    for (const key of INSTALL_MARKER_KEYS) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(root, key);
+      } catch (_) {
+        return false;
+      }
+      if (!descriptor) continue;
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return false;
+      const previous = descriptor.value;
+      if (!previous || (typeof previous !== 'object' && typeof previous !== 'function')) return false;
+      const row = existing.find(candidate => candidate.value === previous);
+      if (row) row.keys.push(key);
+      else existing.push({ value: previous, keys: [key] });
+    }
+    if (existing.length === 0) return true;
+
+    for (const row of existing) {
+      let versionDescriptor;
+      try {
+        versionDescriptor = Object.getOwnPropertyDescriptor(row.value, 'version');
+      } catch (_) {
+        return false;
+      }
+      if (versionDescriptor) {
+        if (!Object.prototype.hasOwnProperty.call(versionDescriptor, 'value')) return false;
+        const versionRank = installVersionRank(versionDescriptor.value);
+        if (versionRank === null || versionRank >= CURRENT_INSTALL_RANK) return false;
+      } else if (row.keys.some(key => key !== VERSIONED_INSTALL_KEY)) {
+        // The stable marker is a versioned contract. An unknown stable marker
+        // cannot be safely classified as an older VEYRA installation.
+        return false;
+      }
+
+      let destroyDescriptor;
+      try {
+        destroyDescriptor = Object.getOwnPropertyDescriptor(row.value, 'destroy');
+      } catch (_) {
+        return false;
+      }
+      if (!destroyDescriptor
+          || !Object.prototype.hasOwnProperty.call(destroyDescriptor, 'value')
+          || typeof destroyDescriptor.value !== 'function'
+          || typeof reflectApplyImpl !== 'function') {
+        return false;
+      }
+      try {
+        reflectApplyImpl(destroyDescriptor.value, row.value, []);
+      } catch (_) {
+        return false;
+      }
+      // The retiring controller must release every marker that named it.
+      // A failed/partial teardown blocks the replacement rather than allowing
+      // two pollers or panels to coexist in one page realm.
+      for (const key of INSTALL_MARKER_KEYS) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(root, key);
+        } catch (_) {
+          return false;
+        }
+        if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.value === row.value)) return false;
+      }
+    }
+    for (const key of INSTALL_MARKER_KEYS) {
+      try {
+        if (Object.getOwnPropertyDescriptor(root, key)) return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  if (!prepareInstallSlot()) return;
 
   const doc = root.document;
   if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
@@ -104,6 +234,7 @@
 
     let destroyed = false;
     const installed = Object.freeze({
+      version: INSTALL_VERSION,
       getStatus() {
         return Object.freeze({
           status: 'bootstrap_error',
@@ -122,21 +253,14 @@
         destroyed = true;
         mountRoot.remove();
         try {
-          if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
+          removeInstallMarkers(installed);
         } catch (_) { /* leave an inert duplicate guard */ }
         return true;
       }
     });
-    try {
-      Object.defineProperty(root, INSTALL_KEY, {
-        value: installed,
-        configurable: true,
-        enumerable: false,
-        writable: false
-      });
-    } catch (_) {
-      // The static alert is still useful on a non-extensible page global even
-      // when no controller/duplicate-install handle can safely be registered.
+    if (!registerInstallMarkers(installed)) {
+      // The static alert remains useful when either singleton marker cannot
+      // be installed; any partial marker has already been removed.
       return null;
     }
     return installed;
@@ -457,6 +581,7 @@
   }
 
   const installed = Object.freeze({
+    version: INSTALL_VERSION,
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
     startUnattendedMatchmaking() {
@@ -469,25 +594,14 @@
       if (destroyed) return false;
       destroyed = true;
       cleanupMountedResources();
-      try {
-        if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
-      } catch (_) { /* leave an inert duplicate guard */ }
+      removeInstallMarkers(installed);
       return true;
     }
   });
-  try {
-    Object.defineProperty(root, INSTALL_KEY, {
-      value: installed,
-      configurable: true,
-      enumerable: false,
-      writable: false
-    });
-  } catch (_) {
+  if (!registerInstallMarkers(installed)) {
     destroyed = true;
     cleanupMountedResources();
-    try {
-      if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
-    } catch (_) {}
+    removeInstallMarkers(installed);
     try { showBootstrapFailure('VEYRA_BOOTSTRAP_INSTALL_REGISTRATION_FAILED'); } catch (_) {}
     return;
   }
