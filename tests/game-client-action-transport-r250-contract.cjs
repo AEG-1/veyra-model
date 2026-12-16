@@ -8675,7 +8675,7 @@ async function main() {
         enemyRow.burnDamagePenaltyActive = false;
         enemyRow.burnActionPending = true;
         capturedEngineInput = gameClientState.buildGameClientNativeEngineInput({
-          payload, pageUserId, myBattleSide, normalizedState
+          payload, pageUserId: 'u-1', myBattleSide: 'ally', normalizedState
         });
         return capturedEngineInput;
       },
