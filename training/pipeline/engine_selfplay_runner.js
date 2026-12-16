@@ -25,9 +25,9 @@ const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDERS = Object.freeze({
   'veyra-candidate-continuation-public-sequence-features': Object.freeze({
     moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
     exportName: 'buildCandidateContinuationFeatures',
-    version: '6.0.0',
-    schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6',
-    sourceSha256: 'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b'
+    version: '7.0.0',
+    schema: 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7',
+    sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
   })
 });
 

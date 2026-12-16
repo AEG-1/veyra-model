@@ -2,11 +2,11 @@
 
 const { sha256Hex } = __require('src/core/sha256.js');
 
-const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6';
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v7';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
   'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
-const FEATURE_PROVIDER_VERSION = '6.0.0';
+const FEATURE_PROVIDER_VERSION = '7.0.0';
 const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
 const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
@@ -132,7 +132,8 @@ const FEATURE_CONFIG = Object.freeze({
     interactions: 'bounded_state_by_recent_damage_pressure_products_for_logistic_nonlinearity',
     lastAction: 'last_public_action_reduced_to_actor_target_roles_and_known_numeric_damage_heal',
     orderedActionLags: 'four_newest_action_events_in_reverse_chronology_with_independent_actor_target_type_numeric_knownness_and_public_event_age_slots; event age counts all later public-history events before the exclusive cutoff and normalizes by seven',
-    eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one'
+    eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one',
+    legalActionKinds: 'canonical_engine_kind_atk_or_legacy_attack_is_attack; heal_revive_and_support_are_support; unknown_kinds_are_unclassified'
   },
   exclusions: [
     'actor-private combat statistics',
@@ -534,8 +535,14 @@ function buildCandidateContinuationFeatures(observation, context) {
     if (!isRecord(action) || typeof action.handle !== 'string' || !action.handle.trim()) {
       fail('legal action projection contains an invalid candidate handle');
     }
-    if (action.kind === 'attack') attackCount++;
-    else supportCount++;
+    // The maintained Engine's canonical attack kind is `atk`; the
+    // observation projection preserves that compact value. Treat only
+    // explicit non-attack skill kinds as support, leaving unknown future
+    // kinds unclassified instead of silently misreporting them as support.
+    if (action.kind === 'atk' || action.kind === 'attack') attackCount++;
+    else if (action.kind === 'heal' || action.kind === 'revive' || action.kind === 'support') {
+      supportCount++;
+    }
     const cost = optionalNonnegative(action, 'resourceCost', 'legalActions')
       ?? optionalNonnegative(action, 'cost', 'legalActions')
       ?? optionalNonnegative(action, 'tokenCost', 'legalActions');

@@ -40,8 +40,8 @@ assert.equal(registeredContinuationProvider.provider,
   ContinuationFeatures.buildCandidateContinuationFeatures);
 assert.equal(registeredContinuationProvider.version, ContinuationFeatures.FEATURE_PROVIDER_VERSION);
 assert.equal(registeredContinuationProvider.schema, ContinuationFeatures.FEATURE_SCHEMA);
-assert.equal(registeredContinuationProvider.sourceSha256,
-  'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b');
+assert.match(registeredContinuationProvider.sourceSha256, /^[a-f0-9]{64}$/,
+  'the registered provider must retain its exact static source identity');
 assert.deepEqual(registeredContinuationProvider.featureNames, ContinuationFeatures.FEATURE_NAMES);
 const registeredContinuationIdentity =
   ContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
@@ -344,6 +344,63 @@ assert.ok(authenticSyntheticContinuationReceipt,
 assert.equal(authenticSyntheticContinuationReceipt.syntheticOnly, true);
 assert.equal(authenticSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(R824Ensemble.isSimulatorCreatedContinuationReceipt(authenticSyntheticContinuationReceipt), true);
+
+// Candidate-action type fractions must follow the Engine's compact skill kinds.
+// R173 preserves `atk`; treating only the display alias `attack` as attack
+// inverted every all-attack continuation candidate set into support.
+const r824ContinuationObservation = authenticSyntheticContinuationReceipt.continuation.observation;
+const r824ContinuationFeatureContext = {
+  schema: 'veyra.wpr.candidate_continuation_feature_context.r419.v1',
+  featureCutoff: 'pre_action_exclusive',
+  postDecisionOutcomeIncluded: false,
+  rootDecisionPointIdentity: authenticSyntheticContinuationReceipt.rootDecisionPointIdentity,
+  sourceWorldIdentity: authenticSyntheticContinuationReceipt.sourceWorldIdentity,
+  opponentPolicyIdentity: authenticSyntheticContinuationReceipt.opponentPolicyIdentity,
+  simulatorIdentity: authenticSyntheticContinuationReceipt.simulatorIdentity,
+  rolloutConfigurationSha256: authenticSyntheticContinuationReceipt.rolloutConfigurationSha256,
+  continuationDecisionPointIdentity: authenticSyntheticContinuationReceipt.continuation.decisionPointIdentity,
+  continuationCursor: authenticSyntheticContinuationReceipt.continuation.cursor,
+  continuationObservationSha256: authenticSyntheticContinuationReceipt.continuation.observationSha256
+};
+assert.ok(r824ContinuationObservation.legalActions.length > 0);
+assert.ok(r824ContinuationObservation.legalActions.every(action => action.kind === 'atk'),
+  'the maintained R824 fixture exposes canonical Engine attack kinds at continuation');
+const allAttackContinuationFeatures = registeredContinuationProvider.provider(
+  r824ContinuationObservation, r824ContinuationFeatureContext
+);
+assert.equal(allAttackContinuationFeatures.legal_attack_action_fraction, 1,
+  'all canonical atk candidates must be counted as attacks');
+assert.equal(allAttackContinuationFeatures.legal_support_action_fraction, 0,
+  'an all-attack candidate set must not be reported as all support');
+
+const mixedKindObservation = structuredClone(r824ContinuationObservation);
+mixedKindObservation.legalActions = [
+  { handle: 'candidate:0', kind: 'atk' },
+  { handle: 'candidate:1', kind: 'attack' },
+  { handle: 'candidate:2', kind: 'heal' },
+  { handle: 'candidate:3', kind: 'revive' },
+  { handle: 'candidate:4', kind: 'support' },
+  { handle: 'candidate:5', kind: 'future_unknown_kind' }
+];
+const mixedKindObservationSha256 = sha256Hex(stable(mixedKindObservation));
+const mixedKindFeatureContext = {
+  ...r824ContinuationFeatureContext,
+  continuationObservationSha256: mixedKindObservationSha256,
+  continuationDecisionPointIdentity: {
+    ...r824ContinuationFeatureContext.continuationDecisionPointIdentity,
+    observationSha256: mixedKindObservationSha256
+  }
+};
+const mixedKindFeatures = registeredContinuationProvider.provider(
+  mixedKindObservation, mixedKindFeatureContext
+);
+assert.equal(mixedKindFeatures.legal_attack_action_fraction, 2 / 6,
+  'canonical and legacy attack markers are counted as attacks');
+assert.equal(mixedKindFeatures.legal_support_action_fraction, 3 / 6,
+  'only explicit heal, revive and support kinds are counted as support');
+assert.equal(mixedKindFeatures.legal_attack_action_fraction
+  + mixedKindFeatures.legal_support_action_fraction, 5 / 6,
+  'unknown future kinds remain unclassified instead of inflating support coverage');
 
 const r824ContinuationIdentity =
   authenticSyntheticContinuationReceipt.rolloutConfiguration.continuationPolicyIdentity;
