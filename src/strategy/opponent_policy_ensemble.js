@@ -803,8 +803,10 @@ function snapshotR824ResponsePolicyDescriptorOptions(options, allowedKeys, label
       if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
         fail(key + ' must be an enumerable own-data property');
       }
-      if (key === 'profiles') snapshot.profiles = snapshotR376ActorProfiles(descriptor.value, label + '.profiles');
-      else if (key === 'defaultProfile') snapshot.defaultProfile = snapshotR376ActorProfile(descriptor.value, label + '.defaultProfile');
+      if (key === 'profiles') snapshot.profiles = descriptor.value == null
+        ? descriptor.value : snapshotR376ActorProfiles(descriptor.value, label + '.profiles');
+      else if (key === 'defaultProfile') snapshot.defaultProfile = descriptor.value == null
+        ? descriptor.value : snapshotR376ActorProfile(descriptor.value, label + '.defaultProfile');
       else if (key === 'configuration') snapshot.configuration = snapshotR824PolicyDescriptorValue(descriptor.value, label + '.configuration');
       else snapshot[key] = snapshotR824PolicyDescriptorValue(descriptor.value, label + '.' + key);
     }
