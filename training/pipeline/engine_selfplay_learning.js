@@ -264,7 +264,7 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   const validUtility = value => Number.isFinite(value)
     && (value === 0 || value === 0.5 || value === 1);
   for (const auditRow of branchAudits) {
-    if (!auditRow || Object.keys(auditRow).sort().join('|') !== branchAuditKeys.join('|')
+    if (!auditRow || Object.keys(auditRow).sort().join('|') !== branchAuditKeys.slice().sort().join('|')
         || typeof auditRow.actionId !== 'string' || !enumeratedActionIds.has(auditRow.actionId)
         || typeof auditRow.scenarioId !== 'string' || !reference.includes(auditRow.scenarioId)
         || typeof auditRow.branchId !== 'string' || !auditRow.branchId.trim()
