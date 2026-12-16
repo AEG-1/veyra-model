@@ -538,48 +538,6 @@ function validateFrozenSelectionPlan(selectionPlan, training, lock, Stack = load
   }
 }
 
-function validateTrainingCoverageForCalibration(selection, training, Stack = loadModules()) {
-  // R557's general WPR fitting floor is five independent clusters, but R495's
-  // preregistered four-fold calibration contract is stricter: twelve training
-  // and twelve calibration clusters are required so every fold can hold six
-  // and fit on eighteen. Reject under-covered selected candidates before the
-  // immutable plan is retained or the global one-shot attempt is reserved.
-  const expectedClusters = training?.source?.rootClusterManifest?.splitManifest?.trainingClusters;
-  if (!Array.isArray(expectedClusters) || expectedClusters.length !== 12
-      || expectedClusters.some(value => typeof value !== 'string' || !value.trim())
-      || new Set(expectedClusters).size !== 12) {
-    fail('R495 requires exactly twelve distinct preregistered training root clusters',
-      'R495_TRAINING_PARTITION_INVALID');
-  }
-  const expected = expectedClusters.slice().sort();
-  if (!Array.isArray(selection?.records) || selection.records.length === 0) {
-    fail('R495 training coverage preflight requires at least one selected WPR candidate',
-      'R495_NO_SELECTED_DEVELOPMENT_MODELS');
-  }
-  for (const record of selection.records) {
-    const modelClusters = record?.plan?.trainingRootClusters;
-    const rolloutRows = record?.trainingRollouts;
-    const rolloutClusters = Array.isArray(rolloutRows)
-      ? [...new Set(rolloutRows.map(row => row?.initialStateCluster))].sort() : [];
-    const modelValid = Array.isArray(modelClusters) && modelClusters.length === 12
-      && modelClusters.every(value => typeof value === 'string' && value.trim())
-      && new Set(modelClusters).size === 12 && same(modelClusters.slice().sort(), expected, Stack);
-    const rowsValid = Array.isArray(rolloutRows) && rolloutClusters.length === 12
-      && rolloutClusters.every(value => typeof value === 'string' && value.trim())
-      && same(rolloutClusters, expected, Stack);
-    if (!modelValid || !rowsValid) {
-      const observed = Math.min(
-        Array.isArray(modelClusters) ? new Set(modelClusters).size : 0,
-        rolloutClusters.length
-      );
-      const candidateId = record?.plan?.selectedCandidateId || record?.plan?.policyKey || 'unknown';
-      fail('selected WPR candidate ' + candidateId + ' covers ' + observed
-        + ' of 12 preregistered training root clusters; R495 four-fold calibration requires all twelve',
-      'R495_TRAINING_PARTITION_INVALID');
-    }
-  }
-  return true;
-}
 function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, Stack = loadModules()) {
   Stack.Selector.validatePrerequisites(training, lock, Stack);
   Stack.Selector.validateCurrentMainSourceAgainstTrainingLock(lock, ROOT);
@@ -619,8 +577,15 @@ function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, S
     fail('R494 produced no selected development WPR model; calibration must remain NOT_RUN without consuming its one-shot attempt',
       'R495_NO_SELECTED_DEVELOPMENT_MODELS');
   }
-  validateTrainingCoverageForCalibration(selection, training, Stack);
   const providerIdentity = providerIdentityFromLock(lock);
+  // This is deliberately a pre-read, pre-reservation gate. A twelve-seed
+  // manifest is not enough: every frozen selected policy must have valid
+  // rollout rows for every exact declared training cluster, with the locked
+  // minimum of twelve independent clusters. No calibration root is generated
+  // and no one-shot marker/tag is written until this passes.
+  const trainingPolicyCoverage = validateSelectedTrainingCoverage(
+    selection, training, lock, selectionReceipt, providerIdentity, Stack
+  );
   const cellRows = selection.cells.map(cell => ({
     cellKey: cell.cellKey,
     populationId: cell.populationId,
@@ -652,6 +617,7 @@ function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, S
     finalTestRootGenerationCount: 0,
     selectedPolicyGroupCount: selection.records.length,
     selectedPolicyGroupsSha256: Stack.Learning.digest(selection.records.map(row => row.plan)),
+    trainingPolicyCoverage,
     cells: cellRows,
     modelSelectionPartitionConsumedUpstream: true,
     calibrationPartitionAccessed: false,
@@ -890,10 +856,14 @@ function validatePolicyRollouts(rows, expected, rootsByCluster, cell, providerId
   return { rootClusterCount: clusters.size, rootClusters: [...clusters].sort(), counts: countOutcomes(rows) };
 }
 function validateTrainingRows(rows, training, cell, expected, providerIdentity, Stack) {
-  const manifestCell = training.source.rootClusterManifest.cells.find(row =>
+  const splitClusters = training?.source?.rootClusterManifest?.splitManifest?.trainingClusters;
+  const manifestCell = training?.source?.rootClusterManifest?.cells?.find(row =>
     row.populationId === cell.populationId && row.matchMode === cell.matchMode);
-  if (!manifestCell || manifestCell.roots.length !== 12) {
-    fail('training artifact omits the exact twelve-root population/mode manifest cell',
+  if (!Array.isArray(splitClusters) || splitClusters.length !== 12
+      || new Set(splitClusters).size !== splitClusters.length
+      || !manifestCell || !Array.isArray(manifestCell.roots)
+      || manifestCell.roots.length !== splitClusters.length) {
+    fail('training artifact must declare at least twelve unique training clusters and one exact root per cluster/cell',
       'R495_TRAINING_PARTITION_INVALID');
   }
   const rootsByCluster = new Map(manifestCell.roots.map(root => [root.clusterId, {
@@ -903,14 +873,84 @@ function validateTrainingRows(rows, training, cell, expected, providerIdentity, 
     sourceRootReceiptSha256: root.sourceRootReceiptSha256,
     populationRootReceiptSha256: root.populationRootReceiptSha256
   }]));
+  if (rootsByCluster.size !== splitClusters.length
+      || splitClusters.some(clusterId => !rootsByCluster.has(clusterId))) {
+    fail('training root manifest cell does not map every declared training cluster exactly once',
+      'R495_TRAINING_PARTITION_INVALID');
+  }
   const report = validatePolicyRollouts(rows, expected, rootsByCluster, cell,
     providerIdentity, Stack, 'training');
-  if (report.rootClusterCount !== 12
-      || !same(report.rootClusters, training.source.rootClusterManifest.splitManifest.trainingClusters.slice().sort(), Stack)) {
-    fail('trained WPR rows do not cover all twelve exact training root clusters',
+  if (report.rootClusterCount < 12
+      || report.rootClusterCount !== splitClusters.length
+      || !same(report.rootClusters, splitClusters.slice().sort(), Stack)) {
+    fail('selected WPR training rows must cover every exact declared training root cluster and retain the twelve-cluster minimum',
       'R495_TRAINING_PARTITION_INVALID');
   }
   return report;
+}
+
+function validateTrainingModelClusterCoverage(record, training, Stack = loadModules()) {
+  const declared = training?.source?.rootClusterManifest?.splitManifest?.trainingClusters;
+  const fitted = record?.plan?.trainingRootClusters;
+  if (!Array.isArray(declared) || declared.length !== 12
+      || declared.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(declared).size !== declared.length
+      || !Array.isArray(fitted) || fitted.length !== declared.length
+      || fitted.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(fitted).size !== fitted.length
+      || !same(fitted.slice().sort(), declared.slice().sort(), Stack)) {
+    fail('selected WPR model training-cluster metadata does not bind every exact declared training root cluster',
+      'R495_TRAINING_PARTITION_INVALID');
+  }
+  return fitted.slice().sort();
+}
+
+function validateSelectedTrainingCoverage(selection, training, lock, selectionReceipt,
+  providerIdentity, Stack = loadModules()) {
+  if (!selection || !Array.isArray(selection.records) || selection.records.length === 0) {
+    fail('selected WPR training coverage requires at least one frozen development candidate',
+      'R495_NO_SELECTED_DEVELOPMENT_MODELS');
+  }
+  const activeCells = buildCalibrationCells(training, lock, selectionReceipt, selection, Stack);
+  const activeByKey = new Map(activeCells.map(cell => [cell.key, cell]));
+  const groups = selection.records.map(record => {
+    const plan = record.plan;
+    const modelTrainingClusters = validateTrainingModelClusterCoverage(record, training, Stack);
+    const active = activeByKey.get(plan.cellKey);
+    if (!active) {
+      fail('selected WPR policy group has no exact preregistered population/mode contract',
+        'R495_CELL_BINDING_MISMATCH');
+    }
+    const report = validateTrainingRows(record.trainingRollouts, training, {
+      populationId: plan.populationId,
+      matchMode: plan.matchMode,
+      populationContract: active.populationContract
+    }, plan.policyIdentity, providerIdentity, Stack);
+    return {
+      cellKey: plan.cellKey,
+      populationId: plan.populationId,
+      matchMode: plan.matchMode,
+      policyKey: plan.policyKey,
+      policyIdentity: clone(plan.policyIdentity),
+      selectedCandidateId: plan.selectedCandidateId,
+      selectedTrainingModelSha256: plan.selectedTrainingModelSha256,
+      trainingRolloutCount: record.trainingRollouts.length,
+      trainingRowsSha256: Stack.Learning.digest(record.trainingRollouts),
+      trainingRootClusterCount: report.rootClusterCount,
+      trainingRootClusters: report.rootClusters,
+      modelTrainingRootClusters: modelTrainingClusters
+    };
+  }).sort((left, right) =>
+    JSON.stringify([left.cellKey, left.policyKey]).localeCompare(
+      JSON.stringify([right.cellKey, right.policyKey])
+    ));
+  const core = {
+    schema: 'veyra.r495.selected_training_coverage.v1',
+    minimumIndependentRootClusters: 12,
+    selectedPolicyGroupCount: groups.length,
+    groups
+  };
+  return Object.freeze({ ...core, coverageSha256: Stack.Learning.digest(core) });
 }
 function summarizeCalibrationFloors(trainingRows, calibrationRows, combinedRows, Stack) {
   const training = meetsWprFitFloors(trainingRows);
@@ -1727,7 +1767,8 @@ module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
   loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
-  selectedGroupRecords, validateFrozenSelectionPlan, validateTrainingCoverageForCalibration,
+  selectedGroupRecords, validateTrainingRows, validateTrainingModelClusterCoverage,
+  validateSelectedTrainingCoverage, validateFrozenSelectionPlan,
   buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
