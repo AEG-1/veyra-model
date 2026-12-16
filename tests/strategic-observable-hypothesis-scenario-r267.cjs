@@ -2335,30 +2335,36 @@ assert.equal(baseline.initialState[0].side, 'ally',
     { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
     { actorId, actionId: 'venom', skill: { name: 'Venom Rend' }, targetId: 'enemy-1' }
   ];
-  const dispositionSet = {
-    schema: 'veyra.live_mechanics_hypothesis_set.v1',
-    hypothesisSetId: 'per-world-disposition',
-    hiddenStateSet: {
-      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'per-world-disposition',
-      complete: false,
-      probabilitiesAssigned: false,
-      evidenceRefs: ['fixture://per-world-disposition']
+  const dispositionSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: baseline.initialState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
     },
-    coverage: {
-      generatedScenarioCount: 2,
-      theoreticalScenarioCount: 2,
-      truncated: false,
-      optionCoverageComplete: true,
-      mechanicCoverageComplete: true,
-      probabilitiesAssigned: false,
-      unmodeledMechanics: []
-    },
-    scenarios: [
-      { scenarioId: 'eligible-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
-      { scenarioId: 'excluded-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
-    ]
-  };
+    hypothesisGroups: [{
+      id: 'per-world-disposition',
+      rationale: 'Native candidate target availability is evaluated separately in each explicit mechanics world.',
+      evidenceRefs: ['fixture://per-world-disposition'],
+      options: [
+        {
+          id: 'eligible-world',
+          assumption: 'The target remains eligible for Venom Rend in this mechanics world.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'excluded-world',
+          assumption: 'The target is excluded for Venom Rend in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   const nativeMetadata = worldIndex => ({
     skillDispositionReport: [
       {
