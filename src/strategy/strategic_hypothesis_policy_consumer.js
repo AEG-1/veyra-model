@@ -350,6 +350,9 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         row.evaluatorQualification === POLICY_QUALIFICATION).length,
       abstainedWorldCount: worldPolicyEvaluations.filter(row =>
         row.status.startsWith('abstained_')).length,
+      actionResolverCount: Object.keys(normalized.actionResolvers).length,
+      actionResolverProvenance: Object.keys(normalized.actionResolvers).length
+        ? 'caller_supplied_not_authenticated_by_adapter' : 'none',
       weights: { ...normalized.weights },
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
