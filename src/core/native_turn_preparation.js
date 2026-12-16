@@ -898,12 +898,16 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || 'slotVacant', reason: error.reason || 'invalid_value'
       });
   }
-  if (actorState.slotVacant || !['ally', 'enemy'].includes(actorState.side)
-      || realRoster.length !== 2 || !realRoster.includes(actor)) {
+  if (!['ally', 'enemy'].includes(actorState.side)) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
-      'Witch Hunt is capture-backed only for an ally/enemy owner and exactly one other real combatant; vacant initiative positions do not count as participants', {
-        actorId: String(actorState.id), field: 'roster/side',
-        rosterSize: realRoster.length, paddedRosterSize: roster.length, side: actorState.side
+      'Witch Hunt owner side must be exactly ally or enemy before owner-start work',
+      { actorId: String(actorState.id), field: 'side', reason: 'invalid_value', side: actorState.side });
+  }
+  if (actorState.slotVacant || realRoster.length !== 2 || !realRoster.includes(actor)) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt is capture-backed only for exactly one owner and one other real combatant; vacant initiative positions do not count as participants', {
+        actorId: String(actorState.id), field: 'roster',
+        rosterSize: realRoster.length, paddedRosterSize: roster.length
       });
   }
   const targetUnits = realRoster.filter(unit => unit !== actor);
