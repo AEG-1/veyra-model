@@ -10,7 +10,7 @@ const DIST = path.join(ROOT, 'dist');
 const DECISION_BUNDLE = 'veyra-player-decision-kernel-r508.js';
 const OUTPUT_NAME = 'veyra-shadow-controller-r508.user.js';
 const MANIFEST_NAME = OUTPUT_NAME + '.manifest.json';
-const USERSCRIPT_NAME = 'VEYRA Shadow Controller (R508 Development)';
+const USERSCRIPT_NAME = 'VEYRA Browser Controller (R508 Development)';
 const USERSCRIPT_VERSION = '0.0.0-r508-shadow';
 const TARGET_ORIGIN = 'https://demonicscans.org';
 const TARGET_PATH = '/pvp_battle.php';
@@ -90,7 +90,7 @@ function buildUserscript() {
     '// @name         ' + USERSCRIPT_NAME,
     '// @namespace    https://github.com/AEG-1/veyra-model',
     '// @version      ' + USERSCRIPT_VERSION,
-    '// @description  Read-only shadow decision preview; production action submission and activation are disabled.',
+    '// @description  Bundled browser decision kernel + embedded status/control panel; GET-only read-only Shadow preview; no action submission.',
     '// @match        ' + TARGET_ORIGIN + TARGET_PATH + '*',
     '// @run-at       document-idle',
     '// @grant        none',
@@ -137,6 +137,23 @@ function buildUserscript() {
       match: TARGET_ORIGIN + TARGET_PATH + '*',
       runAt: 'document-idle'
     },
+    components: {
+      browserDecisionKernel: {
+        file: path.relative(ROOT, decisionPath),
+        embedded: true
+      },
+      browserHost: {
+        source: 'ui/src/browser-shadow-host.mjs',
+        export: 'createVeyraBrowserShadowHost',
+        embedded: true
+      },
+      statusControlPanel: {
+        source: 'ui/src/panel.mjs',
+        export: 'mountVeyraStatusPanel',
+        embedded: true,
+        isolation: 'Shadow DOM'
+      }
+    },
     engine: {
       decisionBundle: path.relative(ROOT, decisionPath),
       bytes: decisionBytes.byteLength,
@@ -166,7 +183,9 @@ function buildUserscript() {
     mode: 'shadow_only',
     methodsAllowed: ['GET'],
     productionSubmissionEnabled: false,
-    productionActivationEnabled: false
+    productionActivationEnabled: false,
+    browserDecisionKernelEmbedded: true,
+    browserStatusControlPanelEmbedded: true
   });
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   return result;
