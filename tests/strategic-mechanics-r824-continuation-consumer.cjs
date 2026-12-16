@@ -1095,8 +1095,12 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   });
   assert.ok(clericHealCandidate,
     'the R824 candidate union must retain a native Heal candidate present in only one mechanics world');
-  const availableHeal = clericHealCandidate.availabilityByWorld[0];
-  const excludedHeal = clericHealCandidate.availabilityByWorld[1];
+  const availableHeal = clericHealCandidate.availabilityByWorld.find(row =>
+    row.hypothesisTrace?.[0]?.optionId === 'heal-enabled');
+  const excludedHeal = clericHealCandidate.availabilityByWorld.find(row =>
+    row.hypothesisTrace?.[0]?.optionId === 'heal-excluded');
+  assert.ok(availableHeal);
+  assert.ok(excludedHeal);
   assert.equal(availableHeal.status, 'available');
   assert.equal(availableHeal.candidateDisposition.skillStatus, 'available');
   assert.equal(availableHeal.candidateDisposition.targetDisposition.status, 'eligible',
