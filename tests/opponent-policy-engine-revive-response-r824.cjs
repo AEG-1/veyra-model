@@ -985,6 +985,92 @@ assert.throws(
   'unsupported Revive target rules must be rejected during immutable policy construction'
 );
 
+const actorScopedRevivePolicy = GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-revive-target-actor-scoped-description',
+  version: 'r376-revive-target-choice-test-v1',
+  profiles: {
+    'self:1': { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  },
+  defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'first_legal' }
+});
+assert.equal(actorScopedRevivePolicy.describe().defaultReviveTargetRule, 'first_legal');
+assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
+  'self:1': 'highest_max_hp'
+}, 'the policy description must expose actor-specific Revive overrides rather than misreport the default');
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let wrapperGetterCalls = 0;
+  const accessorUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(accessorUnit, 'public', {
+    enumerable: true,
+    get() {
+      wrapperGetterCalls += 1;
+      return target.public;
+    }
+  });
+  input.observation.units[targetIndex] = accessorUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-public-wrapper-accessor',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'an accessor-backed public wrapper must not qualify as a known Revive recipient'
+  );
+  assert.equal(wrapperGetterCalls, 0,
+    'Revive triage must inspect the public wrapper descriptor instead of invoking its getter');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'an accessor-backed public wrapper must not advance or create policy state');
+}
+
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let nestedGetterCalls = 0;
+  const publicState = { alive: false };
+  Object.defineProperty(publicState, 'hp', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 0;
+    }
+  });
+  Object.defineProperty(publicState, 'maxHP', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 1000000;
+    }
+  });
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: publicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-nested-accessors',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'accessor-backed HP/maxHP must remain unknown instead of influencing Revive recipient ranking'
+  );
+  assert.equal(nestedGetterCalls, 0,
+    'Revive triage must read nested HP/maxHP only through own data descriptors');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'nested accessor rejection must leave Revive policy state unchanged');
+}
+
 console.log(
   'R824 native Revive response integration passed: the Engine executes highest-maxHP Revive against two legal fallen recipients; direct selector coverage proves first-legal baseline, order-invariant choice, stable tie-breaking, malformed-knownness rejection and transactional state rollback; all Engine cells retain complete candidate-specific receipts; synthetic-only.'
 );
