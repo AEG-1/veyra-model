@@ -1417,8 +1417,11 @@ function actionFingerprint(action) {
   ]);
 }
 
-function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho = true } = {}) {
-  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+function assertCompleteNativeDecisionSet(legalActions, actorId, {
+  requireDecisionBindingEcho = true,
+  allowEmpty = false
+} = {}) {
+  if (!Array.isArray(legalActions) || (!allowEmpty && legalActions.length === 0)) {
     fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS', 'the native legal-action provider returned no legal actions');
   }
   const metadata = legalActions._nativeDecisionMetadata;
@@ -1429,10 +1432,6 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
   const dispositions = metadata.skillDispositionReport;
   const runtimeSkillNames = runtimeInventory.skillNames;
-  // The catalog may retain class-kit diagnostics outside the exact
-  // same-response me.skills inventory. Only one disposition per runtime
-  // inventory name is authoritative for this live decision; unrelated rows
-  // cannot make an otherwise complete inventory unresolved or incomplete.
   const runtimeSkillNameSet = new Set(Array.isArray(runtimeSkillNames)
     ? runtimeSkillNames.map(String) : []);
   const inventoryDispositionRows = Array.isArray(dispositions)
@@ -1450,11 +1449,6 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
     const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
     return !runtimeSkillNameSet.has(String(name ?? ''));
   }) : legalActions.slice();
-  // A target partition can be exhaustive while only a subset of its
-  // declared target specs receives a complete action envelope. Such a row is
-  // diagnostic-only, not a complete decision set. Match the stricter
-  // forValueObservation() completeActionSet contract: partial materialization
-  // remains unresolved at the one-turn boundary.
   const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'legal_candidates_outcome_unresolved']);
   const partialCandidateSkillNames = runtimeDispositions
     .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
@@ -1477,6 +1471,11 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || evaluated.length !== combined.length
       || evaluated.some(id => !combined.includes(id));
   });
+  const emptySetHasExplicitExclusions = legalActions.length === 0
+    && runtimeDispositions.length === runtimeSkillNames?.length
+    && runtimeDispositions.length > 0
+    && runtimeDispositions.every(row => row?.status === 'excluded'
+      && Number(row.legalActionCount || 0) === 0);
   if (runtimeInventory.mode !== 'decision_bound_runtime_inventory'
       || runtimeInventory.evidence?.complete !== true
       || !Array.isArray(runtimeSkillNames) || runtimeSkillNames.length === 0
@@ -1484,8 +1483,9 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || !Array.isArray(dispositions) || dispositions.length === 0
       || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
       || actionsOutsideInventory.length > 0
-      || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0) {
-    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move decisions require a complete, decision-bound current skill inventory, explicit dispositions, exhaustive target partitions and full action-envelope materialization for every declared candidate; partial candidate sets are diagnostic-only and class-kit fallback is not authoritative', {
+      || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0
+      || (legalActions.length === 0 && (!allowEmpty || !emptySetHasExplicitExclusions))) {
+    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live decisions require a complete, decision-bound current skill inventory and explicit availability/target/action dispositions; an empty per-world candidate set is complete only when every inventoried skill is explicitly excluded', {
       runtimeSkillInventoryMode: runtimeInventory.mode ?? null,
       runtimeInventoryComplete: runtimeInventory.evidence?.complete ?? null,
       runtimeSkillCount: Array.isArray(runtimeSkillNames) ? runtimeSkillNames.length : null,
@@ -1495,31 +1495,31 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
       partialCandidateSkillNames,
-      malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null)
+      malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null),
+      emptySetHasExplicitExclusions
     });
   }
   if (requireDecisionBindingEcho && (metadata.providerCallbackBindingEchoRequired !== true || !metadata.decisionBinding)) {
     fail('GAME_CLIENT_ENGINE_PROVIDER_ECHO_REQUIRED', 'live move submission requires Research243 decision-bound provider callback echo checks');
   }
   for (const [index, action] of legalActions.entries()) {
-    objectAt(action, `legalActions[${index}]`);
+    objectAt(action, \`legalActions[\${index}]\`);
     if (String(action.actorId ?? '') !== String(actorId)) {
-      fail('GAME_CLIENT_ENGINE_ACTION_ACTOR_MISMATCH', `legal action ${index} belongs to another actor`, { index, actorId, actionActorId: action.actorId ?? null });
+      fail('GAME_CLIENT_ENGINE_ACTION_ACTOR_MISMATCH', \`legal action \${index} belongs to another actor\`, { index, actorId, actionActorId: action.actorId ?? null });
     }
-    const evidence = objectAt(action.legalityEvidence, `legalActions[${index}].legalityEvidence`);
-    const gates = objectAt(evidence.availabilityGates, `legalActions[${index}].legalityEvidence.availabilityGates`);
+    const evidence = objectAt(action.legalityEvidence, \`legalActions[\${index}].legalityEvidence\`);
+    const gates = objectAt(evidence.availabilityGates, \`legalActions[\${index}].legalityEvidence.availabilityGates\`);
     const requiredGates = ['cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness', 'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'];
     if (Object.keys(gates).length !== requiredGates.length || requiredGates.some(name => !Object.prototype.hasOwnProperty.call(gates, name))) {
-      fail('GAME_CLIENT_ENGINE_SEVEN_GATES_INCOMPLETE', `legal action ${index} does not carry the complete seven-gate decision record`, { index });
+      fail('GAME_CLIENT_ENGINE_SEVEN_GATES_INCOMPLETE', \`legal action \${index} does not carry the complete seven-gate decision record\`, { index });
     }
     if (Object.values(gates).some(gate => !gate || !['satisfied', 'not_applicable'].includes(gate.status))) {
-      fail('GAME_CLIENT_ENGINE_GATE_NOT_SATISFIED', `legal action ${index} contains a blocked or unknown availability gate`, { index });
+      fail('GAME_CLIENT_ENGINE_GATE_NOT_SATISFIED', \`legal action \${index} contains a blocked or unknown availability gate\`, { index });
     }
-    objectAt(evidence.targetCoverage, `legalActions[${index}].legalityEvidence.targetCoverage`);
+    objectAt(evidence.targetCoverage, \`legalActions[\${index}].legalityEvidence.targetCoverage\`);
   }
   return metadata;
 }
-
 
 /**
  * Summarize the exact candidate-set proof already enforced by
@@ -1533,13 +1533,24 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   if (!Array.isArray(skillNames) || !Array.isArray(dispositions)
       || skillNames.length === 0 || new Set(skillNames).size !== skillNames.length) return null;
 
-  // Disposition reports can include catalog rows outside the live me.skills
-  // inventory. Only the exact inventory names participate in this receipt.
   const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
   const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
   if (inventoryRows.some(row => !row)) return null;
   const legalRows = inventoryRows.filter(row => ['legal_candidates', 'legal_candidates_outcome_unresolved'].includes(row?.status));
   const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
+  if (legalActions.length === 0 && excludedRows.length === inventoryRows.length) {
+    return Object.freeze({
+      status: 'complete_for_current_viewer_inventory_no_candidates',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: skillNames.length,
+      legalSkillCount: 0,
+      excludedSkillCount: excludedRows.length,
+      legalActionCount: 0,
+      evaluatedTargetEntries: 0,
+      eligibleTargetEntries: 0,
+      excludedTargetEntries: 0
+    });
+  }
   if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
 
   let candidateActionCount = 0;
