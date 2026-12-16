@@ -1542,7 +1542,7 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
 function cloneDecisionContext(decisionContext) {
   if (!decisionContext || typeof decisionContext !== 'object'
       || !decisionContext.gameClientNormalizedState) {
-    return cloneDecisionContext(decisionContext);
+    return structuredClone(decisionContext);
   }
   const normalizedState = decisionContext.gameClientNormalizedState;
   const cloneInput = { ...decisionContext };
@@ -2454,7 +2454,7 @@ function createNativeLegalActionProvider({
       };
       if (skillName === 'Sanctified Breach') {
         const hasCurrentViewerR244Binding = Boolean(decisionContext
-          && (decisionContext.gameClientNormalizedState || (decisionContext.gameClientNormalizedState || decisionContext.gameClientState))
+          && (decisionContext.gameClientNormalizedState || decisionContext.gameClientState)
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding);
         if (hasCurrentViewerR244Binding) {
@@ -2573,7 +2573,7 @@ function createNativeLegalActionProvider({
         // so a malformed recipient still yields a source-only incomplete
         // diagnostic. Its candidate set is never used on either early return.
         const hasCurrentViewerR244Binding = decisionContext
-          && (decisionContext.gameClientNormalizedState || (decisionContext.gameClientNormalizedState || decisionContext.gameClientState))
+          && (decisionContext.gameClientNormalizedState || decisionContext.gameClientState)
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding;
         if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
