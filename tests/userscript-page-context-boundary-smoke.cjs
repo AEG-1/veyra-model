@@ -1021,3 +1021,10 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
   assert.equal(testState.hostStopCalls, 1,
     'a retained pagehide callback is inert after the failed installation is destroyed');
 }
+exerciseInstallSentinelRegistrationFailureRollsBack();
+
+for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
+
+process.stdout.write(
+  'Installed userscript page-context boundary passed (' + invalidContexts.length
+    + ' URL fail-closed cases + 6 getter-safety cases)\n');
