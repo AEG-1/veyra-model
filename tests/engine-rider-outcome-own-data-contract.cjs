@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { getSkill } = require('../src/core/skill_rules.js');
 
 function fighter(id, side) {
   return api.effects.makeCombatant({
@@ -427,6 +428,100 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     assert.equal(result.events[0].targetId, defender.id);
     assert.equal(result.afterState.length, 2,
       'the ordinary Native attack path returns the full detached roster');
+  }
+
+  // Aegis must consume the exact single Engine-branded snapshot used by the
+  // attack resolver. A stateful descriptor Proxy changes its recipient ID on
+  // a second read; validating and copying the same array slot twice is unsafe.
+  {
+    const actor = makeNativeCombatant('native-aegis-protector', 'ally');
+    const recipientA = makeNativeCombatant('native-aegis-recipient-a', 'ally');
+    const recipientB = makeNativeCombatant('native-aegis-recipient-b', 'ally');
+    const defender = makeNativeCombatant('native-aegis-defender', 'enemy');
+    const roster = [actor, recipientA, recipientB, defender];
+    for (const [unit, position] of [
+      [actor, 1], [recipientA, 2], [recipientB, 3], [defender, 1]
+    ]) {
+      Object.assign(unit, {
+        class: 'Paladin',
+        position,
+        resource: 0,
+        resourceMax: 100,
+        advancedResourceName: 'Oath',
+        aegisProtections: []
+      });
+    }
+    actor.tokens = 100;
+    actor.tokensMax = 100;
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    action.skill = getSkill('Aegis Intervention');
+    action.turnBonus = 1;
+    action.tokenTransition = {
+      cost: 6, gain: 0, max: 100,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    };
+    action.resourceTransition = {
+      gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+    };
+    let recipientSlotDescriptorReads = 0;
+    const recipientIds = new Proxy([recipientA.id], {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        if (key !== '0' || !descriptor) return descriptor;
+        recipientSlotDescriptorReads += 1;
+        return {
+          ...descriptor,
+          value: recipientSlotDescriptorReads === 1 ? recipientA.id : recipientB.id
+        };
+      }
+    });
+    action.riderOutcomes = { aegisProtection: { recipientIds } };
+    const before = structuredClone(roster);
+    const nativeResult = nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55816),
+      eventKey: 'native-aegis-single-rider-snapshot'
+    });
+    assert.equal(recipientSlotDescriptorReads, 1,
+      'the Native boundary must snapshot each caller-owned recipient descriptor once');
+    const afterById = new Map(nativeResult.afterState.map(unit => [String(unit.id), unit]));
+    assert.equal(afterById.get(recipientA.id).aegisProtections.length, 1,
+      'Aegis participant projection and Engine resolution must use the same first snapshot recipient');
+    assert.equal(afterById.get(recipientB.id).aegisProtections.length, 0,
+      'a later stateful descriptor value must not redirect the Engine outcome');
+    assert.deepEqual(roster, before,
+      'the single-snapshot Native path mutates only its detached committed roster');
+  }
+
+  // Nested Proxy reflection failures must be normalized by the Engine-owned
+  // sanitizer before Native clones or mutates the roster.
+  {
+    const actor = makeNativeCombatant('native-aegis-throwing-protector', 'ally');
+    const defender = makeNativeCombatant('native-aegis-throwing-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let nestedDescriptorTrapCalls = 0;
+    const throwingAegis = new Proxy({ recipientIds: ['native-aegis-throwing-protector'] }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'recipientIds') {
+          nestedDescriptorTrapCalls += 1;
+          throw new Error('caller-controlled nested rider descriptor trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    action.riderOutcomes = { aegisProtection: throwingAegis };
+    const roster = [actor, defender];
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55817),
+      eventKey: 'native-rider-outcome-nested-proxy-rejection'
+    }), error => error.code === 'STRATEGY_RIDER_OUTCOMES_INVALID'
+      && error.message === 'riderOutcomes must be a bounded JSON-like own-data record/array graph',
+    'a throwing nested descriptor Proxy must fail through the Engine-owned stable rejection boundary');
+    assert.equal(nestedDescriptorTrapCalls, 1,
+      'Native must reflect the nested caller-owned descriptor only inside the one Engine snapshot');
+    assert.deepEqual(roster, before,
+      'a nested rider outcome reflection failure must occur before any caller roster mutation');
   }
 }
 
