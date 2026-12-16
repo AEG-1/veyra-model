@@ -129,6 +129,15 @@ function referencedCommentIds(issueBody) {
     .map(match => Number(match[1])));
 }
 
+function retentionTargets(activeThreads) {
+  if (!Array.isArray(activeThreads)) {
+    throw new TypeError('active thread discovery must be an array');
+  }
+  // PR discussions are retained for their full lifetime. Formal reviews and
+  // inline review threads are separate GitHub resources and are never pruned.
+  return activeThreads.filter(thread => !thread.isPullRequest);
+}
+
 function linkedCommentIdsForBodies(issueBodies) {
   const ids = new Set();
   for (const body of issueBodies) {
@@ -197,16 +206,18 @@ function selectRetentionSet(comments, {
 
 async function main(environment = process.env) {
   const config = requireEnvironment(environment);
-  const activeIssues = await listOpenIssues(config.apiUrl, config.token);
-  // Complete discovery and comment retrieval before deleting anything. Any
-  // API/pagination error aborts the run before the first destructive request.
-  const commentsByIssue = await mapInBatches(activeIssues, COMMENT_FETCH_CONCURRENCY,
+  const activeThreads = await listOpenIssues(config.apiUrl, config.token);
+  const issuesForRetention = retentionTargets(activeThreads);
+  // Scan every open issue and PR body for references, but only fetch/delete
+  // ordinary conversation comments on issues. Active PR discussion is review
+  // context and remains intact; closed threads are archives.
+  const commentsByIssue = await mapInBatches(issuesForRetention, COMMENT_FETCH_CONCURRENCY,
     issue => listIssueComments(config.apiUrl, config.token, issue.number));
-  const linkedCommentIds = linkedCommentIdsForBodies(activeIssues.map(issue => issue.body));
+  const linkedCommentIds = linkedCommentIdsForBodies(activeThreads.map(thread => thread.body));
   const summaries = [];
 
-  for (let index = 0; index < activeIssues.length; index += 1) {
-    const issue = activeIssues[index];
+  for (let index = 0; index < issuesForRetention.length; index += 1) {
+    const issue = issuesForRetention[index];
     const comments = commentsByIssue[index];
     const retention = selectRetentionSet(comments, {
       keepLatest: config.keepLatest,
@@ -238,9 +249,10 @@ async function main(environment = process.env) {
   process.stdout.write(JSON.stringify({
     repository: REPOSITORY,
     mode: config.apply ? 'apply' : 'dry_run',
-    activeThreads: activeIssues.length,
-    issueThreads: activeIssues.filter(issue => !issue.isPullRequest).length,
-    pullRequestThreads: activeIssues.filter(issue => issue.isPullRequest).length,
+    activeThreads: activeThreads.length,
+    issueThreads: issuesForRetention.length,
+    pullRequestThreads: activeThreads.filter(issue => issue.isPullRequest).length,
+    pullRequestCommentsPruned: false,
     issues: summaries,
     keepLatest: config.keepLatest,
     keepPerAuthor: config.keepPerAuthor
@@ -260,6 +272,7 @@ module.exports = {
   requireEnvironment,
   normalizeActiveIssues,
   listOpenIssues,
+  retentionTargets,
   referencedCommentIds,
   linkedCommentIdsForBodies,
   selectRetentionSet
