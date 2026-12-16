@@ -17,6 +17,8 @@ on:
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js
@@ -56,6 +58,8 @@ on:
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js
