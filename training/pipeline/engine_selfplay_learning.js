@@ -91,10 +91,34 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   if (!row || row.provenance?.kind !== 'engine_self_play') fail('historical or unknown provenance cannot train the action policy','SELFPLAY_PROVENANCE_REJECTED');
   if (row.provenance?.humanActionLabels === true || row.provenance?.historicalWinnerLabel === true) fail('historical behavior/result labels are forbidden','SELFPLAY_LABEL_LEAKAGE');
   if (row.complete !== true || row.terminal !== true) fail('action-value labels require complete terminal branches','SELFPLAY_BRANCH_INCOMPLETE');
-  if (row.candidateOutcomesComplete !== true) fail('every enumerated action must have complete terminal counterfactuals','SELFPLAY_CANDIDATE_OUTCOMES_INCOMPLETE');
+  if (row.candidateOutcomesComplete !== true
+      || row.candidateOutcomeScope !== 'complete_terminal_pairs_for_emitted_candidates_only') {
+    fail('every emitted action must have complete paired terminal counterfactuals', 'SELFPLAY_CANDIDATE_OUTCOMES_INCOMPLETE');
+  }
+  const outcomeCoverage = row.candidateOutcomeCoverage;
+  if (!outcomeCoverage || outcomeCoverage.schema !== 'veyra.action_candidate_outcome_coverage.r390.v1'
+      || !Number.isSafeInteger(outcomeCoverage.enumeratedCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.scoredCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.excludedUnresolvedCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.pairedScenarioCount)
+      || outcomeCoverage.enumeratedCandidateCount < 1
+      || outcomeCoverage.scoredCandidateCount !== row.actions?.length
+      || outcomeCoverage.excludedUnresolvedCandidateCount < 0
+      || outcomeCoverage.enumeratedCandidateCount
+        !== outcomeCoverage.scoredCandidateCount + outcomeCoverage.excludedUnresolvedCandidateCount
+      || outcomeCoverage.pairedScenarioCount < 2
+      || outcomeCoverage.emittedCandidateOutcomesComplete !== true
+      || outcomeCoverage.allEnumeratedCandidateOutcomesComplete
+        !== (outcomeCoverage.excludedUnresolvedCandidateCount === 0)
+      || outcomeCoverage.qualificationEligible !== false) {
+    fail('candidate outcome coverage receipt does not reconcile with scored and excluded actions', 'SELFPLAY_CANDIDATE_OUTCOME_COVERAGE_INVALID');
+  }
+  const expectedGlobalOptimal = outcomeCoverage.allEnumeratedCandidateOutcomesComplete
+    && row.candidateSetComplete === true;
   if (typeof row.candidateSetComplete !== 'boolean' || typeof row.candidateSetScope !== 'string' || !row.candidateSetScope.trim()
       || typeof row.globalOptimalActionLabelEligible !== 'boolean'
-      || row.globalOptimalActionLabelEligible !== row.candidateSetComplete
+      || row.globalOptimalActionLabelEligible !== expectedGlobalOptimal
+      || outcomeCoverage.globalOptimalActionLabelEligible !== expectedGlobalOptimal
       || (row.candidateSetComplete && row.candidateSetScope !== 'complete_catalog_action_set')
       || (!row.candidateSetComplete && row.candidateSetScope === 'complete_catalog_action_set')) {
     fail('candidate-set completeness metadata is missing or internally inconsistent','SELFPLAY_CANDIDATE_SET_METADATA_INVALID', {
