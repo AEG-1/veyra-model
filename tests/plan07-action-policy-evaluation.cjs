@@ -850,9 +850,28 @@ function assertR273PolicyPerspectiveLabels() {
       };
     }
   };
+  // This test isolates policy-perspective labelling from the maintained R173
+  // implementation. Supply a matching explicitly synthetic identity provider;
+  // the production identity module correctly rejects a fake runner that does
+  // not match data/r173_simulator_identity.json.
+  const fakeSimulatorIdentity = Object.freeze({
+    id: 'synthetic-r273-seat-swap-test',
+    version: fakeCounterfactual.SIMULATION_VERSION,
+    configSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-configuration.v1',
+      scope: 'seat-swapped-policy-perspective-contract'
+    }),
+    sourceSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-source-fixture.v1',
+      runner: 'fakeCounterfactual'
+    })
+  });
   global.__nativeRequire = require;
   global.__require = moduleId => {
     if (moduleId === 'src/strategy/strategic_counterfactual_runner.js') return fakeCounterfactual;
+    if (moduleId === 'src/strategy/engine_simulator_identity.js') {
+      return { getSimulatorIdentity: () => fakeSimulatorIdentity };
+    }
     if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
     if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
     if (moduleId === 'src/strategy/strategic_value_observation.js') {
@@ -2641,6 +2660,11 @@ try {
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
   });
+  assert.equal(rolloutRows.length, 1);
+  assert.equal(rolloutRows[0].simulatorVersion, 'synthetic-public-state-feature-simulator-v1');
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentity'), false);
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentitySha256'), false,
+    'a foreign synthetic simulator fixture remains version-only instead of claiming the maintained R173 identity');
   // Verify the maintained R369 orchestration binding selects the exact
   // R273-registered provider export and propagates its module-file SHA into
   // both the training and held-out evaluation callback slots.
