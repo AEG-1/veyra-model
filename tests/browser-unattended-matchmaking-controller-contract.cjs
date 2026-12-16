@@ -350,7 +350,10 @@ async function main() {
 console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
 
 
+}
+
 main().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
+
