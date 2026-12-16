@@ -145,7 +145,7 @@ function rankingAgreementOracle(predictedValues, referenceValues) {
 }
 
 function robustChoiceOracle(cells,candidateCount,valuesForCell) {
-  const candidates=Array.from({length:candidateCount},(_,candidateIndex)=>{
+  const orderedCandidates=Array.from({length:candidateCount},(_,candidateIndex)=>{
     let worstCaseUtility=Infinity,worstCaseRegret=-Infinity,worstRank=-Infinity;
     for(const cell of cells){const values=valuesForCell(cell);
       const ordered=Array.from({length:candidateCount},(_,index)=>index).sort((a,b)=>values[b]-values[a]||a-b);
@@ -157,6 +157,17 @@ function robustChoiceOracle(cells,candidateCount,valuesForCell) {
     }
     return {candidateHandle:'candidate:'+candidateIndex,candidateIndex,worstCaseUtility,worstCaseRegret,rankRange:{worst:worstRank}};
   }).sort((a,b)=>b.worstCaseUtility-a.worstCaseUtility||a.worstCaseRegret-b.worstCaseRegret||a.rankRange.worst-b.rankRange.worst||a.candidateIndex-b.candidateIndex);
+  let previous = null;
+  let robustOrderRank = 0;
+  const candidates = orderedCandidates.map((row, index) => {
+    if (previous === null || row.worstCaseUtility !== previous.worstCaseUtility
+        || row.worstCaseRegret !== previous.worstCaseRegret
+        || row.rankRange.worst !== previous.rankRange.worst) {
+      robustOrderRank = index + 1;
+    }
+    previous = row;
+    return { ...row, robustOrderRank };
+  });
   const first=candidates[0],leaders=candidates.filter(row=>row.worstCaseUtility===first.worstCaseUtility
     &&row.worstCaseRegret===first.worstCaseRegret&&row.rankRange.worst===first.rankRange.worst);
   return {candidates,leaders,unique:leaders.length===1,leader:leaders.length===1?leaders[0]:null};
@@ -171,7 +182,7 @@ function robustChoiceAssessmentOracle(evaluatedCandidateHandle,referenceAggregat
     evaluatedCandidateHandle,referenceCandidateHandle:reference?.candidateHandle??null,
     referenceLeaderCandidateHandles:referenceAggregate.leaders.map(row=>row.candidateHandle).sort(),
     agreement:comparable?evaluatedCandidateHandle===reference.candidateHandle:null,
-    evaluatedCandidateRobustOrderRank:evaluated?referenceAggregate.candidates.findIndex(row=>row.candidateHandle===evaluatedCandidateHandle)+1:null,
+    evaluatedCandidateRobustOrderRank:evaluated?.robustOrderRank??null,
     evaluatedCandidateWorstCaseReferenceUtility:evaluated?.worstCaseUtility??null,
     referenceWorstCaseUtility:reference?.worstCaseUtility??null,
     worstCaseUtilityGap:comparable?reference.worstCaseUtility-evaluated.worstCaseUtility:null,
@@ -511,12 +522,32 @@ const sameChoiceFixtures=makeFixtures(plannerUtilities,plannerUtilities);
 const sameChoiceResult=Quality.evaluateStrategicMultiWorldQuality(sameChoiceFixtures);
 assert.equal(sameChoiceResult.robustChoiceAssessment.agreement,true);
 assert.equal(sameChoiceResult.robustChoiceAssessment.referenceCandidateHandle,'candidate:0');
-const referenceTieFixtures=makeFixtures(plannerUtilities,Array.from({length:4},()=>[1,1,1]));
-const referenceTieResult=Quality.evaluateStrategicMultiWorldQuality(referenceTieFixtures);
-assert.equal(referenceTieResult.robustChoiceAssessment.status,'reference_robust_tie');
-assert.equal(referenceTieResult.robustChoiceAssessment.referenceCandidateHandle,null);
-assert.equal(referenceTieResult.robustChoiceAssessment.referenceLeaderTieCount,3);
-assert.equal(referenceTieResult.robustChoiceAssessment.agreement,null);
+const referenceTieValues = Array.from({ length: 4 }, () => [1, 1, 1]);
+const referenceTiePlannerValues = Array.from({ length: 4 }, () => [0, 0, 10]);
+const referenceTieFixtures = makeFixtures(referenceTiePlannerValues, referenceTieValues);
+const referenceTieResult = Quality.evaluateStrategicMultiWorldQuality(referenceTieFixtures);
+assert.equal(referenceTieResult.selectedCandidate.candidateHandle, 'candidate:2');
+assert.equal(referenceTieResult.robustChoiceAssessment.status, 'reference_robust_tie');
+assert.equal(referenceTieResult.robustChoiceAssessment.referenceCandidateHandle, null);
+assert.equal(referenceTieResult.robustChoiceAssessment.referenceLeaderTieCount, 3);
+assert.deepEqual(referenceTieResult.robustChoiceAssessment.referenceLeaderCandidateHandles,
+  ['candidate:0', 'candidate:1', 'candidate:2']);
+assert.equal(referenceTieResult.robustChoiceAssessment.evaluatedCandidateRobustOrderRank, 1,
+  'all candidates tied on the primary robust criteria must share competition rank 1');
+assert.equal(referenceTieResult.robustChoiceAssessment.agreement, null);
+
+const referenceSecondaryTieFixtures = makeFixtures(
+  Array.from({ length: 4 }, () => [0, 0, 10, 0]),
+  Array.from({ length: 4 }, () => [5, 4, 4, 3]),
+  4
+);
+const referenceSecondaryTieResult = Quality.evaluateStrategicMultiWorldQuality(referenceSecondaryTieFixtures);
+assert.equal(referenceSecondaryTieResult.robustChoiceAssessment.evaluatedCandidateHandle, 'candidate:2');
+assert.equal(referenceSecondaryTieResult.robustChoiceAssessment.referenceCandidateHandle, 'candidate:0');
+assert.equal(referenceSecondaryTieResult.robustChoiceAssessment.evaluatedCandidateRobustOrderRank, 2,
+  'candidates tied below the reference leader must share competition rank 2, not receive arbitrary index ranks');
+assert.equal(referenceSecondaryTieResult.robustChoiceAssessment.referenceLeaderTieCount, 1);
+assert.equal(referenceSecondaryTieResult.robustChoiceAssessment.agreement, false);
 assert.equal(result.selectedCandidate.candidateHandle, 'candidate:0');
 assert.equal(result.selectedCandidate.normalizedRegret.count, 4);
 assert.equal(result.selectedCandidate.normalizedRegret.mean, 0.25);

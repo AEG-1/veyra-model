@@ -236,7 +236,17 @@ function aggregateRobustCandidateValues(cells,candidateCount,valuesForCell,label
       worstCaseRegret=Math.max(worstCaseRegret,cell.bestUtility-utility);bestRank=Math.min(bestRank,rank);worstRank=Math.max(worstRank,rank);}
     return {candidateHandle:'candidate:'+candidateIndex,candidateIndex,worstCaseUtility,bestCaseUtility,worstCaseRegret,rankRange:{best:bestRank,worst:worstRank}};
   }).sort((a,b)=>b.worstCaseUtility-a.worstCaseUtility||a.worstCaseRegret-b.worstCaseRegret||a.rankRange.worst-b.rankRange.worst||a.candidateIndex-b.candidateIndex);
-  return rows.map((row,index)=>({...row,robustOrderRank:index+1}));
+  let previous = null;
+  let robustOrderRank = 0;
+  return rows.map((row, index) => {
+    if (previous === null || row.worstCaseUtility !== previous.worstCaseUtility
+        || row.worstCaseRegret !== previous.worstCaseRegret
+        || row.rankRange.worst !== previous.rankRange.worst) {
+      robustOrderRank = index + 1;
+    }
+    previous = row;
+    return { ...row, robustOrderRank };
+  });
 }
 
 function summarizeRobustLeaders(aggregates) {
