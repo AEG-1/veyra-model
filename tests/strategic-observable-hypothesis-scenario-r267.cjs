@@ -2190,38 +2190,36 @@ assert.equal(baseline.initialState[0].side, 'ally',
 {
   const actorId = 'paladin-1';
   const makeRoster = () => structuredClone(baseline.initialState);
-  const worldSet = {
-    schema: 'veyra.live_mechanics_hypothesis_set.v1',
-    hypothesisSetId: 'per-world-candidate-union',
-    hiddenStateSet: {
-      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'per-world-candidate-union',
-      complete: false,
-      probabilitiesAssigned: false,
-      evidenceRefs: ['fixture://per-world-candidate-union']
+  const worldSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: makeRoster(),
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
     },
-    coverage: {
-      generatedScenarioCount: 2,
-      theoreticalScenarioCount: 2,
-      truncated: false,
-      optionCoverageComplete: true,
-      mechanicCoverageComplete: true,
-      probabilitiesAssigned: false,
-      unmodeledMechanics: []
-    },
-    scenarios: [
-      {
-        scenarioId: 'world-a',
-        initialState: makeRoster(),
-        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-a', assumption: 'candidate B is available', evidenceClass: 'simulator_assumption' }]
-      },
-      {
-        scenarioId: 'world-b',
-        initialState: makeRoster(),
-        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-b', assumption: 'candidate C is available instead of B', evidenceClass: 'simulator_assumption' }]
-      }
-    ]
-  };
+    hypothesisGroups: [{
+      id: 'candidate-rule',
+      rationale: 'Per-world candidate availability is conditional on the selected mechanics hypothesis.',
+      evidenceRefs: ['fixture://per-world-candidate-union'],
+      options: [
+        {
+          id: 'world-a',
+          assumption: 'Candidate B is available in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'world-b',
+          assumption: 'Candidate C is available instead of B in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   const candidateA = { actorId, skill: { name: 'Slash', cost: 1 }, targetId: 'enemy-1', actionId: 'world-a-slash' };
   const candidateB = { actorId, skill: { name: 'Venom Rend', cost: 2 }, targetId: 'enemy-1', actionId: 'world-a-venom' };
   const candidateC = { actorId, skill: { name: 'Poison Bloom', cost: 2 }, targetId: 'enemy-2', actionId: 'world-b-poison' };
@@ -2337,30 +2335,36 @@ assert.equal(baseline.initialState[0].side, 'ally',
     { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
     { actorId, actionId: 'venom', skill: { name: 'Venom Rend' }, targetId: 'enemy-1' }
   ];
-  const dispositionSet = {
-    schema: 'veyra.live_mechanics_hypothesis_set.v1',
-    hypothesisSetId: 'per-world-disposition',
-    hiddenStateSet: {
-      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'per-world-disposition',
-      complete: false,
-      probabilitiesAssigned: false,
-      evidenceRefs: ['fixture://per-world-disposition']
+  const dispositionSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: baseline.initialState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
     },
-    coverage: {
-      generatedScenarioCount: 2,
-      theoreticalScenarioCount: 2,
-      truncated: false,
-      optionCoverageComplete: true,
-      mechanicCoverageComplete: true,
-      probabilitiesAssigned: false,
-      unmodeledMechanics: []
-    },
-    scenarios: [
-      { scenarioId: 'eligible-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
-      { scenarioId: 'excluded-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
-    ]
-  };
+    hypothesisGroups: [{
+      id: 'per-world-disposition',
+      rationale: 'Native candidate target availability is evaluated separately in each explicit mechanics world.',
+      evidenceRefs: ['fixture://per-world-disposition'],
+      options: [
+        {
+          id: 'eligible-world',
+          assumption: 'The target remains eligible for Venom Rend in this mechanics world.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'excluded-world',
+          assumption: 'The target is excluded for Venom Rend in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   const nativeMetadata = worldIndex => ({
     skillDispositionReport: [
       {
@@ -2426,30 +2430,36 @@ assert.equal(baseline.initialState[0].side, 'ally',
     { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
     { actorId, actionId: 'shield', skill: { name: 'Shield Ward' }, targetId: 'ally-2' }
   ];
-  const unscorableSet = {
-    schema: 'veyra.live_mechanics_hypothesis_set.v1',
-    hypothesisSetId: 'engine-unscorable',
-    hiddenStateSet: {
-      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'engine-unscorable',
-      complete: false,
-      probabilitiesAssigned: false,
-      evidenceRefs: ['fixture://engine-unscorable']
+  const unscorableSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: baseline.initialState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
     },
-    coverage: {
-      generatedScenarioCount: 2,
-      theoreticalScenarioCount: 2,
-      truncated: false,
-      optionCoverageComplete: true,
-      mechanicCoverageComplete: true,
-      probabilitiesAssigned: false,
-      unmodeledMechanics: []
-    },
-    scenarios: [
-      { scenarioId: 'world-0', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
-      { scenarioId: 'world-1', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
-    ]
-  };
+    hypothesisGroups: [{
+      id: 'engine-unscorable',
+      rationale: 'A required Poison mechanic input is unresolved in one alternative world.',
+      evidenceRefs: ['fixture://engine-unscorable'],
+      options: [
+        {
+          id: 'world-0',
+          assumption: 'The first mechanics alternative is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'world-1',
+          assumption: 'The second mechanics alternative is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: unscorableSet,
     actorId,
