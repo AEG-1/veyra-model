@@ -821,6 +821,10 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     actionId: 'slash-hypothesis-recipient',
     targetId: 'recipient'
   };
+  const modifiedSlash = {
+    ...slash,
+    skill: { ...slash.skill, cost: 4 }
+  };
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: set,
     actorId: 'actor',
@@ -828,7 +832,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     candidateSetProvider({ worldIndex }) {
       const addsHypothesisTarget = worldIndex === 1;
       const actions = addsHypothesisTarget
-        ? [slash, powerSlash, hypothesisTargetSlash]
+        ? [modifiedSlash, powerSlash, hypothesisTargetSlash]
         : [slash, powerSlash];
       return {
         legalActions: actions,
@@ -888,13 +892,32 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'current_viewer_provider_returned_candidate');
 
   const baselineDisposition = ranking.rankedCandidates.find(row =>
-    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash))
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(powerSlash))
     .availabilityByWorld[1].candidateDisposition;
   assert.equal(baselineDisposition.candidateOrigin, 'baseline_current_viewer_candidate');
   assert.equal(baselineDisposition.candidateDerivedFromHypothesis, false);
   assert.equal(baselineDisposition.legalityStatus, 'verified_current_viewer_provider');
   assert.equal(baselineDisposition.mechanicsWorldBasis, 'hypothesis_world');
   assert.ok(baselineDisposition.hypothesisEvidenceClasses.length > 0);
+
+  const modifiedDisposition = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash))
+    .availabilityByWorld[1].candidateDisposition;
+  assert.equal(modifiedDisposition.candidateOrigin, 'hypothesis_modified_candidate');
+  assert.equal(modifiedDisposition.candidateDerivedFromHypothesis, true);
+  assert.equal(modifiedDisposition.legalityStatus, 'conditional_inferred_hypothesis_candidate');
+  assert.equal(modifiedDisposition.providerDispositionStatus,
+    'current_viewer_provider_returned_candidate');
+  assert.equal(
+    LiveHypothesis.candidateExecutionIdentity(modifiedSlash),
+    LiveHypothesis.candidateExecutionIdentity(slash),
+    'a mechanics cost change preserves transport execution identity'
+  );
+  assert.notEqual(
+    LiveHypothesis.candidateContractIdentity(modifiedSlash),
+    LiveHypothesis.candidateContractIdentity(slash),
+    'a mechanics cost change is retained in semantic action identity'
+  );
   assert.equal(ranking.probabilitiesAssigned, false);
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
