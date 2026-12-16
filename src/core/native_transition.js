@@ -856,6 +856,10 @@ function validateNativeMechanicState(roster) {
       }
     }
 
+    for (const field of missing) {
+      uncertainty.push('native_mechanic_state_unknown:' + field);
+    }
+
     const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
       .every(field => Object.prototype.hasOwnProperty.call(values, field));
     if (burnTupleKnown) {
