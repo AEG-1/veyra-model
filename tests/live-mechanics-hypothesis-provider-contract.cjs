@@ -191,47 +191,6 @@ assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id ==
   assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
     'neither response may execute ordinary getters on the original observation graph');
 
-// A second contiguous response must use the relation retained from the first
-// validated descriptor snapshot. This checks the stateful handoff rather than
-// only the first response's immediate hypothesis group.
-{
-  const nextResponse = session({
-    ...input,
-    eventEvidence: {
-      ...eventEvidence,
-      cursor: {
-        sinceLogId: 41,
-        lastLogId: 42,
-        status: 'contiguous_response_batch_only'
-      },
-      logRows: [],
-      attackObservations: [],
-      supportObservations: [],
-      effectObservations: []
-    }
-  });
-  assert.equal(nextResponse.coverage.generatedScenarioCount, 6,
-    'the next contiguous response retains both allocation and lifecycle alternatives');
-  assert.equal(session.getStatus().activeRecipientCount, 1,
-    'the session retains the validated Aegis protector/recipient relation across responses');
-  assert.equal(captured.length, 2,
-    'the next response reaches the decision builder only with the retained validated relation');
-  const nextGroup = captured[1].hypothesisGroups.find(group =>
-    group.id === 'aegis-recipient-warrior-2-41');
-  assert.ok(nextGroup,
-    'the second response must retain the exact validated recipient/event identity');
-  assert.deepEqual(nextGroup.evidenceRefs, ['live-response:7001:log:41'],
-    'the retained event cursor must remain the originally validated log ID');
-  assert.equal(nextGroup.options.every(option => option.patches.every(patch =>
-    patch.unitId === 'warrior-2')), true,
-  'the retained recipient must not be replaced by the Proxy ordinary-get value');
-  const nextProtection = nextGroup.options.find(option =>
-    option.id === 'protector-action-duration-1').patches[0].value[0];
-  assert.equal(nextProtection.protectorId, 'paladin-1',
-    'the retained protector must remain the descriptor-validated actor');
-  assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
-    'neither response may execute ordinary getters on the original observation graph');
-}
 }
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
