@@ -66,6 +66,28 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
 
+// observedProtectorActions is derived only by the stateful session across
+// contiguous cursors; it is not an R246 source field. A caller-supplied value
+// on an ordinary recognized row must not collapse the duration alternatives.
+const forgedObservedActionsEvidence = structuredClone(eventEvidence);
+forgedObservedActionsEvidence.supportObservations =
+  eventEvidence.supportObservations.map(row => ({
+    ...row,
+    observedProtectorActions: 2
+  }));
+const forgedObservedActionsSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  eventEvidence: forgedObservedActionsEvidence
+});
+assert.equal(forgedObservedActionsSet.coverage.hypothesisGroupCount, 2);
+assert.equal(forgedObservedActionsSet.coverage.generatedScenarioCount, 6,
+  'an ordinary R246 row cannot use a forged action count to erase the Aegis duration or independent allocation group');
+const forgedObservedDurations = [...new Set(forgedObservedActionsSet.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
+    .map(link => link.actionsRemaining).join(',')
+))].sort();
+assert.deepEqual(forgedObservedDurations, ['', '1', '2'],
+  'ordinary source rows retain all unconsumed, one-action and two-action duration alternatives');
 
 // A session must persist only the descriptor-validated identity snapshot. The
 // caller's nested Proxies report valid own-data descriptors but return a
