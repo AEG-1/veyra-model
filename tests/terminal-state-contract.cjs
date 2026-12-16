@@ -79,6 +79,53 @@ assert.equal(simultaneousElimination.winnerSide, null);
 assert.equal(simultaneousElimination.draw, null);
 assert.equal(simultaneousElimination.outcomeKnown, false);
 assertUnknownOutcome(simultaneousElimination);
+assert.deepEqual(Counterfactual.resolveActionComparisonTerminalOutcome(simultaneousElimination, {
+  branchId: 'terminal-state-contract-fixture',
+  actionCount: 2
+}), {
+  winnerSide: null,
+  draw: null,
+  outcomeKnown: false,
+  reason: 'elimination'
+}, 'action comparison retains a complete explicit-unknown terminal receipt without inventing utility');
+assert.throws(() => Counterfactual.resolveActionComparisonTerminalOutcome({
+  ...simultaneousElimination,
+  draw: false
+}, { branchId: 'malformed-unknown-branch', actionCount: 2 }),
+error => error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+'unknown winner with a contradictory draw value remains rejected');
+assert.throws(() => Counterfactual.resolveActionComparisonTerminalOutcome({
+  ...simultaneousElimination,
+  winnerSide: 'ally'
+}, { branchId: 'malformed-unknown-branch', actionCount: 2 }),
+error => error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+'unknown outcome cannot carry a fabricated winner');
+const candidateRanking = Counterfactual.rankActionComparisonCandidates([
+  { actionKey: 'known-win', outcomeKnown: true, winnerSide: 'ally', draw: false, terminalUtility: 1 },
+  { actionKey: 'unknown-sibling', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null },
+  { actionKey: 'known-loss', outcomeKnown: true, winnerSide: 'enemy', draw: false, terminalUtility: 0 }
+]);
+assert.deepEqual(candidateRanking.rankedActions.map(row => ({
+  actionKey: row.actionKey, rank: row.rank, regretFromBest: row.regretFromBest
+})), [
+  { actionKey: 'known-win', rank: 1, regretFromBest: 0 },
+  { actionKey: 'known-loss', rank: 2, regretFromBest: 1 },
+  { actionKey: 'unknown-sibling', rank: null, regretFromBest: null }
+], 'unknown candidate outcomes are not assigned numeric ranks or regret');
+assert.deepEqual(candidateRanking.recommendation, {
+  status: 'unresolved_terminal_outcomes',
+  actionKeys: [],
+  unresolvedActionKeys: ['unknown-sibling']
+}, 'one unresolved candidate prevents a global recommendation');
+const allUnknownRanking = Counterfactual.rankActionComparisonCandidates([
+  { actionKey: 'unknown-b', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null },
+  { actionKey: 'unknown-a', outcomeKnown: false, winnerSide: null, draw: null, terminalUtility: null }
+]);
+assert.deepEqual(allUnknownRanking.recommendation, {
+  status: 'unresolved_terminal_outcomes',
+  actionKeys: [],
+  unresolvedActionKeys: ['unknown-a', 'unknown-b']
+}, 'an all-unknown candidate set has no recommendation or synthesized utility');
 
 const capturedWinner = evaluateTerminalState({
   matchEnded: true,

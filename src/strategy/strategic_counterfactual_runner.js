@@ -30,7 +30,7 @@ const { createNativeActionTransition, createCaptureBackedActionResolvers } = __r
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
 
-const SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v1';
+const SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v2';
 const SIDES = new Set(['ally', 'enemy']);
 const STATUS_COUNTER_FIELDS = ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'];
 const SHIELD_LAYER_FIELDS = ['oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
@@ -2419,6 +2419,82 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   };
 }
 
+function resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount } = {}) {
+  if (terminal && terminal.terminal === true && terminal.outcomeKnown === false
+      && Object.prototype.hasOwnProperty.call(terminal, 'winnerSide') && terminal.winnerSide === null
+      && Object.prototype.hasOwnProperty.call(terminal, 'draw') && terminal.draw === null) {
+    return {
+      winnerSide: null,
+      draw: null,
+      outcomeKnown: false,
+      reason: terminal.reason || null
+    };
+  }
+  return resolveKnownTerminalOutcome(terminal, { branchId, actionCount });
+}
+
+function rankActionComparisonCandidates(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    throw new TypeError('counterfactual action candidates are required for terminal ranking');
+  }
+  const scoreable = [];
+  const unresolved = [];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate.actionKey !== 'string' || !candidate.actionKey.trim()) {
+      throw new TypeError('counterfactual candidate actionKey is required');
+    }
+    if (candidate.outcomeKnown === true
+        && ['ally', 'enemy', 'draw'].includes(candidate.winnerSide)
+        && Number.isFinite(candidate.terminalUtility)
+        && [0, 0.5, 1].includes(candidate.terminalUtility)) {
+      scoreable.push(candidate);
+      continue;
+    }
+    if (candidate.outcomeKnown === false
+        && candidate.winnerSide === null
+        && candidate.draw === null
+        && candidate.terminalUtility === null) {
+      unresolved.push(candidate);
+      continue;
+    }
+    throw new TypeError('counterfactual candidate has a malformed terminal outcome/utility tuple');
+  }
+  scoreable.sort((a, b) => b.terminalUtility - a.terminalUtility
+    || a.actionKey.localeCompare(b.actionKey));
+  unresolved.sort((a, b) => a.actionKey.localeCompare(b.actionKey));
+  let previousUtility = null;
+  let previousRank = 0;
+  const rankedScoreable = scoreable.map((candidate, index) => {
+    const rank = candidate.terminalUtility === previousUtility ? previousRank : index + 1;
+    previousUtility = candidate.terminalUtility;
+    previousRank = rank;
+    const bestUtility = scoreable[0].terminalUtility;
+    return { ...candidate, rank, regretFromBest: bestUtility - candidate.terminalUtility };
+  });
+  const rankedUnresolved = unresolved.map(candidate => ({
+    ...candidate,
+    rank: null,
+    regretFromBest: null
+  }));
+  const bestUtility = scoreable.length > 0 ? scoreable[0].terminalUtility : null;
+  const bestCandidates = bestUtility === null
+    ? []
+    : scoreable.filter(candidate => candidate.terminalUtility === bestUtility);
+  const recommendation = unresolved.length > 0
+    ? {
+      status: 'unresolved_terminal_outcomes',
+      actionKeys: [],
+      unresolvedActionKeys: unresolved.map(candidate => candidate.actionKey)
+    }
+    : bestCandidates.length === 1
+      ? { status: 'unique_terminal_utility_leader', actionKey: bestCandidates[0].actionKey }
+      : { status: 'terminal_utility_tie', actionKeys: bestCandidates.map(candidate => candidate.actionKey) };
+  return {
+    rankedActions: [...rankedScoreable, ...rankedUnresolved],
+    recommendation
+  };
+}
+
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
@@ -2518,7 +2594,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   }
   // Simultaneous elimination is not a confirmed draw. The shared outcome
   // resolver accepts only a known winner or an explicitly confirmed draw.
-  const terminalOutcome = resolveKnownTerminalOutcome(terminal, { branchId, actionCount });
+  const terminalOutcome = resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount });
   const terminalEventId = `${branchId}:terminal`;
   traceEvents.push({
     eventId: terminalEventId,
@@ -3006,8 +3082,9 @@ function runCounterfactualActionComparison({
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
-      const terminalUtility = branch.row.winnerSide === 'draw' ? 0.5
-        : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
+      const terminalUtility = branch.row.outcomeKnown === false ? null
+        : branch.row.winnerSide === 'draw' ? 0.5
+          : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
       const candidateRow = {
         candidateIndex,
         ...actionSummary,
@@ -3033,18 +3110,7 @@ function runCounterfactualActionComparison({
       candidates.push(candidateRow);
     }
 
-    const sorted = candidates.slice().sort((a, b) => b.terminalUtility - a.terminalUtility
-      || a.actionKey.localeCompare(b.actionKey));
-    const bestUtility = sorted[0].terminalUtility;
-    const bestCandidates = sorted.filter(candidate => candidate.terminalUtility === bestUtility);
-    let previousUtility = null;
-    let previousRank = 0;
-    const rankedActions = sorted.map((candidate, index) => {
-      const rank = candidate.terminalUtility === previousUtility ? previousRank : index + 1;
-      previousUtility = candidate.terminalUtility;
-      previousRank = rank;
-      return { ...candidate, rank, regretFromBest: bestUtility - candidate.terminalUtility };
-    });
+    const { rankedActions, recommendation } = rankActionComparisonCandidates(candidates);
     decisions.push({
       decisionId,
       scenarioId: String(scenario.scenarioId),
@@ -3070,9 +3136,7 @@ function runCounterfactualActionComparison({
       opponentPolicy: { id: opponentPolicyId, version: opponentPolicyVersion },
       terminalUtilityScale: { loss: 0, draw: 0.5, win: 1 },
       rankedActions,
-      recommendation: bestCandidates.length === 1
-        ? { status: 'unique_terminal_utility_leader', actionKey: bestCandidates[0].actionKey }
-        : { status: 'terminal_utility_tie', actionKeys: bestCandidates.map(candidate => candidate.actionKey) }
+      recommendation
     });
   }
 
@@ -3091,11 +3155,11 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; realized outcome, not calibrated probability; this branch runner emits known single-side eliminations only; simultaneous elimination is outcomeKnown=false and rejected; no confirmed-draw path is emitted by this runner',
+      terminalUtility: 'known win=1, confirmed draw=0.5, loss=0; explicit outcomeKnown=false terminal branches carry null utility and are retained only as candidate-exclusion receipts; unresolved is never converted to draw/loss/win; not calibrated probability',
       terminalUtilityEvaluator: {
         id: 'r173-terminal-predicate-winner-map',
         version: '1',
-        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping; confirmed draws are not emitted by the current elimination-only branch runner'
+        method: 'evaluateTerminalState outcomeKnown/winnerSide; known W/L/D map to 1/0/0.5; the exact explicit-unknown tuple is retained with null utility for action-comparison exclusion; WPR rollouts continue to require a known terminal outcome'
       },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
@@ -3341,6 +3405,8 @@ module.exports = {
   runEngineSelfPlayMatch,
   validateScenario,
   resolveKnownTerminalOutcome,
+  resolveActionComparisonTerminalOutcome,
+  rankActionComparisonCandidates,
   buildActorObservableSelectorInput
 };
 

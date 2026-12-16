@@ -1337,6 +1337,29 @@ function assertR273PolicyPerspectiveLabels() {
       outcomeKnown: true
     });
     assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome({
+        winnerSide: null, draw: null, outcomeKnown: false
+      }, {
+        type: 'terminal', winnerSide: null, draw: null, outcomeKnown: false
+      }),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      'a fully present explicit unknown terminal tuple is a candidate-local exclusion, not a draw'
+    );
+    for (const malformedUnknown of [
+      { type: 'terminal', winnerSide: null, draw: false, outcomeKnown: false },
+      { type: 'terminal', winnerSide: 'ally', draw: null, outcomeKnown: false },
+      { type: 'terminal', winnerSide: null, outcomeKnown: false },
+      { type: 'terminal', draw: null, outcomeKnown: false }
+    ]) {
+      assert.throws(
+        () => SelfPlay.projectPrimaryActionTerminalOutcome({
+          winnerSide: null, draw: null, outcomeKnown: false
+        }, malformedUnknown),
+        error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+        'partial or contradictory unknown terminal tuples remain malformed'
+      );
+    }
+    assert.throws(
       () => SelfPlay.projectPrimaryActionTerminalOutcome(
         { winnerSide: 'enemy', terminalReason: 'elimination' },
         { type: 'terminal', winnerSide: 'enemy', draw: false, reason: 'elimination' }

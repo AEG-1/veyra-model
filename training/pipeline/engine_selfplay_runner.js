@@ -944,8 +944,19 @@ function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
     reject('the last branch event must be a structurally valid terminal event');
   }
   if (terminalEvent.outcomeKnown === false) {
-    if (rankedAction?.outcomeKnown === true) {
-      reject('ranked action claims a known outcome while its bound terminal event is unresolved');
+    const completeUnknownEvent = Object.prototype.hasOwnProperty.call(terminalEvent, 'winnerSide')
+      && terminalEvent.winnerSide === null
+      && Object.prototype.hasOwnProperty.call(terminalEvent, 'draw')
+      && terminalEvent.draw === null;
+    const completeUnknownSummary = rankedAction
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'winnerSide')
+      && rankedAction.winnerSide === null
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'draw')
+      && rankedAction.draw === null
+      && Object.prototype.hasOwnProperty.call(rankedAction, 'outcomeKnown')
+      && rankedAction.outcomeKnown === false;
+    if (!completeUnknownEvent || !completeUnknownSummary) {
+      reject('unknown terminal event/summary must carry the exact winnerSide:null/draw:null/outcomeKnown:false tuple');
     }
     reject('primary terminal trace event explicitly marks its outcome unresolved',
       'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
