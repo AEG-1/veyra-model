@@ -710,12 +710,14 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
 }
 
 const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
-  chaosMarks: 'nonnegative_safe_integer',
   stunTurns: 'nonnegative_safe_integer',
   burnTurns: 'nonnegative_safe_integer',
   burnDamagePenaltyActive: 'boolean',
   burnActionPending: 'boolean'
 });
+const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
+  'chaosMarks', ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
+]);
 
 function nativeMechanicStateFailure(field, reason) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
@@ -741,9 +743,11 @@ function validateNativeMechanicState(roster) {
 
     const values = Object.create(null);
     const knownness = Object.create(null);
-    for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
-      const descriptor = descriptors[field];
-      if (!descriptor) nativeMechanicStateFailure(field, 'missing_own_data');
+    const validateMechanicField = (field, valueType, descriptor, required) => {
+      if (!descriptor) {
+        if (required) nativeMechanicStateFailure(field, 'missing_own_data');
+        return;
+      }
       if (!descriptor.enumerable
           || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         nativeMechanicStateFailure(field, 'accessor_or_non_enumerable');
@@ -759,7 +763,15 @@ function validateNativeMechanicState(roster) {
         knownness[field] = value === 0 ? 'number_zero' : 'number_positive';
       }
       values[field] = value;
+    };
+    // Stun/Burn are Native transition inputs for every combatant. chaosMarks
+    // retains its established actor-role validation; require it here only when
+    // the R246 sidecar claims a complete five-field mechanic observation.
+    for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
+      validateMechanicField(field, valueType, descriptors[field], true);
     }
+    validateMechanicField('chaosMarks', 'nonnegative_safe_integer',
+      descriptors.chaosMarks, false);
 
     // R246's sidecar is an explicit provenance claim. When supplied, it must
     // be a plain own-data string map and every Native mechanic value must
@@ -796,10 +808,11 @@ function validateNativeMechanicState(roster) {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
       }
-      for (const field of Object.keys(NATIVE_MECHANIC_STATE_FIELDS)) {
+      for (const field of NATIVE_R246_MECHANIC_FIELDS) {
         const stateDescriptor = sourceDescriptors[field];
         if (!stateDescriptor) nativeMechanicStateFailure(field, 'source_state_missing');
-        if (stateDescriptor.value !== knownness[field]) {
+        if (!Object.prototype.hasOwnProperty.call(knownness, field)
+            || stateDescriptor.value !== knownness[field]) {
           nativeMechanicStateFailure(field, 'source_state_mismatch');
         }
       }
