@@ -456,6 +456,16 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   }
 
   {
+    const actor = makeNativeCombatant('native-mechanic-chaos-mismatch-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-chaos-mismatch-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.sourceFieldStates = makeStatusTags(defender);
+    defender.chaosMarks = 1;
+    assertNativeMechanicRejected('R246 chaos source mismatch', [actor, defender], action,
+      'chaosMarks', 'source_state_mismatch');
+  }
+
+  {
     const actor = makeNativeCombatant('native-mechanic-sidecar-accessor-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-sidecar-accessor-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
