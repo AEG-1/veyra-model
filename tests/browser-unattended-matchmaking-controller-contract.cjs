@@ -162,6 +162,97 @@ async function main() {
   assert.equal(h.controller.getStatus().status, 'disabled');
 }
 
+// A start request is permanently bound to the match observed before the
+// write. An out-of-contract "matched" start response must remain ambiguous and
+// reconcile the original request; it must never retarget a later start.
+{
+  const calls = [];
+  let startCount = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push({ method: 'readStatus' });
+      return { status: 'matched', matchId: 'match-bound' };
+    },
+    async joinQueue() { throw new Error('not expected'); },
+    async startMatch({ requestId, matchId }) {
+      calls.push({ method: 'startMatch', requestId, matchId });
+      startCount += 1;
+      return startCount === 1
+        ? { status: 'matched', matchId: 'match-other' }
+        : { status: 'started' };
+    },
+    async reconcile({ operation, requestId, matchId }) {
+      calls.push({ method: 'reconcile', operation, requestId, matchId });
+      return { status: 'not_applied' };
+    }
+  };
+  const h = harness(adapter, ['start-original', 'start-retry']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'adapter_error');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_ADAPTER_RESULT_INVALID');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  await h.fireNext();
+  assert.equal(calls.filter(row => row.method === 'reconcile').length, 1);
+  assert.deepEqual(calls.find(row => row.method === 'reconcile'), {
+    method: 'reconcile',
+    operation: 'start',
+    requestId: 'start-original',
+    matchId: 'match-bound'
+  });
+  await h.fireNext();
+  const startCalls = calls.filter(row => row.method === 'startMatch');
+  assert.deepEqual(startCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  h.controller.stop();
+}
+
+// Reconciliation may discover a match for an ambiguous join, but it may not
+// replace the identity of a pending start. A changed ID keeps the original
+// start unresolved; a later same-ID reconciliation can safely resume it.
+{
+  const calls = [];
+  let reconcileCount = 0;
+  let startCount = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push({ method: 'readStatus' });
+      return { status: 'matched', matchId: 'match-bound' };
+    },
+    async joinQueue() { throw new Error('not expected'); },
+    async startMatch({ requestId, matchId }) {
+      calls.push({ method: 'startMatch', requestId, matchId });
+      startCount += 1;
+      return startCount === 1 ? { status: 'ambiguous' } : { status: 'started' };
+    },
+    async reconcile({ operation, requestId, matchId }) {
+      calls.push({ method: 'reconcile', operation, requestId, matchId });
+      reconcileCount += 1;
+      return reconcileCount === 1
+        ? { status: 'matched', matchId: 'match-other' }
+        : { status: 'matched', matchId: 'match-bound' };
+    }
+  };
+  const h = harness(adapter, ['start-before-reconcile', 'start-after-reconcile']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastRequestOutcome, 'ambiguous');
+  await h.fireNext();
+  const reconcileCalls = calls.filter(row => row.method === 'reconcile');
+  assert.deepEqual(reconcileCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
+  assert.equal(h.controller.getStatus().status, 'matched');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  await h.fireNext();
+  const startCalls = calls.filter(row => row.method === 'startMatch');
+  assert.deepEqual(startCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  h.controller.stop();
+}
+
 // Adapter calls use the function captured by the userscript bootstrap,
 // not a later page replacement of the mutable Reflect.apply global. The
 // receiver is also fixed to the admitted adapter object.
