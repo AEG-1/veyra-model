@@ -105,8 +105,14 @@ assert.deepEqual(manifest.components, {
     export: 'mountVeyraStatusPanel',
     embedded: true,
     isolation: 'Shadow DOM'
+  },
+  unattendedMatchmakingController: {
+    source: 'ui/src/unattended_matchmaking_controller.mjs',
+    export: 'createUnattendedMatchmakingController',
+    embedded: true,
+    pageAdapter: 'unavailable_without_approved_matchmaking_contract'
   }
-}, 'the installable browser artifact explicitly contains the decision kernel, host and UI panel');
+}, 'the installable browser artifact explicitly contains the decision kernel, host, UI panel and typed matchmaking controller');
 assert.deepEqual(manifest.build, {
   commitSha: process.env.GITHUB_SHA || null,
   sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
@@ -138,7 +144,8 @@ assert.deepEqual(manifest.sources.map(row => row.path), [
   'scripts/build-userscript.js',
   'src/userscript/entry.js',
   'ui/src/browser-shadow-host.mjs',
-  'ui/src/panel.mjs'
+  'ui/src/panel.mjs',
+  'ui/src/unattended_matchmaking_controller.mjs'
 ]);
 for (const source of manifest.sources) {
   const bytes = fs.readFileSync(path.join(root, source.path));
@@ -153,12 +160,16 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'createUnattendedMatchmakingController',
+  '__VEYRA_MATCHMAKING_CONTROLLER_R508',
+  'Enable unattended matchmaking',
   'VEYRA controller status',
   'Start shadow',
   'data-veyra-account-pin',
   'data-veyra-side-pin',
-  'Read-only shadow mode',
-  '__VEYRA_SHADOW_CONTROLLER_R508__'
+  'Shadow mode is read-only for gameplay actions',
+  '__VEYRA_SHADOW_CONTROLLER_R508__',
+  'matchmakingAdapter: null'
 ]) {
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
 }
@@ -279,6 +290,17 @@ function testBootstrapFailureVisibility() {
       ? null : {
         mountVeyraStatusPanel: panelMount || (() => ({ refresh() {}, destroy() {} }))
       };
+    context.__VEYRA_MATCHMAKING_CONTROLLER_R508 =
+      expectedCode === 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
+        ? null : {
+          createUnattendedMatchmakingController: () => ({
+            start() { return false; },
+            stop() { return false; },
+            getStatus() {
+              return { status: 'adapter_unavailable', adapterAvailable: false, enabled: false };
+            }
+          })
+        };
 
     vm.runInContext(entrySource, context, { timeout: 5000 });
     assert.equal(body.children.length, 1, 'a failed userscript bootstrap keeps one visible fallback');
@@ -363,6 +385,9 @@ function testBootstrapFailureVisibility() {
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE',
     panelMount: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
   });
   const hostFailure = exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_INITIALIZATION_FAILED',
@@ -726,6 +751,17 @@ async function runScenario({
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
   assert.equal(installed.getStatus().shadowAvailable, true);
+  assert.deepEqual({ ...installed.getStatus().matchmaking }, {
+    status: 'adapter_unavailable',
+    adapterAvailable: false,
+    enabled: false,
+    queueState: 'not_observed',
+    pendingOperation: null,
+    requestOutcome: 'not_sent',
+    lastErrorCode: null
+  }, 'the shipped userscript keeps matchmaking disabled without an approved page adapter');
+  assert.equal(installed.startUnattendedMatchmaking(), false,
+    'the real page entry cannot start matchmaking without an approved adapter');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   assert.equal(fetchCalls.length, 0, 'no network request occurs before the explicit Start shadow action');
