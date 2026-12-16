@@ -1571,6 +1571,16 @@ assert.equal(baseline.initialState[0].side, 'ally',
   {
     const R824 = require('../src/strategy/opponent_policy_ensemble.js');
     const rootDecisionState = structuredClone(baselineWorld.initialState);
+    // Match the R173 preflight boundary: verified candidate identity is taken
+    // after native owner-start preparation, never from the raw pre-turn roster.
+    const rootLifecycle = require('../src/core/native_turn_preparation.js')
+      .createNativeTurnLifecycle();
+    const preparedRoot = rootLifecycle.prepareActorTurn(rootDecisionState, String(rootActor.id), {
+      eventPrefix: baselineWorld.scenarioId + ':counterfactual:root-preflight:schedule',
+      visit: 0
+    });
+    assert.equal(preparedRoot.skip, false,
+      'the declared common root actor must be actionable after the same owner-start preparation used by R173');
     const rootStateSha256 = runner.hashJson(rootDecisionState);
     const rootActionSet = legalActionsProvider(
       structuredClone(rootDecisionState),
