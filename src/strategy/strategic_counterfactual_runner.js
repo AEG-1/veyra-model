@@ -2944,7 +2944,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
         arm,
         ply: actionCount,
         phase: 'simulation',
-        branchId: `${branchId}:simulation:ply:`${actionCount}
+        branchId: `${branchId}:simulation:ply:${actionCount}`
       }), { afterActionScenarioTransition });
     let action;
     if (actor.side === perspectiveSide && firstPolicyActionId == null && forcedRootActionKey != null) {
