@@ -686,25 +686,25 @@ function scoreLiveCandidatesAcrossHypotheses({
     status: 'withheld_unresolved_action_outcomes',
     candidateHandle: null,
     liveSubmissionAuthorized: false
-  } : !bestAcrossWorlds ? {
-    status: candidateSetsVary ? 'withheld_world_specific_best_candidate' : 'withheld_no_common_robust_candidate',
+  } : !mechanicCoverageComplete ? (!uniqueModeledMaximin ? {
+    status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
     candidateHandle: null,
     liveSubmissionAuthorized: false
-  } : !uniqueMaximin ? {
-    status: !mechanicCoverageComplete && !uniqueModeledMaximin
-      ? 'withheld_conditional_maximin_tie_with_unmodeled_mechanics'
-      : 'withheld_maximin_tie',
-    candidateHandle: null,
-    liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete ? {
+  } : {
     status: 'conditional_candidate_with_unmodeled_mechanics',
-    candidateHandle: best.candidateHandle,
-    conditionalModeledScore: best.evaluatedMinimumScore,
-    uniquelyBestInEveryModeledWorld: true,
+    candidateHandle: modeledBest.candidateHandle,
+    conditionalModeledScore: modeledBest.evaluatedMinimumScore,
+    uniquelyBestInEveryModeledWorld: bestAcrossWorlds,
     mechanicCoverageComplete: false,
     modeledWorldCount: worldCount,
     unmodeledMechanics: coverage.unmodeledMechanics || [],
     qualification: 'conditional_on_enumerated_mechanics_unmodeled_states_remain',
+    liveSubmissionAuthorized: false
+  }) : !uniqueMaximin ? {
+    status: candidateSetsVary && !best
+      ? 'withheld_world_specific_candidate_availability'
+      : 'withheld_maximin_tie',
+    candidateHandle: null,
     liveSubmissionAuthorized: false
   } : {
     status: 'conditional_live_candidate_in_incomplete_hypothesis_set',
