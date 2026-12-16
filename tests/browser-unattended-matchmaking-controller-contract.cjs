@@ -130,6 +130,48 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1']) {
   assert.equal(h.controller.getStatus().status, 'disabled');
 }
 
+// Repeated ambiguous reconciliation retains the original operation
+// identity. It must not turn a pending join into an adapter "reconcile" operation.
+{
+  const calls = [];
+  let reconciliations = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push('read');
+      return { status: 'idle' };
+    },
+    async joinQueue({ requestId }) {
+      calls.push('join:' + requestId);
+      return { status: 'ambiguous' };
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile({ operation, requestId }) {
+      calls.push('reconcile:' + operation + ':' + requestId);
+      reconciliations += 1;
+      return reconciliations === 1
+        ? { status: 'ambiguous' }
+        : { status: 'queued' };
+    }
+  };
+  const h = harness(adapter, ['join-stays-join']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.deepEqual(calls, [
+    'read',
+    'join:join-stays-join',
+    'reconcile:join:join-stays-join',
+    'reconcile:join:join-stays-join'
+  ]);
+  h.controller.stop();
+}
+
 // A rejected transport after an idempotent request is treated as ambiguous,
 // not as permission to repeat it. Only an explicit not_applied reconciliation
 // permits the next fresh queue attempt.
