@@ -29,6 +29,10 @@ assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
 assert.equal(report.candidateWprBudgetFormulaBound, true);
 assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
+assert.equal(report.wprSelectionSupportsR557V3Compatibility, true,
+  'the v4 selector must preserve the unchanged v3 default, schemas and 12-root training floor');
+assert.equal(report.wprSelectionSupportsR557V4DistinctSplit, true,
+  'the v4 selector must bind its distinct 20/12/12/12 root allocation and keep selection/calibration/final-test partitions exact');
 assert.equal(report.wprModelSelectionRunnerImplemented, true,
   'finite policy-matched WPR lambda selection is implemented without cross-policy ranking');
 assert.equal(report.wprSelectionPlanFrozenBeforeRootGeneration, true);
