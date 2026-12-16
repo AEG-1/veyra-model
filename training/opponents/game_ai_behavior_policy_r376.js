@@ -711,6 +711,173 @@ function advanceProfile(profile, selected, slotIndex) {
   }
   profile.ownActionIndex++;
 }
+function gameAiProfileInputError(label, message) {
+  const error = new TypeError(label + ': ' + message);
+  error.code = 'R376_POLICY_PROFILE_INVALID';
+  throw error;
+}
+
+function snapshotGameAiProfileValue(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 20000 || depth > 16) {
+    gameAiProfileInputError(label, 'exceeds the bounded profile snapshot size');
+  }
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean'
+      || typeof value === 'number') return value;
+  if (typeof value !== 'object') {
+    gameAiProfileInputError(label, 'contains an unsupported non-data value');
+  }
+
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+
+  if (isArray) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    } catch (_error) {
+      gameAiProfileInputError(label, 'array length could not be safely inspected');
+    }
+    const length = lengthDescriptor?.value;
+    if (prototype !== Array.prototype || !lengthDescriptor
+        || !Object.hasOwn(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(length) || length < 0 || length > 10000
+        || keys.length !== length + 1
+        || keys.some(key => typeof key !== 'string'
+          || (key !== 'length'
+            && (!/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= length)))) {
+      gameAiProfileInputError(label, 'must be a dense ordinary array without extra properties');
+    }
+    const snapshot = [];
+    for (let index = 0; index < length; index += 1) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      } catch (_error) {
+        gameAiProfileInputError(label + '[' + index + ']', 'could not be safely inspected');
+      }
+      if (!descriptor || descriptor.enumerable !== true
+          || !Object.hasOwn(descriptor, 'value')) {
+        gameAiProfileInputError(label + '[' + index + ']', 'must be an enumerable own-data element');
+      }
+      snapshot.push(snapshotGameAiProfileValue(descriptor.value,
+        label + '[' + index + ']', state, depth + 1));
+    }
+    return snapshot;
+  }
+
+  if (prototype !== Object.prototype && prototype !== null) {
+    gameAiProfileInputError(label, 'must contain only plain own-data records');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      gameAiProfileInputError(label, 'contains an unsupported object key');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_error) {
+      gameAiProfileInputError(label + '.' + key, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      gameAiProfileInputError(label + '.' + key, 'must be an enumerable own-data property');
+    }
+    snapshot[key] = snapshotGameAiProfileValue(descriptor.value,
+      label + '.' + key, state, depth + 1);
+  }
+  return snapshot;
+}
+
+function snapshotGameAiActorProfile(profile, label) {
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(profile);
+    prototype = Object.getPrototypeOf(profile);
+    keys = Reflect.ownKeys(profile);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+  if (!profile || typeof profile !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    gameAiProfileInputError(label, 'must be a plain actor profile object');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') {
+      gameAiProfileInputError(label, 'contains an unsupported symbol property');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profile, key);
+    } catch (_error) {
+      if (key === 'targetPosterior') {
+        throw targetPosteriorError(label + '.targetPosterior could not be safely inspected');
+      }
+      gameAiProfileInputError(label + '.' + key, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      if (key === 'targetPosterior') {
+        throw targetPosteriorError(label + '.targetPosterior must be an enumerable own-data property');
+      }
+      gameAiProfileInputError(label + '.' + key, 'must be an enumerable own-data property');
+    }
+    snapshot[key] = key === 'targetPosterior'
+      ? normalizeTargetPosterior(descriptor.value)
+      : snapshotGameAiProfileValue(descriptor.value, label + '.' + key);
+  }
+  return snapshot;
+}
+
+function snapshotGameAiActorProfiles(profiles, label) {
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(profiles);
+    prototype = Object.getPrototypeOf(profiles);
+    keys = Reflect.ownKeys(profiles);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+  if (!profiles || typeof profiles !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    gameAiProfileInputError(label, 'must be a plain actor-reference map');
+  }
+  const snapshot = {};
+  for (const actorRef of keys) {
+    if (typeof actorRef !== 'string' || !/^self:\\d+$/.test(actorRef)) {
+      gameAiProfileInputError(label, 'contains an invalid actor reference key');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profiles, actorRef);
+    } catch (_error) {
+      gameAiProfileInputError(label + '.' + actorRef, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      gameAiProfileInputError(label + '.' + actorRef, 'must be an enumerable own-data profile');
+    }
+    snapshot[actorRef] = snapshotGameAiActorProfile(
+      descriptor.value, label + '.' + actorRef);
+  }
+  return snapshot;
+}
+
 function snapshotGameAiConfiguration(configuration) {
   const invalid = message => {
     const error = new TypeError(message);
@@ -770,9 +937,8 @@ function createGameAiBehaviorPolicy({
   if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim()) {
     throw new TypeError('policy id and version must be nonempty strings');
   }
-  if (!isRecord(profiles) || !isRecord(defaultProfile)) {
-    throw new TypeError('profiles and defaultProfile must be objects');
-  }
+  const profileInputs = snapshotGameAiActorProfiles(profiles, 'profiles');
+  const defaultProfileInput = snapshotGameAiActorProfile(defaultProfile, 'defaultProfile');
   configuration = snapshotGameAiConfiguration(configuration);
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
@@ -789,8 +955,8 @@ function createGameAiBehaviorPolicy({
     throw error;
   }
   const normalizedProfiles = {};
-  for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
-  const normalizedDefault = makeActorProfile(defaultProfile);
+  for (const [key, value] of Object.entries(profileInputs)) normalizedProfiles[key] = makeActorProfile(value);
+  const normalizedDefault = makeActorProfile(defaultProfileInput);
   const normalizedSeed = Number(seed) >>> 0;
   // Policy identity must be derived from the same normalized state the
   // simulator will actually use. Hashing caller-owned profiles here would

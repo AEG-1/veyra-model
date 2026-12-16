@@ -308,6 +308,67 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 }), error => error?.code === 'R376_POLICY_CONFIGURATION_INVALID',
 'R376 must normalize revoked configuration Proxies into a typed fail-closed error');
 
+let directProfileGetterCalls = 0;
+const accessorRotationProfile = {};
+Object.defineProperty(accessorRotationProfile, 'rotationSlots', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    directProfileGetterCalls += 1;
+    return ['Slash'];
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-direct-accessor-profile',
+  profiles: { 'self:1': accessorRotationProfile }
+}), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+'R376 direct factory must reject an accessor-backed rotationSlots field');
+assert.equal(directProfileGetterCalls, 0,
+  'R376 direct factory must not execute actor-profile getters');
+
+let directProfilesMapGetterCalls = 0;
+const accessorProfilesMap = {};
+Object.defineProperty(accessorProfilesMap, 'self:1', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    directProfilesMapGetterCalls += 1;
+    return { rotationSlots: ['Slash'] };
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-direct-accessor-profile-map',
+  profiles: accessorProfilesMap
+}), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+'R376 direct factory must reject accessor-backed actor profile map entries');
+assert.equal(directProfilesMapGetterCalls, 0,
+  'R376 direct factory must not execute actor profile map getters');
+
+const accessorRotationSlots = ['Slash'];
+Object.defineProperty(accessorRotationSlots, '0', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    directProfileGetterCalls += 1;
+    return 'Slash';
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-direct-accessor-rotation-array',
+  defaultProfile: { rotationSlots: accessorRotationSlots }
+}), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+'R376 direct factory must reject accessor-backed rotation array entries');
+assert.equal(directProfileGetterCalls, 0,
+  'R376 nested profile snapshotting must not execute array getters');
+
+const revokedProfile = Proxy.revocable({}, {});
+revokedProfile.revoke();
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-direct-revoked-profile',
+  defaultProfile: revokedProfile.proxy
+}), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+'R376 direct factory must normalize revoked actor profile Proxies into a typed error');
+
 assert.equal(directFactoryProxyGetCalls, 0,
   'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
 
