@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { getSkill } = require('../src/core/skill_rules.js');
 
 function fighter(id, side) {
   return api.effects.makeCombatant({
@@ -318,6 +319,210 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     'every copied record is normalized to a null-prototype object');
   assert.equal(Object.isFrozen(detachedForged), true,
     'the canonical snapshot remains immutable regardless of caller input mutability');
+}
+
+// The Native transition must validate the enclosing action's riderOutcomes
+// field before cloning or resolving an attack. A nested Engine snapshot cannot
+// protect a caller accessor reached while evaluating action.riderOutcomes.
+{
+  const nativeTransition = api.nativeTransition.createNativeActionTransition();
+  function makeNativeCombatant(id, side) {
+    const unit = fighter(id, side);
+    Object.assign(unit, {
+      petAttackContribution: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      tokens: 0,
+      tokensMax: 100
+    });
+    return unit;
+  }
+  function makeNativeAttackAction(actorId, targetId, prototype = Object.prototype) {
+    return Object.assign(Object.create(prototype), {
+      actorId,
+      targetId,
+      skill: { name: 'Slash', kind: 'atk', family: 'std' },
+      turnBonus: 0,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 100,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      modifiers: {},
+      procConfig: [],
+      procCatalogComplete: true,
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+  }
+  function assertNativeOutcomeRejected(label, action, expectedReason, getterCount, actor, defender) {
+    const roster = [actor, defender];
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55814),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    }), error => error.code === 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID'
+      && error.reason === expectedReason,
+    label + ': Native must reject unsafe action outcome bindings before attack resolution');
+    assert.equal(getterCount(), 0, label + ': Native must inspect descriptors without invoking getters');
+    assert.deepEqual(roster, before, label + ': rejected action outcome bindings must not mutate the caller roster');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    Object.defineProperty(action, 'riderOutcomes', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    assertNativeOutcomeRejected('own action accessor', action, 'own_accessor',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-inherited-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-inherited-defender', 'enemy');
+    let getterReads = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'riderOutcomes', {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    const action = makeNativeAttackAction(actor.id, defender.id, prototype);
+    assertNativeOutcomeRejected('inherited action accessor', action, 'inherited',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-valid-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-valid-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    Object.defineProperty(action, 'riderOutcomes', {
+      value: Object.freeze({}),
+      enumerable: true,
+      configurable: false,
+      writable: false
+    });
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55815),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].type, 'action_resolved',
+      'an own-data outcome record continues through the maintained Native attack path');
+    assert.equal(result.events[0].skill, 'Slash');
+    assert.equal(result.events[0].targetId, defender.id);
+    assert.equal(result.afterState.length, 2,
+      'the ordinary Native attack path returns the full detached roster');
+  }
+
+  // Aegis consumes one Engine-branded graph for both participant projection
+  // and attack resolution. A stateful descriptor Proxy changes the recipient
+  // ID on repeated reads, so any second reflection must be observable here.
+  {
+    const actor = makeNativeCombatant('native-aegis-protector', 'ally');
+    const recipientA = makeNativeCombatant('native-aegis-recipient-a', 'ally');
+    const recipientB = makeNativeCombatant('native-aegis-recipient-b', 'ally');
+    const defender = makeNativeCombatant('native-aegis-defender', 'enemy');
+    const roster = [actor, recipientA, recipientB, defender];
+    for (const [unit, position] of [
+      [actor, 1], [recipientA, 2], [recipientB, 3], [defender, 1]
+    ]) {
+      Object.assign(unit, {
+        class: 'Paladin',
+        position,
+        resource: 0,
+        resourceMax: 100,
+        advancedResourceName: 'Oath',
+        aegisProtections: []
+      });
+    }
+    actor.tokens = 100;
+    actor.tokensMax = 100;
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    action.skill = getSkill('Aegis Intervention');
+    action.turnBonus = 1;
+    action.tokenTransition = {
+      cost: 6, gain: 0, max: 100,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    };
+    action.resourceTransition = {
+      gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+    };
+    let recipientSlotDescriptorReads = 0;
+    const recipientIds = new Proxy([recipientA.id], {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        if (key !== '0' || !descriptor) return descriptor;
+        recipientSlotDescriptorReads += 1;
+        return {
+          ...descriptor,
+          value: recipientSlotDescriptorReads === 1 ? recipientA.id : recipientB.id
+        };
+      }
+    });
+    action.riderOutcomes = { aegisProtection: { recipientIds } };
+    const before = structuredClone(roster);
+    const nativeResult = nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55816),
+      eventKey: 'native-aegis-single-rider-snapshot'
+    });
+    assert.equal(recipientSlotDescriptorReads, 1,
+      'Native and the Engine must never reread a caller-owned recipient slot');
+    const afterById = new Map(nativeResult.afterState.map(unit => [String(unit.id), unit]));
+    assert.equal(afterById.get(recipientA.id).aegisProtections.length, 1,
+      'Aegis participant projection and Engine resolution must use the same first snapshot recipient');
+    assert.equal(afterById.get(recipientB.id).aegisProtections.length, 0,
+      'a later stateful descriptor value must not redirect the Engine outcome');
+    assert.deepEqual(roster, before,
+      'the single-snapshot Native path mutates only its detached committed roster');
+  }
+
+  // Throwing nested Proxy reflection is normalized at the Engine boundary,
+  // before Native clones or mutates the source roster.
+  {
+    const actor = makeNativeCombatant('native-aegis-throwing-protector', 'ally');
+    const defender = makeNativeCombatant('native-aegis-throwing-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let nestedDescriptorTrapCalls = 0;
+    const throwingAegis = new Proxy({ recipientIds: ['native-aegis-recipient'] }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'recipientIds') {
+          nestedDescriptorTrapCalls += 1;
+          throw new Error('caller-controlled nested rider descriptor trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    action.riderOutcomes = { aegisProtection: throwingAegis };
+    const roster = [actor, defender];
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55817),
+      eventKey: 'native-rider-outcome-nested-proxy-rejection'
+    }), error => error.code === 'STRATEGY_RIDER_OUTCOMES_INVALID'
+      && error.message === 'riderOutcomes must be a bounded JSON-like own-data record/array graph',
+    'a throwing nested descriptor Proxy must use the Engine-owned stable rejection boundary');
+    assert.equal(nestedDescriptorTrapCalls, 1,
+      'Native must reflect the nested caller-owned descriptor only inside the Engine snapshot');
+    assert.deepEqual(roster, before,
+      'a nested rider outcome reflection failure must occur before any caller roster mutation');
+  }
 }
 
 console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
