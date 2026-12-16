@@ -1527,7 +1527,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
       value: Object.create(ledgerPrototype)
     });
     assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-ledger-field'),
-      /cannot trust inherited Frostfire provenance for frostfireEffects/);
+      /malformed Frostfire sourceFieldStates provenance/);
   }
 
   {
@@ -1599,6 +1599,65 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
       'the valid Frostfire absence marker must remain unchanged');
     assert.deepEqual(Object.getOwnPropertyDescriptor(ledger, 'burnTurns'), unrelatedStateDescriptor,
       'the unrelated getter descriptor must remain unchanged');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledgerData = { frostfireEffects: 'absent' };
+    let ownKeysCalls = 0;
+    let frostfireDescriptorCalls = 0;
+    let ordinaryGetCalls = 0;
+    const ledger = new Proxy(ledgerData, {
+      ownKeys(object) {
+        ownKeysCalls += 1;
+        return Reflect.ownKeys(object);
+      },
+      getOwnPropertyDescriptor(object, field) {
+        if (field === 'frostfireEffects') {
+          frostfireDescriptorCalls += 1;
+          // The descriptor snapshot says absent, but a normal [[Get]] would
+          // return a contradictory value. The validator must never perform it.
+          return {
+            configurable: true, enumerable: true, writable: true,
+            value: frostfireDescriptorCalls === 1 ? 'absent' : 'present'
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(object, field);
+      },
+      get(object, field, receiver) {
+        if (field === 'frostfireEffects') {
+          ordinaryGetCalls += 1;
+          throw new Error('Frostfire source-field [[Get]] must not execute');
+        }
+        return Reflect.get(object, field, receiver);
+      }
+    });
+    const extensionState = {};
+    target.extensionState = extensionState;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    const ledgerKeysBefore = Reflect.ownKeys(ledgerData);
+    const markerBefore = Object.getOwnPropertyDescriptor(ledgerData, 'frostfireEffects');
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'stateful-proxy-ledger'),
+      /ordinary cloneable Frostfire sourceFieldStates record/
+    );
+    assert.equal(ownKeysCalls, 1,
+      'the complete sourceFieldStates key set must be captured once before cloning');
+    assert.equal(frostfireDescriptorCalls, 1,
+      'the explicit absent marker must come from the single own-data descriptor snapshot');
+    assert.equal(ordinaryGetCalls, 0,
+      'the divergent Proxy [[Get]] must never execute during admission or rejection');
+    assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'sourceFieldStates').value, ledger,
+      'the caller baseline must retain the original Proxy ledger reference');
+    assert.deepEqual(Reflect.ownKeys(ledgerData), ledgerKeysBefore,
+      'Proxy rejection must not alter the source ledger key set');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(ledgerData, 'frostfireEffects'), markerBefore,
+      'Proxy rejection must not alter the source marker');
+    assert.strictEqual(target.extensionState, extensionState,
+      'Proxy rejection must not replace the caller extension state');
   }
 
   {
