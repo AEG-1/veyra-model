@@ -160,6 +160,10 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   }
   const reference=[...scenarios].sort();
   if(reference.length<2) fail('at least two common random scenarios are required');
+  if (outcomeCoverage.pairedScenarioCount !== reference.length) {
+    fail('candidate outcome coverage paired-scenario count does not match emitted action scenarios',
+      'SELFPLAY_CANDIDATE_OUTCOME_COVERAGE_INVALID');
+  }
   const excludedOutcomes = row.excludedCandidateOutcomes;
   if (!Array.isArray(excludedOutcomes)
       || excludedOutcomes.length !== outcomeCoverage.excludedUnresolvedCandidateCount) {
@@ -213,6 +217,66 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     provenanceIds.add(source.scenarioId);
   }
   if(stable([...provenanceIds].sort())!==stable(reference)) fail('source scenario provenance does not match the paired outcome scenarios');
+
+  // Reconcile every enumerated candidate/scenario comparison exactly once:
+  // either a matched terminal branch or an explicit unresolved receipt. An
+  // excluded candidate may still have independently matched sibling scenarios.
+  const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+  const branchAudits = terminalAudit?.branchAudits;
+  const expectedComparisonCount = outcomeCoverage.enumeratedCandidateCount
+    * outcomeCoverage.pairedScenarioCount;
+  const unresolvedScenarioCount = excludedOutcomes.reduce(
+    (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
+  const enumeratedActionIds = new Set([...scoredActionIds, ...excludedActionIds]);
+  if (!terminalAudit || terminalAudit.schema !== 'veyra.action_terminal_utility_agreement.r390.v1'
+      || !Array.isArray(branchAudits)
+      || terminalAudit.expectedComparisonCount !== expectedComparisonCount
+      || terminalAudit.comparisonsAttempted !== expectedComparisonCount
+      || terminalAudit.rejectedCount !== 0
+      || terminalAudit.unresolvedCount !== unresolvedScenarioCount
+      || terminalAudit.matchedCount !== branchAudits.length
+      || terminalAudit.comparedBranchCount !== branchAudits.length
+      || terminalAudit.matchedCount + terminalAudit.rejectedCount + terminalAudit.unresolvedCount
+        !== terminalAudit.comparisonsAttempted
+      || terminalAudit.allBranchesAgree !== (unresolvedScenarioCount === 0)
+      || terminalAudit.disposition !== (unresolvedScenarioCount > 0
+        ? 'scoreable_candidate_subset_only_unresolved_candidates_excluded'
+        : 'all_candidate_seed_branches_matched')
+      || enumeratedActionIds.size !== outcomeCoverage.enumeratedCandidateCount) {
+    fail('terminal utility audit does not reconcile scored, excluded and paired outcomes',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
+  const outcomePairs = new Set();
+  for (const auditRow of branchAudits) {
+    if (!auditRow || typeof auditRow.actionId !== 'string'
+        || !enumeratedActionIds.has(auditRow.actionId)
+        || typeof auditRow.scenarioId !== 'string'
+        || !reference.includes(auditRow.scenarioId)
+        || auditRow.agreement !== true) {
+      fail('matched terminal branch audit is malformed or not bound to an enumerated candidate/scenario',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    const pair = auditRow.actionId + '\\u0000' + auditRow.scenarioId;
+    if (outcomePairs.has(pair)) {
+      fail('matched terminal branch audit duplicates a candidate/scenario comparison',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    outcomePairs.add(pair);
+  }
+  for (const excluded of excludedOutcomes) {
+    for (const entry of excluded.unresolvedScenarioIds) {
+      const pair = excluded.actionId + '\\u0000' + entry.scenarioId;
+      if (outcomePairs.has(pair)) {
+        fail('a candidate/scenario comparison cannot be both matched and unresolved',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      outcomePairs.add(pair);
+    }
+  }
+  if (outcomePairs.size !== expectedComparisonCount) {
+    fail('terminal branch audits and unresolved receipts do not cover every candidate/scenario pair',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
   for(const a of row.actions) {
     const got=a.scenarioUtilities.map(x=>x.scenarioId).sort();
     if(stable(got)!==stable(reference)) fail('candidate actions must share identical paired scenarios');

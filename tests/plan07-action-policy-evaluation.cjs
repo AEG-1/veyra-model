@@ -61,6 +61,26 @@ function makeRow(cluster, {
     candidateSetComplete: complete,
     candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
     globalOptimalActionLabelEligible: complete,
+    terminalUtilityEvaluatorAgreement: (() => {
+      const branchAudits = actions.flatMap(candidate => scenarioIds.map(scenarioId => ({
+        actionId: candidate.actionId,
+        scenarioId,
+        agreement: true
+      })));
+      const comparisonCount = branchAudits.length;
+      return {
+        schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+        expectedComparisonCount: comparisonCount,
+        comparisonsAttempted: comparisonCount,
+        matchedCount: comparisonCount,
+        rejectedCount: 0,
+        unresolvedCount: 0,
+        comparedBranchCount: comparisonCount,
+        allBranchesAgree: true,
+        disposition: 'all_candidate_seed_branches_matched',
+        branchAudits
+      };
+    })(),
     initialStateCluster: cluster,
     sourceInitialStateSha256: Learning.digest(rootSnapshot),
     sourceInitialStateSnapshot: rootSnapshot,
@@ -130,6 +150,13 @@ function trainModel(
       reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
       unresolvedScenarioIds
     }];
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount = row.candidateOutcomeCoverage.enumeratedCandidateCount
+      * row.candidateOutcomeCoverage.pairedScenarioCount;
+    terminalAudit.comparisonsAttempted = terminalAudit.expectedComparisonCount;
+    terminalAudit.unresolvedCount = unresolvedScenarioIds.length;
+    terminalAudit.allBranchesAgree = false;
+    terminalAudit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
   }
   const model = Learning.trainActionValueModel({
     rows,
@@ -236,13 +263,21 @@ function trainModel(
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'duplicate unresolved scenario records cannot be counted twice');
 
-  const partialScenarioRows = rows.map(row => ({
-    ...row,
-    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
-      ...excluded,
-      unresolvedScenarioIds: [excluded.unresolvedScenarioIds[0]]
-    }))
-  }));
+  const partialScenarioRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0];
+    excluded.unresolvedScenarioIds = [excluded.unresolvedScenarioIds[0]];
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.unresolvedCount -= 1;
+    audit.matchedCount += 1;
+    audit.comparedBranchCount += 1;
+    audit.branchAudits.push({
+      actionId: excluded.actionId,
+      scenarioId: copy.sourceScenarioProvenance[1].scenarioId,
+      agreement: true
+    });
+    return copy;
+  });
   const partialScenarioModel = Learning.trainActionValueModel({
     rows: partialScenarioRows,
     featureNames: ['score'],
@@ -253,6 +288,21 @@ function trainModel(
   });
   assert.equal(partialScenarioModel.excludedCandidateOutcomeCount, rows.length,
     'one explicitly unresolved paired scenario is sufficient to exclude a candidate without fabricating the other outcome');
+
+  const auditMismatch = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.unresolvedCount += 1;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: auditMismatch,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'unresolved candidate details must reconcile to the independent terminal comparison audit');
 
   const nonSkillRows = rows.map(row => ({
     ...row,
