@@ -84,6 +84,49 @@ const guardedRootSource = {
   generatePopulationRoot() { generationCalls += 1; throw new Error('calibration population root must not be generated in preflight'); }
 };
 const guardedStack = { ...Stack, RootSource: guardedRootSource };
+
+// The calibration plan is bound to the exact registered R273 feature provider.
+// Verify every identity dimension rather than accepting a matching provider ID
+// with drifted code/configuration, and fail closed when registration is absent.
+const registeredProvider = Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(
+  'veyra-public-state-win-features'
+);
+assert.ok(registeredProvider, 'the locked public-state WPR provider must be registered');
+const lockedProviderIdentityFields = {
+  id: registeredProvider.id,
+  version: registeredProvider.version,
+  configSha256: registeredProvider.configSha256,
+  sourceSha256: registeredProvider.sourceSha256
+};
+const lockedProviderIdentity = Runner.providerIdentityFromLock({
+  providers: { rolloutFeatures: lockedProviderIdentityFields }
+});
+assert.equal(Runner.validateRegisteredFeatureProvider(Stack, lockedProviderIdentity),
+  registeredProvider, 'matching registered provider identity must be admitted');
+for (const [field, value] of Object.entries({
+  id: 'unregistered-provider',
+  version: 'tampered-version',
+  configSha256: 'f'.repeat(64),
+  sourceSha256: 'e'.repeat(64)
+})) {
+  const changedProvider = { ...registeredProvider, [field]: value };
+  const changedStack = {
+    ...Stack,
+    SelfPlay: {
+      ...Stack.SelfPlay,
+      resolveRegisteredRolloutFeatureProvider: () => changedProvider
+    }
+  };
+  assert.throws(() => Runner.validateRegisteredFeatureProvider(changedStack, lockedProviderIdentity),
+    error => error.code === 'R495_V4_FEATURE_PROVIDER_MISMATCH',
+    'provider ' + field + ' drift must fail against the immutable training lock');
+}
+assert.throws(() => Runner.providerIdentityFromLock({ providers: {} }),
+  error => error.code === 'R495_V4_PROVIDER_IDENTITY_MISSING');
+assert.throws(() => Runner.validateRegisteredFeatureProvider(Stack, null),
+  error => error.code === 'R495_V4_PROVIDER_IDENTITY_MISSING');
+assert.equal(generationCalls, 0,
+  'provider identity preflight must not create calibration roots');
 const lock = {
   r557: {
     rootGeneratorVersion: 'r557.4',
