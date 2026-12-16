@@ -334,6 +334,7 @@
       locationRef,
       fetchImpl,
       AbortControllerImpl,
+      reflectApplyImpl,
       URLCtor,
       URLSearchParamsCtor,
       setTimeoutImpl,
