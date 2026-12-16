@@ -76,7 +76,12 @@ function unitStatusLoad(unit) {
     burnTurns: num(unit.burnTurns),
     burnTicksRemaining: Math.max(0, num(unit.burnTurns) - ownerStartConsumed),
     dotOwnerStartTicksApplied,
-    stunTurns: num(unit.stunTurns),
+    stunTurns: (() => {
+      const descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0
+        ? descriptor.value : null;
+    })(),
     debuffCount: Number.isFinite(unit.debuffCount)
       ? Math.max(0, unit.debuffCount)
       : (Array.isArray(unit.debuffs) ? unit.debuffs.length : 0)
@@ -127,19 +132,25 @@ function validateWeightedStatusInputs(unit, weights) {
   const missingFields = [];
   const invalidFields = [];
   for (const field of required) {
-    if (!Object.hasOwn(unit, field)) {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    if (!descriptor) {
       missingFields.push(field);
       continue;
     }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      invalidFields.push(field);
+      continue;
+    }
+    const value = descriptor.value;
     if (field === 'frostfireEffects') {
-      if (!Array.isArray(unit[field])) invalidFields.push(field);
-      else unit[field].forEach((effect, index) => {
+      if (!Array.isArray(value)) invalidFields.push(field);
+      else value.forEach((effect, index) => {
         if (!effect || typeof effect !== 'object' || !Number.isFinite(effect.remainingDamage)
-            || effect.remainingDamage < 0) invalidFields.push(`${field}[${index}].remainingDamage`);
+            || effect.remainingDamage < 0) invalidFields.push(field + '[' + index + '].remainingDamage');
       });
     } else if (field === 'dotOwnerStartTicksApplied') {
-      if (typeof unit[field] !== 'boolean') invalidFields.push(field);
-    } else if (!Number.isFinite(unit[field]) || unit[field] < 0) {
+      if (typeof value !== 'boolean') invalidFields.push(field);
+    } else if (!Number.isFinite(value) || value < 0) {
       invalidFields.push(field);
     }
   }
@@ -523,6 +534,14 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       riderOutcomes: action.riderOutcomes || {},
       eventKey: action.eventKey
     });
+    if (preview.status === 'unavailable') {
+      const error = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
+      error.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      error.reasonCode = preview.reasonCode;
+      error.unresolvedInputs = preview.unresolvedInputs.slice();
+      error.inputValidation = preview.inputValidation;
+      throw error;
+    }
     const afterState = preview.afterState.combatants;
     const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
     const procResolutionUncertainty = collectProcResolutionUncertainty(preview.result?.procs);
@@ -1958,6 +1977,64 @@ function chooseStrategicMove({
       try {
         resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
       } catch (error) {
+        if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
+          const reasonCode = typeof error.reasonCode === 'string'
+            ? error.reasonCode : 'deterministic_mechanics_input_unavailable';
+          const unresolvedInputs = Array.isArray(error.unresolvedInputs)
+            ? error.unresolvedInputs.slice() : ['unknown_current_mechanics_input'];
+          unresolvedOutcomeActions.push({
+            ...action,
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: reasonCode,
+            outcomeUnresolvedInputs: unresolvedInputs,
+            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable'
+          });
+          const unavailable = {
+            action: actionLineItem(action),
+            deterministic: {
+              status: 'outcome_unresolved',
+              rankingEligible: false,
+              utilityBefore: initial ? initial.score : null,
+              utilityAfter: null,
+              utilityDelta: null,
+              evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+              reasonCode,
+              unresolvedInputs
+            },
+            luck: {
+              inputs: null,
+              matchup: null,
+              sampling: {
+                status: 'not_evaluated_unresolved_action_outcome',
+                samples: 0,
+                rankingEligible: false
+              },
+              separatedFromDeterministicUtility: true
+            },
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: reasonCode,
+            outcomeUnresolvedInputs: unresolvedInputs,
+            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable',
+            inputValidation: {
+              status: 'unavailable',
+              code: error.code,
+              details: error.inputValidation || null
+            },
+            search: null,
+            learnedActionValue: null,
+            rankingEligible: false,
+            procResolutionUncertainty: [],
+            decisionScore: null,
+            decisionBasis: 'unresolved_action_outcome'
+          };
+          Object.defineProperty(unavailable, '_sourceCandidateIndex', {
+            value: candidateIndex,
+            enumerable: false,
+            configurable: false,
+            writable: false
+          });
+          return unavailable;
+        }
         // Invalid caller proc input must become a no-score candidate row. It
         // cannot make a different candidate appear to be the complete set.
         if (error?.code !== 'STRATEGY_PROC_CONFIG_INVALID') throw error;
