@@ -387,14 +387,25 @@ function trainModel(
   });
   const mixedRows = baseRows.map(row => {
     const sameFeature = row.actions[0];
-    row.actions.push({
+    const addedAction = {
       ...sameFeature,
       actionId: 'same-feature-mid-utility',
       meanUtility: 5,
       scenarioUtilities: sameFeature.scenarioUtilities.map(sample => ({ ...sample, utility: 5 }))
-    });
+    };
+    row.actions.push(addedAction);
     row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
     row.candidateOutcomeCoverage.scoredCandidateCount += 1;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparisonsAttempted += addedAction.scenarioUtilities.length;
+    terminalAudit.matchedCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparedBranchCount += addedAction.scenarioUtilities.length;
+    terminalAudit.branchAudits.push(...addedAction.scenarioUtilities.map(sample => ({
+      actionId: addedAction.actionId,
+      scenarioId: sample.scenarioId,
+      agreement: true
+    })));
     return row;
   });
   const mixedModel = Learning.trainActionValueModel({
