@@ -1679,7 +1679,12 @@ assert.equal(baseline.initialState[0].side, 'ally',
     });
 
     assert.equal(r824.evaluation.coverage.expectedCellCount, 4);
-    assert.equal(r824.evaluation.coverage.completedCellCount, 4);
+    assert.equal(r824.evaluation.coverage.completedCellCount, 4,
+      'R824 omitted one or more Judgment Seal world-policy cells: '
+        + JSON.stringify({
+          coverage: r824.evaluation.coverage,
+          cells: r824.diagnostics.cells
+        }));
     assert.equal(r824.evaluation.coverage.gridComplete, true,
       'the exact two-world × two-policy R824 grid must complete all root candidates');
     assert.equal(r824.evaluation.worldCells.length, 4);
