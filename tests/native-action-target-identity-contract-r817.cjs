@@ -1265,4 +1265,83 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(recipientGetCalls, 0, 'Aegis recipient arrays must not use ordinary property reads');
 }
 
+// Non-Aegis metadata is recursively snapshotted. A nested accessor must be
+// rejected before any getter can execute, rather than being invoked later by
+// structuredClone on the original provider-owned metadata object.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let nestedGetterCalls = 0;
+  const nested = {};
+  Object.defineProperty(nested, 'value', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 'must not be read';
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: {
+      targetId: fixture.enemyId,
+      metadata: { extension: nested }
+    },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_METADATA_INVALID',
+  'nested non-Aegis metadata accessors must fail during the detached graph snapshot');
+  assert.equal(nestedGetterCalls, 0, 'nested metadata getters must never execute');
+  assert.deepEqual(fixture.roster, before, 'invalid metadata must fail before roster mutation');
+}
+
+// Aegis metadata may contain a Proxy-backed recipient array. Capture its
+// bounded descriptors once, then reject the unsupported Proxy graph without
+// asking it for a second, potentially different view. No action/roster
+// mutation may occur when the metadata snapshot cannot be trusted.
+{
+  const fixture = baseRoster({ aegis: true });
+  const before = structuredClone(fixture.roster);
+  let ownKeysCalls = 0;
+  let lengthDescriptorReads = 0;
+  let recipientDescriptorReads = 0;
+  let getCalls = 0;
+  const recipients = new Proxy([fixture.allyId], {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorReads += 1;
+      else if (key === '0') {
+        recipientDescriptorReads += 1;
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        return {
+          ...descriptor,
+          value: recipientDescriptorReads === 1 ? fixture.allyId : fixture.enemyId
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get() {
+      getCalls += 1;
+      throw new Error('Aegis metadata [[Get]] must not execute');
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName: 'Aegis Intervention',
+    targetSpec: {
+      targetId: fixture.enemyId,
+      metadata: { aegisRecipientIds: recipients }
+    },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_METADATA_INVALID',
+  'Proxy-backed Aegis recipient metadata must fail through the typed metadata boundary');
+  assert.equal(ownKeysCalls, 1, 'the recipient own-key inventory must be captured once');
+  assert.equal(lengthDescriptorReads, 1, 'the recipient length descriptor must be captured once');
+  assert.equal(recipientDescriptorReads, 1, 'the recipient identity descriptor must be captured once');
+  assert.equal(getCalls, 0, 'metadata snapshotting must never use ordinary property reads');
+  assert.deepEqual(fixture.roster, before, 'untrusted Aegis metadata must fail before roster mutation');
+}
+
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');

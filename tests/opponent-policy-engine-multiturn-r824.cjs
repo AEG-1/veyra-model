@@ -3040,3 +3040,173 @@ assert.ok(r382StrategicConsumerResult.worldPolicyEvaluations.every(world =>
       && cell.candidateOutcomes.every(row => row.receiptAvailable === true
         && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
   'the maintained Strategic Move consumer must preserve complete R382/R383 conditional receipt grids');
+
+
+
+// A known-active synthetic stun must change the actual Engine response, not
+// only the direct selector unit test. Keep the controlled owner's exact root
+// candidate set unchanged while giving the response policies three living
+// legal ally targets: one active-stunned target, one lower-HP unstunned target,
+// and the controlled actor. The target HP ordering makes R376 choose ally 3;
+// R382 must focus ally 2 because its own stun counter is positive; R383 must
+// exclude ally 2 and choose ally 3 from the remaining current legal set.
+const r382ActiveStunWorlds = r382Worlds.map((world, index) => {
+  const scenario = {
+    ...world.scenario,
+    scenarioId: world.scenario.scenarioId + '-active-stun',
+    initialState: structuredClone(world.scenario.initialState),
+    initialStateCluster: 'r824-synthetic-active-stun-cluster'
+  };
+  const rootActor = scenario.initialState.find(unit => String(unit.id) === actorId);
+  const stunnedAlly = scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
+  const alternateAlly = scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
+  assert.ok(rootActor && stunnedAlly && alternateAlly,
+    'the active-stun fixture must preserve all three required roster identities');
+  rootActor.hp = 900000;
+  rootActor.maxHP = 1000000;
+  rootActor.alive = true;
+  stunnedAlly.hp = 500000;
+  stunnedAlly.maxHP = 1000000;
+  stunnedAlly.alive = true;
+  stunnedAlly.stunTurns = 3;
+  alternateAlly.hp = 250000;
+  alternateAlly.maxHP = 1000000;
+  alternateAlly.alive = true;
+  alternateAlly.stunTurns = 0;
+  return {
+    ...world,
+    worldId: world.worldId + '-active-stun',
+    evidenceRef: 'fixture://r824/r382-r383-active-stun-world-' + String(index + 1),
+    evidenceSha256: DIGEST(index === 0 ? 'e' : 'f'),
+    scenario
+  };
+});
+const r382ActiveStunPreparedRoot = runner.prepareCounterfactualRootDecision({
+  scenario: r382ActiveStunWorlds[0].scenario,
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  perspectiveSide: 'ally',
+  continuationPolicy: 'material_baseline',
+  maxCandidates: 3
+});
+assert.deepEqual(
+  r382ActiveStunPreparedRoot.legalActions.map(action =>
+    runner.counterfactualActionExecutionKey(action)),
+  r382PreparedRootCandidates.map(action =>
+    runner.counterfactualActionExecutionKey(action)),
+  'adding an observed opponent-side status alternative must not alter the verified controlled-owner root candidate set'
+);
+assert.ok(r382ActiveStunWorlds.every(world => {
+  const stunned = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
+  const alternate = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
+  return stunned?.alive === true && stunned.hp === 500000 && stunned.stunTurns === 3
+    && alternate?.alive === true && alternate.hp === 250000 && alternate.stunTurns === 0;
+}), 'each paired active-stun mechanics world must preserve the same explicit status and target ordering');
+
+// Use dyn_low rather than sticky st_low so each decision recomputes from current HP. Seed 38244 avoids dyn_low's 7.5% tie/noise branch for all plies in this 32-ply fixture.
+const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-dynamic-low-active-stun-control',
+  version: 'r376-dyn-low-active-stun-control-v1',
+  seed: 38244,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+const r382ActiveStunFocus = Ensemble.createR382StunFocusPolicyDescriptor({
+  id: 'r824-r382-dynamic-low-active-stun-focus',
+  seed: 38244,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+const r383ActiveStunAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-dynamic-low-active-stun-avoidance',
+  seed: 38244,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+
+const r382ActiveStunCaptures = [];
+const r382ActiveStunOriginalComparison = runner.runCounterfactualActionComparison;
+let r382ActiveStunConsumerResult;
+try {
+  runner.runCounterfactualActionComparison = function captureR382ActiveStunComparison(args) {
+    const comparison = r382ActiveStunOriginalComparison(args);
+    r382ActiveStunCaptures.push({
+      scenarioId: args.scenarios[0].scenarioId,
+      policyId: args.opponentPolicyId,
+      comparison
+    });
+    return comparison;
+  };
+  r382ActiveStunConsumerResult = evaluateR824ResponsePolicyConsumer({
+    hypothesisSet: makeR824ResponsePolicyHypothesisSet(
+      'r382-r383-active-stun-policy-consumer',
+      824383,
+      r382ActiveStunWorlds[0].scenario.initialState
+    ),
+    baselineLegalActions: r382ActiveStunPreparedRoot.legalActions,
+    stateWorlds: r382ActiveStunWorlds,
+    opponentPolicies: [r382ActiveStunControl, r382ActiveStunFocus, r383ActiveStunAvoidance],
+    legalActionsProvider: r381ResponseLegalActionsProvider,
+    legalActionProviderIdentity: r382ProviderIdentity,
+    maxCells: 6
+  });
+} finally {
+  runner.runCounterfactualActionComparison = r382ActiveStunOriginalComparison;
+}
+assert.equal(r382ActiveStunConsumerResult.schema, MechanicsR824.RESULT_SCHEMA);
+assert.equal(r382ActiveStunConsumerResult.probabilitiesAssigned, false);
+assert.equal(r382ActiveStunConsumerResult.liveSubmissionAuthorized, false);
+assert.equal(r382ActiveStunConsumerResult.worldPolicyEvaluations.length, 2);
+assert.equal(r382ActiveStunConsumerResult.ranking.candidateSetCoverage.complete, true);
+assert.ok(r382ActiveStunConsumerResult.worldPolicyEvaluations.every(world =>
+  world.status === 'complete'
+    && world.matrix.gridComplete === true
+    && world.matrix.receiptGridComplete === true
+    && world.matrix.expectedCellCount === 6
+    && world.matrix.completedCellCount === 6
+    && world.matrix.candidates.length === r382ActiveStunPreparedRoot.legalActions.length
+    && world.matrix.cells.every(cell => cell.candidateOutcomes.length === r382ActiveStunPreparedRoot.legalActions.length
+      && cell.candidateOutcomes.every(row => row.receiptAvailable === true
+        && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
+  'active-stun R382/R383 results must retain the complete candidate × mechanics-world × response-policy receipt grid');
+assert.equal(r382ActiveStunCaptures.length, 12,
+  'the consumer must execute both mechanics-hypothesis branches across two state worlds × three policies');
+
+for (const captured of r382ActiveStunCaptures) {
+  const isFocus = captured.policyId === r382ActiveStunFocus.id;
+  const isAvoidance = captured.policyId === r383ActiveStunAvoidance.id;
+  const isControl = captured.policyId === r382ActiveStunControl.id;
+  assert.ok(isFocus || isAvoidance || isControl,
+    'the active-stun rollout must preserve the declared R376/R382/R383 policy identities');
+  const expectedTarget = isFocus ? 'ally-paladin-2' : 'ally-paladin-3';
+  assert.equal(captured.comparison.traces.length,
+    r382ActiveStunPreparedRoot.legalActions.length,
+    'each active-stun policy must run every unchanged verified owner-root candidate');
+  for (const trace of captured.comparison.traces) {
+    const firstEnemyAttack = trace.events.find(event =>
+      event.actorId === 'enemy-paladin-1'
+        && event.skill === opponentSkill
+        && event.targetId != null);
+    assert.ok(firstEnemyAttack,
+      'each candidate continuation must contain the designated enemy response');
+    const stunnedTargetBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === 'ally-paladin-2');
+    assert.equal(stunnedTargetBefore?.stunTurns, 3,
+      'the selector must consume the current explicit own-data stun counter, not an initialized or inferred default');
+    assert.equal(firstEnemyAttack.targetId, expectedTarget,
+      isFocus
+        ? 'R382 must focus the known-active stunned target even when an unstunned target has lower HP'
+        : isAvoidance
+          ? 'R383 must exclude only the known-active stunned target and choose the lowest-HP remaining legal target'
+          : 'the paired R376 control must retain its low-HP target preference');
+  }
+}
+
+console.log(
+  'R824 active-stun Engine/Strategic Move integration passed: two mechanics worlds × three response policies preserve the unchanged verified owner candidates and complete continuation receipts; R376 selects the lower-HP unstunned ally, R382 focuses the higher-HP active-stunned ally, and R383 excludes that stunned ally while retaining a legal alternative; synthetic-only.'
+);

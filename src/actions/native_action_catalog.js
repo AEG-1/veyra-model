@@ -1125,6 +1125,177 @@ function snapshotTargetProviderResult(value, skillName) {
 
 
 
+function snapshotNativeTargetMetadata(value, skillName) {
+  const active = new WeakSet();
+  const snapshots = new WeakMap();
+  let nodeCount = 0;
+  let totalProperties = 0;
+  let totalStringLength = 0;
+  const maxNodes = 4096;
+  const maxDepth = 32;
+  const maxArrayLength = 10000;
+  const maxRecordProperties = 4096;
+  const maxTotalProperties = 16384;
+  const maxStringLength = 8192;
+  const maxTotalStringLength = 1024 * 1024;
+
+  function errorCode(path) {
+    return skillName === 'Aegis Intervention'
+      && (path === 'metadata.aegisRecipientIds'
+        || path.startsWith('metadata.aegisRecipientIds['))
+      ? 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'
+      : 'STRATEGY_TARGET_METADATA_INVALID';
+  }
+
+  function reject(path, detail) {
+    fail(errorCode(path), skillName + ' target metadata ' + path + ' ' + detail);
+  }
+
+  function copy(node, path, depth) {
+    if (node === null || typeof node === 'boolean' || typeof node === 'undefined') return node;
+    if (typeof node === 'string') {
+      if (node.length > maxStringLength) reject(path, 'exceeds the per-string length limit');
+      totalStringLength += node.length;
+      if (totalStringLength > maxTotalStringLength) reject(path, 'exceeds the aggregate string budget');
+      return node;
+    }
+    if (typeof node === 'number') {
+      if (!Number.isFinite(node)) reject(path, 'must be a finite number');
+      return node;
+    }
+    if (typeof node !== 'object') reject(path, 'must contain only own-data JSON-compatible values');
+    if (depth > maxDepth) reject(path, 'exceeds the descriptor-graph depth limit');
+    if (active.has(node)) reject(path, 'contains a cyclic data graph');
+    if (snapshots.has(node)) return snapshots.get(node);
+    nodeCount += 1;
+    if (nodeCount > maxNodes) reject(path, 'exceeds the descriptor-graph node limit');
+    active.add(node);
+
+    let isArray;
+    try {
+      isArray = Array.isArray(node);
+    } catch (_reflectionError) {
+      reject(path, 'array identity could not be inspected');
+    }
+
+    let arrayLength = null;
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+      } catch (_reflectionError) {
+        reject(path, 'array length descriptor could not be inspected');
+      }
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
+          || lengthDescriptor.value > maxArrayLength
+          || lengthDescriptor.enumerable !== false) {
+        reject(path, 'must have a bounded ordinary array length');
+      }
+      arrayLength = lengthDescriptor.value;
+    }
+
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(node);
+      keys = Reflect.ownKeys(node);
+    } catch (_reflectionError) {
+      reject(path, 'own keys or prototype could not be inspected');
+    }
+
+    if (isArray) {
+      if (keys.length > arrayLength + 1) {
+        reject(path, 'own-key count exceeds the bounded dense-array shape');
+      }
+      if (prototype !== Array.prototype || keys.length !== arrayLength + 1) {
+        reject(path, 'must be an ordinary dense array without extra properties');
+      }
+      totalProperties += keys.length;
+      if (totalProperties > maxTotalProperties) reject(path, 'exceeds the aggregate property-count budget');
+      const seen = new Set();
+      for (const key of keys) {
+        if (key === 'length') continue;
+        if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)) {
+          reject(path, 'must contain only dense numeric indexes');
+        }
+        const index = Number(key);
+        if (!Number.isSafeInteger(index) || index >= arrayLength) {
+          reject(path, 'must contain only in-range numeric indexes');
+        }
+        seen.add(index);
+      }
+      if (seen.size !== arrayLength) reject(path, 'must not contain sparse indexes');
+
+      const result = [];
+      snapshots.set(node, result);
+      for (let index = 0; index < arrayLength; index += 1) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, String(index));
+        } catch (_reflectionError) {
+          reject(path + '[' + index + ']', 'element descriptor could not be inspected');
+        }
+        if (!descriptor
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          reject(path + '[' + index + ']', 'must be an own enumerable data element');
+        }
+        result.push(copy(descriptor.value, path + '[' + index + ']', depth + 1));
+      }
+      active.delete(node);
+      return result;
+    }
+
+    if (prototype !== Object.prototype && prototype !== null) {
+      reject(path, 'record must use the ordinary Object or null prototype');
+    }
+    if (keys.length > maxRecordProperties) reject(path, 'record exceeds the per-record property-count limit');
+    totalProperties += keys.length;
+    if (totalProperties > maxTotalProperties) reject(path, 'exceeds the aggregate property-count budget');
+    const result = Object.create(prototype);
+    snapshots.set(node, result);
+    for (const key of keys) {
+      if (typeof key !== 'string') reject(path, 'record may not contain symbol-keyed fields');
+      if (key.length > maxStringLength) reject(path, 'property name exceeds the length limit');
+      totalStringLength += key.length;
+      if (totalStringLength > maxTotalStringLength) reject(path, 'exceeds the aggregate string budget');
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(node, key);
+      } catch (_reflectionError) {
+        reject(path + '.' + key, 'property descriptor could not be inspected');
+      }
+      if (!descriptor
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.enumerable !== true) {
+        reject(path + '.' + key, 'must be an own enumerable data property');
+      }
+      Object.defineProperty(result, key, {
+        value: copy(descriptor.value, path + '.' + key, depth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
+    active.delete(node);
+    return result;
+  }
+
+  const detached = copy(value, 'metadata', 0);
+  // structuredClone rejects Proxy and unsupported host objects without running
+  // their traps. The descriptor walk above has already rejected accessors, so
+  // this check cannot invoke caller getters during cloneability verification.
+  try {
+    structuredClone(value);
+  } catch (_cloneError) {
+    reject('metadata', 'must be an ordinary cloneable own-data graph');
+  }
+  return detached;
+}
+
 function validateTargetSpec(spec, skill, actor, byId, evidence) {
   const targetSpec = readOwnDataTargetRecord(
     spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
@@ -1181,21 +1352,28 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     fail('STRATEGY_TARGET_COUNT_UNBOUND', `${skill.name} may declare targetCount without explicit IDs only for a support candidate`);
   }
 
-  if (targetSpec.metadata != null && (typeof targetSpec.metadata !== 'object' || Array.isArray(targetSpec.metadata))) {
+  const metadata = targetSpec.metadata;
+  if (metadata != null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
     fail('STRATEGY_TARGET_METADATA_INVALID', `${skill.name} target metadata must be an object when supplied`);
   }
+  // Snapshot the complete nested metadata graph once. Validation and the
+  // returned targetMetadata consume only this detached value.
+  const metadataData = metadata == null
+    ? undefined
+    : snapshotNativeTargetMetadata(metadata, skill.name);
+  let normalizedAegisRecipients = null;
   if (skill.name === 'Aegis Intervention') {
-    const metadata = readOwnDataTargetRecord(
-      targetSpec.metadata, skill.name + ' target metadata', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING');
-    if (Object.keys(metadata).sort().join('|') !== 'aegisRecipientIds'
-        || !Object.prototype.hasOwnProperty.call(metadata, 'aegisRecipientIds')) {
+    if (!metadataData || typeof metadataData !== 'object' || Array.isArray(metadataData)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
-    const supplied = readOwnDataTargetArray(
-      metadata.aegisRecipientIds, 'Aegis Intervention metadata.aegisRecipientIds',
-      'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID', 2, true
-    ).map((id, index) => normalizeNativeTargetIdentity(
+    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
+        || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')
+        || !Array.isArray(metadataData.aegisRecipientIds)) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
+        'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
+    }
+    const supplied = metadataData.aegisRecipientIds.map((id, index) => normalizeNativeTargetIdentity(
       id, 'Aegis Intervention metadata.aegisRecipientIds[' + index + ']',
       'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'));
     const expected = listAegisRecipientSets([...byId.values()], actor);
@@ -1210,6 +1388,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
           actorId: String(actor.id), suppliedRecipientIds: supplied, expectedRecipientSets: expected
         });
     }
+    normalizedAegisRecipients = supplied.slice().sort();
   }
   if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} target ${targetId} is not in roster`);
   for (const id of targetIds) if (!byId.has(id)) throw new RangeError(`${skill.name} target ${id} is not in roster`);
@@ -1248,12 +1427,9 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     throw new TypeError(`${skill.name} has unsupported action kind ${skill.kind}`);
   }
 
-  const targetMetadata = targetSpec.metadata == null ? undefined : structuredClone(targetSpec.metadata);
+  const targetMetadata = metadataData;
   if (skill.name === 'Aegis Intervention' && targetMetadata) {
-    targetMetadata.aegisRecipientIds = targetMetadata.aegisRecipientIds.map((id, index) =>
-      normalizeNativeTargetIdentity(
-        id, 'Aegis Intervention target metadata recipient[' + index + ']',
-        'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID')).sort();
+    targetMetadata.aegisRecipientIds = normalizedAegisRecipients;
   }
   return {
     targetId,
