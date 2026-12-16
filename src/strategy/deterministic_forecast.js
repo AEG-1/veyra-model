@@ -283,7 +283,8 @@ function resolveDeterministicAttackPreview({
   combatants = null,
   resourceTransition = null,
   riderOutcomes = {},
-  eventKey = 'deterministic-preview'
+  eventKey = 'deterministic-preview',
+  aegisOverkillPolicy = null
 }) {
   validateUnit(attacker, 'attacker');
   validateUnit(defender, 'defender');
@@ -357,7 +358,8 @@ function resolveDeterministicAttackPreview({
     procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
     combatants: graph.combatants,
     resourceTransition,
-    riderOutcomes
+    riderOutcomes,
+    aegisOverkillPolicy
   });
 
   const forcedCrit = Boolean((sk.riders || {}).forceCrit);
@@ -389,7 +391,7 @@ function resolveDeterministicAttackPreview({
 }
 
 /** Evaluate supplied skill/target alternatives using only deterministic action resolution. */
-function evaluateDeterministicAttackOptions({ attacker, targets, skills, combatants = null, turnBonus = 1, modifiers = {}, procConfig = [], resourceTransition = null, riderOutcomes = {} }) {
+function evaluateDeterministicAttackOptions({ attacker, targets, skills, combatants = null, turnBonus = 1, modifiers = {}, procConfig = [], resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   if (!Array.isArray(targets) || targets.length === 0) throw new TypeError('targets must be a nonempty array');
   if (!Array.isArray(skills) || skills.length === 0) throw new TypeError('skills must be a nonempty array');
   const options = [];
@@ -397,7 +399,8 @@ function evaluateDeterministicAttackOptions({ attacker, targets, skills, combata
     for (const skillInput of skills) {
       const skill = typeof skillInput === 'string' ? { name: skillInput } : skillInput;
       const preview = resolveDeterministicAttackPreview({
-        attacker, defender: target, skill, combatants, turnBonus, modifiers, procConfig, resourceTransition, riderOutcomes
+        attacker, defender: target, skill, combatants, turnBonus, modifiers, procConfig, resourceTransition, riderOutcomes,
+        aegisOverkillPolicy
       });
       options.push({
         skill: preview.selectedAction.skill,

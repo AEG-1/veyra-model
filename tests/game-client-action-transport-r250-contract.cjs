@@ -6048,10 +6048,11 @@ async function main() {
     assert.equal(liveResult.decision.chosenDecisionBasis,
       'live_hypothesis_conditional_world_union_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
-    assert.equal(liveProviderCallCount, 4,
-      'the maintained Native provider runs once for the baseline and independently for each of the three mechanics worlds');
-    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, 4,
-      'each Native enumeration receives a distinct decision binding rather than reusing the baseline echo');
+    const expectedNativeProviderCalls = liveResult.decision.liveHypothesisAnalysis.worldCount + 1;
+    assert.equal(liveProviderCallCount, expectedNativeProviderCalls,
+      'the Native provider runs once for the baseline and once for each emitted mechanics scenario');
+    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, expectedNativeProviderCalls,
+      'baseline and per-world enumerations receive distinct decision bindings rather than reusing the baseline echo');
     assert.ok(liveProviderBindings.every(row => row.providerId === liveProviderBindings[0].providerId
       && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
       && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
