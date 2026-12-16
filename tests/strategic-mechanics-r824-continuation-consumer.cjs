@@ -370,7 +370,8 @@ assert.ok(
         complete: candidate.complete,
         issuedReceiptCount: candidate.issuedReceiptCount
       }))
-    } : null
+    } : null,
+    producerDiagnostics: row.producerDiagnostics ?? null
   })))
 );
 
