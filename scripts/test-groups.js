@@ -120,6 +120,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/strategic-mechanics-r824-continuation-consumer.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
+    'tests/opponent-policy-engine-full-dimension-scale-r824.cjs',
     'tests/opponent-policy-r377-component-identity-contract.cjs',
     'tests/opponent-policy-engine-revive-response-r824.cjs',
     'tests/opponent-policy-engine-poison-bloom-r824.cjs',
