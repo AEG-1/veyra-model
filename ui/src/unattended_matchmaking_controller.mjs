@@ -73,6 +73,7 @@ export function createUnattendedMatchmakingController({
   let inFlightGeneration = null;
   let abortController = null;
   let pending = null;
+  let matchedMatchId = null;
   let status = adapterAvailable ? 'disabled' : 'adapter_unavailable';
   let queueState = 'not_observed';
   let lastErrorCode = null;
@@ -155,7 +156,19 @@ export function createUnattendedMatchmakingController({
       if (!enabled || generation !== expectedGeneration) return null;
       status = 'adapter_error';
       lastErrorCode = 'MATCHMAKING_ADAPTER_CALL_FAILED';
-      lastRequestOutcome = args.requestId ? 'ambiguous' : lastRequestOutcome;
+      if (typeof args.requestId === 'string') {
+        const operation = name === 'joinQueue' ? 'join'
+          : name === 'startMatch' ? 'start' : pending?.operation;
+        if (operation) {
+          pending = Object.freeze({
+            operation,
+            requestId: args.requestId,
+            matchId: typeof args.matchId === 'string' ? args.matchId : null
+          });
+          status = 'ambiguous_reconciliation_required';
+          lastRequestOutcome = 'ambiguous';
+        }
+      }
       return null;
     }
   }
@@ -187,12 +200,14 @@ export function createUnattendedMatchmakingController({
     if (operation === 'join') {
       if (result.status === 'queued') {
         pending = null;
+        matchedMatchId = null;
         status = 'queued';
         lastRequestOutcome = 'accepted';
         return;
       }
       if (result.status === 'matched' && result.matchId) {
         pending = null;
+        matchedMatchId = result.matchId;
         queueState = 'matched';
         status = 'matched';
         lastRequestOutcome = 'accepted';
@@ -201,6 +216,7 @@ export function createUnattendedMatchmakingController({
     } else if (operation === 'start') {
       if (result.status === 'started' || result.status === 'in_match') {
         pending = null;
+        matchedMatchId = null;
         status = 'in_match';
         queueState = 'in_match';
         lastRequestOutcome = 'accepted';
@@ -209,6 +225,7 @@ export function createUnattendedMatchmakingController({
     } else if (operation === 'reconcile') {
       if (result.status === 'not_applied') {
         pending = null;
+        matchedMatchId = matchId || null;
         status = matchId ? 'matched' : 'idle';
         queueState = status;
         lastRequestOutcome = 'not_applied';
@@ -216,6 +233,7 @@ export function createUnattendedMatchmakingController({
       }
       if (result.status === 'queued') {
         pending = null;
+        matchedMatchId = null;
         status = 'queued';
         queueState = 'queued';
         lastRequestOutcome = 'reconciled';
@@ -223,6 +241,7 @@ export function createUnattendedMatchmakingController({
       }
       if (result.status === 'matched' && result.matchId) {
         pending = null;
+        matchedMatchId = result.matchId;
         status = 'matched';
         queueState = 'matched';
         lastRequestOutcome = 'reconciled';
@@ -230,6 +249,7 @@ export function createUnattendedMatchmakingController({
       }
       if (result.status === 'started' || result.status === 'in_match') {
         pending = null;
+        matchedMatchId = null;
         status = 'in_match';
         queueState = 'in_match';
         lastRequestOutcome = 'reconciled';
@@ -297,6 +317,10 @@ export function createUnattendedMatchmakingController({
         await reconcilePending(expectedGeneration);
         return true;
       }
+      if (status === 'matched' && matchedMatchId) {
+        await startMatch(matchedMatchId, expectedGeneration);
+        return true;
+      }
       status = 'checking_queue';
       publish();
       const observed = await invoke('readStatus', {}, expectedGeneration);
@@ -311,6 +335,7 @@ export function createUnattendedMatchmakingController({
         lastRequestOutcome = 'not_sent';
       } else if (observed.status === 'matched' && observed.matchId) {
         status = 'matched';
+        matchedMatchId = observed.matchId;
         await startMatch(observed.matchId, expectedGeneration);
       } else if (observed.status === 'in_match' || observed.status === 'started') {
         status = 'in_match';
