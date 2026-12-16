@@ -17,6 +17,7 @@ on:
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/candidate-continuation-feature-provider-r419.cjs
       - tests/strategic-multiworld-r824-consumer-r558.cjs
+      - tests/strategic-observable-hypothesis-scenario-r267.cjs
       - tests/candidate-continuation-model-selection-r419.cjs
       - tests/engine-selfplay-wpr-root-matrix-r419.cjs
       - tests/wpr-model-inference-contract.cjs
@@ -62,6 +63,7 @@ on:
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/candidate-continuation-feature-provider-r419.cjs
       - tests/strategic-multiworld-r824-consumer-r558.cjs
+      - tests/strategic-observable-hypothesis-scenario-r267.cjs
       - tests/candidate-continuation-model-selection-r419.cjs
       - tests/engine-selfplay-wpr-root-matrix-r419.cjs
       - tests/wpr-model-inference-contract.cjs

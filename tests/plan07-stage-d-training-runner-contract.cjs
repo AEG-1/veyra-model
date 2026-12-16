@@ -86,6 +86,15 @@ for (const sourcePath of R419_LOCKED_SOURCE_PATHS) {
   assert.match(proposedLock.sourceSha256[sourcePath] || '', /^[a-f0-9]{64}$/,
     sourcePath + ' must be covered by the exact preregistered source identity');
 }
+const R267_LOCKED_SOURCE_PATHS = Object.freeze([
+  'src/strategy/live_hypothesis_decision.js',
+  'src/strategy/policy_runtime.js',
+  'tests/strategic-observable-hypothesis-scenario-r267.cjs',
+]);
+for (const sourcePath of R267_LOCKED_SOURCE_PATHS) {
+  assert.match(proposedLock.sourceSha256[sourcePath] || '', /^[a-f0-9]{64}$/,
+    sourcePath + ' must be covered by exact Stage D preregistration');
+}
 const r173SimulatorIdentityManifest = require('../data/r173_simulator_identity.json');
 assert.equal(
   proposedLock.sourceSha256['src/strategy/strategic_counterfactual_runner.js'],

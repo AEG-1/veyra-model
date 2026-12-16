@@ -1755,6 +1755,143 @@ assert.equal(baseline.initialState[0].side, 'ally',
   assert.equal(liveRanking.liveSubmissionAuthorized, false);
   assert.equal(liveRanking.recommendation.status,
     'conditional_live_candidate_in_incomplete_hypothesis_set');
+  // A mechanics alternative can create an additional supported action in one
+  // world without mutating the caller-verified current action set. The union
+  // reports its presence and score range, but does not claim absence means
+  // server illegality or allow a derived-only action to become the live choice.
+  const worldSpecificOrders = [];
+  const rootVerifiedActions = [legalActions[1]];
+  const providerIdentity = {
+    schema: 'veyra.live_mechanics_world_candidate_provider_identity.r267.v1',
+    id: 'r267-test-engine-world-candidate-provider',
+    version: '1.0.0',
+    configSha256: 'f'.repeat(64)
+  };
+  const worldSpecific = policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ initialState, actorId: worldActorId, scenario }) => {
+      assert.equal(worldActorId, actorId);
+      assert.deepEqual(initialState.map(unit => unit.id).sort(), ['assassin-1', 'paladin-1']);
+      const activePoisonWorld = scenario.hypothesisTrace.some(row => row.optionId === 'active');
+      const actions = activePoisonWorld
+        ? [legalActions[1], legalActions[0]]
+        : [legalActions[1]];
+      return {
+        schema: 'veyra.live_mechanics_world_candidate_set.r267.v1',
+        candidateDomain: 'maintained_engine_supported_subset',
+        complete: true,
+        evidence: 'Synthetic contract fixture: complete enumeration of the declared supported candidate subset only.',
+        evidenceClass: activePoisonWorld ? 'simulator_assumption' : 'observed_context',
+        evidenceRefs: ['fixture://r267/world-specific-candidate-set'],
+        providerIdentity,
+        coverage: {
+          completenessScope: 'maintained_engine_supported_subset',
+          enumerationStatus: 'complete',
+          unresolvedMechanics: []
+        },
+        actions
+      };
+    }
+  });
+  worldSpecificOrders.push(...worldSpecific.worldCandidateSets.map(row => row.candidateCount));
+  assert.deepEqual(worldSpecificOrders, [1, 1, 2],
+    'the maintained Engine consumer must enumerate one candidate in two worlds and an additional candidate in the active-Poison world');
+  assert.equal(worldSpecific.rootCandidateSetUnchanged, true);
+  assert.equal(worldSpecific.candidateSetUnchangedAcrossWorlds, false);
+  assert.equal(worldSpecific.rootCandidateCount, 1);
+  assert.equal(worldSpecific.candidateUnionCount, 2);
+  assert.equal(worldSpecific.worldCandidateSetsComplete, true);
+  assert.equal(worldSpecific.probabilitiesAssigned, false);
+  assert.equal(worldSpecific.liveSubmissionAuthorized, false);
+  assert.equal(worldSpecific.sourceDecisionBinding.actorId, actorId);
+  assert.equal(worldSpecific.sourceDecisionBinding.rootCandidateCount, 1);
+  assert.match(worldSpecific.sourceDecisionBinding.rootStateSha256, /^[a-f0-9]{64}$/);
+  assert.match(worldSpecific.sourceDecisionBinding.rootCandidateSetSha256, /^[a-f0-9]{64}$/);
+  const derivedVenom = worldSpecific.rankedCandidates.find(row => row.action.skill === 'Venom Rend');
+  const sourceSlash = worldSpecific.rankedCandidates.find(row => row.action.skill === 'Slash');
+  assert.ok(derivedVenom);
+  assert.equal(derivedVenom.rootVerified, false,
+    'a world-derived candidate cannot be promoted into the caller-verified root set');
+  assert.equal(derivedVenom.presentWorldCount, 1);
+  assert.equal(derivedVenom.scoredWorldCount, 1);
+  assert.equal(derivedVenom.worstCaseScore, null,
+    'a score from only one of three worlds is not a global worst case');
+  assert.deepEqual(
+    derivedVenom.presenceByWorld.map(row => row.availabilityStatus),
+    [
+      'not_returned_in_supported_engine_subset',
+      'not_returned_in_supported_engine_subset',
+      'present_in_maintained_engine_supported_subset'
+    ]
+  );
+  assert.ok(sourceSlash.rootVerified);
+  assert.equal(sourceSlash.robustlyAvailableAndScoredInEveryWorld, true);
+  assert.equal(worldSpecific.recommendation.candidateHandle, 'candidate:0',
+    'only the robust union leader that is already in the root verified action set can be conditionally recommended');
+  assert.equal(worldSpecific.recommendation.liveSubmissionAuthorized, false);
+
+  // Incomplete per-world candidate enumeration converts absence into unknown
+  // and suppresses any robust recommendation, even when a known subset scores.
+  const incompleteWorldSpecific = policyRuntime.chooseMechanicsMoveAcrossHypotheses({
+    hypothesisSet: liveSet,
+    state: { combatants: baselineState },
+    actorId,
+    legalActions: rootVerifiedActions,
+    luckSamples: 0,
+    worldLegalActionsProvider: ({ scenario }) => {
+      const incomplete = scenario.hypothesisTrace.some(row => row.optionId === 'expired');
+      return {
+        schema: 'veyra.live_mechanics_world_candidate_set.r267.v1',
+        candidateDomain: 'maintained_engine_supported_subset',
+        complete: !incomplete,
+        evidence: 'Synthetic contract fixture with one deliberately incomplete world enumeration.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://r267/incomplete-world-candidate-set'],
+        providerIdentity,
+        coverage: {
+          completenessScope: 'maintained_engine_supported_subset',
+          enumerationStatus: incomplete ? 'incomplete' : 'complete',
+          unresolvedMechanics: incomplete ? ['candidate-enumeration-tail'] : []
+        },
+        actions: [legalActions[1]]
+      };
+    }
+  });
+  assert.equal(incompleteWorldSpecific.worldCandidateSetsComplete, false);
+  assert.equal(incompleteWorldSpecific.recommendation.status,
+    'withheld_incomplete_world_candidate_enumeration');
+  assert.equal(incompleteWorldSpecific.recommendation.candidateHandle, null);
+  assert.equal(incompleteWorldSpecific.rankedCandidates[0].worstCaseScore, null);
+  assert.equal(incompleteWorldSpecific.liveSubmissionAuthorized, false);
+
+  assert.throws(() => LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    actorId,
+    legalActions: rootVerifiedActions,
+    scoreScenario: ({ legalActions: worldActions }) => policyRuntime.chooseMechanicsMove({
+      state: { combatants: baselineState }, actorId, legalActions: worldActions, luckSamples: 0
+    }),
+    worldLegalActionsProvider: ({ initialState, actorId: worldActorId }) => ({
+      schema: 'veyra.live_mechanics_world_candidate_set.r267.v1',
+      candidateDomain: 'maintained_engine_supported_subset',
+      complete: true,
+      evidence: 'Wrong-actor negative control.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['fixture://r267/wrong-actor'],
+      providerIdentity,
+      coverage: { completenessScope: 'maintained_engine_supported_subset',
+        enumerationStatus: 'complete', unresolvedMechanics: [] },
+      actions: [{ ...legalActions[1], actorId: 'different-actor' }]
+    })
+  }), error => error.code === 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_ACTOR_MISMATCH',
+  'the per-world enumerator must not substitute another actor or account');
+  assert.equal(liveSet.scenarios[0].initialState.find(unit => unit.id === actorId).hp,
+    baselineState.find(unit => unit.id === actorId).hp,
+    'world candidate enumeration must not mutate the source hypothesis set or root state');
 }
 
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
