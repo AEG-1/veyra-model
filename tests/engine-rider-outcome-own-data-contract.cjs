@@ -510,7 +510,18 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     defender.burnDamagePenaltyActive = true;
     defender.burnActionPending = false;
     assertNativeMechanicRejected('zero-clock active Burn penalty', [actor, defender], action,
-      'burnActionPending', 'incoherent_burn_lifecycle_tuple');
+      'burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-mechanic-pending-long-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-pending-long-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    defender.burnTurns = 2;
+    defender.burnDamagePenaltyActive = true;
+    defender.burnActionPending = true;
+    assertNativeMechanicRejected('pending Burn with multiple turns remaining',
+      [actor, defender], action, 'burnActionPending', 'inconsistent_burn_lifecycle_tuple');
   }
 
   // These Engine-valid Burn states must remain admissible: a zero-clock
@@ -518,7 +529,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   // pending final action, and a cleansed positive clock.
   for (const [label, state] of [
     ['terminal-pending', { burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true }],
-    ['live-pending', { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true }],
+    ['live-pending', { burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: true }],
     ['cleansed-clock', { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }]
   ]) {
     const actor = makeNativeCombatant('native-mechanic-valid-attacker-' + label, 'ally');

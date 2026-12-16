@@ -869,9 +869,13 @@ function validateNativeMechanicState(roster) {
       const turns = values.burnTurns;
       const penaltyActive = values.burnDamagePenaltyActive;
       const actionPending = values.burnActionPending;
-      if ((turns === 0 && penaltyActive === true)
-          || (actionPending === true && penaltyActive !== (turns > 0))) {
-        nativeMechanicStateFailure('burnActionPending', 'incoherent_burn_lifecycle_tuple');
+      if (turns === 0 && penaltyActive === true) {
+        nativeMechanicStateFailure('burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+      }
+      const validPendingBurnTuple = (turns === 0 && penaltyActive === false)
+        || (turns === 1 && penaltyActive === true);
+      if (actionPending === true && !validPendingBurnTuple) {
+        nativeMechanicStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
       }
     } else if (sourceStates) {
       for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
