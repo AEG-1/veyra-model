@@ -334,7 +334,14 @@ const omittedCandidate = result.ranking.rankedCandidates.find(row =>
 assert.ok(omittedCandidate, 'the mechanics candidate union must retain a candidate present in only one mechanics world');
 assert.equal(omittedCandidate.availabilityByWorld.length, 2);
 assert.equal(omittedCandidate.availabilityByWorld[0].status, 'available');
+assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.legalityStatus,
+  'engine_projected_mechanics_hypothesis_not_server_authenticated');
+assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.targetDisposition.status, 'eligible');
 assert.equal(omittedCandidate.availabilityByWorld[1].status, 'not_available');
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+  'TEST_MECHANICS_WORLD_CANDIDATE_GATE');
 assert.equal(omittedCandidate.worstCaseScore, null,
   'a world-specific candidate cannot receive an all-world maximin score');
 
