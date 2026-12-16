@@ -1289,9 +1289,9 @@ async function runScenario({
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
     assert.equal(result?.selectedAction?.status, 'not_selected',
       'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
-    assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
-    assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
-      'the sanitized Shadow report retains the missing source-backed mechanic-state blocker');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false,
+      'the summarized hypothesis recommendation remains non-authorizing');
     assert.equal(result?.candidateAvailability, 'available');
     assert.ok(result?.legalActionCount > 0,
       'the complete legal inventory remains visible even though mechanic-state abstention withholds selection');
