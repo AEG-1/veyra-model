@@ -203,7 +203,7 @@ function trainModel(
     ...row,
     excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
       ...excluded,
-      unresolvedScenarioIds: excluded.unresolvedScenarioIds.slice(0, 1)
+      unresolvedScenarioIds: []
     }))
   }));
   assert.throws(() => Learning.trainActionValueModel({
@@ -215,6 +215,44 @@ function trainModel(
     candidateSetMode: 'known_subset_diagnostic'
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'an exclusion must bind unknown outcomes for every paired scenario');
+
+  const duplicateScenario = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [
+        excluded.unresolvedScenarioIds[0],
+        { ...excluded.unresolvedScenarioIds[0] }
+      ]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateScenario,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate unresolved scenario records cannot be counted twice');
+
+  const nonSkillRows = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      skillName: null
+    }))
+  }));
+  const nonSkillModel = Learning.trainActionValueModel({
+    rows: nonSkillRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(nonSkillModel.excludedCandidateOutcomeCount, rows.length,
+    'native actions without a skill name remain identifiable by their action ID');
 
   const overlap = rows.map(row => ({
     ...row,
