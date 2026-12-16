@@ -3102,10 +3102,11 @@ assert.ok(r382ActiveStunWorlds.every(world => {
     && alternate?.alive === true && alternate.hp === 250000 && alternate.stunTurns === 0;
 }), 'each paired active-stun mechanics world must preserve the same explicit status and target ordering');
 
+// Use dyn_low rather than sticky st_low so each decision recomputes from current HP. Seed 38244 avoids dyn_low's 7.5% tie/noise branch for all plies in this 32-ply fixture.
 const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-dynamic-low-active-stun-control',
   version: 'r376-dyn-low-active-stun-control-v1',
-  seed: 38201,
+  seed: 38244,
   profiles: {
     'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
   },
@@ -3113,7 +3114,7 @@ const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
 });
 const r382ActiveStunFocus = Ensemble.createR382StunFocusPolicyDescriptor({
   id: 'r824-r382-dynamic-low-active-stun-focus',
-  seed: 38201,
+  seed: 38244,
   profiles: {
     'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
   },
@@ -3121,7 +3122,7 @@ const r382ActiveStunFocus = Ensemble.createR382StunFocusPolicyDescriptor({
 });
 const r383ActiveStunAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
   id: 'r824-r383-dynamic-low-active-stun-avoidance',
-  seed: 38201,
+  seed: 38244,
   profiles: {
     'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
   },
