@@ -995,7 +995,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     };
   }
 
-  const clericBaselineProvider = createClericHealProvider(true);
+  const clericBaselineProvider = createClericHealProvider(false);
   const clericBaselineLegalActions = Runner.prepareCounterfactualRootDecision({
     scenario: clericScenario,
     legalActionsProvider: clericBaselineProvider,
@@ -1101,6 +1101,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   assert.ok(excludedHeal);
   assert.equal(availableHeal.status, 'available');
   assert.equal(availableHeal.candidateDisposition.skillStatus, 'available');
+  assert.equal(availableHeal.candidateDisposition.candidateOrigin, 'hypothesis_generated_candidate');
+  assert.equal(availableHeal.candidateDisposition.candidateDerivedFromHypothesis, true);
   assert.equal(availableHeal.candidateDisposition.targetDisposition.status, 'eligible',
     'Heal target disposition must use the R173-validated living same-side partition, not attack target coverage');
   assert.equal(excludedHeal.status, 'not_available');
