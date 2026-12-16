@@ -32,6 +32,7 @@ const CONTEXT_KEYS = new Set([
   'beliefProviderIdentity',
   'worldInventory',
   'decisionCursor',
+  'decisionPointIdentity',
   'rolloutOptions'
 ]);
 
@@ -147,6 +148,34 @@ function normalizeCursor(value) {
     turnNo: cursor.turnNo,
     actionIndex: cursor.actionIndex,
     eventOrder: cursor.eventOrder
+  });
+}
+
+function normalizeDecisionPointIdentity(value) {
+  const point = ownDataRecord(value, 'decisionPointIdentity', new Set([
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ]), [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ]);
+  if (point.schema !== Ensemble.DECISION_POINT_SCHEMA
+      || typeof point.actorId !== 'string' || !point.actorId.trim()
+      || !['ally', 'enemy'].includes(point.side)
+      || !/^[a-f0-9]{64}$/i.test(point.rootStateSha256)
+      || !/^[a-f0-9]{64}$/i.test(point.candidateSetSha256)
+      || !Number.isSafeInteger(point.candidateCount)
+      || point.candidateCount < 1 || point.candidateCount > 256) {
+    throw new TypeError('decisionPointIdentity does not match the maintained R824 decision-point schema');
+  }
+  return Object.freeze({
+    schema: point.schema,
+    actorId: point.actorId,
+    side: point.side,
+    decisionCursor: normalizeCursor(point.decisionCursor),
+    rootStateSha256: point.rootStateSha256.toLowerCase(),
+    candidateSetSha256: point.candidateSetSha256.toLowerCase(),
+    candidateCount: point.candidateCount
   });
 }
 
@@ -266,6 +295,13 @@ function normalizeContext(value, label) {
     label + '.beliefProviderIdentity', ['id', 'version', 'configSha256', 'sourceSha256']);
   const worldInventory = normalizeWorldInventory(context.worldInventory ?? { complete: false });
   const decisionCursor = normalizeCursor(context.decisionCursor);
+  const decisionPointIdentity = context.decisionPointIdentity == null
+    ? null : normalizeDecisionPointIdentity(context.decisionPointIdentity);
+  if (decisionPointIdentity
+      && Runner.hashJson(decisionPointIdentity.decisionCursor) !== Runner.hashJson(decisionCursor)) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_CURSOR_MISMATCH',
+      label + '.decisionPointIdentity does not match the supplied exclusive decision cursor');
+  }
   const rolloutOptions = normalizeRolloutOptions(context.rolloutOptions);
   return {
     worlds,
@@ -275,6 +311,7 @@ function normalizeContext(value, label) {
     beliefProviderIdentity,
     worldInventory,
     decisionCursor,
+    decisionPointIdentity,
     rolloutOptions
   };
 }
@@ -399,8 +436,8 @@ function orderedCandidateIdentityMatches(left, right) {
   return true;
 }
 
-function buildDecisionPointIdentity(preflight, decisionCursor) {
-  return Object.freeze({
+function buildDecisionPointIdentity(preflight, decisionCursor, sourceIdentity = null) {
+  const derived = {
     schema: Ensemble.DECISION_POINT_SCHEMA,
     actorId: preflight.actorId,
     side: preflight.side,
@@ -408,7 +445,17 @@ function buildDecisionPointIdentity(preflight, decisionCursor) {
     rootStateSha256: preflight.decisionStateSha256,
     candidateSetSha256: Runner.hashJson(preflight.legalActions),
     candidateCount: preflight.legalActions.length
-  });
+  };
+  if (sourceIdentity == null) return Object.freeze(derived);
+  if (sourceIdentity.actorId !== preflight.actorId
+      || sourceIdentity.side !== preflight.side
+      || sourceIdentity.candidateSetSha256 !== derived.candidateSetSha256
+      || sourceIdentity.candidateCount !== derived.candidateCount
+      || Runner.hashJson(sourceIdentity.decisionCursor) !== Runner.hashJson(decisionCursor)) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_POINT_MISMATCH',
+      'the authenticated source decision point must bind this mechanics-world root actor, exact candidate list and cursor');
+  }
+  return sourceIdentity;
 }
 
 function candidateRowsForMatrix(evaluation, candidateCount) {
@@ -499,6 +546,8 @@ function evaluateMechanicsWorldWithR824({
   context,
   preflight,
   decisionCursor,
+  sourceDecisionPointIdentity,
+  mechanicsScenarioId,
   actorId,
   worldIndex,
   legalActions,
@@ -515,13 +564,20 @@ function evaluateMechanicsWorldWithR824({
     fail('STRATEGIC_R824_MATRIX_BUDGET_INCOMPLETE',
       'rolloutOptions.maxTotalBranches cannot cover every candidate in every world-policy cell');
   }
-  const decisionPointIdentity = buildDecisionPointIdentity(preflight, decisionCursor);
+  const hasSourceWorlds = context.worlds.some(world => world.scenario.syntheticOnly !== true);
+  if (hasSourceWorlds && sourceDecisionPointIdentity == null) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_POINT_REQUIRED',
+      'source-backed mechanics worlds require an authenticated per-mechanics-world decisionPointIdentity');
+  }
+  const decisionPointIdentity = buildDecisionPointIdentity(
+    preflight, decisionCursor, sourceDecisionPointIdentity
+  );
   for (const [index, world] of context.worlds.entries()) {
     if (world.scenario.syntheticOnly !== true) {
       if (!world.decisionPointIdentity
           || Runner.hashJson(world.decisionPointIdentity) !== Runner.hashJson(decisionPointIdentity)) {
         fail('STRATEGIC_R824_SOURCE_DECISION_POINT_MISMATCH',
-          'source-backed actor-state worlds must bind the exact mechanics-world prepared decision point');
+          'source-backed actor-state worlds must bind the exact authenticated mechanics-world decision point');
       }
     }
   }
@@ -565,7 +621,7 @@ function evaluateMechanicsWorldWithR824({
     rankedActions,
     diagnostics: {
       worldIndex,
-      scenarioId: String(worldIndex),
+      scenarioId: String(mechanicsScenarioId),
       status: unresolvedRootCandidateCount > 0
         ? 'withheld_unresolved_root_candidate_outcomes'
         : candidateMatrix.gridComplete && candidateMatrix.receiptGridComplete
@@ -694,6 +750,8 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         context: prepared.context,
         preflight: prepared.preflight,
         decisionCursor: prepared.context.decisionCursor,
+        sourceDecisionPointIdentity: prepared.context.decisionPointIdentity,
+        mechanicsScenarioId: prepared.scenarioId,
         actorId,
         worldIndex,
         legalActions,
