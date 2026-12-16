@@ -190,7 +190,7 @@ function build(records) {
   assert.equal(ledgerSet.counts.tokenSnapshotPairs, 1,
     'the multi-match aggregate counts adjacent snapshot pairs, not actor transitions');
   assert.equal(ledgerSet.counts.observedTokenBalanceDeltas, 3);
-  assert.equal(ledgerSet.matches['7001'].counts.actorTransitions, 3);
+  assert.equal(ledgerSet.matches['7001'].tokenBalanceReconciliation.counts.actorTransitions, 3);
   assert.equal(turnCycleBundle.tickLedger.tokenBalanceReconciliation.transitions.length, 3,
     'R439 retains the R430 token reconciliation within its capture turn-cycle bundle');
   assert.equal(turnCycleBundle.tickLedger.counts.tokenSnapshotPairs, 1);
