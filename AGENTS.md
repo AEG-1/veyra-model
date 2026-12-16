@@ -14,7 +14,7 @@ Do not preload full issue histories, docs/, repository trees or generated audits
 
 - The game has mechanics whether or not the client exposes every rule as a named field. Use logs, before/after state, event sequences, formulas, historical patterns, actor/target/skill context and matching actor-specific profile/loadout evidence to build the best model.
 - Separate observations, deterministic derivations, hypotheses and unknowns. Never substitute another actor's values, a global default or zero for missing evidence.
-- When explanations remain plausible, implement bounded alternatives and compare them on the same starting state and verified own-action set. Report conditional results or robust rankings when probabilities are not calibrated; scenario counts are not probabilities.
+- When explanations remain plausible, implement bounded alternatives from the same starting state; each world may derive its own candidate set, availability and consequences. Compare candidate possibilities across worlds and report conditional results or robust rankings when probabilities are not calibrated; scenario counts are not probabilities.
 - Missing server proof for an inferred mechanic is not a reason to stop research, Engine work, simulation, forecasts or conditional rankings. Integrate useful mechanics into the maintained Engine and real consumers rather than leaving them in docs or offline experiments.
 - An operation is blocked only by a prerequisite that the Plan or canonical issue makes mandatory. Apply a hold only to the dependent operation; keep independent work moving.
 
@@ -43,7 +43,7 @@ Do not preload full issue histories, docs/, repository trees or generated audits
 - **Operational authority remains separate:** a mechanics hypothesis cannot fabricate the authenticated account/principal, ownership of the fresh current turn, an actual server permission flag, credentials/CSRF material, request identity, safe transport or the right to act for a teammate/opponent. Independently verify those facts before a live write; if one is missing or ambiguous, hold that write, not offline or hypothesis-driven model development. Server acceptance/rejection plus fresh-state reconciliation is evidence for updating the mechanic model, not a reason to blind-retry.
 - Never use unauthorized private-state access to populate an opponent profile. Preserve observed-versus-inferred provenance and decision-time cutoffs.
 - Do not require owner approval for research, implementation, Engine integration, training runs, model selection, calibration, untouched confirmation, qualification checks or release preparation. Freeze each data split and protocol automatically from versioned inputs and exact digests; enforce one-way data access and report unsupported/under-sampled cells as NOT_QUALIFIED or NOT_RUN rather than inventing evidence. The sole owner decision is at the end: ACCEPT the exact qualified model/package for release, or RETURN it for more training and evaluation. No separate activation approval follows acceptance.
-- Account identity, same-response own-turn state, actual server permissions, request identity, transport safety, privacy and kill-switch checks remain mandatory machine-enforced conditions. These are not discretionary owner gates; they are not inferred from game-mechanic hypotheses.
+- These operational safeguards are machine-enforced, not discretionary owner gates; they do not create approval checkpoints for research, modeling or development.
 
 ## Engineering discipline
 
