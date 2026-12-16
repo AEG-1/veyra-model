@@ -709,6 +709,112 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   return [event];
 }
 
+const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
+  chaosMarks: 'nonnegative_safe_integer',
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean'
+});
+
+function nativeMechanicStateFailure(field, reason) {
+  const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
+  error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function validateNativeMechanicState(roster) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      nativeMechanicStateFailure('roster', 'unit_not_record');
+    }
+
+    let descriptors;
+    try {
+      descriptors = Object.getOwnPropertyDescriptors(unit);
+    } catch (_reflectionError) {
+      nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+
+    const values = Object.create(null);
+    const knownness = Object.create(null);
+    for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
+      const descriptor = descriptors[field];
+      if (!descriptor) nativeMechanicStateFailure(field, 'missing_own_data');
+      if (!descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        nativeMechanicStateFailure(field, 'accessor_or_non_enumerable');
+      }
+      const value = descriptor.value;
+      if (valueType === 'boolean') {
+        if (typeof value !== 'boolean') nativeMechanicStateFailure(field, 'invalid_value');
+        knownness[field] = value ? 'boolean_true' : 'boolean_false';
+      } else {
+        if (!Number.isSafeInteger(value) || value < 0) {
+          nativeMechanicStateFailure(field, 'invalid_value');
+        }
+        knownness[field] = value === 0 ? 'number_zero' : 'number_positive';
+      }
+      values[field] = value;
+    }
+
+    // R246's sidecar is an explicit provenance claim. When supplied, it must
+    // be a plain own-data string map and every Native mechanic value must
+    // agree with its source-knownness tag. Missing/unknown/mismatched tags are
+    // not converted into zero/false defaults.
+    const sourceDescriptor = descriptors.sourceFieldStates;
+    if (sourceDescriptor) {
+      if (!sourceDescriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')) {
+        nativeMechanicStateFailure('sourceFieldStates', 'accessor_or_non_enumerable');
+      }
+      const sourceStates = sourceDescriptor.value;
+      if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
+      }
+      let sourcePrototype;
+      let sourceDescriptors;
+      let sourceKeys;
+      try {
+        sourcePrototype = Object.getPrototypeOf(sourceStates);
+        sourceDescriptors = Object.getOwnPropertyDescriptors(sourceStates);
+        sourceKeys = Reflect.ownKeys(sourceDescriptors);
+      } catch (_reflectionError) {
+        nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+      }
+      if (sourcePrototype !== Object.prototype && sourcePrototype !== null) {
+        nativeMechanicStateFailure('sourceFieldStates', 'invalid_prototype');
+      }
+      for (const key of sourceKeys) {
+        const descriptor = sourceDescriptors[key];
+        if (typeof key !== 'string' || !descriptor.enumerable
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || typeof descriptor.value !== 'string') {
+          nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+        }
+      }
+      for (const field of Object.keys(NATIVE_MECHANIC_STATE_FIELDS)) {
+        const stateDescriptor = sourceDescriptors[field];
+        if (!stateDescriptor) nativeMechanicStateFailure(field, 'source_state_missing');
+        if (stateDescriptor.value !== knownness[field]) {
+          nativeMechanicStateFailure(field, 'source_state_mismatch');
+        }
+      }
+    }
+
+    const turns = values.burnTurns;
+    const penaltyActive = values.burnDamagePenaltyActive;
+    const actionPending = values.burnActionPending;
+    if ((turns === 0 && penaltyActive === true)
+        || (actionPending === true && penaltyActive !== (turns > 0))) {
+      nativeMechanicStateFailure('burnActionPending', 'incoherent_burn_lifecycle_tuple');
+    }
+  }
+}
+
 function readNativeActionRiderOutcomes(action) {
   const fail = reason => {
     const error = new TypeError(
@@ -794,6 +900,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
     action = actionSnapshot;
+    validateNativeMechanicState(rosterInput);
     const detachedRoster = structuredClone(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
