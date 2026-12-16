@@ -10,7 +10,12 @@
  * owns the same-origin GET-only transport and requires the locked kernel.
  */
 (function installVeyraShadowUserscript(root) {
-  const INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';
+  // The stable key survives build-version changes. The version-specific
+  // alias preserves the public test/diagnostic handle used by the R508 build.
+  const INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER__';
+  const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';
+  const INSTALL_VERSION = '0.0.0-r508-shadow';
+  const INSTALL_MARKER_KEYS = Object.freeze([INSTALL_KEY, VERSIONED_INSTALL_KEY]);
   const PAGE_ORIGIN = 'https://demonicscans.org';
   const BATTLE_PATH = '/pvp_battle.php';
 
@@ -77,7 +82,55 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
-  if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
+  function removeInstallMarkers(installed) {
+    for (const key of INSTALL_MARKER_KEYS) {
+      try {
+        const descriptor = Object.getOwnPropertyDescriptor(root, key);
+        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            && descriptor.value === installed) {
+          delete root[key];
+        }
+      } catch (_) { /* best-effort cleanup; a retained marker keeps duplicate installs blocked */ }
+    }
+  }
+
+  function registerInstallMarkers(installed) {
+    try {
+      // Never overwrite a marker that appeared after the startup preflight.
+      for (const key of INSTALL_MARKER_KEYS) {
+        if (Object.getOwnPropertyDescriptor(root, key)) return false;
+      }
+      for (const key of INSTALL_MARKER_KEYS) {
+        Object.defineProperty(root, key, {
+          value: installed,
+          configurable: true,
+          enumerable: false,
+          writable: false
+        });
+      }
+      return true;
+    } catch (_) {
+      removeInstallMarkers(installed);
+      return false;
+    }
+  }
+
+  // A page global is not an authenticated lifecycle capability. Do not call
+  // methods on any previous marker, even when it advertises a lower version.
+  // Re-execution in the same page realm is idempotent; normal userscript
+  // upgrades take effect on navigation, which creates a fresh realm.
+  function hasInstallMarker() {
+    for (const key of INSTALL_MARKER_KEYS) {
+      try {
+        if (Object.getOwnPropertyDescriptor(root, key)) return true;
+      } catch (_) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (hasInstallMarker()) return;
 
   const doc = root.document;
   if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
@@ -104,6 +157,7 @@
 
     let destroyed = false;
     const installed = Object.freeze({
+      version: INSTALL_VERSION,
       getStatus() {
         return Object.freeze({
           status: 'bootstrap_error',
@@ -122,21 +176,14 @@
         destroyed = true;
         mountRoot.remove();
         try {
-          if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
+          removeInstallMarkers(installed);
         } catch (_) { /* leave an inert duplicate guard */ }
         return true;
       }
     });
-    try {
-      Object.defineProperty(root, INSTALL_KEY, {
-        value: installed,
-        configurable: true,
-        enumerable: false,
-        writable: false
-      });
-    } catch (_) {
-      // The static alert is still useful on a non-extensible page global even
-      // when no controller/duplicate-install handle can safely be registered.
+    if (!registerInstallMarkers(installed)) {
+      // The static alert remains useful when either singleton marker cannot
+      // be installed; any partial marker has already been removed.
       return null;
     }
     return installed;
@@ -457,6 +504,7 @@
   }
 
   const installed = Object.freeze({
+    version: INSTALL_VERSION,
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
     startUnattendedMatchmaking() {
@@ -469,25 +517,14 @@
       if (destroyed) return false;
       destroyed = true;
       cleanupMountedResources();
-      try {
-        if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
-      } catch (_) { /* leave an inert duplicate guard */ }
+      removeInstallMarkers(installed);
       return true;
     }
   });
-  try {
-    Object.defineProperty(root, INSTALL_KEY, {
-      value: installed,
-      configurable: true,
-      enumerable: false,
-      writable: false
-    });
-  } catch (_) {
+  if (!registerInstallMarkers(installed)) {
     destroyed = true;
     cleanupMountedResources();
-    try {
-      if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
-    } catch (_) {}
+    removeInstallMarkers(installed);
     try { showBootstrapFailure('VEYRA_BOOTSTRAP_INSTALL_REGISTRATION_FAILED'); } catch (_) {}
     return;
   }
