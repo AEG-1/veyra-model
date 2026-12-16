@@ -361,6 +361,27 @@ function meetsWprFitFloors(rows) {
     counts
   };
 }
+function validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack) {
+  const trainingClusters = training?.source?.rootClusterManifest?.splitManifest?.trainingClusters;
+  const selectionClusters = selectionReceipt?.rootClusterManifest?.splitManifest?.modelSelectionClusters;
+  const validClusterSet = rows => Array.isArray(rows)
+    && rows.length === 12
+    && rows.every(value => typeof value === 'string' && value.trim().length > 0)
+    && new Set(rows).size === 12;
+  if (!validClusterSet(trainingClusters) || !validClusterSet(selectionClusters)) {
+    fail('training and model-selection receipts must each bind twelve distinct root clusters',
+      'R495_ROOT_CLUSTER_MATRIX_INVALID');
+  }
+  const trainingSet = new Set(trainingClusters);
+  if (selectionClusters.some(cluster => trainingSet.has(cluster))) {
+    fail('training and model-selection root clusters must be disjoint before calibration is reserved or generated',
+      'R495_ROOT_PARTITION_OVERLAP');
+  }
+  return {
+    trainingClusters: trainingClusters.slice().sort(),
+    selectionClusters: selectionClusters.slice().sort()
+  };
+}
 function validateCalibrationSeedInventory(seedManifest, lock, training, selectionPlan, selectionReceipt, Stack) {
   if (!isRecord(seedManifest) || !Array.isArray(seedManifest.seeds)
       || seedManifest.rootGeneratorVersion !== ROOT_GENERATOR_VERSION
@@ -384,8 +405,8 @@ function validateCalibrationSeedInventory(seedManifest, lock, training, selectio
   }
   const manifestById = new Map(seedManifest.seeds.map(row => [row.seedId, row]));
   const plannedSelectionIds = selectionPlan.modelSelectionSeeds.map(row => row.seedId).sort();
-  const selectedClusters = selectionReceipt.rootClusterManifest.splitManifest.modelSelectionClusters;
-  if (plannedSelectionIds.length !== 12 || selectedClusters.length !== 12
+  validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
+  if (plannedSelectionIds.length !== 12
       || selectionPlan.modelSelectionSeeds.some(row =>
         manifestById.get(row.seedId)?.splitPartition !== 'model_selection'
         || manifestById.get(row.seedId)?.seed !== row.seed)
@@ -513,7 +534,9 @@ function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, S
       || selectionReceipt.calibrationPartitionAccessed !== false
       || selectionReceipt.finalTestPartitionAccessed !== false
       || selectionReceipt.qualificationEligible !== false
+      || selectionReceipt.actionSelectionQualified !== false
       || selectionReceipt.actionSubmissionEnabled !== false
+      || frozenSelectionPlan.selectionRunnerCommit !== selectionReceipt.selectionRunnerCommit
       || selectionReceipt.modelSelectionSeedCount !== 12
       || selectionReceipt.rootClusterManifest?.splitManifest?.modelSelectionClusters?.length !== 12
       || selectionReceipt.rootClusterManifest?.splitManifest?.calibrationClusters?.length !== 0
@@ -619,6 +642,10 @@ function validateAttemptMarker(marker, plan, Stack = loadModules()) {
   return true;
 }
 function makeCalibrationRootBundle(calibrationSeeds, activeCells, training, selectionReceipt, Stack) {
+  // Reject every checkable upstream partition conflict before generating even
+  // the first calibration source root. A one-shot reservation must not be
+  // burned by a training/model-selection overlap that is already knowable.
+  const upstreamPartitions = validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
   const sourceRoots = calibrationSeeds.map(row =>
     Stack.RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: ROOT_GENERATOR_VERSION }));
   if (sourceRoots.length !== 12 || sourceRoots.some(root =>
@@ -671,8 +698,8 @@ function makeCalibrationRootBundle(calibrationSeeds, activeCells, training, sele
       roots
     });
   }
-  const trainingClusters = training.source.rootClusterManifest.splitManifest.trainingClusters.slice().sort();
-  const selectionClusters = selectionReceipt.rootClusterManifest.splitManifest.modelSelectionClusters.slice().sort();
+  const trainingClusters = upstreamPartitions.trainingClusters;
+  const selectionClusters = upstreamPartitions.selectionClusters;
   const calibrationClusters = sourceRoots.map(root => root.clusterId).sort();
   if (trainingClusters.length !== 12 || selectionClusters.length !== 12
       || calibrationClusters.length !== 12 || new Set(calibrationClusters).size !== 12) {
@@ -1299,6 +1326,34 @@ function calibratePolicyGroup(record, selectedGroupReceipt, trainingRows, calibr
     qualification: 'development_cross_fitted_calibration_only_not_qualified'
   };
 }
+function summarizeBlockedMatches(blockedMatches) {
+  if (!Array.isArray(blockedMatches)) {
+    fail('self-play blocked-match diagnostics must be an array', 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+  }
+  const entries = blockedMatches.map(row => {
+    if (!isRecord(row)) {
+      fail('self-play blocked-match diagnostic must be an object', 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+    }
+    return {
+      scenarioId: requireText(row.scenarioId, 'blockedMatch.scenarioId'),
+      initialStateCluster: requireText(row.initialStateCluster, 'blockedMatch.initialStateCluster'),
+      code: requireText(row.code, 'blockedMatch.code'),
+      message: requireText(row.message, 'blockedMatch.message')
+    };
+  }).sort((left, right) =>
+    left.code.localeCompare(right.code)
+      || left.initialStateCluster.localeCompare(right.initialStateCluster)
+      || left.scenarioId.localeCompare(right.scenarioId));
+  const reasonCounts = {};
+  for (const entry of entries) {
+    reasonCounts[entry.code] = (reasonCounts[entry.code] || 0) + 1;
+  }
+  return {
+    count: entries.length,
+    reasonCounts,
+    entries
+  };
+}
 function executeCalibration(training, lock, selectionPlan, selectionReceipt, plan, marker,
   outputPath, api, Stack = loadModules()) {
   const frozenPlan = validateCalibrationPlan(plan, training, lock, selectionPlan, selectionReceipt, Stack);
@@ -1348,7 +1403,10 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
         matchMode: cellSummary.matchMode,
         disposition: 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE',
         calibrationRootCount: 0,
-        tournament: { scheduledPairCount: 0, completedPairCount: 0, blockedPairCount: 0 },
+        tournament: {
+          scheduledPairCount: 0, completedPairCount: 0, blockedPairCount: 0,
+          blockedReasonCounts: {}, blockedMatches: []
+        },
         policyGroups: cellSummary.policyGroups
       });
       continue;
@@ -1377,8 +1435,9 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
       sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
       populationRootReceiptSha256: scenario.populationRootReceiptSha256
     }]));
+    const blockedDiagnostics = summarizeBlockedMatches(tournament.blockedMatches);
     const completeTournament = tournament.pairs.length === 12
-      && tournament.blockedMatches.length === 0
+      && blockedDiagnostics.count === 0
       && tournament.pairs.every(pair => pair.games?.length === 2);
     const policyResults = [];
     for (const record of records) {
@@ -1409,7 +1468,9 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
           policyKey: record.plan.policyKey,
           policyIdentity: record.plan.policyIdentity,
           disposition: 'NOT_QUALIFIED_INCOMPLETE_CALIBRATION_TOURNAMENT',
-          blocker: ['CALIBRATION_TOURNAMENT_DID_NOT_COMPLETE_ALL_TWELVE_ROOT_PAIRS'],
+          blocker: blockedDiagnostics.count
+            ? [...new Set(blockedDiagnostics.entries.map(row => row.code))]
+            : ['CALIBRATION_TOURNAMENT_DID_NOT_COMPLETE_ALL_TWELVE_ROOT_PAIRS'],
           tournament: {
             scheduledPairCount: tournament.pairs.length + tournament.blockedMatches.length,
             completedPairCount: tournament.pairs.length,
@@ -1460,9 +1521,11 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
       calibrationRootClusters: scenarios.map(row => row.initialStateCluster).sort(),
       calibrationRootManifestCell: rootBundle.rootClusterManifest.cells.find(row => row.cellKey === cellSummary.cellKey),
       tournament: {
-        scheduledPairCount: tournament.pairs.length + tournament.blockedMatches.length,
+        scheduledPairCount: tournament.pairs.length + blockedDiagnostics.count,
         completedPairCount: tournament.pairs.length,
-        blockedPairCount: tournament.blockedMatches.length
+        blockedPairCount: blockedDiagnostics.count,
+        blockedReasonCounts: blockedDiagnostics.reasonCounts,
+        blockedMatches: blockedDiagnostics.entries
       },
       policyGroups: policyResults
     });
@@ -1589,7 +1652,8 @@ function main(argv = process.argv.slice(2)) {
 
 module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
-  loadModules, validateCalibrationSeedInventory, countOutcomes, meetsWprFitFloors,
+  loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
+  countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
   selectedGroupRecords, buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
