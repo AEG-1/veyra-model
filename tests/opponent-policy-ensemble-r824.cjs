@@ -14,6 +14,7 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const MultiWorldQuality = require('../training/evaluation/strategic_multiworld_quality.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 
 // Preserve strict R376 posterior input validation and restore semantics while
@@ -1636,12 +1637,325 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   assert.equal(r380EngineObservedPolicyDifference, true,
     'the R380 rollout must diverge from first_legal when public health fraction differs from provider order');
 
-  // Route the producer-issued R380 matrix through the maintained Strategic
-  // Move consumer, preserving the exact verified root candidates and evidence
-  // limits rather than stopping at the ensemble output.
-  // Strategic Move consumes producer-issued candidate-binding envelopes in
-  // the maintained R558 consumer contract suite; this test owns the R824
-  // response-policy/Engine continuation contract only.
+  // Exercise the maintained R824 -> R558 boundary with real Engine output:
+  // cells, terminal digests, receipts and the planner utility identity all
+  // come from runOpponentPolicyEnsembleWithCandidateSetBinding above. Only
+  // the independent reference scorer and outer planner summary are test
+  // adapters; no producer identity or cell is hand-authored.
+  assert.equal(
+    r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
+    runner.terminalUtilityEvaluatorSourceSha256
+  );
+  assert.equal(
+    r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.configSha256,
+    runner.hashJson(runner.TERMINAL_UTILITY_SCALE)
+  );
+  assert.match(
+    r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
+    /^[a-f0-9]{64}$/
+  );
+  const terminalStateSourceModule = global.__require('src/core/terminal_state.js');
+  const expectedTerminalSourceDescriptor = terminalStateSourceModule.TERMINAL_STATE_EVALUATOR_SOURCE
+    || Object.freeze({
+      schema: 'veyra.core.terminal_state_evaluator_source.predicate_only_legacy.v1',
+      evaluateTerminalState: terminalStateSourceModule.evaluateTerminalState.toString()
+    });
+  assert.deepEqual(runner.terminalStateEvaluatorSourceDescriptor,
+    expectedTerminalSourceDescriptor,
+    'R173 must bind the exact maintained terminal-state source descriptor');
+  assert.deepEqual(runner.terminalUtilityEvaluatorSourceDescriptor.terminalPredicateEvaluatorSource,
+    expectedTerminalSourceDescriptor,
+    'terminal helper identity must be included inside the R173 utility source digest');
+  assert.equal(runner.terminalUtilityEvaluatorSourceSha256,
+    runner.hashJson(runner.terminalUtilityEvaluatorSourceDescriptor),
+    'the published R173 utility digest must hash its complete source descriptor');
+  if (terminalStateSourceModule.TERMINAL_STATE_EVALUATOR_SOURCE) {
+    for (const field of ['terminalInputError', 'readTerminalOwnData',
+      'snapshotTerminalCombatants', 'evaluateTerminalState']) {
+      assert.equal(typeof expectedTerminalSourceDescriptor[field], 'string');
+      assert.ok(expectedTerminalSourceDescriptor[field].length > 0);
+    }
+    assert.ok(expectedTerminalSourceDescriptor.evaluateTerminalState.includes('readTerminalOwnData'));
+    assert.ok(expectedTerminalSourceDescriptor.snapshotTerminalCombatants.includes('readTerminalOwnData'));
+  }
+  const changedTerminalHelperSource = {
+    ...expectedTerminalSourceDescriptor,
+    snapshotTerminalCombatants: expectedTerminalSourceDescriptor.snapshotTerminalCombatants
+      + '\\n// helper-only source change'
+  };
+  const changedTerminalUtilityDescriptor = {
+    ...runner.terminalUtilityEvaluatorSourceDescriptor,
+    terminalPredicateEvaluatorSource: changedTerminalHelperSource
+  };
+  assert.notEqual(runner.hashJson(changedTerminalUtilityDescriptor),
+    runner.terminalUtilityEvaluatorSourceSha256,
+    'a helper-only terminal implementation change must invalidate the R173 utility source identity');
+  assert.equal(runner.mapKnownTerminalOutcomeToUtility({
+    outcomeKnown: true, winnerSide: 'ally', draw: false
+  }, 'ally'), runner.TERMINAL_UTILITY_SCALE.win);
+  assert.equal(runner.mapKnownTerminalOutcomeToUtility({
+    outcomeKnown: true, winnerSide: 'enemy', draw: false
+  }, 'ally'), runner.TERMINAL_UTILITY_SCALE.loss);
+  assert.equal(runner.mapKnownTerminalOutcomeToUtility({
+    outcomeKnown: true, winnerSide: 'draw', draw: true
+  }, 'ally'), runner.TERMINAL_UTILITY_SCALE.confirmedDraw);
+  assert.equal(runner.mapKnownTerminalOutcomeToUtility({
+    outcomeKnown: false, winnerSide: null, draw: null
+  }, 'ally'), null);
+  assert.throws(() => runner.mapKnownTerminalOutcomeToUtility({
+    outcomeKnown: true, winnerSide: 'draw', draw: false
+  }, 'ally'), /consistent known win\/loss\/draw tuple/);
+  const r380IssuedReceipts = r380EngineEvaluation.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+  assert.ok(r380IssuedReceipts.length > 0,
+    'the real Engine fixture must issue continuation receipts for identity propagation coverage');
+  assert.ok(r380EngineEvaluation.evaluation.worldCells.every(cell =>
+    cell.utilityEvaluatorIdentity.sourceSha256
+      === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256
+      && cell.candidateOutcomes.every(row => row.continuationReceipt === null
+        || row.continuationReceipt.utilityEvaluatorIdentity.sourceSha256
+          === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256)
+  ), 'the genuine utility implementation identity must survive cells and every issued simulator continuation receipt');
+  assert.ok(r380IssuedReceipts.every(receipt =>
+    receipt.utilityEvaluatorIdentity.sourceSha256
+      === r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256));
+
+  const r380ReferenceScale = Object.freeze({ loss: -1, confirmedDraw: 0, win: 1 });
+  function r380ReferenceUtilityFromTrace(trace, perspectiveSide) {
+    const terminal = trace.events.slice().reverse().find(event => event.type === 'terminal');
+    if (!terminal || terminal.outcomeKnown !== true) {
+      throw new Error('independent R380 test reference requires a known terminal event');
+    }
+    if (terminal.draw === true || terminal.winnerSide === 'draw') {
+      return r380ReferenceScale.confirmedDraw;
+    }
+    return terminal.winnerSide === perspectiveSide
+      ? r380ReferenceScale.win : r380ReferenceScale.loss;
+  }
+  const r380ReferenceIdentity = {
+    id: 'r380-independent-terminal-trace-reference',
+    version: '1.0.0',
+    configSha256: runner.hashJson(r380ReferenceScale),
+    sourceSha256: runner.hashJson(r380ReferenceUtilityFromTrace.toString())
+  };
+  assert.notEqual(r380ReferenceIdentity.sourceSha256,
+    r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
+    'the reference evaluator must have an independently hashed implementation');
+
+  const r380Evaluation = r380EngineEvaluation.evaluation;
+  const r380PlannerIdentity = r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity;
+  const r380CandidateCount = r380Evaluation.decisionPoint.candidateCount;
+  const r380QualityAggregates = Array.from({ length: r380CandidateCount }, (_, candidateIndex) => ({
+    candidateHandle: 'candidate:' + candidateIndex,
+    candidateIndex,
+    worstCaseUtility: Infinity,
+    bestCaseUtility: -Infinity,
+    worstCaseRegret: -Infinity,
+    rankRange: { best: Infinity, worst: -Infinity }
+  }));
+  const r380ReferenceCells = [];
+  const r380ComparisonRunsByCell = new Map(r380EngineCapturedRuns.map(run =>
+    [run.scenarioId + '|' + run.policyId, run]));
+  for (const cell of r380Evaluation.worldCells) {
+    const utilities = cell.candidateOutcomes.map(row => row.utility);
+    const bestUtility = Math.max(...utilities);
+    const ranks = utilities.map(value => 1 + utilities.filter(other => other > value).length);
+    for (let candidateIndex = 0; candidateIndex < r380CandidateCount; candidateIndex += 1) {
+      const aggregate = r380QualityAggregates[candidateIndex];
+      aggregate.worstCaseUtility = Math.min(aggregate.worstCaseUtility, utilities[candidateIndex]);
+      aggregate.bestCaseUtility = Math.max(aggregate.bestCaseUtility, utilities[candidateIndex]);
+      aggregate.worstCaseRegret = Math.max(aggregate.worstCaseRegret,
+        bestUtility - utilities[candidateIndex]);
+      aggregate.rankRange.best = Math.min(aggregate.rankRange.best, ranks[candidateIndex]);
+      aggregate.rankRange.worst = Math.max(aggregate.rankRange.worst, ranks[candidateIndex]);
+    }
+    const scenarioIndex = cell.worldId === 'r380-engine-world-standard' ? 0 : 1;
+    const scenario = r380EngineScenarios[scenarioIndex];
+    const run = r380ComparisonRunsByCell.get(scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id);
+    assert.ok(run, 'every real R824 output cell must have its original R173 trace set');
+    const candidateReferences = cell.candidateOutcomes.map((outcome, candidateIndex) => {
+      const trace = run.comparison.traces[candidateIndex];
+      const utility = r380ReferenceUtilityFromTrace(trace, r380Evaluation.decisionPoint.side);
+      const finalAllies = trace.finalState.filter(unit => unit.side === 'ally'
+        && unit.slotVacant !== true);
+      const defeatedAllies = finalAllies.filter(unit => unit.alive !== true || Number(unit.hp) <= 0).length;
+      return {
+        candidateHandle: outcome.candidateHandle,
+        utility,
+        finalStateSha256: outcome.finalStateSha256,
+        trajectorySha256: outcome.trajectorySha256,
+        tacticalRiskScore: finalAllies.length === 0 ? 0 : defeatedAllies / finalAllies.length,
+        criticalFailure: utility === r380ReferenceScale.loss
+      };
+    });
+    r380ReferenceCells.push({
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      evidenceClass: cell.evidenceClass,
+      evidenceRef: cell.evidenceRef,
+      evidenceSha256: cell.evidenceSha256,
+      knownnessSha256: cell.knownnessSha256,
+      beliefProviderIdentity: cell.beliefProviderIdentity,
+      decisionCursor: cell.decisionCursor,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      simulatorIdentity: cell.simulatorIdentity,
+      referenceEvaluatorIdentity: r380ReferenceIdentity,
+      horizonPlies: cell.horizonPlies,
+      candidateReferences
+    });
+  }
+  r380QualityAggregates.sort((left, right) =>
+    right.worstCaseUtility - left.worstCaseUtility
+    || left.worstCaseRegret - right.worstCaseRegret
+    || left.rankRange.worst - right.rankRange.worst
+    || left.candidateIndex - right.candidateIndex);
+  const r380First = r380QualityAggregates[0];
+  const r380Second = r380QualityAggregates[1];
+  const r380UniqueLeader = !r380Second
+    || r380First.worstCaseUtility !== r380Second.worstCaseUtility
+    || r380First.worstCaseRegret !== r380Second.worstCaseRegret
+    || r380First.rankRange.worst !== r380Second.rankRange.worst;
+  const r380ChosenHandle = r380UniqueLeader ? r380First.candidateHandle : null;
+  const r380DecisionPoint = r380Evaluation.decisionPoint;
+  const r380MultiWorldEvaluation = r380Evaluation; // exact maintained R824 v3 producer envelope
+  const r380PlannerResult = {
+    decisionPointIdentity: r380DecisionPoint,
+    multiWorldPlanner: {
+      schema: MultiWorldQuality.PLANNER_SCHEMA,
+      chosenCandidateHandle: r380ChosenHandle,
+      aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+      probabilitiesAssigned: false,
+      worldInventoryComplete: false,
+      stateWorldCount: new Set(r380Evaluation.worldCells.map(cell => cell.worldId)).size,
+      opponentPolicyCount: new Set(r380Evaluation.worldCells.map(cell => cell.opponentPolicyIdentity.id)).size,
+      completedCellCount: r380Evaluation.coverage.completedCellCount,
+      expectedCellCount: r380Evaluation.coverage.expectedCellCount,
+      candidateOutcomeCount: r380Evaluation.worldCells.reduce((sum, cell) =>
+        sum + cell.candidateOutcomes.length, 0),
+      gridComplete: r380Evaluation.coverage.gridComplete,
+      missingCellKeys: r380Evaluation.coverage.missingCellKeys,
+      horizonPlies: r380Evaluation.worldCells[0].horizonPlies,
+      beliefProviderIdentity: r380Evaluation.worldCells[0].beliefProviderIdentity,
+      simulatorIdentity: r380Evaluation.worldCells[0].simulatorIdentity,
+      utilityEvaluatorIdentity: r380PlannerIdentity,
+      recommendation: {
+        status: r380UniqueLeader
+          ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
+        candidateHandle: r380ChosenHandle,
+        liveSubmissionAuthorized: false,
+        qualification: 'research_consumer_unqualified'
+      }
+    },
+    reports: r380QualityAggregates.map(aggregate => ({
+      action: r380EngineRootCandidates[aggregate.candidateIndex],
+      decisionScore: aggregate.worstCaseUtility,
+      multiWorld: aggregate
+    })),
+    chosenAction: r380ChosenHandle === null
+      ? null : r380EngineRootCandidates[r380First.candidateIndex]
+  };
+  function r380BaselineScore(candidateIndex, candidateCount) {
+    return candidateCount - candidateIndex;
+  }
+  function r380AblationScore(utility, candidateIndex) {
+    return utility - candidateIndex * 0.01;
+  }
+  const r380BaselineIdentity = {
+    id: 'r380-one-ply-reference-blind-baseline',
+    version: '1.0.0',
+    configSha256: runner.hashJson({ method: 'reverse_candidate_order_score' }),
+    sourceSha256: runner.hashJson(r380BaselineScore.toString())
+  };
+  const r380AblationIdentity = {
+    id: 'r380-terminal-utility-feature-ablation',
+    version: '1.0.0',
+    configSha256: runner.hashJson({ removed: ['terminal_outcome_utility_feature'] }),
+    sourceSha256: runner.hashJson(r380AblationScore.toString())
+  };
+  const r380ComparisonEvaluations = [
+    {
+      schema: MultiWorldQuality.COMPARISON_SCHEMA,
+      kind: 'baseline',
+      id: r380BaselineIdentity.id,
+      evaluatorIdentity: r380BaselineIdentity,
+      ablationOf: null,
+      removedFeatureGroups: [],
+      decisionPoint: r380DecisionPoint,
+      worldCells: r380Evaluation.worldCells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        evidenceClass: cell.evidenceClass,
+        evidenceRef: cell.evidenceRef,
+        evidenceSha256: cell.evidenceSha256,
+        knownnessSha256: cell.knownnessSha256,
+        beliefProviderIdentity: cell.beliefProviderIdentity,
+        decisionCursor: cell.decisionCursor,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        simulatorIdentity: cell.simulatorIdentity,
+        horizonPlies: 1,
+        candidateScores: cell.candidateOutcomes.map((outcome, candidateIndex) => ({
+          candidateHandle: outcome.candidateHandle,
+          score: r380BaselineScore(candidateIndex, r380CandidateCount)
+        }))
+      }))
+    },
+    {
+      schema: MultiWorldQuality.COMPARISON_SCHEMA,
+      kind: 'ablation',
+      id: r380AblationIdentity.id,
+      evaluatorIdentity: r380AblationIdentity,
+      ablationOf: r380PlannerIdentity,
+      removedFeatureGroups: ['terminal_outcome_utility_feature'],
+      decisionPoint: r380DecisionPoint,
+      worldCells: r380Evaluation.worldCells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        evidenceClass: cell.evidenceClass,
+        evidenceRef: cell.evidenceRef,
+        evidenceSha256: cell.evidenceSha256,
+        knownnessSha256: cell.knownnessSha256,
+        beliefProviderIdentity: cell.beliefProviderIdentity,
+        decisionCursor: cell.decisionCursor,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        simulatorIdentity: cell.simulatorIdentity,
+        horizonPlies: cell.horizonPlies,
+        candidateScores: cell.candidateOutcomes.map((outcome, candidateIndex) => ({
+          candidateHandle: outcome.candidateHandle,
+          score: r380AblationScore(outcome.utility, candidateIndex),
+          finalStateSha256: outcome.finalStateSha256,
+          trajectorySha256: outcome.trajectorySha256
+        }))
+      }))
+    }
+  ];
+  const r380QualityResult = MultiWorldQuality.evaluateStrategicMultiWorldQuality({
+    plannerResult: r380PlannerResult,
+    multiWorldEvaluation: r380MultiWorldEvaluation,
+    referenceEvaluation: {
+      schema: MultiWorldQuality.REFERENCE_SCHEMA,
+      decisionPoint: r380DecisionPoint,
+      coverage: r380Evaluation.coverage,
+      referenceEvaluatorIdentity: r380ReferenceIdentity,
+      worldCells: r380ReferenceCells
+    },
+    comparisonEvaluations: r380ComparisonEvaluations,
+    k: 3
+  });
+  assert.equal(r380QualityResult.status, 'complete_conditional_quality_evaluation');
+  assert.equal(r380QualityResult.evidenceClass, 'synthetic_contract_fixture');
+  assert.equal(r380QualityResult.planner.utilityEvaluatorIdentity.sourceSha256,
+    r380PlannerIdentity.sourceSha256);
+  assert.equal(r380QualityResult.independentReferenceEvaluatorIdentity.sourceSha256,
+    r380ReferenceIdentity.sourceSha256);
+  assert.ok([
+    'evaluated',
+    'reference_robust_tie',
+    'evaluated_choice_withheld'
+  ].includes(r380QualityResult.robustChoiceAssessment.status));
+  assert.equal(r380QualityResult.planner.utilityEvaluatorIdentity.sourceSha256,
+    r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
+    'R558 quality must consume the exact utility source identity emitted by the maintained R824 producer');
+
 
 
 assert.equal(typeof Ensemble.isSimulatorCreatedContinuationReceipt, 'function',
@@ -2979,6 +3293,73 @@ cellResultCacheMaxBytes: 1048576
   assert.equal(pageThree.diagnostics.performance.schedule.newCellCount, 0);
   assert.equal(pageThree.diagnostics.performance.schedule.nextCursor, null);
   assert.equal(pageThree.diagnostics.performance.schedule.exhausted, true);
+
+
+  // Utility implementation identity is part of the schedule/resume/cache
+  // key. A changed evaluator must never reuse cells or simulator receipts
+  // computed under the prior implementation, even when worlds, policies,
+  // simulator and rollout configuration are identical.
+  const utilityIdentityWorlds = worlds.map((world, index) => ({
+    ...world,
+    worldId: 'utility-source-cache-world-' + index,
+    evidenceRef: 'fixture://utility-source-cache-world-' + index
+  }));
+  const originalUtilitySourceSha256 = runner.terminalUtilityEvaluatorSourceSha256;
+  const alternateUtilitySourceSha256 = DIGEST('f');
+  const utilityCacheOptions = {
+    worlds: utilityIdentityWorlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 8,
+    cellResultCacheMaxBytes: 4194304
+  };
+  try {
+    const utilityCacheOriginal = Ensemble.runOpponentPolicyEnsemble(utilityCacheOptions);
+    assert.equal(utilityCacheOriginal.diagnostics.performance.cellResultCache.hits, 0);
+    assert.equal(utilityCacheOriginal.diagnostics.performance.cellResultCache.misses, 2);
+    assert.ok(utilityCacheOriginal.diagnostics.performance.schedule.nextCursor,
+      'the original utility schedule must retain a resumable cursor');
+    assert.ok(utilityCacheOriginal.evaluation.worldCells.every(cell =>
+      cell.utilityEvaluatorIdentity.sourceSha256 === originalUtilitySourceSha256));
+    const originalUtilityReceipts = utilityCacheOriginal.evaluation.worldCells.flatMap(cell =>
+      cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+    assert.ok(originalUtilityReceipts.length > 0);
+    assert.ok(originalUtilityReceipts.every(receipt =>
+      receipt.utilityEvaluatorIdentity.sourceSha256 === originalUtilitySourceSha256));
+
+    runner.terminalUtilityEvaluatorSourceSha256 = alternateUtilitySourceSha256;
+    const utilityCacheChanged = Ensemble.runOpponentPolicyEnsemble(utilityCacheOptions);
+    assert.equal(utilityCacheChanged.diagnostics.performance.cellResultCache.hits, 0,
+      'a changed terminal-utility source identity must invalidate every previously cached cell');
+    assert.equal(utilityCacheChanged.diagnostics.performance.cellResultCache.misses, 2);
+    assert.ok(utilityCacheChanged.diagnostics.performance.schedule.nextCursor);
+    assert.ok(utilityCacheChanged.evaluation.worldCells.every(cell =>
+      cell.utilityEvaluatorIdentity.sourceSha256 === alternateUtilitySourceSha256));
+    const changedUtilityReceipts = utilityCacheChanged.evaluation.worldCells.flatMap(cell =>
+      cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+    assert.equal(changedUtilityReceipts.length, originalUtilityReceipts.length);
+    assert.ok(changedUtilityReceipts.every(receipt =>
+      receipt.utilityEvaluatorIdentity.sourceSha256 === alternateUtilitySourceSha256),
+    'every newly issued continuation receipt must carry the changed utility implementation identity');
+
+    assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+      ...utilityCacheOptions,
+      resumeCursor: utilityCacheOriginal.diagnostics.performance.schedule.nextCursor
+    }), error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+    'a resume cursor from a prior terminal-utility implementation must not resume the changed schedule');
+  } finally {
+    runner.terminalUtilityEvaluatorSourceSha256 = originalUtilitySourceSha256;
+  }
 
   const pagedCells = [...pageOne.evaluation.worldCells,
     ...pageTwoReplay.evaluation.worldCells, ...pageThree.evaluation.worldCells];

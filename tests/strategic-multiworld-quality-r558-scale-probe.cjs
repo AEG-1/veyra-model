@@ -64,7 +64,10 @@ function makeWorkload({ candidateCount, worldCount, policyCount, horizonPlies = 
     configSha256: sha({ horizonPlies, implementation: 'synthetic rollout descriptor' }),
     sourceSha256: sha('synthetic simulator fixture; not a production source identity')
   };
+  // This scale probe exercises the original R558 v2 planner contract.
+  // Implementation-source binding belongs to the R824 v3 producer schema.
   const utilityEvaluatorIdentity = identity('r558-scale-planner-utility', 2, false);
+  assert.equal(Object.hasOwn(utilityEvaluatorIdentity, 'sourceSha256'), false);
   const referenceEvaluatorIdentity = identity('r558-scale-independent-reference', 3, true);
   const baselineEvaluatorIdentity = identity('r558-scale-one-ply-baseline', 4, true);
   const ablationEvaluatorIdentity = identity('r558-scale-policy-feature-ablation', 5, true);
