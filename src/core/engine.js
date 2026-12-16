@@ -12,7 +12,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   applyTaunt,
-  cleanseBurnDamagePenalty, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
+  cleanseBurnDamagePenalty, mirrorAegisCounter, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
@@ -1191,13 +1191,58 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // skill defaults. Require an explicit, identity-bound observation from the
   // caller rather than inventing a proc chance or recipient.
   riderOutcomes = snapshotRiderOutcomes(riderOutcomes);
-  const unsupportedOutcomeKeys = Object.keys(riderOutcomes).filter(key => !['radiantGuardReduction', 'divineBarrierShield', 'radiantGuardShield', 'sacredOathShield', 'aegisProtection', 'heavenMercy', 'bloodFrenzyRetaliation', 'blessedRecoveryCleanse', 'blessedRecovery', 'spellbreakerCut'].includes(key));
+  const unsupportedOutcomeKeys = Object.keys(riderOutcomes).filter(key => !['radiantGuardReduction', 'divineBarrierShield', 'radiantGuardShield', 'sacredOathShield', 'aegisProtection', 'heavenMercy', 'bloodFrenzyRetaliation', 'blessedRecoveryCleanse', 'blessedRecovery', 'spellbreakerCut', 'mirrorAegisCounter'].includes(key));
   if (unsupportedOutcomeKeys.length) {
     const error = new Error(`Unsupported explicit rider outcome(s): ${unsupportedOutcomeKeys.join(', ')}`);
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
   const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
+  const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
+    ? riderOutcomes.mirrorAegisCounter : null;
+  if (hasMirrorAegisCounterOutcome) {
+    const fields = [
+      'applicationPhase', 'assumption', 'balancedDamageBase', 'counterOwnerId',
+      'counterRecipientId', 'evidenceClass', 'hypothesisId', 'outgoingMultiplier',
+      'schema', 'targetDamageTakenMultiplier', 'triggerRule'
+    ];
+    const outcomeKeys = mirrorAegisCounterOutcome && typeof mirrorAegisCounterOutcome === 'object'
+      && !Array.isArray(mirrorAegisCounterOutcome)
+      ? Object.keys(mirrorAegisCounterOutcome).sort() : [];
+    const supportedTriggerRules = [
+      'any_positive_incoming_attack', 'positive_shield_absorption', 'positive_hp_damage'
+    ];
+    const supportedApplicationPhases = ['after_primary_hit', 'after_retaliation'];
+    const numericFields = [
+      'balancedDamageBase', 'outgoingMultiplier', 'targetDamageTakenMultiplier'
+    ];
+    const identityIsBound = typeof mirrorAegisCounterOutcome?.counterOwnerId === 'string'
+      && mirrorAegisCounterOutcome.counterOwnerId === String(defender.id)
+      && typeof mirrorAegisCounterOutcome?.counterRecipientId === 'string'
+      && mirrorAegisCounterOutcome.counterRecipientId === String(attacker.id);
+    const hasValidNumericInputs = numericFields.every(field =>
+      typeof mirrorAegisCounterOutcome?.[field] === 'number'
+      && Number.isFinite(mirrorAegisCounterOutcome[field])
+      && mirrorAegisCounterOutcome[field] >= 0);
+    if (Object.keys(riderOutcomes).sort().join('|') !== 'mirrorAegisCounter'
+        || outcomeKeys.join('|') !== fields.join('|')
+        || mirrorAegisCounterOutcome.schema !== 'veyra.mirror_aegis.counter_hypothesis.v1'
+        || mirrorAegisCounterOutcome.evidenceClass !== 'simulator_assumption'
+        || typeof mirrorAegisCounterOutcome.hypothesisId !== 'string'
+        || !mirrorAegisCounterOutcome.hypothesisId.trim()
+        || mirrorAegisCounterOutcome.hypothesisId.length > 256
+        || typeof mirrorAegisCounterOutcome.assumption !== 'string'
+        || !mirrorAegisCounterOutcome.assumption.trim()
+        || mirrorAegisCounterOutcome.assumption.length > 2048
+        || !supportedTriggerRules.includes(mirrorAegisCounterOutcome.triggerRule)
+        || !supportedApplicationPhases.includes(mirrorAegisCounterOutcome.applicationPhase)
+        || !identityIsBound || !hasValidNumericInputs) {
+      const error = new TypeError('Mirror Aegis requires one exact identity-bound, unweighted trigger/timing hypothesis with explicit formula operands');
+      error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_HYPOTHESIS_INVALID';
+      throw error;
+    }
+  }
   const hasBlessedRecoveryCleanse = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecoveryCleanse');
   const blessedRecoveryCleanse = hasBlessedRecoveryCleanse ? riderOutcomes.blessedRecoveryCleanse : null;
   const hasBlessedRecoveryOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecovery');
@@ -2016,10 +2061,105 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     previewAttackerAfterExchange.hp = afterCost;
     previewAttackerAfterExchange.alive = afterCost > 0;
   }
+  let mirrorAegisCounterPlan = null;
+  if (hasMirrorAegisCounterOutcome) {
+    const mirrorTargetPreview = cloneCombatantSnapshot(targetBeforeHitPreview);
+    const mirrorIncomingPreview = applyDamage(mirrorTargetPreview, evaded ? 0 : targetDamageInputPreflight, {
+      ignoreShield: !!sk.pierce,
+      source: attackerRead.id || 'attacker',
+      tag: sk.name || 'attack_preflight'
+    });
+    const triggerObservation = {
+      input: mirrorIncomingPreview.input,
+      blocked: mirrorIncomingPreview.blocked,
+      dealt: mirrorIncomingPreview.dealt
+    };
+    const { triggerRule, applicationPhase } = mirrorAegisCounterOutcome;
+    const triggerWillFire = triggerRule === 'any_positive_incoming_attack'
+      ? triggerObservation.input > 0
+      : triggerRule === 'positive_shield_absorption'
+        ? triggerObservation.blocked > 0
+        : triggerObservation.dealt > 0;
+    // Recipient-side protection is only an overlap when this hypothesis
+    // actually applies counter damage. A no-trigger world must preserve the
+    // ordinary exchange even when the attacker has an unrelated active Aegis
+    // link; target-side Aegis still blocks unresolved trigger attribution.
+    const recipientAegisLinks = triggerWillFire
+      ? validateAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
+      : [];
+    if (incomingAegis || aegisLifecycleUncertainty.length > 0 || recipientAegisLinks.length > 0) {
+      const error = new Error('Mirror Aegis counter hypothesis requires a direct hit without unresolved Aegis interception or recipient protection');
+      error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_AEGIS_OVERLAP_UNRESOLVED';
+      error.ownerId = String(defender.id);
+      error.recipientId = String(attacker.id);
+      throw error;
+    }
+    if (evade.status === 'unknown_probability') {
+      const error = new Error('Mirror Aegis trigger hypothesis requires a resolved hit/evasion observation');
+      error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_CONTACT_UNRESOLVED';
+      throw error;
+    }
+    let counterPreview = null;
+    if (triggerWillFire) {
+      if (defender.alive !== true || mirrorTargetPreview.alive !== true
+          || !(Number(mirrorTargetPreview.hp) > 0)) {
+        const error = new Error('Mirror Aegis owner survival at the counter trigger boundary is unresolved');
+        error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_OWNER_SURVIVAL_UNRESOLVED';
+        error.ownerId = String(defender.id);
+        throw error;
+      }
+      const counterRecipientPreview = cloneCombatantSnapshot(previewAttackerAfterExchange);
+      if (applicationPhase === 'after_retaliation') {
+        applyDamage(counterRecipientPreview, retaliationCritDamage, {
+          source: defender.id || 'defender',
+          tag: 'retaliation_preflight'
+        });
+      }
+      if (counterRecipientPreview.alive !== true || !(Number(counterRecipientPreview.hp) > 0)) {
+        const error = new Error('Mirror Aegis counter recipient does not survive until the selected application phase');
+        error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_RECIPIENT_SURVIVAL_UNRESOLVED';
+        error.recipientId = String(attacker.id);
+        error.applicationPhase = applicationPhase;
+        throw error;
+      }
+      // Keep the preflight graph in the same order as the selected hypothesis.
+      // An after-primary counter must mutate the shared attacker preview before
+      // retaliation preflight; an after-retaliation counter is replayed below,
+      // after the retaliation has been applied to that same preview graph.
+      const counterPreviewTarget = applicationPhase === 'after_primary_hit'
+        ? previewAttackerAfterExchange : counterRecipientPreview;
+      counterPreview = mirrorAegisCounter({
+        balancedDamageBase: mirrorAegisCounterOutcome.balancedDamageBase,
+        counterMultiplier: 10,
+        outgoingMultiplier: mirrorAegisCounterOutcome.outgoingMultiplier,
+        targetDamageTakenMultiplier: mirrorAegisCounterOutcome.targetDamageTakenMultiplier,
+        globalDamageMultiplier: 0.5,
+        target: counterPreviewTarget
+      });
+    }
+    mirrorAegisCounterPlan = {
+      triggerObservation,
+      triggerWillFire,
+      counterPreview,
+      applicationPhase
+    };
+  }
+
   applyDamage(previewAttackerAfterExchange, retaliationCritDamage, {
     source: defender.id || 'defender',
     tag: 'retaliation_preflight'
   });
+  if (mirrorAegisCounterPlan?.triggerWillFire
+      && mirrorAegisCounterPlan.applicationPhase === 'after_retaliation') {
+    mirrorAegisCounter({
+      balancedDamageBase: mirrorAegisCounterOutcome.balancedDamageBase,
+      counterMultiplier: 10,
+      outgoingMultiplier: mirrorAegisCounterOutcome.outgoingMultiplier,
+      targetDamageTakenMultiplier: mirrorAegisCounterOutcome.targetDamageTakenMultiplier,
+      globalDamageMultiplier: 0.5,
+      target: previewAttackerAfterExchange
+    });
+  }
   // Replay post-exchange heals, then Final Wish, Poison Bloom, and immediate
   // rain in the same order as the real resolver.
   if (hasBlessedRecoveryCleanse) {
@@ -2346,9 +2486,69 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     });
   }
   // Captured rule: an evade cancels the hit but not the exchange retaliation.
+  const appendMirrorAegisCounterHypothesis = phase => {
+    if (!mirrorAegisCounterPlan || mirrorAegisCounterPlan.applicationPhase !== phase) return;
+    const triggerObservation = {
+      input: targetEvent.input,
+      blocked: targetEvent.blocked,
+      dealt: targetEvent.dealt
+    };
+    const triggered = mirrorAegisCounterOutcome.triggerRule === 'any_positive_incoming_attack'
+      ? triggerObservation.input > 0
+      : mirrorAegisCounterOutcome.triggerRule === 'positive_shield_absorption'
+        ? triggerObservation.blocked > 0
+        : triggerObservation.dealt > 0;
+    let counter = null;
+    if (triggered) {
+      const applied = mirrorAegisCounter({
+        balancedDamageBase: mirrorAegisCounterOutcome.balancedDamageBase,
+        counterMultiplier: 10,
+        outgoingMultiplier: mirrorAegisCounterOutcome.outgoingMultiplier,
+        targetDamageTakenMultiplier: mirrorAegisCounterOutcome.targetDamageTakenMultiplier,
+        globalDamageMultiplier: 0.5,
+        target: attacker
+      });
+      counter = {
+        source: applied.source,
+        tag: applied.tag,
+        targetId: applied.targetId,
+        input: applied.input,
+        blocked: applied.blocked,
+        postShieldDamage: applied.postShieldDamage,
+        dealt: applied.dealt,
+        hpBefore: applied.hpBefore,
+        hpAfter: applied.hpAfter,
+        hpDelta: applied.hpDelta,
+        killed: applied.killed,
+        revived: applied.revived,
+        revivedHP: applied.revivedHP,
+        ignored: applied.ignored === true,
+        formula: applied.formula
+      };
+    }
+    riderEvents.push({
+      effect: 'mirror_aegis_counter_hypothesis',
+      evidenceClass: 'simulator_assumption',
+      hypothesisOnly: true,
+      probability: null,
+      hypothesisId: mirrorAegisCounterOutcome.hypothesisId,
+      assumption: mirrorAegisCounterOutcome.assumption,
+      formulaSourceRef: 'data/skill_riders.json#nonSkillEffects.Mirror Aegis counter',
+      sourceTriggerStatus: 'unknown',
+      ownerId: String(defender.id),
+      recipientId: String(attacker.id),
+      triggerRule: mirrorAegisCounterOutcome.triggerRule,
+      applicationPhase: mirrorAegisCounterOutcome.applicationPhase,
+      triggerObservation,
+      triggered,
+      counter
+    });
+  };
+  appendMirrorAegisCounterHypothesis('after_primary_hit');
   const retaliationEvent = applyDamage(attacker, retaliationCritDamage, {
     source: defender.id || 'defender', tag: 'retaliation'
   });
+  appendMirrorAegisCounterHypothesis('after_retaliation');
   if (hasBlessedRecoveryCleanse) {
     // Legacy explicit cleanse form retained for backwards compatibility.
     const applied = applyBlessedRecoveryCleanseOutcome(attacker, blessedRecoveryRecipient, blessedRecoveryCleanse.effectName);
@@ -2799,11 +2999,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
-    uncertainty: [crit, retaliationCrit, evade, ...procs]
-      .filter(x => x.status === 'unknown_probability' || x.status === 'unsupported_proc_effect')
-      .map(x => x.status === 'unsupported_proc_effect'
-        ? (x.effect || 'unknown_effect') + ':unsupported_proc_effect'
-        : (x.label || x.name)),
+    uncertainty: [
+      ...[crit, retaliationCrit, evade, ...procs]
+        .filter(x => x.status === 'unknown_probability' || x.status === 'unsupported_proc_effect')
+        .map(x => x.status === 'unsupported_proc_effect'
+          ? (x.effect || 'unknown_effect') + ':unsupported_proc_effect'
+          : (x.label || x.name)),
+      ...(hasMirrorAegisCounterOutcome
+        ? ['mirror_aegis_trigger_and_application_timing_are_simulator_assumptions'] : [])
+    ],
     // Keep this separate from action-preview uncertainty: the immediate hit is
     // fully deterministic, while only the future dormant-link lifecycle is not.
     lifecycleUncertainty: aegisLifecycleUncertainty
