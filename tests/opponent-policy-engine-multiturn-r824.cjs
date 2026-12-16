@@ -2288,3 +2288,175 @@ assert.equal(shieldLedgerBefore.aggregate, 5);
 assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
 assert.equal(shieldLedgerAfter.aggregate, 0);
 assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').remaining, 0);
+
+
+// R824 mechanics-world matrix: each mechanics world owns its independently
+// Engine-preflighted root candidate set and R558 receipt while every world
+// retains the same controlled actor, owner-side starting roster and cursor.
+// The target-state variation below is a synthetic fixture, not source-backed
+// legality evidence.
+const matrixExpandedScenarios = tauntScenarios.map((scenario, index) => {
+  const expanded = structuredClone(scenario);
+  const alternateTarget = expanded.initialState.find(unit =>
+    String(unit.side) === 'enemy' && String(unit.id) !== 'enemy-paladin-1');
+  assert.ok(alternateTarget, 'the mechanics-world fixture must retain a second opposing roster slot');
+  alternateTarget.hp = Math.max(1, Number(alternateTarget.maxHP) || 100);
+  alternateTarget.alive = true;
+  return expanded;
+});
+const matrixExpandedWorlds = matrixExpandedScenarios.map((scenario, index) => ({
+  worldId: 'r824-mechanics-expanded-target-world-' + String(index + 1),
+  scenario,
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://r824/mechanics-world/expanded-target/' + String(index + 1),
+  evidenceSha256: runner.hashJson({ scenarioId: scenario.scenarioId, index })
+}));
+const matrixExpandedRootProviderOutput = tauntTargetLegalActionsProvider(
+  matrixExpandedScenarios[0].initialState,
+  actorId,
+  {
+    scenarioId: matrixExpandedScenarios[0].scenarioId,
+    phase: 'r824_mechanics_world_root_preflight'
+  }
+);
+const matrixExpandedRootCandidates = runner.validateActionSet(
+  matrixExpandedScenarios[0].initialState,
+  actorId,
+  matrixExpandedRootProviderOutput
+);
+assert.equal(matrixExpandedRootCandidates.length, tauntRootCandidates.length + 1,
+  'the conditional mechanics fixture must produce a different verified root candidate set');
+const matrixRootOwnerRosterSha256 = runner.hashJson(
+  tauntScenarios[0].initialState.filter(unit => String(unit.side) === 'ally')
+);
+const matrixDecisionCursor = { turnNo: 1, actionIndex: 0, eventOrder: 0 };
+function matrixDecisionPointFor(candidates) {
+  return {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId,
+    side: 'ally',
+    decisionCursor: matrixDecisionCursor,
+    rootStateSha256: matrixRootOwnerRosterSha256,
+    candidateSetSha256: runner.hashJson(candidates),
+    candidateCount: candidates.length
+  };
+}
+const mechanicsWorldMatrixInputs = [
+  {
+    mechanicsWorldId: 'r824-taunt-single-target-mechanics-world',
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['fixture://r824/mechanics-world/single-target'],
+    evidenceSha256: runner.hashJson({ mechanic: 'single-target-preference-domain' }),
+    worlds: tauntWorlds.map((world, index) => ({
+      ...world,
+      worldId: 'r824-matrix-single-target-state-' + String(index + 1)
+    })),
+    legalActionsProvider: tauntTargetLegalActionsProvider,
+    legalActionProviderIdentity: tauntLegalActionProviderIdentity,
+    verifiedRootLegalActions: tauntRootCandidates,
+    decisionPointIdentity: matrixDecisionPointFor(tauntRootCandidates),
+    worldInventory: { complete: false }
+  },
+  {
+    mechanicsWorldId: 'r824-taunt-expanded-target-mechanics-world',
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['fixture://r824/mechanics-world/expanded-target'],
+    evidenceSha256: runner.hashJson({ mechanic: 'expanded-target-preference-domain' }),
+    worlds: matrixExpandedWorlds,
+    legalActionsProvider: tauntTargetLegalActionsProvider,
+    legalActionProviderIdentity: tauntLegalActionProviderIdentity,
+    verifiedRootLegalActions: matrixExpandedRootCandidates,
+    decisionPointIdentity: matrixDecisionPointFor(matrixExpandedRootCandidates),
+    worldInventory: { complete: false }
+  }
+];
+const mechanicsWorldMatrix = Ensemble.runOpponentPolicyMechanicsWorldMatrix({
+  mechanicsWorlds: mechanicsWorldMatrixInputs,
+  opponentPolicies: [tauntAwarePolicy, tauntUnawarePolicy],
+  beliefProviderIdentity,
+  commonRolloutOptions: {
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 2,
+    maxCells: 4,
+    maxTotalBranches: 16
+  }
+});
+const mechanicsWorldMatrixValidation = Ensemble.validateOpponentPolicyMechanicsWorldMatrix(
+  mechanicsWorldMatrix,
+  { mechanicsWorlds: mechanicsWorldMatrixInputs }
+);
+assert.equal(mechanicsWorldMatrix.schema, Ensemble.MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA);
+assert.equal(mechanicsWorldMatrix.output.schema, Ensemble.MECHANICS_WORLD_POLICY_MATRIX_SCHEMA);
+assert.equal(mechanicsWorldMatrixValidation.valid, true);
+assert.equal(mechanicsWorldMatrixValidation.mechanicsWorldCount, 2);
+assert.equal(mechanicsWorldMatrixValidation.expectedCellCount, 8);
+assert.equal(mechanicsWorldMatrixValidation.completedCellCount, 8);
+assert.equal(mechanicsWorldMatrixValidation.gridComplete, true);
+assert.equal(mechanicsWorldMatrixValidation.probabilitiesAssigned, false);
+assert.equal(mechanicsWorldMatrixValidation.liveSubmissionAuthorized, false);
+assert.equal(mechanicsWorldMatrix.output.probabilitiesAssigned, false);
+assert.equal(mechanicsWorldMatrix.output.liveSubmissionAuthorized, false);
+assert.equal(mechanicsWorldMatrix.output.coverage.expectedCellCount, 8);
+assert.equal(mechanicsWorldMatrix.output.coverage.completedCellCount, 8);
+assert.equal(mechanicsWorldMatrix.output.coverage.gridComplete, true);
+assert.deepEqual(
+  mechanicsWorldMatrix.output.mechanicsWorlds.map(row => row.candidateSetIdentity.candidateCount),
+  [tauntRootCandidates.length, matrixExpandedRootCandidates.length],
+  'each mechanics world must retain its own candidate inventory instead of imposing one matrix-wide set'
+);
+assert.notEqual(
+  mechanicsWorldMatrix.output.mechanicsWorlds[0].candidateSetIdentity.candidateSetSha256,
+  mechanicsWorldMatrix.output.mechanicsWorlds[1].candidateSetIdentity.candidateSetSha256,
+  'world-specific candidate digests must remain distinct'
+);
+assert.equal(
+  mechanicsWorldMatrix.output.rootContext.rootStateSha256,
+  mechanicsWorldMatrixInputs[1].decisionPointIdentity.rootStateSha256,
+  'all mechanics worlds remain bound to the same source owner-root state'
+);
+for (const row of mechanicsWorldMatrix.output.mechanicsWorlds) {
+  const evaluation = row.envelope.output.evaluation;
+  assert.equal(evaluation.coverage.gridComplete, true);
+  assert.equal(evaluation.worldCells.length, 4);
+  assert.ok(evaluation.worldCells.every(cell =>
+    cell.candidateOutcomes.length === row.candidateSetIdentity.candidateCount
+      && cell.candidateOutcomes.every(outcome =>
+        outcome.complete === true && outcome.continuationReceipt)),
+  'each mechanics-world × actor-state × policy cell must retain every candidate continuation receipt');
+}
+assert.throws(
+  () => Ensemble.validateOpponentPolicyMechanicsWorldMatrix(
+    structuredClone(mechanicsWorldMatrix),
+    { mechanicsWorlds: mechanicsWorldMatrixInputs }
+  ),
+  error => error?.code === 'R824_MECHANICS_WORLD_MATRIX_RECEIPT_INVALID',
+  'a copied mechanics-world receipt must not be accepted as a producer-issued matrix'
+);
+const mechanicsWorldMatrixCandidateSubstitution = mechanicsWorldMatrixInputs.map((row, index) =>
+  index === 1 ? { ...row, verifiedRootLegalActions: row.verifiedRootLegalActions.slice(0, 1) } : row
+);
+assert.throws(
+  () => Ensemble.validateOpponentPolicyMechanicsWorldMatrix(
+    mechanicsWorldMatrix,
+    { mechanicsWorlds: mechanicsWorldMatrixCandidateSubstitution }
+  ),
+  error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+  'a mechanics-world receipt must reject a changed or truncated current candidate array'
+);
+const mechanicsWorldMatrixRootMismatch = mechanicsWorldMatrixInputs.map((row, index) =>
+  index === 1 ? {
+    ...row,
+    decisionPointIdentity: { ...row.decisionPointIdentity, rootStateSha256: DIGEST('f') }
+  } : row
+);
+assert.throws(
+  () => Ensemble.runOpponentPolicyMechanicsWorldMatrix({
+    mechanicsWorlds: mechanicsWorldMatrixRootMismatch,
+    opponentPolicies: [tauntAwarePolicy, tauntUnawarePolicy],
+    beliefProviderIdentity
+  }),
+  error => error?.code === 'R824_MECHANICS_WORLD_ROOT_CONTEXT_MISMATCH',
+  'a different root state or cursor must not be smuggled into a mechanics-world matrix'
+);
+

@@ -11,6 +11,22 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
 'historical_inference',
 'simulator_assumption']);
+
+const MECHANICS_WORLD_POLICY_MATRIX_SCHEMA = 'veyra.r824.mechanics_world_policy_matrix.v1';
+const MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA =
+  'veyra.r824.mechanics_world_policy_matrix_envelope.v1';
+const MECHANICS_WORLD_MATRIX_RECEIPTS = new WeakMap();
+const MECHANICS_WORLD_COMMON_ROLLOUT_OPTIONS = new Set([
+  'continuationPolicy', 'actorObservableContinuationPolicy', 'perspectiveSide',
+  'searchPlies', 'nodeBudget', 'horizonPlies', 'maxCandidates', 'maxCells',
+  'maxTotalBranches', 'enableCellResultCache', 'cellResultCacheMaxEntries',
+  'cellResultCacheMaxBytes', 'weights'
+]);
+const MECHANICS_WORLD_LOCAL_ROLLOUT_OPTIONS = new Set([
+  ...MECHANICS_WORLD_COMMON_ROLLOUT_OPTIONS,
+  'resumeCursor'
+]);
+
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
 const UTILITY_SCALE = Object.freeze({
@@ -2835,12 +2851,438 @@ function runOpponentPolicyEnsemble({
     }
   };
 }
+
+function mechanicsWorldMatrixError(message, code = 'R824_MECHANICS_WORLD_MATRIX_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function snapshotMechanicsWorldRecord(value, label) {
+  if (!isRecord(value)) throw mechanicsWorldMatrixError(label + ' must be an own-data record');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    throw mechanicsWorldMatrixError(label + ' could not be safely inspected');
+  }
+  const allowed = new Set([
+    'mechanicsWorldId', 'evidenceClass', 'evidenceRefs', 'evidenceSha256',
+    'worlds', 'legalActionsProvider', 'legalActionProviderIdentity',
+    'verifiedRootLegalActions', 'decisionPointIdentity', 'worldInventory',
+    'rolloutOptions'
+  ]);
+  const required = [
+    'mechanicsWorldId', 'evidenceClass', 'evidenceRefs', 'evidenceSha256',
+    'worlds', 'legalActionsProvider', 'legalActionProviderIdentity',
+    'verifiedRootLegalActions', 'decisionPointIdentity'
+  ];
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || !allowed.has(key)) {
+      throw mechanicsWorldMatrixError(label + ' contains an unsupported property');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_error) {
+      throw mechanicsWorldMatrixError(label + '.' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, 'value')) {
+      throw mechanicsWorldMatrixError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(snapshot, key)) {
+      throw mechanicsWorldMatrixError(label + '.' + key + ' is required');
+    }
+  }
+  return snapshot;
+}
+
+function snapshotMechanicsWorldRolloutOptions(value, label, allowedKeys) {
+  if (value == null) return {};
+  if (!isRecord(value)) throw mechanicsWorldMatrixError(label + ' must be an object');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    throw mechanicsWorldMatrixError(label + ' could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || !allowedKeys.has(key)) {
+      throw mechanicsWorldMatrixError(label + ' contains an unsupported option');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_error) {
+      throw mechanicsWorldMatrixError(label + '.' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, 'value')) {
+      throw mechanicsWorldMatrixError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  return snapshot;
+}
+
+function mechanicsWorldDecisionContext(point) {
+  return {
+    actorId: point.actorId,
+    side: point.side,
+    decisionCursor: clone(point.decisionCursor),
+    rootStateSha256: point.rootStateSha256
+  };
+}
+
+function mechanicsWorldOwnerStartIdentity(worlds, point, label) {
+  if (!Array.isArray(worlds) || worlds.length < 2) {
+    throw mechanicsWorldMatrixError(label + '.worlds must contain at least two actor-state worlds');
+  }
+  let ownerRosterSha256 = null;
+  let initiativeOrderSha256 = null;
+  for (let index = 0; index < worlds.length; index += 1) {
+    const scenario = worlds[index]?.scenario;
+    if (!isRecord(scenario) || !Array.isArray(scenario.initialState)) {
+      throw mechanicsWorldMatrixError(label + '.worlds[' + index + '] requires a materialized Engine scenario');
+    }
+    const ownerRoster = scenario.initialState.filter(unit =>
+      String(unit?.side) === point.side);
+    const actorMatches = ownerRoster.filter(unit => String(unit?.id) === point.actorId);
+    if (actorMatches.length !== 1) {
+      throw mechanicsWorldMatrixError(label + '.worlds[' + index + '] must contain exactly one controlled root actor');
+    }
+    const ownerDigest = R173.hashJson(ownerRoster);
+    const initiativeDigest = R173.hashJson(scenario.initiativeOrder == null
+      ? null : scenario.initiativeOrder);
+    if (ownerRosterSha256 === null) {
+      ownerRosterSha256 = ownerDigest;
+      initiativeOrderSha256 = initiativeDigest;
+    } else if (ownerRosterSha256 !== ownerDigest
+        || initiativeOrderSha256 !== initiativeDigest) {
+      throw mechanicsWorldMatrixError(
+        label + ' changes the controlled-side starting roster or initiative order across actor-state worlds',
+        'R824_MECHANICS_WORLD_OWNER_STATE_MISMATCH'
+      );
+    }
+  }
+  return { ownerRosterSha256, initiativeOrderSha256 };
+}
+
+function normalizeMechanicsWorldMatrixInputs({
+  mechanicsWorlds,
+  beliefProviderIdentity,
+  commonRolloutOptions
+} = {}) {
+  if (!Array.isArray(mechanicsWorlds) || mechanicsWorlds.length < 2 || mechanicsWorlds.length > 64) {
+    throw mechanicsWorldMatrixError('mechanicsWorlds must contain between two and 64 labelled mechanics worlds');
+  }
+  const commonOptions = snapshotMechanicsWorldRolloutOptions(
+    commonRolloutOptions, 'commonRolloutOptions', MECHANICS_WORLD_COMMON_ROLLOUT_OPTIONS);
+  const rows = mechanicsWorlds.map((value, index) => {
+    const label = 'mechanicsWorlds[' + index + ']';
+    const row = snapshotMechanicsWorldRecord(value, label);
+    const mechanicsWorldId = requiredText(row.mechanicsWorldId, label + '.mechanicsWorldId');
+    const evidenceClass = row.evidenceClass;
+    if (!EVIDENCE_CLASSES.has(evidenceClass)) {
+      throw mechanicsWorldMatrixError(label + '.evidenceClass is unsupported');
+    }
+    if (!Array.isArray(row.evidenceRefs) || row.evidenceRefs.length === 0
+        || !row.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
+        || new Set(row.evidenceRefs).size !== row.evidenceRefs.length) {
+      throw mechanicsWorldMatrixError(label + '.evidenceRefs must be nonempty unique source references');
+    }
+    const evidenceRefs = row.evidenceRefs.map(ref => ref.trim());
+    const evidenceSha256 = requiredDigest(row.evidenceSha256, label + '.evidenceSha256');
+    if (typeof row.legalActionsProvider !== 'function') {
+      throw mechanicsWorldMatrixError(label + '.legalActionsProvider must be the Engine-projected provider for this mechanics world');
+    }
+    if (!Array.isArray(row.verifiedRootLegalActions)) {
+      throw mechanicsWorldMatrixError(label + '.verifiedRootLegalActions must be the independently verified current-viewer candidate array');
+    }
+    const point = validateDecisionPoint(row.decisionPointIdentity);
+    const worldRolloutOptions = snapshotMechanicsWorldRolloutOptions(
+      row.rolloutOptions, label + '.rolloutOptions', MECHANICS_WORLD_LOCAL_ROLLOUT_OPTIONS);
+    const ownerStart = mechanicsWorldOwnerStartIdentity(row.worlds, point, label);
+    return {
+      mechanicsWorldId,
+      evidenceClass,
+      evidenceRefs,
+      evidenceSha256,
+      worlds: row.worlds,
+      legalActionsProvider: row.legalActionsProvider,
+      legalActionProviderIdentity: row.legalActionProviderIdentity,
+      verifiedRootLegalActions: row.verifiedRootLegalActions,
+      decisionPointIdentity: point,
+      worldInventory: row.worldInventory ?? { complete: false },
+      rolloutOptions: { ...commonOptions, ...worldRolloutOptions },
+      decisionContext: mechanicsWorldDecisionContext(point),
+      ownerStart
+    };
+  });
+  if (new Set(rows.map(row => row.mechanicsWorldId)).size !== rows.length) {
+    throw mechanicsWorldMatrixError('mechanicsWorldId values must be unique');
+  }
+  const rootContext = rows[0].decisionContext;
+  const rootContextSha256 = R173.hashJson(rootContext);
+  const ownerRosterSha256 = rows[0].ownerStart.ownerRosterSha256;
+  const initiativeOrderSha256 = rows[0].ownerStart.initiativeOrderSha256;
+  for (const row of rows.slice(1)) {
+    if (R173.hashJson(row.decisionContext) !== rootContextSha256) {
+      throw mechanicsWorldMatrixError(
+        'mechanics worlds must share the same controlled actor, side, decision cursor and source root state; candidate sets may differ',
+        'R824_MECHANICS_WORLD_ROOT_CONTEXT_MISMATCH'
+      );
+    }
+    if (row.ownerStart.ownerRosterSha256 !== ownerRosterSha256
+        || row.ownerStart.initiativeOrderSha256 !== initiativeOrderSha256) {
+      throw mechanicsWorldMatrixError(
+        'mechanics worlds must start from the same controlled-side roster and initiative order',
+        'R824_MECHANICS_WORLD_OWNER_STATE_MISMATCH'
+      );
+    }
+  }
+  return { rows, rootContext, ownerRosterSha256, initiativeOrderSha256, beliefProviderIdentity };
+}
+
+function mechanicsWorldMatrixReceiptPayload(output) {
+  return {
+    schema: MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA,
+    outputSha256: R173.hashJson(output),
+    mechanicsWorldBindings: output.mechanicsWorlds.map(row => ({
+      mechanicsWorldId: row.mechanicsWorldId,
+      evidenceClass: row.evidenceClass,
+      evidenceRefs: row.evidenceRefs,
+      evidenceSha256: row.evidenceSha256,
+      decisionPointSha256: R173.hashJson(row.decisionPointIdentity),
+      candidateSetSha256: row.candidateSetIdentity.candidateSetSha256,
+      candidateCount: row.candidateSetIdentity.candidateCount,
+      legalActionProviderIdentity: row.candidateSetIdentity.legalActionProviderIdentity,
+      candidateSetBindingEnvelopeSha256: row.envelope.receipt.envelopeSha256,
+      evaluationSha256: R173.hashJson(row.envelope.output.evaluation)
+    }))
+  };
+}
+
+function runOpponentPolicyMechanicsWorldMatrix({
+  mechanicsWorlds,
+  opponentPolicies,
+  beliefProviderIdentity,
+  commonRolloutOptions
+} = {}) {
+  if (!Array.isArray(opponentPolicies) || opponentPolicies.length < 2) {
+    throw mechanicsWorldMatrixError('opponentPolicies must contain at least two independently identified response policies');
+  }
+  const normalized = normalizeMechanicsWorldMatrixInputs({
+    mechanicsWorlds,
+    beliefProviderIdentity,
+    commonRolloutOptions
+  });
+  const rows = [];
+  let expectedCellCount = 0;
+  let completedCellCount = 0;
+  for (const world of normalized.rows) {
+    const envelope = runOpponentPolicyEnsembleWithCandidateSetBinding({
+      worlds: world.worlds,
+      opponentPolicies,
+      legalActionsProvider: world.legalActionsProvider,
+      verifiedRootLegalActions: world.verifiedRootLegalActions,
+      verifiedRootCandidateSetSha256: world.decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity: world.legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity: world.decisionPointIdentity,
+      worldInventory: world.worldInventory,
+      ...world.rolloutOptions
+    });
+    validateCandidateSetBindingEnvelope(envelope, {
+      verifiedRootLegalActions: world.verifiedRootLegalActions,
+      decisionPointIdentity: world.decisionPointIdentity
+    });
+    const evaluation = envelope.output.evaluation;
+    expectedCellCount += evaluation.coverage.expectedCellCount;
+    completedCellCount += evaluation.coverage.completedCellCount;
+    rows.push({
+      mechanicsWorldId: world.mechanicsWorldId,
+      evidenceClass: world.evidenceClass,
+      evidenceRefs: world.evidenceRefs,
+      evidenceSha256: world.evidenceSha256,
+      decisionPointIdentity: world.decisionPointIdentity,
+      candidateSetIdentity: {
+        candidateSetSha256: world.decisionPointIdentity.candidateSetSha256,
+        candidateCount: world.decisionPointIdentity.candidateCount,
+        legalActionProviderIdentity: clone(world.legalActionProviderIdentity)
+      },
+      ownerStart: world.ownerStart,
+      envelope
+    });
+  }
+  const completeMechanicsWorldCount = rows.filter(row =>
+    row.envelope.output.evaluation.coverage.gridComplete === true).length;
+  const output = deepFreeze({
+    schema: MECHANICS_WORLD_POLICY_MATRIX_SCHEMA,
+    rootContext: {
+      ...normalized.rootContext,
+      ownerRosterSha256: normalized.ownerRosterSha256,
+      initiativeOrderSha256: normalized.initiativeOrderSha256
+    },
+    mechanicsWorlds: rows,
+    coverage: {
+      expectedMechanicsWorldCount: rows.length,
+      completedMechanicsWorldCount: rows.length,
+      completeMechanicsWorldCount,
+      expectedCellCount,
+      completedCellCount,
+      gridComplete: completeMechanicsWorldCount === rows.length
+        && completedCellCount === expectedCellCount
+    },
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  });
+  const payload = mechanicsWorldMatrixReceiptPayload(output);
+  const receipt = deepFreeze({
+    ...payload,
+    envelopeSha256: R173.hashJson(payload)
+  });
+  MECHANICS_WORLD_MATRIX_RECEIPTS.set(receipt, receipt.envelopeSha256);
+  return deepFreeze({
+    schema: MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA,
+    output,
+    receipt
+  });
+}
+
+function validateOpponentPolicyMechanicsWorldMatrix(envelope, { mechanicsWorlds } = {}) {
+  try {
+    exactKeys(envelope, ['schema', 'output', 'receipt'], 'mechanicsWorldMatrixEnvelope');
+    if (envelope.schema !== MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix envelope schema is invalid',
+        'R824_MECHANICS_WORLD_MATRIX_RECEIPT_INVALID');
+    }
+    exactKeys(envelope.output, [
+      'schema', 'rootContext', 'mechanicsWorlds', 'coverage',
+      'probabilitiesAssigned', 'liveSubmissionAuthorized'
+    ], 'mechanicsWorldMatrixEnvelope.output');
+    exactKeys(envelope.receipt, [
+      'schema', 'outputSha256', 'mechanicsWorldBindings', 'envelopeSha256'
+    ], 'mechanicsWorldMatrixEnvelope.receipt');
+    if (envelope.output.schema !== MECHANICS_WORLD_POLICY_MATRIX_SCHEMA
+        || envelope.receipt.schema !== MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA
+        || MECHANICS_WORLD_MATRIX_RECEIPTS.get(envelope.receipt) !== envelope.receipt.envelopeSha256) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix receipt was not issued by this producer instance',
+        'R824_MECHANICS_WORLD_MATRIX_RECEIPT_INVALID');
+    }
+    if (envelope.output.probabilitiesAssigned !== false
+        || envelope.output.liveSubmissionAuthorized !== false
+        || !Array.isArray(envelope.output.mechanicsWorlds)) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix must remain probability-free and non-authorizing');
+    }
+    const normalized = normalizeMechanicsWorldMatrixInputs({ mechanicsWorlds });
+    if (normalized.rows.length !== envelope.output.mechanicsWorlds.length) {
+      throw mechanicsWorldMatrixError('mechanics-world input count does not match the producer matrix');
+    }
+    const outputRootContext = envelope.output.rootContext;
+    exactKeys(outputRootContext, [
+      'actorId', 'side', 'decisionCursor', 'rootStateSha256',
+      'ownerRosterSha256', 'initiativeOrderSha256'
+    ], 'mechanicsWorldMatrixEnvelope.output.rootContext');
+    if (R173.hashJson({
+      actorId: outputRootContext.actorId,
+      side: outputRootContext.side,
+      decisionCursor: outputRootContext.decisionCursor,
+      rootStateSha256: outputRootContext.rootStateSha256
+    }) !== R173.hashJson(normalized.rootContext)
+        || outputRootContext.ownerRosterSha256 !== normalized.ownerRosterSha256
+        || outputRootContext.initiativeOrderSha256 !== normalized.initiativeOrderSha256) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix root identity does not match caller-bound worlds',
+        'R824_MECHANICS_WORLD_ROOT_CONTEXT_MISMATCH');
+    }
+    let expectedCellCount = 0;
+    let completedCellCount = 0;
+    let completeMechanicsWorldCount = 0;
+    for (let index = 0; index < normalized.rows.length; index += 1) {
+      const expected = normalized.rows[index];
+      const actual = envelope.output.mechanicsWorlds[index];
+      exactKeys(actual, [
+        'mechanicsWorldId', 'evidenceClass', 'evidenceRefs', 'evidenceSha256',
+        'decisionPointIdentity', 'candidateSetIdentity', 'ownerStart', 'envelope'
+      ], 'mechanicsWorldMatrixEnvelope.output.mechanicsWorlds[' + index + ']');
+      const expectedProviderIdentity = validateIdentity(
+        expected.legalActionProviderIdentity,
+        ['id', 'version', 'configSha256'],
+        'mechanicsWorlds[' + index + '].legalActionProviderIdentity');
+      if (actual.mechanicsWorldId !== expected.mechanicsWorldId
+          || actual.evidenceClass !== expected.evidenceClass
+          || R173.hashJson(actual.evidenceRefs) !== R173.hashJson(expected.evidenceRefs)
+          || actual.evidenceSha256 !== expected.evidenceSha256
+          || R173.hashJson(actual.decisionPointIdentity) !== R173.hashJson(expected.decisionPointIdentity)
+          || R173.hashJson(actual.ownerStart) !== R173.hashJson(expected.ownerStart)
+          || R173.hashJson(actual.candidateSetIdentity) !== R173.hashJson({
+            candidateSetSha256: expected.decisionPointIdentity.candidateSetSha256,
+            candidateCount: expected.decisionPointIdentity.candidateCount,
+            legalActionProviderIdentity: expectedProviderIdentity
+          })) {
+        throw mechanicsWorldMatrixError('mechanics-world row identity differs from its caller-bound input');
+      }
+      validateCandidateSetBindingEnvelope(actual.envelope, {
+        verifiedRootLegalActions: expected.verifiedRootLegalActions,
+        decisionPointIdentity: expected.decisionPointIdentity
+      });
+      const evaluation = actual.envelope.output.evaluation;
+      expectedCellCount += evaluation.coverage.expectedCellCount;
+      completedCellCount += evaluation.coverage.completedCellCount;
+      if (evaluation.coverage.gridComplete === true) completeMechanicsWorldCount += 1;
+    }
+    const expectedCoverage = {
+      expectedMechanicsWorldCount: normalized.rows.length,
+      completedMechanicsWorldCount: normalized.rows.length,
+      completeMechanicsWorldCount,
+      expectedCellCount,
+      completedCellCount,
+      gridComplete: completeMechanicsWorldCount === normalized.rows.length
+        && completedCellCount === expectedCellCount
+    };
+    if (R173.hashJson(envelope.output.coverage) !== R173.hashJson(expectedCoverage)) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix coverage does not reconcile with its per-world R824 grids');
+    }
+    const payload = mechanicsWorldMatrixReceiptPayload(envelope.output);
+    if (R173.hashJson(payload) !== R173.hashJson({
+      schema: envelope.receipt.schema,
+      outputSha256: envelope.receipt.outputSha256,
+      mechanicsWorldBindings: envelope.receipt.mechanicsWorldBindings
+    }) || envelope.receipt.envelopeSha256 !== R173.hashJson(payload)) {
+      throw mechanicsWorldMatrixError('mechanics-world matrix receipt digest is invalid',
+        'R824_MECHANICS_WORLD_MATRIX_RECEIPT_INVALID');
+    }
+    return Object.freeze({
+      valid: true,
+      mechanicsWorldCount: normalized.rows.length,
+      expectedCellCount,
+      completedCellCount,
+      completeMechanicsWorldCount,
+      gridComplete: expectedCoverage.gridComplete,
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false
+    });
+  } catch (error) {
+    if (error?.code && String(error.code).startsWith('R824_')) throw error;
+    throw mechanicsWorldMatrixError(String(error?.message || error));
+  }
+}
+
+
 module.exports = Object.freeze({
   EVALUATION_SCHEMA,
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+  MECHANICS_WORLD_POLICY_MATRIX_SCHEMA,
+  MECHANICS_WORLD_POLICY_MATRIX_ENVELOPE_SCHEMA,
+  runOpponentPolicyMechanicsWorldMatrix,
+  validateOpponentPolicyMechanicsWorldMatrix,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
   validateCandidateSetBindingEnvelope,
   createR376OpponentPolicyDescriptor,
