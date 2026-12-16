@@ -557,4 +557,115 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   && stress.cellLatencyMs.p95 >= stress.cellLatencyMs.p50
   && stress.cellLatencyMs.p99 >= stress.cellLatencyMs.p95);
 
+
+
+// R824 prepared-root reuse remains explicit and default-off in v4 per-world
+// candidate mode. Each world-policy cell still performs its own exact root
+// preflight; only repeated branch-local enumeration for the first forced
+// action may be skipped, and only on the exact prepared-state digest.
+const reuseWorlds = worlds.slice(0, 4);
+const reuseCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 4);
+const reusePolicies = policies.slice(0, 2);
+const expectedReuseCandidateOutcomes = reuseCandidateSets.reduce(
+  (total, row) => total + row.legalActions.length * reusePolicies.length, 0
+);
+assert.equal(expectedReuseCandidateOutcomes, 36);
+function createReuseAuditProvider() {
+  const calls = { rootPreflight: 0, forcedRootSimulation: 0, otherSimulation: 0 };
+  const provider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') calls.rootPreflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0
+        && String(currentActorId) === ACTOR_ID) calls.forcedRootSimulation += 1;
+    else if (context.phase === 'simulation') calls.otherSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  return { provider, calls };
+}
+function makeReuseSettings(provider, reusePrevalidatedRootActionSet) {
+  return {
+    worlds: reuseWorlds,
+    opponentPolicies: reusePolicies,
+    legalActionsProvider: provider,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: reuseCandidateSets,
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 8,
+    maxTotalBranches: 800,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 16,
+    cellResultCacheMaxBytes: 67108864,
+    reusePrevalidatedRootActionSet
+  };
+}
+const defaultReuseAudit = createReuseAuditProvider();
+const defaultReuseResult = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(defaultReuseAudit.provider, false));
+assert.equal(defaultReuseResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false);
+assert.equal(defaultReuseResult.evaluation.worldCells.length, 8);
+assert.equal(defaultReuseResult.diagnostics.performance.workload.completedCellCount, 8);
+assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.expectedReceiptCount, expectedReuseCandidateOutcomes);
+assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, expectedReuseCandidateOutcomes);
+assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+assert.equal(defaultReuseAudit.calls.rootPreflight, 8);
+assert.equal(defaultReuseAudit.calls.forcedRootSimulation, expectedReuseCandidateOutcomes);
+assert.equal(defaultReuseResult.diagnostics.performance.cellResultCache.misses, 8);
+const enabledReuseAudit = createReuseAuditProvider();
+const enabledReuseResult = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(enabledReuseAudit.provider, true));
+assert.equal(enabledReuseResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, true);
+assert.notEqual(enabledReuseResult.diagnostics.rolloutConfigurationSha256, defaultReuseResult.diagnostics.rolloutConfigurationSha256);
+assert.equal(enabledReuseResult.evaluation.worldCells.length, 8);
+assert.equal(enabledReuseResult.diagnostics.performance.workload.completedCellCount, 8);
+assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.expectedReceiptCount, expectedReuseCandidateOutcomes);
+assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, expectedReuseCandidateOutcomes);
+assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+assert.equal(enabledReuseAudit.calls.rootPreflight, 8);
+assert.equal(enabledReuseAudit.calls.forcedRootSimulation, 0);
+assert.equal(enabledReuseResult.diagnostics.performance.cellResultCache.misses, 8);
+function reuseSemanticFingerprint(result) {
+  return result.evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    policyIdentity: cell.opponentPolicyIdentity,
+    rootCandidateSetSha256: cell.rootCandidateSetSha256,
+    rootCandidateCount: cell.rootCandidateCount,
+    candidateOutcomes: cell.candidateOutcomes.map(row => ({
+      candidateExecutionKey: row.candidateExecutionKey,
+      trajectorySha256: row.trajectorySha256,
+      finalStateSha256: row.finalStateSha256,
+      terminalOutcome: row.terminalOutcome,
+      continuationReceiptStatus: row.continuationReceiptStatus,
+      continuationReceipt: row.continuationReceipt ? {
+        rootDecisionPointIdentity: row.continuationReceipt.rootDecisionPointIdentity,
+        rootCandidateSetIdentity: row.continuationReceipt.rootCandidateSetIdentity,
+        rootCandidate: row.continuationReceipt.rootCandidate,
+        sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+        opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+        simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+        trajectorySha256: row.continuationReceipt.trajectorySha256,
+        terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+        terminalOutcome: row.continuationReceipt.terminalOutcome,
+        continuation: row.continuationReceipt.continuation
+      } : null
+    }))
+  }));
+}
+assert.deepEqual(reuseSemanticFingerprint(enabledReuseResult), reuseSemanticFingerprint(defaultReuseResult));
+const enabledReplayAudit = createReuseAuditProvider();
+const enabledReplay = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(enabledReplayAudit.provider, true));
+assert.equal(enabledReplay.diagnostics.performance.cellResultCache.hits, 8);
+assert.equal(enabledReplay.diagnostics.performance.cellResultCache.misses, 0);
+assert.equal(enabledReplay.diagnostics.performance.workload.cachedCellCount, 8);
+assert.equal(enabledReplayAudit.calls.rootPreflight, 0);
+assert.equal(enabledReplayAudit.calls.forcedRootSimulation, 0);
+const invalidReuseAudit = createReuseAuditProvider();
+assert.throws(() => Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(invalidReuseAudit.provider, 'true')),
+  error => error instanceof TypeError && error.message.includes('reusePrevalidatedRootActionSet must be a boolean'));
+assert.deepEqual(invalidReuseAudit.calls, { rootPreflight: 0, forcedRootSimulation: 0, otherSimulation: 0 });
+
 console.log('R824 full mechanics × actor-state × policy scale regression passed (synthetic capacity evidence only).');

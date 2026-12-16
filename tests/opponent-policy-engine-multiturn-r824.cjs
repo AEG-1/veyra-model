@@ -2458,3 +2458,66 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
     rootSets[1].candidateSetSha256);
   assert.ok(issued.continuationReceipt.continuation.legalCandidateCount >= 1);
 }
+
+
+// Prepared-root reuse falls back to branch-local provider enumeration when
+// independently prepared branch state differs from root preflight.
+{
+  const mismatchScenario = structuredClone(scenarios[0]);
+  const mismatchRootActor = mismatchScenario.initialState.find(unit => String(unit.id) === actorId);
+  assert.ok(mismatchRootActor);
+  mismatchRootActor.chaosMarks = 9;
+  mismatchRootActor.chaosRecoveryRate = 0.1;
+  const mismatchRootProviderCalls = { preflight: 0, forcedRootSimulation: 0 };
+  const mismatchEruptionInputs = [];
+  const mismatchLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') mismatchRootProviderCalls.preflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0
+        && String(currentActorId) === actorId) mismatchRootProviderCalls.forcedRootSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const mismatchChaosEruptionInputsProvider = args => {
+    const slashBase = args.branchId.endsWith(':counterfactual:root-preflight') ? 1 : 2;
+    mismatchEruptionInputs.push({ branchId: args.branchId, slashBase });
+    return {
+      slashBase, turnBonus: 1, evasionRolls: {},
+      evidenceRef: 'fixture://r824-prepared-root-state-mismatch',
+      evidenceSha256: DIGEST('a')
+    };
+  };
+  const mismatchResult = runner.runCounterfactualActionComparison({
+    scenarios: [mismatchScenario],
+    legalActionsProvider: mismatchLegalActionsProvider,
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r824-prepared-root-mismatch-policy',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: DIGEST('2'),
+    legalActionProviderId: 'r824-prepared-root-mismatch-legal',
+    legalActionProviderConfigHash: DIGEST('3'),
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 50,
+    maxPlies: 32,
+    maxCandidates: 3,
+    maxTotalBranches: 3,
+    chaosEruptionInputsProvider: mismatchChaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider: () => ({
+      complete: true, stage: 'pre_poison', multiplier: 1,
+      evidenceRef: 'fixture://r824-prepared-root-state-mismatch-recovery',
+      evidenceSha256: DIGEST('b')
+    }),
+    chaosOwnerStartProviderId: 'r824-prepared-root-state-mismatch-chaos',
+    chaosOwnerStartProviderConfigHash: DIGEST('4'),
+    reusePrevalidatedRootActionSet: true
+  });
+  assert.equal(mismatchRootProviderCalls.preflight, 1);
+  assert.equal(mismatchRootProviderCalls.forcedRootSimulation, 3);
+  assert.equal(mismatchEruptionInputs.filter(row => row.slashBase === 1).length, 1);
+  assert.equal(mismatchEruptionInputs.filter(row => row.slashBase === 2).length, 3);
+  assert.equal(mismatchResult.decisions.length, 1);
+  assert.equal(mismatchResult.decisions[0].rootLegalActions.length, 3);
+  assert.equal(mismatchResult.decisions[0].rankedActions.length, 3);
+}
+
