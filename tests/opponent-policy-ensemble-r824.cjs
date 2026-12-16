@@ -267,6 +267,39 @@ assert.doesNotThrow(() => GameAI.createGameAiBehaviorPolicy({
     }
   }
 }), 'the direct R376 factory must accept safely normalized own-data Proxy posterior weights');
+const mutableConfiguration = { stunAvoidanceTargetPreference: false };
+const immutableConfigurationPolicy = GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-immutable-configuration',
+  version: 'r376-immutable-configuration-v1',
+  configuration: mutableConfiguration,
+  defaultProfile: { rotationSlots: ['Slash'] }
+});
+const immutableConfigurationHash = immutableConfigurationPolicy.configSha256;
+assert.equal(immutableConfigurationPolicy.describe().stunAvoidanceTargetPreference, 'disabled');
+mutableConfiguration.stunAvoidanceTargetPreference = true;
+assert.equal(immutableConfigurationPolicy.configSha256, immutableConfigurationHash,
+  'R376 configuration identity must not change after policy creation');
+assert.equal(immutableConfigurationPolicy.describe().stunAvoidanceTargetPreference, 'disabled',
+  'R376 selection metadata must remain bound to the creation-time configuration snapshot');
+
+let configurationGetterCalls = 0;
+const accessorConfiguration = {};
+Object.defineProperty(accessorConfiguration, 'tauntAwareTargetPreference', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    configurationGetterCalls += 1;
+    return false;
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-accessor-configuration',
+  configuration: accessorConfiguration
+}), error => error?.code === 'R376_POLICY_CONFIGURATION_INVALID',
+'R376 must reject accessor-backed policy configuration without evaluating it');
+assert.equal(configurationGetterCalls, 0,
+  'R376 policy configuration snapshotting must not execute caller getters');
+
 assert.equal(directFactoryProxyGetCalls, 0,
   'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
 

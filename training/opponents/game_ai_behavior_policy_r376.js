@@ -711,6 +711,54 @@ function advanceProfile(profile, selected, slotIndex) {
   }
   profile.ownActionIndex++;
 }
+function snapshotGameAiConfiguration(configuration) {
+  const invalid = message => {
+    const error = new TypeError(message);
+    error.code = 'R376_POLICY_CONFIGURATION_INVALID';
+    throw error;
+  };
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(configuration);
+    prototype = Object.getPrototypeOf(configuration);
+    keys = Reflect.ownKeys(configuration);
+  } catch (_error) {
+    invalid('R376 policy configuration could not be safely inspected');
+  }
+  if (!configuration || typeof configuration !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    invalid('R376 policy configuration must be a plain own-data record');
+  }
+  const allowed = new Set([
+    'tauntAwareTargetPreference',
+    'stunAwareTargetPreference',
+    'stunAvoidanceTargetPreference',
+    'retiredClientBacklineGuardHypothesis'
+  ]);
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || !allowed.has(key)) {
+      invalid('R376 policy configuration contains an unsupported field');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(configuration, key);
+    } catch (_error) {
+      invalid('R376 policy configuration field could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, 'value')) {
+      invalid('R376 policy configuration fields must be enumerable own-data properties');
+    }
+    if (descriptor.value != null && typeof descriptor.value !== 'boolean') {
+      invalid('R376 policy configuration fields must be boolean when supplied');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  return Object.freeze(snapshot);
+}
+
 function createGameAiBehaviorPolicy({
   id = 'veyra-game-ai-user-rotation-proxy-r376',
   version = 'r376-user-rotation-sticky-target-v3',
@@ -725,6 +773,7 @@ function createGameAiBehaviorPolicy({
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('profiles, defaultProfile, and configuration must be objects');
   }
+  configuration = snapshotGameAiConfiguration(configuration);
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
