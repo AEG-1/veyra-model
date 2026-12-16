@@ -548,6 +548,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldIndex,
       scenarioId: String(scenario.scenarioId),
       complete: worldSetComplete,
+      reasonCode: typeof providerResult.reasonCode === 'string' ? providerResult.reasonCode : null,
       candidateCount: worldActions.length,
       executionKeys: [...executionKeys].sort(),
       contractKeys: [...contractKeys].sort(),
@@ -724,6 +725,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldIndex: row.worldIndex,
       scenarioId: row.scenarioId,
       complete: row.complete,
+      reasonCode: row.reasonCode,
       candidateCount: row.candidateCount
     }))
   };
