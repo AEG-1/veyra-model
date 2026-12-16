@@ -3147,8 +3147,8 @@ assert.ok(r382ActiveStunConsumerResult.worldPolicyEvaluations.every(world =>
       && cell.candidateOutcomes.every(row => row.receiptAvailable === true
         && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
   'active-stun R382/R383 results must retain the complete candidate × mechanics-world × response-policy receipt grid');
-assert.equal(r382ActiveStunCaptures.length, 6,
-  'the maintained consumer must execute all two-world × three-policy Engine cells');
+assert.equal(r382ActiveStunCaptures.length, 12,
+  'the consumer must execute both mechanics-hypothesis branches across two state worlds × three policies');
 
 for (const captured of r382ActiveStunCaptures) {
   const isFocus = captured.policyId === r382StatusFocus.id;
