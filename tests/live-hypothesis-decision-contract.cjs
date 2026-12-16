@@ -777,7 +777,15 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     actorId: 'actor',
     baselineState: frostfireBaseline,
     sourceCursor,
-    hypothesisGroups: frostfireGroups
+    hypothesisGroups: frostfireGroups,
+    unmodeledMechanics: [{
+      mechanic: 'Frostfire current actor rate',
+      recipientId: 'recipient',
+      disposition: 'current_actor_loadout_not_authenticated',
+      rationale: 'Historical rates are bounded sensitivity alternatives only; the current actor/loadout is not authenticated.',
+      eventLogIds: [41],
+      evidenceRefs: ['data/unit_frostfire_profiles.json', 'tests/frostfire-profile-current-loadout-gate-r549.cjs']
+    }]
   });
   assert.equal(frostfireSet.coverage.generatedScenarioCount, 2);
   assert.equal(frostfireSet.coverage.truncated, false);
@@ -792,6 +800,33 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'source-baseline-unchanged',
     [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
   ]);
+  const frostfireRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: frostfireSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      const hasFrostfire = Object.hasOwn(
+        scenario.initialState.find(unit => unit.id === 'recipient'), 'frostfireEffects'
+      );
+      const scores = hasFrostfire ? [0.2, 0.8] : [0.8, 0.2];
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: scores[index]
+      })) };
+    }
+  });
+  assert.equal(frostfireRanking.status, 'conditional_live_analysis');
+  assert.equal(frostfireRanking.worldCount, 2);
+  assert.equal(frostfireRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(frostfireRanking.hypothesisSet.scenarioCoverage.complete, true);
+  assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.complete, false);
+  assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,
+    'current_actor_loadout_not_authenticated');
+  assert.equal(frostfireRanking.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
+  assert.equal(frostfireRanking.recommendation.mechanicCoverageComplete, false);
+  assert.equal(Object.hasOwn(frostfireRanking.recommendation, 'worstCaseScore'), false);
+  assert.equal(frostfireRanking.rankedCandidates.every(row => row.worstCaseScore === null), true);
+  assert.equal(frostfireRanking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(frostfireRanking.liveSubmissionAuthorized, false);
 
   for (const explicitValue of [[], null, 'malformed']) {
     const sourceRoster = structuredClone(baselineState);

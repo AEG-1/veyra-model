@@ -1812,44 +1812,9 @@ assertNestedSpecialStatePathRejected(
  assert.equal(worlds.coverage.truncated,false);
  const candidates=[{actionId:'slash-a',actorId:'paladin-1',targetId:'enemy-1',skill:{name:'Slash'}},{actionId:'slash-b',actorId:'paladin-1',targetId:'enemy-2',skill:{name:'Slash'}}];
  const before=JSON.stringify(candidates);
- const liveFrostfireHypothesisSet = LiveHypothesisDecision.buildLiveHypothesisSet({
-  matchId:267,
-  turnNo:5,
-  actorId:'paladin-1',
-  baselineState:baseline.initialState,
-  sourceCursor:{
-   status:'contiguous_response_batch_only',
-   sinceLogId:120,
-   lastLogId:122
-  },
-  hypothesisGroups:[{
-   id:'frostfire-non-aegis-application-rate',
-   rationale:'The historic profile defines floor(target_damage_dealt * unit_rate) for non-Aegis Frostfire and two owner turns. The candidate rates are cohort alternatives, not authenticated current loadout. Aegis redirected-damage denominators remain excluded.',
-   evidenceRefs:['data/unit_frostfire_profiles.json','docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md','tests/frostfire-state-boundary-r548.cjs','tests/frostfire-profile-current-loadout-gate-r549.cjs','src/core/effects.js#addFrostfire','src/core/effects.js#tickFrostfireWhenDue'],
-   options:options.map(option=>({
-    id:option.id,
-    assumption:option.assumption,
-    evidenceClass:option.evidenceClass,
-    patches:option.patches
-   }))
-  }],
-  unmodeledMechanics:[{
-   mechanic:'Frostfire current actor rate',
-   recipientId:'ally-2',
-   disposition:'current_actor_loadout_not_authenticated',
-   rationale:'Historical cohort rates remain sensitivity alternatives only; exact current actor/loadout is not authenticated.',
-   eventLogIds:[120,121,122],
-   evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
-  }]
- });
- assert.ok(liveFrostfireHypothesisSet && Object.isFrozen(liveFrostfireHypothesisSet));
- assert.equal(liveFrostfireHypothesisSet.coverage.generatedScenarioCount,11);
- assert.equal(liveFrostfireHypothesisSet.coverage.optionCoverageComplete,true);
- assert.equal(liveFrostfireHypothesisSet.coverage.mechanicCoverageComplete,false);
- const ranking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
-  hypothesisSet:liveFrostfireHypothesisSet,
-  actorId:'paladin-1',
-  legalActions:candidates,
+ const ranking=scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet},
+  actorId:'paladin-1',legalActions:candidates,
   scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
  });
  assert.equal(JSON.stringify(candidates),before);
@@ -1861,11 +1826,9 @@ assertNestedSpecialStatePathRejected(
  assert.equal(ranking.worldCount,11);
  assert.equal(ranking.hiddenStateSet.complete,false);
  assert.equal(ranking.probabilitiesAssigned,false);
- assert.equal(ranking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
+ assert.equal(ranking.recommendation.status,'conditional_live_candidate_in_incomplete_hypothesis_set');
  assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
- assert.equal(ranking.hypothesisSet.scenarioCoverage.complete,true);
- assert.equal(ranking.hypothesisSet.mechanicCoverage.complete,false);
- assert.equal(ranking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
+ assert.equal(ranking.recommendation.hypothesisSetComplete,false);
  assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
  assert.equal(ranking.liveSubmissionAuthorized,false);
 
