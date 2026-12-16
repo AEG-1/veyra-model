@@ -114,7 +114,7 @@ async function main() {
   assert.equal(result.submission.status, 'disabled');
   assert.equal(result.submission.requestSent, false);
   assert.equal(result.submission.code, 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED');
-  assert.equal(result.selectionBlockers.some(row => row.field === 'chaosMarks'), true);
+  assert.equal(result.decision.selectionBlockers.some(row => row.field === 'chaosMarks'), true);
   assert.equal(result.decision.chosenAction, null);
   assert.equal(result.decision.rankedActions.length, legalActions.length);
   assert.ok(result.decision.rankedActions.every(row => row.rankingEligible === false
