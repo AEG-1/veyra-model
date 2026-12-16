@@ -110,6 +110,7 @@ const rootClusterManifest = Object.assign({}, rootManifestCore, {
 const receiptCore = {
   schema: 'veyra.plan07.stage_d.training_run.r557_v4.v1',
   sourceCommit: 'a'.repeat(40),
+  runnerSourceSha256: runtime.Learning.digest('synthetic R557.4 training runner source identity'),
   runScope: 'r557_v4_training_partition_only',
   qualificationEligible: false,
   finalTestAccessed: false,
