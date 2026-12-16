@@ -2181,7 +2181,12 @@ async function runGameClientEngineTurn({
       liveHypothesisAnalysisStatus = {
         status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED',
-        stage: hypothesisAnalysisStage
+        stage: hypothesisAnalysisStage,
+        // Temporary test diagnostic; remove after the first concrete failure
+        // is identified. No request payload or credentials are included.
+        diagnosticMessage: typeof error?.message === 'string'
+          ? error.message.replace(/(?:user|actor|match|battle)(?:Id|Key)?\s*[:=]\s*[^\s,]+/gi, '$1=[redacted]').slice(0, 220)
+          : null
       };
       if (worldCandidateAnalysisEnabled) {
         chosen = null;
