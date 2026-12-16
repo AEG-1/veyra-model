@@ -1120,6 +1120,19 @@ function generateActionValueRows({
       if (!Array.isArray(comparison.traces)) {
         throw new Error('independent terminal utility audit requires the complete branch trace set');
       }
+      const enumeratedCandidateIdentities = firstDecision.rankedActions.map(ranked => {
+        const candidate = selectorInput.candidates[ranked.candidateIndex];
+        if (!candidate) throw new Error('enumerated candidate identity is missing from the root selector projection');
+        const skillName = typeof candidate.skill === 'string' && candidate.skill.trim()
+          ? candidate.skill
+          : (typeof candidate.skill?.name === 'string' && candidate.skill.name.trim()
+            ? candidate.skill.name : null);
+        return { actionId: ranked.actionKey, skillName };
+      });
+      if (new Set(enumeratedCandidateIdentities.map(row => row.actionId)).size
+          !== enumeratedCandidateIdentities.length) {
+        throw new Error('enumerated candidate identity manifest contains duplicate action IDs');
+      }
       const actions = [];
       const terminalUtilityAudits = [];
       const excludedCandidateOutcomes = [];
@@ -1326,6 +1339,7 @@ function generateActionValueRows({
         // separately counted/excluded below.
         candidateOutcomesComplete: true,
         candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+        enumeratedCandidateIdentities,
         candidateOutcomeCoverage: {
           schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
           enumeratedCandidateCount: firstDecision.rankedActions.length,
