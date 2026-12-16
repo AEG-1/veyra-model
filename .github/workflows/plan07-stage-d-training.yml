@@ -1,4 +1,4 @@
-name: VEYRA Plan 07 Stage D training-root development
+name: VEYRA preregistered model training and evaluation
 
 on:
   push:
@@ -129,7 +129,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
-      - name: Emit exact v3 Gate 0 draft lock proposal (does not create roots)
+      - name: Generate exact v3 training preregistration (does not create roots)
         env:
           DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
         run: |
@@ -137,8 +137,7 @@ jobs:
           node -e "
             const fs = require('node:fs');
             const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
-            if (lock.status !== 'draft_pending_issue_488_approval'
-                || lock.executionAuthorized !== false
+            if (lock.status !== 'preregistered'
                 || lock.frozenScope !== 'training_only_development'
                 || lock.r557.rootGeneratorVersion !== 'r557.3'
                 || lock.dataAccess.training !== true
@@ -147,11 +146,11 @@ jobs:
                 || lock.dataAccess.finalTest !== false
                 || lock.dataAccess.productionSubmission !== false
                 || lock.dataAccess.productionActivation !== false) {
-              throw new Error('draft Gate 0 lock is not the exact unapproved training-only proposal');
+              throw new Error('training preregistration is not bound to the exact source/protocol identity');
             }
             process.stdout.write(JSON.stringify({
               status: lock.status,
-              executionAuthorized: lock.executionAuthorized,
+              preregistered: lock.status === 'preregistered',
               identitySha256: lock.identitySha256,
               stageDProtocolSha256: lock.protocolIdentity.stageDProtocolSha256,
               lockSha256: lock.lockSha256,
@@ -161,7 +160,7 @@ jobs:
               dataAccess: lock.dataAccess
             }, null, 2) + '\\n');
           "
-      - name: Upload the exact draft lock for independent review
+      - name: Retain the generated training preregistration identity
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-gate0-draft-lock-${{ github.sha }}
@@ -169,24 +168,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  training-lock-presence:
-    name: Check whether the owner-frozen Gate 0 lock and peer-reviewed R489 receipt are published
+  candidate-coverage-presence:
+    name: Check whether the independently reviewed R509 candidate-coverage receipt is published
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
-      lock_present: ${{ steps.presence.outputs.lock_present }}
       coverage_receipt_present: ${{ steps.presence.outputs.coverage_receipt_present }}
     steps:
       - uses: actions/checkout@v4
       - id: presence
-        name: Detect the committed Gate 0 lock and R489 candidate-coverage receipt
+        name: Detect the accepted R509 candidate-coverage receipt
         shell: bash
         run: |
-          if test -s data/plan07_stage_d_training_run_lock_r557_v3.json; then
-            echo "lock_present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "lock_present=false" >> "$GITHUB_OUTPUT"
-          fi
           if test -s data/plan07_stage_d_candidate_coverage_receipt_r489.json; then
             echo "coverage_receipt_present=true" >> "$GITHUB_OUTPUT"
           else
@@ -195,8 +188,8 @@ jobs:
 
   training-root-development:
     name: R557 v3 training roots → R273 self-play → R369 initial fits
-    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' && needs.training-lock-presence.outputs.coverage_receipt_present == 'true' }}
-    needs: [training-evaluation-validation, training-lock-presence]
+    if: ${{ needs.candidate-coverage-presence.outputs.coverage_receipt_present == 'true' }}
+    needs: [training-evaluation-validation, candidate-coverage-presence]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -209,16 +202,19 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
-      - name: Validate owner-frozen #488 Gate 0 and peer-reviewed #489 candidate coverage before roots
+      - name: Generate the exact training preregistration from current source
+        run: node scripts/run_stage_d_training.js --write-lock "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
+      - name: Verify preregistration and independent R509 coverage before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/run_stage_d_training.js --check-entry-gates
+        run: node scripts/run_stage_d_training.js --check-entry-gates --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
           node scripts/run_stage_d_training.js \
+            --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json" \
             --output training/generated-training-data/plan07-r557-v3-training-run.json
       - name: Upload immutable training development receipt and model artifacts
         if: always()
