@@ -2288,3 +2288,173 @@ assert.equal(shieldLedgerBefore.aggregate, 5);
 assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
 assert.equal(shieldLedgerAfter.aggregate, 0);
 assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').remaining, 0);
+
+
+{
+  const baselineScenario = structuredClone(scenarios[0]);
+  const removedScenario = structuredClone(scenarios[1]);
+  const largerScenario = structuredClone(scenarios[1]);
+  const removedEnemy = removedScenario.initialState.find(unit => String(unit.id) === 'enemy-paladin-2');
+  removedEnemy.hp = 0;
+  removedEnemy.alive = false;
+  const generatedEnemy = removedScenario.initialState.find(unit => String(unit.id) === 'enemy-paladin-4');
+  generatedEnemy.hp = 95;
+  generatedEnemy.alive = true;
+  generatedEnemy.defenseCore = 5;
+  for (const id of ['enemy-paladin-4', 'enemy-paladin-5']) {
+    const enemy = largerScenario.initialState.find(unit => String(unit.id) === id);
+    enemy.hp = 95;
+    enemy.alive = true;
+    enemy.defenseCore = 5;
+  }
+  const perWorldRows = [
+    { worldId: 'r824-per-world-baseline', scenario: baselineScenario, hypothesisTrace: [] },
+    {
+      worldId: 'r824-per-world-hypothesis-a',
+      scenario: removedScenario,
+      hypothesisTrace: [{
+        groupId: 'judgment-seal-owner-expiry',
+        optionId: 'recipient-expires-after-applier-death',
+        assumption: 'The recipient effect expires when the applier is defeated.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://r824/per-world/judgment-seal-expiry-a']
+      }]
+    },
+    {
+      worldId: 'r824-per-world-hypothesis-b',
+      scenario: largerScenario,
+      hypothesisTrace: [{
+        groupId: 'judgment-seal-owner-expiry',
+        optionId: 'recipient-retains-effect',
+        assumption: 'The recipient retains the effect after applier death.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://r824/per-world/judgment-seal-expiry-b']
+      }]
+    }
+  ];
+  const rootSets = perWorldRows.map(row => {
+    const provided = legalActionsProvider(
+      structuredClone(row.scenario.initialState),
+      actorId,
+      { scenarioId: row.scenario.scenarioId, phase: 'r824_per_world_candidate_preflight' }
+    );
+    assert.equal(provided.complete, true);
+    const legalActions = runner.validateActionSet(row.scenario.initialState, actorId, provided);
+    return {
+      worldId: row.worldId,
+      legalActions,
+      candidateSetSha256: runner.hashJson(legalActions),
+      hypothesisTrace: row.hypothesisTrace
+    };
+  });
+  const baselineKeys = rootSets[0].legalActions.map(action =>
+    runner.counterfactualActionExecutionKey(action));
+  const alteredKeys = rootSets[1].legalActions.map(action =>
+    runner.counterfactualActionExecutionKey(action));
+  const baselineOnlyKey = baselineKeys.find(key => !alteredKeys.includes(key));
+  const generatedKey = alteredKeys.find(key => !baselineKeys.includes(key));
+  assert.ok(baselineOnlyKey, 'one baseline candidate must be absent from a changed mechanics world');
+  assert.ok(generatedKey, 'one hypothesis-generated candidate must exist only in the alternate world');
+  assert.ok(rootSets[2].legalActions.length > rootSets[0].legalActions.length,
+    'the third world must have a larger candidate set so page budgeting is variable-cost');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: perWorldRows.map((row, index) => ({
+      worldId: row.worldId,
+      scenario: row.scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/per-world/untraced/' + index,
+      evidenceSha256: DIGEST(['a', 'b', 'c'][index])
+    })),
+    opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: rootSets.map(row => ({ ...row, hypothesisTrace: [] })),
+    baselineWorldId: perWorldRows[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxTotalBranches: 8
+  }), error => /require an explicit evidence-classified hypothesis trace/.test(error.message),
+  'removing a baseline candidate is itself a hypothesis-dependent inventory change and requires trace');
+
+  const perWorldScenarios = perWorldRows.map((row, index) => ({
+    worldId: row.worldId,
+    scenario: row.scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824/per-world/world/' + index,
+    evidenceSha256: DIGEST(['a', 'b', 'c'][index])
+  }));
+  const policies = [trackedLowestTargetPolicy, trackedHighestTargetPolicy];
+  const settings = {
+    worlds: perWorldScenarios,
+    opponentPolicies: policies,
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: rootSets,
+    baselineWorldId: perWorldRows[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 6,
+    maxTotalBranches: 8,
+    enableCellResultCache: false
+  };
+  let page = Ensemble.runOpponentPolicyEnsemble(settings);
+  const allCells = [];
+  let pageCount = 0;
+  while (true) {
+    allCells.push(...page.evaluation.worldCells);
+    assert.ok(page.diagnostics.performance.schedule.branchBudgetUsed <= settings.maxTotalBranches);
+    pageCount += 1;
+    const nextCursor = page.diagnostics.performance.schedule.nextCursor;
+    if (nextCursor == null) break;
+    page = Ensemble.runOpponentPolicyEnsemble({ ...settings, resumeCursor: nextCursor });
+    assert.ok(pageCount < 10, 'variable-cost world-policy cells must resume without starvation');
+  }
+  assert.equal(pageCount, 3, 'the 3/3/5 branch-cost cells must complete in three eight-branch pages');
+  assert.equal(allCells.length, 6, 'all three mechanics worlds × two policies must complete');
+  for (const set of rootSets) {
+    const cells = allCells.filter(cell => cell.worldId === set.worldId);
+    assert.equal(cells.length, 2);
+    assert.ok(cells.every(cell => cell.candidateOutcomes.length === set.legalActions.length));
+    assert.ok(cells.every(cell => cell.rootCandidateSetSha256 === set.candidateSetSha256));
+    assert.ok(cells.every(cell => cell.rootCandidateCount === set.legalActions.length));
+  }
+  const union = page.evaluation.candidateUnion;
+  const baselineOnly = union.find(row => row.executionKey === baselineOnlyKey);
+  const generated = union.find(row => row.executionKey === generatedKey);
+  assert.ok(baselineOnly && generated);
+  assert.equal(baselineOnly.worldAvailability.find(row =>
+    row.worldId === perWorldRows[0].worldId).status, 'available_in_world');
+  assert.equal(baselineOnly.worldAvailability.find(row =>
+    row.worldId === perWorldRows[1].worldId).status, 'not_present_in_world_candidate_set');
+  assert.equal(generated.worldAvailability.find(row =>
+    row.worldId === perWorldRows[0].worldId).status, 'not_present_in_world_candidate_set');
+  const generatedAvailability = generated.worldAvailability.find(row =>
+    row.worldId === perWorldRows[1].worldId);
+  assert.equal(generatedAvailability.status, 'available_in_world');
+  assert.equal(generatedAvailability.candidateOrigin, 'hypothesis_generated_candidate');
+  assert.ok(generatedAvailability.action,
+    'the union must preserve the actual per-world Native action payload, not only an opaque key');
+  assert.ok(union.every(row => row.worldAvailability.length === 3));
+  assert.equal(page.evaluation.candidateSetCoverage.candidateUnionCount, union.length);
+  assert.equal(page.evaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
+  assert.equal(page.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    rootSets.reduce((total, set) => total + set.legalActions.length * policies.length, 0));
+  const hypothesisCell = allCells.find(cell => cell.worldId === perWorldRows[1].worldId
+    && cell.candidateOutcomes.some(row => row.continuationReceiptStatus === 'issued'));
+  assert.ok(hypothesisCell, 'hypothesis world must produce at least one multi-turn continuation receipt');
+  const issued = hypothesisCell.candidateOutcomes.find(row => row.continuationReceiptStatus === 'issued');
+  assert.ok(issued.continuationReceipt.rootCandidateSetIdentity.perWorldProvenance);
+  assert.equal(issued.continuationReceipt.rootCandidateSetIdentity.perWorldProvenance.binding.worldId,
+    perWorldRows[1].worldId);
+  assert.equal(issued.continuationReceipt.rootCandidateSetIdentity.perWorldProvenance.binding.candidateSetSha256,
+    rootSets[1].candidateSetSha256);
+  assert.ok(issued.continuationReceipt.continuation.legalCandidateCount >= 1);
+}
