@@ -901,6 +901,33 @@ function evaluateTerminalUtilityFromFinalRoster(finalRoster, perspectiveSide) {
   };
 }
 
+function validatePrimaryActionTerminalTrace(row, trace, actionKey = 'candidate') {
+  const reject = message => {
+    const error = new Error(message);
+    error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+    throw error;
+  };
+  if (!row || typeof row.branchId !== 'string' || !row.branchId.trim()
+      || !trace || typeof trace.branchId !== 'string'
+      || trace.branchId !== row.branchId || !Array.isArray(trace.events)
+      || trace.events.length === 0) {
+    reject('terminal trace is missing, malformed, or not bound to the candidate branch');
+  }
+  const terminalEvent = trace.events[trace.events.length - 1];
+  if (!terminalEvent || terminalEvent.type !== 'terminal'
+      || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)) {
+    reject('last branch event is missing, non-terminal, or bound to a different branch');
+  }
+  const terminalFinalStateSha256 = getCounterfactual().hashJson(trace.finalState);
+  if (!/^[a-f0-9]{64}$/i.test(row.finalStateHash || '')
+      || !terminalEvent.finalStateHash
+      || terminalEvent.finalStateHash !== row.finalStateHash
+      || terminalFinalStateSha256 !== row.finalStateHash) {
+    reject('terminal event does not bind to the actual branch final state for action ' + actionKey);
+  }
+  return terminalEvent;
+}
+
 function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
   const reject = (message, code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH') => {
     const error = new Error(message);
@@ -1115,24 +1142,10 @@ function generateActionValueRows({
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
               throw error;
             }
-            terminalEvent = trace.events[trace.events.length - 1];
-            // A candidate can be excluded for unknown outcome only after its
-            // final event is proven to be the branch's actual terminal event.
-            // Missing/non-terminal events and mismatched branch/final-state
-            // identity remain root-level trace errors.
-            if (!terminalEvent || terminalEvent.type !== 'terminal'
-                || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)) {
-              const error = new Error(`last branch event is missing, non-terminal or bound to a different branch for action ${ranked.actionKey}`);
-              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
-              throw error;
-            }
-            const terminalFinalStateSha256 = getCounterfactual().hashJson(trace.finalState);
-            if (!terminalEvent.finalStateHash || terminalEvent.finalStateHash !== row.finalStateHash
-                || terminalFinalStateSha256 !== row.finalStateHash) {
-              const error = new Error(`terminal event does not bind to the actual branch final state for action ${ranked.actionKey}`);
-              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
-              throw error;
-            }
+            terminalEvent = validatePrimaryActionTerminalTrace(row, trace, ranked.actionKey);
+            // Only after the final event is proven to be the terminal event
+            // bound to this branch and final state may explicit unknownness be
+            // classified as a candidate-level exclusion.
             const primaryOutcome = projectPrimaryActionTerminalOutcome(row, terminalEvent);
             if (!Number.isFinite(row.terminalUtility)) {
               const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
@@ -1526,6 +1539,7 @@ module.exports = {
   runRoundRobinSelfPlayTournament,
   generateActionValueRows,
   projectPrimaryActionTerminalOutcome,
+  validatePrimaryActionTerminalTrace,
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
