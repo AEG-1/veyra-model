@@ -76,8 +76,8 @@ function makeScenario(scenarioId, enemyAttackEquipment) {
       id: ENEMY_ID,
       side: 'enemy',
       position: 1,
-      hp: 280000,
-      maxHP: 280000,
+      hp: 150000,
+      maxHP: 150000,
       attackCore: 3500,
       attackEquipment: enemyAttackEquipment,
       defenseCore: 1000
