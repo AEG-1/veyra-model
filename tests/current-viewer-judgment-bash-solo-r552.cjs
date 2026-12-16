@@ -226,7 +226,7 @@ function testUnsupportedResourceValuesRemainUnresolved() {
     sideSize: 1,
     advancedResource: 0,
     advancedResourceMax: 90
-  }), 'solo 1v1 at 0/90', 'actor.resourceMax');
+  }), 'solo 1v1 at 0/90', 'R188R190ExactJudgmentBashModeResourceScope');
 
   assertUnresolvedJudgmentBashScope(battlePayload({
     sideSize: 5,
