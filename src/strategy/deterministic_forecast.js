@@ -98,11 +98,6 @@ function validateDeterministicMechanicState(unit, label) {
       deterministicMechanicStateFailure(unit, label, field, 'reflection_failure');
     }
     if (!descriptor) {
-      // Stun is a required formula input at the Engine boundary, but it may be
-      // genuinely unknown in a partial source projection. Preserve that
-      // unknown instead of rejecting the whole forecast before Engine can
-      // return its typed unavailable result.
-      if (field === 'stunTurns') continue;
       let inherited = false;
       try {
         let prototype = Object.getPrototypeOf(unit);
@@ -122,7 +117,6 @@ function validateDeterministicMechanicState(unit, label) {
       deterministicMechanicStateFailure(unit, label, field, inherited ? 'inherited' : 'absent');
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      if (field === 'stunTurns') continue;
       deterministicMechanicStateFailure(unit, label, field, 'accessor');
     }
     const value = descriptor.value;
@@ -132,7 +126,6 @@ function validateDeterministicMechanicState(unit, label) {
       ? typeof value === 'boolean'
       : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (!valid) {
-      if (field === 'stunTurns') continue;
       deterministicMechanicStateFailure(unit, label, field,
         valueType === 'boolean' ? 'invalid_boolean' : 'invalid_nonnegative_safe_integer');
     }

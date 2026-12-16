@@ -522,18 +522,42 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     const defender = findUnit(executionRoster, action.targetId, 'target');
     if (!defender.alive || defender.hp <= 0) throw new RangeError(`target ${action.targetId} is not alive`);
     if (String(attacker.side) === String(defender.side)) throw new TypeError('attack target must be on the opposing side');
-    const preview = resolveDeterministicAttackPreview({
-      attacker,
-      defender,
-      skill: action.skill,
-      turnBonus: action.turnBonus,
-      modifiers: action.modifiers,
-      procConfig: action.procConfig,
-      combatants: executionRoster,
-      resourceTransition: action.resourceTransition,
-      riderOutcomes: action.riderOutcomes || {},
-      eventKey: action.eventKey
-    });
+    let preview;
+    try {
+      preview = resolveDeterministicAttackPreview({
+        attacker,
+        defender,
+        skill: action.skill,
+        turnBonus: action.turnBonus,
+        modifiers: action.modifiers,
+        procConfig: action.procConfig,
+        combatants: executionRoster,
+        resourceTransition: action.resourceTransition,
+        riderOutcomes: action.riderOutcomes || {},
+        eventKey: action.eventKey
+      });
+    } catch (error) {
+      // Keep the public deterministic-forecast validator strict. Strategic
+      // Move may preserve a missing/accessor Stun counter as a typed candidate
+      // blocker instead of leaking the validator error through the decision UI.
+      if (error?.code !== 'STRATEGY_MECHANIC_STATE_INVALID'
+          || error.field !== 'stunTurns') throw error;
+      const unitRole = String(error.unitId) === String(action.actorId) ? 'attacker'
+        : String(error.unitId) === String(action.targetId) ? 'defender' : 'combatant';
+      const unavailable = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
+      unavailable.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      unavailable.reasonCode = 'stun_status_state_unknown';
+      unavailable.unresolvedInputs = [unitRole + '.stunTurns'];
+      unavailable.inputValidation = {
+        status: 'unavailable',
+        code: error.code,
+        field: error.field,
+        reason: error.reason || 'unknown',
+        unitRole,
+        unitId: error.unitId ?? null
+      };
+      throw unavailable;
+    }
     if (preview.status === 'unavailable') {
       const error = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
       error.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
