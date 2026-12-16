@@ -333,9 +333,22 @@ function trainModel(
 
   const delimiterCollisionRows = rows.map(row => {
     const copy = structuredClone(row);
+    const originalScenarioIds = copy.sourceScenarioProvenance.map(source => source.scenarioId);
     const scenarioIds = ['b\\u0000c', 'c'];
+    const remapScenarioId = scenarioId => {
+      const index = originalScenarioIds.indexOf(scenarioId);
+      if (index < 0) throw new Error('delimiter collision fixture references an unknown original scenario');
+      return scenarioIds[index];
+    };
     copy.sourceScenarioProvenance = copy.sourceScenarioProvenance.map((source, index) => ({
       ...source, scenarioId: scenarioIds[index]
+    }));
+    copy.excludedCandidateOutcomes = copy.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: excluded.unresolvedScenarioIds.map(entry => ({
+        ...entry,
+        scenarioId: remapScenarioId(entry.scenarioId)
+      }))
     }));
     copy.actions = copy.actions.map((action, index) => ({
       ...action,
