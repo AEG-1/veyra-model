@@ -570,10 +570,62 @@
     };
   }
   
+
+  // Reconcile the complete post-adapter inventory with the exact descriptor
+  // snapshot captured before page callbacks. Per-skill checks alone miss skills
+  // removed from the later inventory because those rows are never enumerated.
+  function assertCurrentViewerSkillInventoryBinding(context, actorId, inventorySkillNames) {
+    const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
+    if (descriptorBinding == null) return null;
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !Array.isArray(descriptorBinding.skills)) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+        'current-viewer skill inventory binding has an invalid schema');
+    }
+    if (!Array.isArray(inventorySkillNames)) {
+      mismatch('inventory.skillNames', descriptorBinding.skills.length, null);
+    }
+    const expectedNames = descriptorBinding.skills.map((row, index) => {
+      if (!row || typeof row.name !== 'string' || !row.name.trim()) {
+        throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+          `descriptorBinding.skills[${index}].name must be a nonempty string`);
+      }
+      return row.name;
+    });
+    const expectedSet = new Set(expectedNames);
+    if (expectedSet.size !== expectedNames.length
+        || inventorySkillNames.some(name => typeof name !== 'string' || !name.trim())) {
+      throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+        'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
+    }
+    const actualSet = new Set(inventorySkillNames);
+    // Keep the established per-skill error for a callback that substitutes a
+    // different skill. The new inventory-level error below is reserved for a
+    // previously-bound skill silently disappearing from the later inventory.
+    if (inventorySkillNames.some(name => !expectedSet.has(name))) {
+      throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
+        'runtime inventory contains a skill without exactly one matching pre-callback descriptor');
+    }
+    if (actualSet.size !== inventorySkillNames.length
+        || expectedNames.length !== inventorySkillNames.length
+        || expectedNames.some(name => !actualSet.has(name))) {
+      mismatch('inventory.skillNames', expectedNames.length, inventorySkillNames.length);
+    }
+
+    // Validate every captured row, including entries outside the canonical
+    // class kit. This catches changed IDs/metadata that an action-loop-only
+    // descriptor check would never visit.
+    for (const skillName of expectedNames) {
+      resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName);
+    }
+    return true;
+  }
+
   module.exports = {
     SCHEMA,
     METADATA_SCHEMA,
     normalizeDescriptorMetadata,
     createCurrentViewerSkillDescriptorBinding,
-    resolveCurrentViewerSkillDescriptorBinding
+    resolveCurrentViewerSkillDescriptorBinding,
+    assertCurrentViewerSkillInventoryBinding
   };
