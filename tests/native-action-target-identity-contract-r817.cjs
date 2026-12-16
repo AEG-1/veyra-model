@@ -1141,6 +1141,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(rosterCoercions, 0, 'invalid roster identity must not invoke coercion hooks');
 
   const accessorRoster = baseRoster();
+  // As above, capture the valid coverage fixture before installing the
+  // accessor so the test helper does not execute the getter under test.
+  const accessorCoverage = coverageFor(accessorRoster.roster, [accessorRoster.enemyId]);
   let rosterGetterCalls = 0;
   Object.defineProperty(accessorRoster.roster[0], 'id', {
     enumerable: true,
@@ -1150,7 +1153,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assertCode(() => makeProvider({
     ...accessorRoster,
     targetSpec: { targetId: accessorRoster.enemyId },
-    coverage: coverageFor(accessorRoster.roster, [accessorRoster.enemyId])
+    coverage: accessorCoverage
   }), 'STRATEGY_ROSTER_ID_INVALID',
   'accessor-backed roster IDs must be rejected before roster cloning');
   assert.equal(rosterGetterCalls, 0, 'roster ID accessor must never execute');
