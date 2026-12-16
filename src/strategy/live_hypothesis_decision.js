@@ -598,7 +598,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       if (!row || !row.action) {
         throw new TypeError('live hypothesis world returned a malformed candidate score row');
       }
-      const contractKey = candidateIdentity(row.action);
+      const contractKey = candidateContractIdentity(row.action);
       const executionKey = candidateExecutionIdentity(row.action);
       const expected = scoreableRows.find(candidate => candidate.executionKey === executionKey);
       if (!expected || !scoreableKeys.has(contractKey) || expected.contractKey !== contractKey
