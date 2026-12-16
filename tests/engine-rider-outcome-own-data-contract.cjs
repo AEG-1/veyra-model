@@ -1,8 +1,10 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const { getSkill } = require('../src/core/skill_rules.js');
+const { getSkill } = global.__require('src/core/skill_rules.js');
 
 function fighter(id, side) {
   return api.effects.makeCombatant({
