@@ -5947,9 +5947,9 @@ async function main() {
       lastLogId: 12,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide, normalizedState }) =>
         gameClientState.buildGameClientNativeEngineInput({
-          payload: state, pageUserId, myBattleSide
+          payload: state, pageUserId, myBattleSide, normalizedState
         }),
       legalActionsProvider(roster, actorId, context) {
         capturedLegalActions = provider(roster, actorId, context);
@@ -6011,8 +6011,9 @@ async function main() {
     // crossed with the three Aegis clock worlds. Neither group closes the
     // unresolved refresh/owner-turn mechanics, so ranking remains conditional
     // and no live submission is authorized.
-    payload.last_log_id = 14;
-    payload.new_logs = [{
+    const livePayload = structuredClone(payload);
+    livePayload.last_log_id = 14;
+    livePayload.new_logs = [{
       id: 13,
       datetime: 'current-response-aegis-event',
       details: {
@@ -6039,7 +6040,7 @@ async function main() {
     const liveProviderBindings = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
-      payload,
+      payload: livePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
@@ -6156,8 +6157,9 @@ async function main() {
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
 
+    const incompleteCoveragePayload = structuredClone(livePayload);
     const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
-      payload,
+      payload: incompleteCoveragePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
@@ -6195,8 +6197,9 @@ async function main() {
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
-    payload.last_log_id = 16;
-    payload.new_logs = [{
+    const poisonPayload = structuredClone(incompleteCoveragePayload);
+    poisonPayload.last_log_id = 16;
+    poisonPayload.new_logs = [{
       id: 14,
       datetime: 'private-event-datetime',
       content: 'private-event-content',
@@ -6249,7 +6252,7 @@ async function main() {
     const poisonHypothesisWorldTurns = [];
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
-      payload,
+      payload: poisonPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
@@ -6576,8 +6579,9 @@ async function main() {
     // Conflicting alias fields remain visible as finite source-state enums,
     // while the convenience identity/duration stay unresolved. That prevents
     // the live Poison hypothesis consumer from guessing an alias precedence.
-    payload.last_log_id = 16;
-    payload.new_logs = [{
+    const ambiguousPoisonPayload = structuredClone(poisonPayload);
+    ambiguousPoisonPayload.last_log_id = 16;
+    ambiguousPoisonPayload.new_logs = [{
       id: 15,
       datetime: 'private-valid-poison-event-datetime',
       content: 'private-valid-poison-event-content',
@@ -6614,7 +6618,7 @@ async function main() {
     let ambiguousPoisonHypothesisSet = undefined;
     let ambiguousPoisonSubmitCalls = 0;
     const ambiguousPoisonTransportResult = await actionTransport.runGameClientEngineTurn({
-      payload,
+      payload: ambiguousPoisonPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
