@@ -456,8 +456,17 @@ function trainModel(
     row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
     row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
     const terminalAudit = row.terminalUtilityEvaluatorAgreement;
-    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample =>
-      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
     terminalAudit.expectedComparisonCount = branchAudits.length;
     terminalAudit.comparisonsAttempted = branchAudits.length;
     terminalAudit.matchedCount = branchAudits.length;
@@ -553,7 +562,7 @@ function trainModel(
   const rows = Array.from({ length: 5 }, (_, rootIndex) => {
     const row = makeRow('uninformative-only-root-' + rootIndex);
     const template = row.actions[0];
-    row.actions = [10, 5, 0].map((utility, actionIndex) => ({
+    row.actions = [1, 0.5, 0].map((utility, actionIndex) => ({
       ...template,
       actionId: 'same-feature-action-' + actionIndex,
       features: { score: 0.5 },
