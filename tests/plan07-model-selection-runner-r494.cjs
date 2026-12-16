@@ -204,4 +204,27 @@ assert.throws(() => Runner.parseArgs([
   '--plan', 'plan.json', '--attempt-marker', 'marker.json'
 ]), error => error.code === 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
 
+const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'r494-main-source-'));
+try {
+  const sourcePath = path.join(sourceRoot, 'src', 'locked-engine-module.js');
+  fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+  fs.writeFileSync(sourcePath, 'export const sourceVersion = 1;\n', 'utf8');
+  const sourceLock = {
+    sourceSha256: {
+      'src/locked-engine-module.js': crypto.createHash('sha256')
+        .update(fs.readFileSync(sourcePath)).digest('hex')
+    }
+  };
+  assert.equal(Runner.validateCurrentMainSourceAgainstTrainingLock(sourceLock, sourceRoot), undefined);
+  fs.writeFileSync(sourcePath, 'export const sourceVersion = 2;\n', 'utf8');
+  assert.throws(
+    () => Runner.validateCurrentMainSourceAgainstTrainingLock(sourceLock, sourceRoot),
+    error => error.code === 'R494_MODEL_SELECTION_STALE_TRAINING_SOURCE',
+    'a source edit after training must fail before an attempt marker or reservation tag can be created'
+  );
+} finally {
+  fs.rmSync(sourceRoot, { recursive: true, force: true });
+}
+
+
 console.log('PASS R494 WPR model-selection contracts: exact policy grouping, deterministic λ shortlist, sample floors, root partition isolation and write-once reservation.');
