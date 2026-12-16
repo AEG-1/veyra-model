@@ -353,6 +353,7 @@ function chooseMechanicsMoveAcrossHypotheses(input = {}) {
     actorId,
     legalActions,
     worldLegalActionsProvider,
+    candidateSetProvider: suppliedCandidateSetProvider,
     state: rootState = {},
     ...policyInput
   } = input;
@@ -362,7 +363,14 @@ function chooseMechanicsMoveAcrossHypotheses(input = {}) {
   if (!Array.isArray(legalActions) || legalActions.length === 0) {
     throw new TypeError('mechanics hypothesis aggregation requires the caller-verified root candidate set');
   }
-  if (typeof worldLegalActionsProvider !== 'function') {
+  if (suppliedCandidateSetProvider != null
+      && typeof suppliedCandidateSetProvider !== 'function') {
+    throw new TypeError('candidateSetProvider must be a synchronous maintained Engine provider');
+  }
+  if (typeof worldLegalActionsProvider === 'function' && suppliedCandidateSetProvider != null) {
+    throw new TypeError('supply either candidateSetProvider or worldLegalActionsProvider, not both');
+  }
+  if (typeof worldLegalActionsProvider !== 'function' && suppliedCandidateSetProvider == null) {
     throw new TypeError('mechanics hypothesis aggregation requires a per-world maintained Engine candidate provider');
   }
   if (!rootState || typeof rootState !== 'object' || Array.isArray(rootState)
@@ -374,12 +382,122 @@ function chooseMechanicsMoveAcrossHypotheses(input = {}) {
       || policyInput.turnProvider != null || policyInput.advanceState != null) {
     throw new TypeError('mechanics candidate-union scoring is one root action per declared mechanics world; nested WPR grids and continuation searches must be evaluated separately');
   }
+
+  let providerIdentityKey = null;
+  const candidateSetProvider = suppliedCandidateSetProvider || (({
+    initialState, scenario, worldIndex, baselineLegalActions
+  }) => {
+    const beforeProviderState = JSON.stringify(initialState);
+    const provided = worldLegalActionsProvider({
+      initialState,
+      actorId,
+      scenario,
+      worldIndex,
+      baselineLegalActions
+    });
+    if (provided && typeof provided.then === 'function') {
+      throw new TypeError('worldLegalActionsProvider must be synchronous');
+    }
+    if (JSON.stringify(initialState) !== beforeProviderState) {
+      const error = new Error('world candidate enumeration must be read-only; mechanics changes belong in the hypothesis clone');
+      error.code = 'LIVE_HYPOTHESIS_WORLD_PROVIDER_MUTATED_STATE';
+      throw error;
+    }
+    if (!provided || typeof provided !== 'object' || Array.isArray(provided)
+        || provided.schema !== 'veyra.live_mechanics_world_candidate_set.r267.v1'
+        || provided.candidateDomain !== 'maintained_engine_supported_subset'
+        || typeof provided.complete !== 'boolean'
+        || typeof provided.evidence !== 'string' || !provided.evidence.trim()
+        || !['observed_context', 'cross_source_inference', 'simulator_assumption'].includes(provided.evidenceClass)
+        || !Array.isArray(provided.evidenceRefs) || provided.evidenceRefs.length === 0
+        || provided.evidenceRefs.some(ref => typeof ref !== 'string' || !ref.trim())
+        || new Set(provided.evidenceRefs).size !== provided.evidenceRefs.length
+        || !Array.isArray(provided.actions) || provided.actions.length > 256) {
+      throw new TypeError('worldLegalActionsProvider must return an explicit, bounded maintained-Engine subset with evidence');
+    }
+    const identity = provided.providerIdentity;
+    if (!identity || typeof identity !== 'object' || Array.isArray(identity)
+        || identity.schema !== 'veyra.live_mechanics_world_candidate_provider_identity.r267.v1'
+        || typeof identity.id !== 'string' || !identity.id.trim()
+        || typeof identity.version !== 'string' || !identity.version.trim()
+        || typeof identity.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(identity.configSha256)) {
+      throw new TypeError('world candidate provider must bind an exact maintained Engine provider identity');
+    }
+    const normalizedIdentity = {
+      schema: identity.schema,
+      id: identity.id,
+      version: identity.version,
+      configSha256: identity.configSha256.toLowerCase()
+    };
+    const identityKey = JSON.stringify(normalizedIdentity);
+    if (providerIdentityKey != null && providerIdentityKey !== identityKey) {
+      const error = new Error('every mechanics world must use the same exact candidate-provider identity');
+      error.code = 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_PROVIDER_MISMATCH';
+      throw error;
+    }
+    providerIdentityKey = identityKey;
+    const expectedEnumerationStatus = provided.complete ? 'complete' : 'incomplete';
+    if (!provided.coverage || typeof provided.coverage !== 'object'
+        || Array.isArray(provided.coverage)
+        || provided.coverage.completenessScope !== 'maintained_engine_supported_subset'
+        || provided.coverage.enumerationStatus !== expectedEnumerationStatus) {
+      throw new TypeError('world candidate coverage must state completeness only for the maintained supported subset');
+    }
+    if (!Array.isArray(initialState)) {
+      throw new TypeError('world candidate provider requires a materialized mechanics roster');
+    }
+    const rosterIds = new Set(initialState.map(unit => String(unit.id)));
+    for (const [index, action] of provided.actions.entries()) {
+      if (!action || typeof action !== 'object' || Array.isArray(action)) {
+        throw new TypeError('world candidate ' + index + ' must be an object');
+      }
+      if (String(action.actorId ?? '') !== actorId) {
+        const error = new Error('a mechanics-world candidate must remain bound to the original decision actor');
+        error.code = 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_ACTOR_MISMATCH';
+        throw error;
+      }
+      const targetIds = action.targetIds == null
+        ? (action.targetId == null ? [] : [action.targetId])
+        : action.targetIds;
+      if (!Array.isArray(targetIds)
+          || targetIds.some(id => !rosterIds.has(String(id)))
+          || new Set(targetIds.map(String)).size !== targetIds.length) {
+        throw new TypeError('world candidate target references must be unique members of the unchanged roster');
+      }
+    }
+    const nativeMetadata = Object.getOwnPropertyDescriptor(
+      provided.actions, '_nativeDecisionMetadata'
+    )?.value;
+    const skillDispositionReport = Array.isArray(provided.skillDispositionReport)
+      ? provided.skillDispositionReport
+      : Array.isArray(nativeMetadata?.skillDispositionReport)
+        ? nativeMetadata.skillDispositionReport : null;
+    const metadata = {
+      candidateProviderIdentity: normalizedIdentity,
+      candidateCoverage: {
+        completenessScope: provided.coverage.completenessScope,
+        enumerationStatus: provided.coverage.enumerationStatus,
+        unresolvedMechanics: Array.isArray(provided.coverage.unresolvedMechanics)
+          ? provided.coverage.unresolvedMechanics.map(String) : []
+      },
+      candidateEvidence: provided.evidence,
+      candidateEvidenceClass: provided.evidenceClass,
+      candidateEvidenceRefs: provided.evidenceRefs.slice()
+    };
+    if (skillDispositionReport) metadata.skillDispositionReport = skillDispositionReport;
+    return {
+      legalActions: provided.actions,
+      complete: provided.complete,
+      reasonCode: typeof provided.reasonCode === 'string' ? provided.reasonCode : null,
+      metadata
+    };
+  });
+
   return LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet,
     actorId,
     legalActions,
-    worldLegalActionsProvider,
-    scoreBasis: 'deterministic_engine_state_utility_reference',
+    candidateSetProvider,
     scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMechanicsMove({
       ...policyInput,
       state: { ...rootState, combatants: initialState },
