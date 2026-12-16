@@ -104,6 +104,21 @@ function stableValue(value) {
 
 function stableJson(value) { return JSON.stringify(stableValue(value)); }
 function hashJson(value) { return crypto.createHash('sha256').update(stableJson(value)).digest('hex'); }
+
+// This exact function is the R824 candidate-utility implementation. Its source
+// digest is carried separately from the outcome mapping/configuration digest.
+const TERMINAL_UTILITY_SCALE = Object.freeze({
+  loss: 0,
+  confirmedDraw: 0.5,
+  win: 1
+});
+function terminalOutcomeUtility(outcomeKnown, winnerSide, perspectiveSide) {
+  if (outcomeKnown === false) return null;
+  if (winnerSide === 'draw') return TERMINAL_UTILITY_SCALE.confirmedDraw;
+  return winnerSide === perspectiveSide
+    ? TERMINAL_UTILITY_SCALE.win : TERMINAL_UTILITY_SCALE.loss;
+}
+const TERMINAL_OUTCOME_UTILITY_SOURCE_SHA256 = hashJson(terminalOutcomeUtility.toString());
 function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);
   return value.trim();
@@ -2745,7 +2760,7 @@ function rankActionComparisonCandidates(candidates) {
     if (candidate.outcomeKnown === true
         && ['ally', 'enemy', 'draw'].includes(candidate.winnerSide)
         && Number.isFinite(candidate.terminalUtility)
-        && [0, 0.5, 1].includes(candidate.terminalUtility)) {
+        && Object.values(TERMINAL_UTILITY_SCALE).includes(candidate.terminalUtility)) {
       scoreable.push(candidate);
       continue;
     }
@@ -3651,9 +3666,9 @@ function runCounterfactualActionComparison({
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
-      const terminalUtility = branch.row.outcomeKnown === false ? null
-        : branch.row.winnerSide === 'draw' ? 0.5
-          : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
+      const terminalUtility = terminalOutcomeUtility(
+        branch.row.outcomeKnown, branch.row.winnerSide, perspectiveSide
+      );
       const candidateRow = {
         candidateIndex,
         ...actionSummary,
@@ -3959,6 +3974,9 @@ function runPairedCounterfactualSimulations({
 }
 
 module.exports = {
+  TERMINAL_UTILITY_SCALE,
+  TERMINAL_OUTCOME_UTILITY_SOURCE_SHA256,
+  terminalOutcomeUtility,
   SIMULATION_VERSION,
   ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION,
   runPairedCounterfactualSimulations,

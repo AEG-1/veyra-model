@@ -16,11 +16,7 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 'simulator_assumption']);
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
-const UTILITY_SCALE = Object.freeze({
-  loss: 0,
-  confirmedDraw: 0.5,
-  win: 1
-});
+const UTILITY_SCALE = R173.TERMINAL_UTILITY_SCALE;
 function isRecord(value) {
   return value !== null && typeof value === 'object' && ! Array.isArray(value);
 }
@@ -3117,7 +3113,8 @@ function runOpponentPolicyEnsemble({
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
-    configSha256: R173.hashJson(UTILITY_SCALE)
+    configSha256: R173.hashJson(UTILITY_SCALE),
+    sourceSha256: R173.TERMINAL_OUTCOME_UTILITY_SOURCE_SHA256
   };
   const worldCells = [];
   const diagnostics = [];
