@@ -8,6 +8,7 @@ global.nativeRequire = require;
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
 
@@ -612,6 +613,105 @@ const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
 assert.equal(receipts.length, 16);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+// R376 only applies its historical Taunt target preference when the
+// current public counter is own, enumerable, numeric and nonnegative.
+function makeR376TauntTargetInput(targetOnePublic) {
+  return {
+    ply: 1,
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: { alive: true, hp: 100, maxHP: 100, role: 'Warrior', class: 'Warrior' }
+        },
+        { ref: 'opponent:1', side: 'opponent', public: targetOnePublic },
+        {
+          ref: 'opponent:2',
+          side: 'opponent',
+          public: { alive: true, hp: 20, maxHP: 100, role: 'Warrior', class: 'Warrior' }
+        }
+      ]
+    },
+    candidates: [
+      { handle: 'r376-taunt:candidate-0', skill: 'Slash', kind: 'atk', target: 'opponent:1' },
+      { handle: 'r376-taunt:candidate-1', skill: 'Slash', kind: 'atk', target: 'opponent:2' }
+    ]
+  };
+}
+function selectR376TauntTarget(targetOnePublic) {
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-taunt-own-data-contract',
+    version: 'r376-taunt-own-data-contract-v1',
+    seed: 37682,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  return policy.selectAction(makeR376TauntTargetInput(targetOnePublic));
+}
+{
+  const active = selectR376TauntTarget({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 2
+  });
+  assert.equal(active, 'r376-taunt:candidate-0',
+    'an own numeric active Taunt counter keeps the current preference');
+
+  const inactive = selectR376TauntTarget({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntTurnsRemaining: 0
+  });
+  assert.equal(inactive, 'r376-taunt:candidate-1',
+    'a known zero Taunt counter does not narrow the legal target set');
+
+  for (const [label, value] of [
+    ['numeric string', '2'],
+    ['boolean', true],
+    ['fractional', 2.5],
+    ['negative', -1],
+    ['null', null]
+  ]) {
+    assert.equal(selectR376TauntTarget({
+      alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+      tauntTurnsRemaining: value
+    }), 'r376-taunt:candidate-1',
+    label + ' Taunt data must remain unknown instead of activating the preference');
+  }
+
+  let getterCalls = 0;
+  const accessorPublic = {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  };
+  Object.defineProperty(accessorPublic, 'tauntTurnsRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  assert.equal(selectR376TauntTarget(accessorPublic), 'r376-taunt:candidate-1',
+    'an accessor-backed Taunt counter must remain unknown');
+  assert.equal(getterCalls, 0,
+    'the R376 selector must inspect the Taunt counter without invoking a getter');
+
+  const inheritedPublic = Object.create({ tauntTurnsRemaining: 2 });
+  Object.assign(inheritedPublic, {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  });
+  assert.equal(selectR376TauntTarget(inheritedPublic), 'r376-taunt:candidate-1',
+    'an inherited Taunt counter must remain unknown');
+
+  const hiddenPublic = {
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  };
+  Object.defineProperty(hiddenPublic, 'tauntTurnsRemaining', {
+    value: 2, enumerable: false, configurable: true
+  });
+  assert.equal(selectR376TauntTarget(hiddenPublic), 'r376-taunt:candidate-1',
+    'a non-enumerable Taunt counter must remain unknown');
+}
 
 console.log(
   'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, the maintained R173 scheduler reaches that restored actor at its still-unpassed natural initiative slot, and the Reviver then continues with Power Slash on its next turn; synthetic-only.'

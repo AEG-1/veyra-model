@@ -390,23 +390,43 @@ function getUnitSlot(ref) {
 function roleForUnit(unit) {
   return String(unit.public?.role || ROLE_BY_CLASS[unit.public?.class] || unit.public?.class || '');
 }
-function observedStunTurns(unit) {
+function observedTargetCounters(unit) {
+  const unknown = {
+    stunTurnsKnown: false,
+    tauntTurnsRemainingKnown: false
+  };
+  let publicDescriptor;
   try {
-    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
-    if (!publicDescriptor || publicDescriptor.enumerable !== true
-        || !Object.hasOwn(publicDescriptor, 'value') || !isRecord(publicDescriptor.value)) {
-      return { stunTurnsKnown: false };
-    }
-    const stunDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'stunTurns');
-    if (!stunDescriptor || stunDescriptor.enumerable !== true
-        || !Object.hasOwn(stunDescriptor, 'value')
-        || !Number.isSafeInteger(stunDescriptor.value) || stunDescriptor.value < 0) {
-      return { stunTurnsKnown: false };
-    }
-    return { stunTurnsKnown: true, stunTurns: stunDescriptor.value };
+    publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
   } catch (_reflectionError) {
-    return { stunTurnsKnown: false };
+    return unknown;
   }
+  if (!publicDescriptor || publicDescriptor.enumerable !== true
+      || !Object.hasOwn(publicDescriptor, 'value') || !isRecord(publicDescriptor.value)) {
+    return unknown;
+  }
+
+  const readCounter = field => {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, field);
+      if (!descriptor || descriptor.enumerable !== true
+          || !Object.hasOwn(descriptor, 'value')
+          || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+        return { known: false };
+      }
+      return { known: true, value: descriptor.value };
+    } catch (_reflectionError) {
+      return { known: false };
+    }
+  };
+  const stun = readCounter('stunTurns');
+  const taunt = readCounter('tauntTurnsRemaining');
+  return {
+    stunTurnsKnown: stun.known,
+    ...(stun.known ? { stunTurns: stun.value } : {}),
+    tauntTurnsRemainingKnown: taunt.known,
+    ...(taunt.known ? { tauntTurnsRemaining: taunt.value } : {})
+  };
 }
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
@@ -423,7 +443,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       hpMax: Number(unit.public.maxHP),
       slot: getUnitSlot(row.target),
       role: roleForUnit(unit),
-      ...observedStunTurns(unit)
+      ...observedTargetCounters(unit)
     });
   }
   let candidates = [...unique.values()];
@@ -434,7 +454,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   // server-enforced redirect/taunt rule.
   if (configuration.tauntAwareTargetPreference !== false) {
     const tauntCandidates = candidates.filter(row =>
-      Number(byRef.get(row.key)?.public?.tauntTurnsRemaining || 0) > 0);
+      row.tauntTurnsRemainingKnown === true && row.tauntTurnsRemaining > 0);
     if (tauntCandidates.length) candidates = tauntCandidates;
   }
   // R382 is an explicit simulator-assumption preference over the same current
