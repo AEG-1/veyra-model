@@ -535,8 +535,8 @@ for (const [field, value] of [
       metadata: { aegisRecipientIds: recipients }
     },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_METADATA_INVALID',
-  'Proxy-backed Aegis recipient metadata must fail through the typed metadata boundary');
+  }), 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID',
+  'Proxy-backed Aegis recipient metadata must retain the Aegis-specific typed failure');
   assert.equal(ownKeysCalls, 1, 'the recipient own-key inventory must be captured once');
   assert.equal(lengthDescriptorReads, 1, 'the recipient length descriptor must be captured once');
   assert.equal(recipientDescriptorReads, 1, 'the recipient identity descriptor must be captured once');

@@ -723,10 +723,8 @@ function snapshotNativeTargetMetadata(value, skillName) {
   const maxStringLength = 8192;
   const maxTotalStringLength = 1024 * 1024;
 
-  function errorCode(path) {
+  function errorCode(_path) {
     return skillName === 'Aegis Intervention'
-      && (path === 'metadata.aegisRecipientIds'
-        || path.startsWith('metadata.aegisRecipientIds['))
       ? 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'
       : 'STRATEGY_TARGET_METADATA_INVALID';
   }
