@@ -1090,6 +1090,46 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
     'nested accessor rejection must leave Revive policy state unchanged');
 }
 
+{
+  const input = structuredClone(reviveTargetChoiceInput);
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:5');
+  const target = input.observation.units[targetIndex];
+  let descriptorTrapCalls = 0;
+  const publicState = new Proxy({
+    alive: false,
+    hp: 0,
+    maxHP: 1000000
+  }, {
+    getOwnPropertyDescriptor(source, key) {
+      if (key === 'maxHP') {
+        descriptorTrapCalls += 1;
+        throw new Error('synthetic Revive maxHP descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(source, key);
+    }
+  });
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: publicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-revive-target-throwing-descriptor',
+    version: 'r376-revive-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Revive'], reviveTargetRule: 'highest_max_hp' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'a throwing maxHP descriptor must remain unknown behind the typed Revive observation boundary'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    'Revive triage must inspect the maxHP descriptor exactly once');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'a throwing Revive recipient descriptor must not advance policy state');
+}
+
 console.log(
   'R824 native Revive response integration passed: the Engine executes highest-maxHP Revive against two legal fallen recipients; direct selector coverage proves first-legal baseline, order-invariant choice, stable tie-breaking, malformed-knownness rejection and transactional state rollback; all Engine cells retain complete candidate-specific receipts; synthetic-only.'
 );
