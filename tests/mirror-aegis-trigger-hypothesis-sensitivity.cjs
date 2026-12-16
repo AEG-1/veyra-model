@@ -273,7 +273,7 @@ for (const hypothesis of triggerHypotheses) {
       resourceTransition: null,
       riderOutcomes: { mirrorAegisCounter: policy }
     });
-    assert.equal(result.evade.triggered, true,
+    assert.equal(result.damage.evasion.triggered, true,
       'the known-evade fixture must resolve an actual evade');
     assert.equal(result.damage.target.input, 0);
     assert.equal(result.damage.target.blocked, 0);
