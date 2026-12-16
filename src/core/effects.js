@@ -2223,6 +2223,16 @@ function tickFrostfireWhenDue(unit) {
     pendingTicks.push({ index, amount, totalDamage: counters.totalDamage, turnsRemaining });
   }
 
+  // Damage itself must be resolvable before consuming any Frostfire clock.
+  // applyDamage() performs this same shield-source preflight, but doing it only
+  // after the parent replacement would consume the scheduled tick if the
+  // target has two otherwise-valid positive shield sources with no captured
+  // absorption order. The parent/counters and Native owner-start marker must
+  // remain retryable on that failure.
+  if (pendingTicks.some(tick => tick.amount > 0)) {
+    assertShieldDamageResolvable(unit);
+  }
+
   // Build and verify the retained parent replacement before the first HP
   // write. A caller-owned unit Proxy may reject or swallow [[Set]] even when
   // its own descriptor reports a writable data property.
