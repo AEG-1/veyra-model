@@ -80,6 +80,15 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+// Mirror the proven maintained R824 multi-turn fixture: keep only the
+// controlled root actor durable, while leaving the second ally at low HP and
+// the three opposing target profiles at their established combat values.
+const controlledRootActor = baseScenario.initialState.find(unit =>
+  String(unit.id) === actorId);
+assert.ok(controlledRootActor);
+controlledRootActor.hp = 900000;
+controlledRootActor.maxHP = 1000000;
+controlledRootActor.alive = true;
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
