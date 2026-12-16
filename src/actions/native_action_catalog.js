@@ -641,21 +641,50 @@ function validateNativeRosterIdentitiesBeforeClone(roster) {
   }
 }
 
+const MAX_NATIVE_TARGET_RECORD_PROPERTIES = 64;
+const MAX_NATIVE_TARGET_ARRAY_LENGTH = 10000;
+
 function readOwnDataTargetRecord(value, label, code) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
     fail(code, label + ' must be a plain own-data record');
   }
-  let descriptors;
+  let isArray;
+  let prototype;
+  let keys;
   try {
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    isArray = Array.isArray(value);
+    if (!isArray) prototype = Object.getPrototypeOf(value);
   } catch (_) {
-    fail(code, label + ' descriptors could not be inspected');
+    fail(code, label + ' record identity or prototype could not be inspected');
+  }
+  if (isArray || (prototype !== Object.prototype && prototype !== null)) {
+    fail(code, label + ' must be a plain own-data record');
+  }
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch (_) {
+    fail(code, label + ' own keys could not be inspected');
+  }
+  // Bound the caller-controlled key inventory before descriptor reads or
+  // constructing the detached record. Extensible Proxies may report many
+  // configurable phantom keys from their ownKeys trap.
+  if (keys.length > MAX_NATIVE_TARGET_RECORD_PROPERTIES) {
+    fail(code, label + ' exceeds the own-property count limit');
+  }
+  for (const key of keys) {
+    if (typeof key !== 'string') fail(code, label + ' may not contain symbol-keyed fields');
+    if (key.length > 256) fail(code, label + ' property names must not exceed 256 characters');
   }
   const result = Object.create(null);
-  for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== 'string') fail(code, label + ' may not contain symbol-keyed fields');
-    const descriptor = descriptors[key];
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+  for (const key of keys) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_) {
+      fail(code, label + '.' + key + ' descriptor could not be inspected');
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
       fail(code, label + '.' + key + ' must be an own enumerable data property');
     }
     Object.defineProperty(result, key, {
@@ -665,25 +694,50 @@ function readOwnDataTargetRecord(value, label, code) {
   return result;
 }
 
-function readOwnDataTargetArray(value, label, code) {
-  if (!Array.isArray(value)) fail(code, label + ' must be an array');
-  let descriptors;
+function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGET_ARRAY_LENGTH) {
+  let isArray;
   try {
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    isArray = Array.isArray(value);
   } catch (_) {
-    fail(code, label + ' array descriptors could not be inspected');
+    fail(code, label + ' array identity could not be inspected');
   }
-  const lengthDescriptor = descriptors.length;
+  if (!isArray) fail(code, label + ' must be an array');
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_) {
+    fail(code, label + ' array length descriptor could not be inspected');
+  }
   if (!lengthDescriptor
       || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
-    fail(code, label + ' must have an own safe-integer length');
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > maxLength
+      || lengthDescriptor.enumerable !== false
+      || lengthDescriptor.configurable !== false) {
+    fail(code, label + ' must have a bounded own array length');
   }
   const length = lengthDescriptor.value;
-  const keys = Reflect.ownKeys(descriptors);
-  // Reject sparse/oversized arrays from their descriptor count before building
-  // any length-sized helper structures. Array length is caller-controlled.
-  if (!Number.isSafeInteger(length) || keys.length !== length + 1) {
+
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_) {
+    fail(code, label + ' array prototype or own keys could not be inspected');
+  }
+  if (prototype !== Array.prototype) {
+    fail(code, label + ' must be an ordinary array');
+  }
+  // Reject an adversarial ownKeys inventory before reading any element
+  // descriptor. For a dense ordinary array, exactly one length key and one
+  // key for each in-range element are possible.
+  if (keys.length > length + 1) {
+    fail(code, label + ' own-key count exceeds its dense-array length');
+  }
+  if (keys.length !== length + 1) {
     fail(code, label + ' must be a dense array without extra properties');
   }
   for (const key of keys) {
@@ -696,9 +750,15 @@ function readOwnDataTargetArray(value, label, code) {
       fail(code, label + ' must contain only in-range array indexes');
     }
   }
+
   const rows = [];
   for (let index = 0; index < length; index += 1) {
-    const descriptor = descriptors[String(index)];
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_) {
+      fail(code, label + '[' + index + '] descriptor could not be inspected');
+    }
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || descriptor.enumerable !== true) {
       fail(code, label + '[' + index + '] must be an own enumerable data element');
@@ -897,7 +957,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   const targetId = hasTargetId
     ? normalizeNativeTargetIdentity(targetSpec.targetId, skill.name + ' targetId') : null;
   const rawTargetIds = hasTargetIds
-    ? readOwnDataTargetArray(targetSpec.targetIds, skill.name + ' targetIds', 'STRATEGY_TARGET_SPEC_ID_INVALID')
+    ? readOwnDataTargetArray(targetSpec.targetIds, skill.name + ' targetIds', 'STRATEGY_TARGET_SPEC_ID_INVALID', byId.size)
     : [];
   const targetIds = rawTargetIds.map((id, index) =>
     normalizeNativeTargetIdentity(id, skill.name + ' targetIds[' + index + ']'));
@@ -1052,11 +1112,11 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { missingFields, unknownFields: unknownFields.sort() });
   }
   const evaluatedRaw = readOwnDataTargetArray(
-    coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+    coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID', roster.length);
   const eligibleRaw = readOwnDataTargetArray(
-    coverageData.eligibleUnitIds, skill.name + ' eligibleUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID');
+    coverageData.eligibleUnitIds, skill.name + ' eligibleUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID', roster.length);
   const excludedRaw = readOwnDataTargetArray(
-    coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
+    coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID', roster.length);
 
   const rosterIds = roster.map((unit, index) => normalizeNativeTargetIdentity(
     unit.id, skill.name + ' roster[' + index + '].id', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
@@ -1378,7 +1438,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     const ids = readOwnDataTargetArray(
       aegis.recipientIds, 'Aegis Intervention envelope recipientIds',
-      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 2
     ).map((id, index) => normalizeNativeTargetIdentity(
       id, 'Aegis Intervention envelope recipientIds[' + index + ']',
       'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'));

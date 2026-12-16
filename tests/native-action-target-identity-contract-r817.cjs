@@ -545,4 +545,88 @@ for (const [field, value] of [
 }
 
 
+// Oversized Proxy key inventories must be rejected before descriptor traversal.
+// A plain-looking target-spec Proxy can report configurable phantom keys; the
+// validator must cap the own-key snapshot before asking for any property values.
+{
+  const fixture = baseRoster();
+  let ownKeysCalls = 0;
+  let descriptorReads = 0;
+  const target = { targetId: fixture.enemyId };
+  const targetSpec = new Proxy(target, {
+    ownKeys(inner) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(inner).concat(
+        Array.from({ length: 64 }, (_, index) => 'phantom-' + index));
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_SPEC_FIELDS_INVALID',
+  'oversized target-spec own-key inventories must fail before descriptor traversal');
+  assert.equal(ownKeysCalls, 1, 'the target-spec key inventory is captured once');
+  assert.equal(descriptorReads, 0, 'oversized target specs are rejected before reading descriptors');
+}
+
+// Array length is bounded against the current roster before ownKeys, and an
+// in-range length with a hostile phantom-key inventory is rejected before any
+// element descriptor is read.
+{
+  const fixture = baseRoster();
+  let lengthDescriptorReads = 0;
+  let ownKeysCalls = 0;
+  let elementDescriptorReads = 0;
+  let getCalls = 0;
+  const oversizedLength = new Proxy(new Array(fixture.roster.length + 1), {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetIds: oversizedLength },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
+  'targetIds longer than the current roster must fail before own-key enumeration');
+  assert.equal(lengthDescriptorReads, 1, 'array length is inspected exactly once');
+  assert.equal(ownKeysCalls, 0, 'overlong targetIds are rejected before ownKeys');
+
+  const targetIds = new Proxy([fixture.enemyId], {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target).concat(
+        Array.from({ length: 128 }, (_, index) => 'phantom-' + index));
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorReads += 1;
+      else if (key === '0') elementDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get() {
+      getCalls += 1;
+      throw new Error('targetIds [[Get]] must not execute');
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetIds },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
+  'oversized array own-key inventories must fail before element descriptor traversal');
+  assert.equal(ownKeysCalls, 1, 'the in-range targetIds key inventory is captured once');
+  assert.equal(elementDescriptorReads, 0, 'oversized targetIds are rejected before element descriptors');
+  assert.equal(getCalls, 0, 'targetIds are never read through ordinary property access');
+}
+
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays and independent Aegis target/envelope recipient validation.');
