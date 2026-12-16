@@ -772,5 +772,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   };
 }
 
-module.exports = { buildLiveHypothesisSet, scoreLiveCandidatesAcrossHypotheses, candidateExecutionIdentity };
-module.exports = { buildLiveHypothesisSet, scoreLiveCandidatesAcrossHypotheses };
+module.exports = {
+  buildLiveHypothesisSet,
+  scoreLiveCandidatesAcrossHypotheses,
+  candidateExecutionIdentity
+};
