@@ -1821,6 +1821,7 @@ function validateCandidateContinuationRuntimeReceipt(receipt, expectedBindings =
     receiptSchema: authenticatedReceipt.schema,
     syntheticOnly: authenticatedReceipt.syntheticOnly,
     continuationPolicyIdentity: authenticatedReceipt.rolloutConfiguration?.continuationPolicyIdentity,
+    opponentPolicyIdentity: authenticatedReceipt.opponentPolicyIdentity,
     simulatorIdentity: authenticatedReceipt.simulatorIdentity,
     rolloutConfigurationSha256: authenticatedReceipt.rolloutConfigurationSha256,
     utilityEvaluatorIdentity: authenticatedReceipt.utilityEvaluatorIdentity,
