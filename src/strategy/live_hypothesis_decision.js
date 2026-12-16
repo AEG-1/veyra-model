@@ -409,6 +409,64 @@ function unresolvedOutcome(action) {
   };
 }
 
+
+function candidateDispositionForWorld(action, metadata, available, unresolved = null) {
+  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
+    return { status: 'unresolved_provider_disposition' };
+  }
+  const skillName = typeof action?.skill === 'string'
+    ? action.skill : action?.skill?.name;
+  const rows = metadata.skillDispositionReport.filter(row =>
+    String(row?.skillName ?? '') === String(skillName ?? ''));
+  if (rows.length !== 1) return { status: 'unresolved_provider_disposition' };
+  const row = rows[0];
+  const targetId = action?.targetId == null ? null : String(action.targetId);
+  const coverage = row.targetCoverage;
+  const eligibleTargets = Array.isArray(coverage?.eligibleUnitIds)
+    ? coverage.eligibleUnitIds.map(String) : [];
+  const excludedTargets = Array.isArray(coverage?.excludedUnits)
+    ? coverage.excludedUnits : [];
+  const excludedTarget = targetId == null ? null : excludedTargets.find(item =>
+    String(item?.unitId ?? '') === targetId);
+  const targetDisposition = targetId == null ? null
+    : eligibleTargets.includes(targetId) ? { status: 'eligible' }
+      : excludedTarget ? {
+        status: 'excluded',
+        reasonCode: excludedTarget.reasonCode ?? null,
+        reason: excludedTarget.reason ?? null
+      } : { status: 'not_materialized' };
+  if (!available) {
+    return {
+      status: 'not_available',
+      skillStatus: row.status ?? null,
+      reasonCode: row.reasonCode ?? null,
+      reason: row.reason ?? null,
+      unresolvedGates: Array.isArray(row.unresolvedGates)
+        ? row.unresolvedGates.slice() : [],
+      targetDisposition
+    };
+  }
+  const gates = action?.legalityEvidence?.availabilityGates;
+  const gateStatus = gates && typeof gates === 'object' && !Array.isArray(gates)
+    ? Object.fromEntries(Object.entries(gates).map(([name, gate]) => [name, {
+      status: gate?.status ?? null,
+      reasonCode: gate?.reasonCode ?? null,
+      reason: gate?.reason ?? null
+    }]))
+    : null;
+  return {
+    status: unresolved || action?.outcomeStatus === 'unresolved' ? 'outcome_unresolved' : 'available',
+    legalityStatus: 'verified_current_viewer_provider',
+    skillStatus: row.status ?? null,
+    targetDisposition,
+    availabilityGates: gateStatus,
+    ...(unresolved ? {
+      outcomeReasonCode: unresolved.reasonCode,
+      outcomeUnresolvedInputs: unresolved.unresolvedInputs.slice()
+    } : {})
+  };
+}
+
 function scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet,
   actorId,
@@ -461,6 +519,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   const union = new Map();
   const worldBestHandles = [];
   const worldCandidateSets = [];
+  const worldCandidateMetadata = [];
   let candidateSetsComplete = true;
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
@@ -500,6 +559,9 @@ function scoreLiveCandidatesAcrossHypotheses({
       }
     }
     const worldActions = providerResult.legalActions || providerResult;
+    const worldMetadata = providerResult.metadata
+      || Object.getOwnPropertyDescriptor(worldActions, '_nativeDecisionMetadata')?.value
+      || null;
     if (!Array.isArray(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
@@ -557,6 +619,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
 
     const worldSetKey = [...executionKeys].sort().join('\n');
+    worldCandidateMetadata.push(worldMetadata);
     worldCandidateSets.push({
       worldIndex,
       scenarioId: String(scenario.scenarioId),
@@ -565,6 +628,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       candidateCount: worldActions.length,
       executionKeys: [...executionKeys].sort(),
       contractKeys: [...contractKeys].sort(),
+      actionByExecution: new Map(worldRows.map(row => [row.executionKey, row.action])),
       worldSetKey
     });
     if (worldIndex > 0 && worldSetKey !== worldCandidateSets[0].worldSetKey) {
@@ -594,7 +658,9 @@ function scoreLiveCandidatesAcrossHypotheses({
         || result.rankedActions.length !== scoreableRows.length) {
       throw new TypeError('live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
-    const scoredRows = result.rankedActions.map(row => {
+    const scoredRows = [];
+    const seen = new Set();
+    for (const row of result.rankedActions) {
       if (!row || !row.action) {
         throw new TypeError('live hypothesis world returned a malformed candidate score row');
       }
@@ -602,12 +668,40 @@ function scoreLiveCandidatesAcrossHypotheses({
       const executionKey = candidateExecutionIdentity(row.action);
       const expected = scoreableRows.find(candidate => candidate.executionKey === executionKey);
       if (!expected || !scoreableKeys.has(contractKey) || expected.contractKey !== contractKey
-          || !Number.isFinite(row.decisionScore)) {
+          || seen.has(executionKey)) {
         throw new TypeError('live hypothesis world changed the outcome-resolvable world candidate set');
       }
-      return { executionKey, score: row.decisionScore };
-    });
-    const seen = new Set(scoredRows.map(row => row.executionKey));
+      seen.add(executionKey);
+      if (row.rankingEligible === false) {
+        const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+          ? row.decisionBasis : null;
+        const inputValidationCode = typeof row.inputValidation?.code === 'string'
+          ? row.inputValidation.code : null;
+        const reasonCode = inputValidationCode
+          || (typeof row.deterministic?.reasonCode === 'string' ? row.deterministic.reasonCode : null)
+          || decisionBasis || 'engine_outcome_not_rankable';
+        const unresolvedSource = Array.isArray(row.procResolutionUncertainty)
+          ? row.procResolutionUncertainty
+          : (Array.isArray(row.deterministic?.unresolvedInputs)
+              ? row.deterministic.unresolvedInputs : []);
+        const unresolvedInputs = [...new Set(unresolvedSource.map(item =>
+          typeof item === 'string' ? item
+            : (item && typeof item.field === 'string' ? item.field : null)
+        ).filter(value => typeof value === 'string' && value.trim()))].sort();
+        const aggregate = union.get(executionKey);
+        aggregate.unresolvedWorlds.push({
+          worldIndex,
+          reasonCode,
+          unresolvedInputs
+        });
+        anyUnresolvedOutcome = true;
+        continue;
+      }
+      if (!Number.isFinite(row.decisionScore)) {
+        throw new TypeError('live hypothesis world returned an invalid candidate score');
+      }
+      scoredRows.push({ executionKey, score: row.decisionScore });
+    }
     if (seen.size !== scoreableRows.length) {
       throw new TypeError('live hypothesis world omitted or duplicated an outcome-resolvable candidate');
     }
@@ -635,6 +729,22 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scoreMax = row.scores.length ? Math.max(...row.scores) : null;
     const rankMin = row.ranks.length ? Math.min(...row.ranks) : null;
     const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
+    const availabilityByWorld = worldCandidateSets.map(world => {
+      const action = world.actionByExecution.get(row.executionKey) || row.firstAction;
+      const unresolved = row.unresolvedWorlds.find(value => value.worldIndex === world.worldIndex) || null;
+      const present = world.actionByExecution.has(row.executionKey);
+      return {
+        worldIndex: world.worldIndex,
+        scenarioId: world.scenarioId,
+        status: unresolved ? 'outcome_unresolved' : present ? 'available' : 'not_available',
+        reasonCode: unresolved?.reasonCode || (!present ? world.reasonCode : null),
+        unresolvedInputs: unresolved?.unresolvedInputs || [],
+        hypothesisTrace: clone(hypothesisSet.scenarios[world.worldIndex].hypothesisTrace || []),
+        candidateDisposition: candidateDispositionForWorld(
+          action, worldCandidateMetadata[world.worldIndex], present, unresolved
+        )
+      };
+    });
     const status = row.unresolvedWorlds.length ? 'outcome_unresolved'
       : presentWorldCount === worldCount && scoreComplete && contractStable ? 'ranked'
         : presentWorldCount === 0 ? 'unavailable_in_all_worlds'
@@ -661,6 +771,7 @@ function scoreLiveCandidatesAcrossHypotheses({
           unresolvedInputs: value.unresolvedInputs.slice()
         }))
       },
+      availabilityByWorld,
       contractStable,
       executionKey: row.executionKey,
       inputOrder: row.inputOrder
@@ -739,7 +850,8 @@ function scoreLiveCandidatesAcrossHypotheses({
       scenarioId: row.scenarioId,
       complete: row.complete,
       reasonCode: row.reasonCode,
-      candidateCount: row.candidateCount
+      candidateCount: row.candidateCount,
+      dispositionsAvailable: worldCandidateMetadata[row.worldIndex] != null
     }))
   };
   return {
