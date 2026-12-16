@@ -177,4 +177,158 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   );
 }
 
+// Runtime resource aliases must be own data observations. Accessors are
+// rejected before their code can run, and inherited values cannot masquerade
+// as current same-actor resource state.
+{
+  let getterReads = 0;
+  const unit = { resourceMax: 100 };
+  Object.defineProperty(unit, 'resource', {
+    enumerable: true,
+    get() { getterReads += 1; return 50; }
+  });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('resource'));
+  assert.equal(getterReads, 0, 'resource getter is not invoked during read');
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('resource'));
+  assert.equal(getterReads, 0, 'resource getter is not invoked during transition preflight');
+}
+
+{
+  let getterReads = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'resource', {
+    get() { getterReads += 1; return 50; }
+  });
+  const unit = Object.assign(Object.create(prototype), { resourceMax: 100 });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('resource'));
+  assert.equal(getterReads, 0, 'inherited resource getter is never invoked');
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('resource'));
+  assert.equal(getterReads, 0, 'inherited resource getter is never invoked by transition preflight');
+}
+
+{
+  const prototype = { advancedResourceMax: 100 };
+  const unit = Object.assign(Object.create(prototype), { resource: 25 });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceMax'));
+}
+
+{
+  let getterReads = 0;
+  const unit = { resource: 25, resourceMax: 100 };
+  Object.defineProperty(unit, 'sourceFieldStates', {
+    get() { getterReads += 1; return { advanced_resource: 'number_positive' }; }
+  });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('sourceFieldStates'));
+  assert.equal(getterReads, 0, 'source provenance accessor is not invoked');
+}
+
+{
+  let getterReads = 0;
+  const states = {};
+  Object.defineProperty(states, 'advanced_resource', {
+    get() { getterReads += 1; return 'number_positive'; }
+  });
+  assert.throws(() => readAdvancedResource({
+    resource: 25, resourceMax: 100, sourceFieldStates: states
+  }), error => error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownFields.includes('sourceFieldStates.advanced_resource'));
+  assert.equal(getterReads, 0, 'nested source-provenance accessor is not invoked');
+}
+
+{
+  let descriptorReads = 0;
+  const unit = new Proxy({ resource: 25, resourceMax: 100 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resource') {
+        descriptorReads += 1;
+        throw new Error('hostile resource descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('resource'));
+  assert.equal(descriptorReads, 1, 'descriptor trap failure is normalized without reading resource');
+}
+
+// The canonical maximum may need to be created when no maximum alias
+// exists. A non-extensible actor must reject before changing its current meter.
+{
+  const unit = Object.preventExtensions({ resource: 50 });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error instanceof TypeError && /non-extensible record/.test(error.message));
+  assert.equal(unit.resource, 50, 'non-extensible actor resource remains unchanged');
+  assert.equal(Object.prototype.hasOwnProperty.call(unit, 'resourceMax'), false,
+    'failed preflight does not create a partial canonical maximum');
+}
+
+// Every alias destination is preflighted before any meter is changed.
+// A later read-only alias must not leave the canonical field partially updated.
+{
+  const unit = { resource: 50, resourceMax: 100 };
+  Object.defineProperty(unit, 'advancedResource', {
+    value: 50, enumerable: true, writable: false, configurable: false
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error instanceof TypeError && /advancedResource resource field is not writable/.test(error.message));
+  assert.equal(unit.resource, 50, 'canonical resource remains unchanged when another alias is not writable');
+  assert.equal(unit.resourceMax, 100, 'resource maximum remains unchanged on alias write preflight failure');
+  assert.equal(unit.advancedResource, 50, 'read-only alias remains unchanged');
+}
+
+// Descriptor-backed aliases are captured during preflight and carried
+// through commit. A Proxy that rejects a second descriptor read must still
+// complete the resource transition without re-entering its reflection traps.
+{
+  const descriptorReads = new Map();
+  const backing = { resource: 50, resourceMax: 100 };
+  const aliases = [
+    'resource', 'advancedResource', 'advanced_resource',
+    'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
+  ];
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (aliases.includes(key)) {
+        const reads = (descriptorReads.get(key) || 0) + 1;
+        descriptorReads.set(key, reads);
+        if (reads > 1) throw new Error('resource alias descriptor was re-read');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const transition = applyAdvancedResourceAction(unit);
+  assert.equal(transition.after, 75);
+  assert.equal(backing.resource, 75);
+  assert.equal(backing.resourceMax, 100);
+  for (const key of aliases) {
+    assert.equal(descriptorReads.get(key), 1, key + ' descriptor is inspected once across read and commit');
+  }
+}
+
+{
+  let getterReads = 0;
+  const unit = { resource: 25, resourceMax: 100 };
+  Object.defineProperty(unit, 'advancedResourceName', {
+    get() { getterReads += 1; return 'Zeal'; }
+  });
+  const { previewInquisitorZealOwnerTurnGain } = require('../src/core/advanced_resource.js');
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'));
+  assert.equal(getterReads, 0, 'owner-turn resource-name accessor is not invoked');
+}
+
 console.log('advanced-resource alias and source-wire-type consistency guard passed');
