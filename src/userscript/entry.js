@@ -164,6 +164,14 @@
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
+  const matchmakingApi = ownDataGlobal('__VEYRA_MATCHMAKING_CONTROLLER_R508');
+  const cryptoSnapshot = readDataProperty(root, 'crypto');
+  const cryptoObject = cryptoSnapshot.status === 'valid' ? cryptoSnapshot.value : null;
+  const randomUuidSnapshot = cryptoObject ? readDataProperty(cryptoObject, 'randomUUID') : { status: 'missing' };
+  const randomUuidMethod = randomUuidSnapshot.status === 'valid'
+    && typeof randomUuidSnapshot.value === 'function' ? randomUuidSnapshot.value : null;
+  const createMatchmakingRequestId = randomUuidMethod
+    ? () => 'veyra-' + reflectApplyImpl(randomUuidMethod, cryptoObject, []) : null;
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
     // Never defer URL resolution to a page-controlled getter after install.
@@ -330,12 +338,19 @@
       setTimeoutImpl,
       clearTimeoutImpl,
       nowImpl,
+      matchmakingApi,
+      // No matchmaking page adapter is connected until its initiation and
+      // reconciliation contract is supported by approved source evidence.
+      matchmakingAdapter: null,
+      createMatchmakingRequestId,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
       getStatus: () => host.getStatus(),
       getCompactPolicyInfo: () => engineApi.policy?.modelInfo ?? null,
       startShadow: pin => host.startShadow(pin),
+      startUnattendedMatchmaking: () => host.startUnattendedMatchmaking(),
+      stopUnattendedMatchmaking: () => host.stopUnattendedMatchmaking(),
       stop: () => host.stop(),
       tickNow: () => host.tickNow()
     });
