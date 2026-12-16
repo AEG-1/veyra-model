@@ -172,6 +172,9 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   }
   const scoredActionIds = new Set(row.actions.map(action => action.actionId));
   const excludedActionIds = new Set();
+  // One branch identity belongs to exactly one candidate/scenario comparison,
+  // whether its outcome was scored or explicitly excluded.
+  const branchIds = new Set();
   for (const excluded of excludedOutcomes) {
     if (!excluded || Object.keys(excluded).sort().join('|')
           !== 'actionId|reasonCode|skillName|status|unresolvedScenarioIds'
@@ -264,7 +267,6 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
       'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
   }
   const outcomePairs = new Set();
-  const branchIds = new Set();
   const branchAuditKeys = [
     'actionId', 'agreement', 'branchId', 'finalStateSha256', 'terminalEventId',
     'independentUtility', 'independentWinnerSide', 'primaryDraw',
