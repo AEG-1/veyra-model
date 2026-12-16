@@ -392,4 +392,4 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label) 
   assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'uncloneable Proxy with valid Stun data');
 }
 
-console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
+console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; hostile Stun reflection/clone failures remain typed-unavailable through Strategic Move.');
