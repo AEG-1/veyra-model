@@ -1426,8 +1426,8 @@ function makeTrustedPublicStateBoundModel(opponentId, configChar) {
         initialStateSnapshot: snapshot,
         stateFeaturesSha256: digest(features),
         features,
-        rolloutFeatureProviderIdentity,
-        rolloutFeatureProviderIdentitySha256,
+        rolloutFeatureProviderIdentity: featureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256,
         populationContractSha256: verifiedDomain.sha256,
         populationId: domain.populationId,
         matchMode: domain.matchMode,
@@ -1557,32 +1557,15 @@ assert.throws(() => inference.createWprBeliefProjectionEvaluator({
 }), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID',
 'trusted evaluator bundles reject caller-supplied feature providers even with a valid trained model');
 
-const unregisteredProviderModel = structuredClone(trustedBoundA.boundModel);
-unregisteredProviderModel.model.rolloutFeatureProviderIdentity.id = 'caller-defined-feature-provider';
-const unregisteredProviderModelCore = {
-  policyId: unregisteredProviderModel.model.policyId,
-  policyVersion: unregisteredProviderModel.model.policyVersion,
-  policyConfigSha256: unregisteredProviderModel.model.policyConfigSha256,
-  simulatorVersion: unregisteredProviderModel.model.simulatorVersion,
-  simulatorIdentity: unregisteredProviderModel.model.simulatorIdentity,
-  simulatorIdentitySha256: unregisteredProviderModel.model.simulatorIdentitySha256,
-  rolloutFeatureProviderIdentity: unregisteredProviderModel.model.rolloutFeatureProviderIdentity,
-  rolloutFeatureProviderIdentitySha256: digest(unregisteredProviderModel.model.rolloutFeatureProviderIdentity),
-  featureNames: unregisteredProviderModel.model.featureNames,
-  coefficients: unregisteredProviderModel.model.coefficients,
-  outcomeTarget: unregisteredProviderModel.model.outcomeTarget,
-  drawTreatment: unregisteredProviderModel.model.drawTreatment,
-  trainingOutcomeCounts: unregisteredProviderModel.model.trainingOutcomeCounts,
-  trainingDecisiveInitialStateClusterCount: unregisteredProviderModel.model.trainingDecisiveInitialStateClusterCount,
-  trainingDecisiveInitialStateClustersSha256: unregisteredProviderModel.model.trainingDecisiveInitialStateClustersSha256,
-  trainingDrawOnlyInitialStateClusterCount: unregisteredProviderModel.model.trainingDrawOnlyInitialStateClusterCount,
-  trainingRowsSha256: unregisteredProviderModel.model.trainingRowsSha256,
-  trainingInitialStateClusters: unregisteredProviderModel.model.trainingInitialStateClusters,
-  trainingInitialStateHashes: unregisteredProviderModel.model.trainingInitialStateHashes,
-  trainingRootIdentities: unregisteredProviderModel.model.trainingRootIdentities,
-  trainerOptions: unregisteredProviderModel.model.trainerOptions
-};
-unregisteredProviderModel.model.modelSha256 = digest(unregisteredProviderModelCore);
+assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    { id: 'unregistered-provider-opponent-a', boundModel: boundA.boundModel },
+    { id: 'unregistered-provider-opponent-b', boundModel: boundB.boundModel }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_UNAVAILABLE',
+'valid R419 artifacts with unregistered provider identities cannot obtain a trusted runtime session');
+
 
 // The v1.9 teammate projection schema is accepted only when the complete
 // R558 decision-point and world-observation contract is also present. This is
