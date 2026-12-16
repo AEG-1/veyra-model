@@ -1374,19 +1374,29 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     r380EngineRootCandidateBaseline.map(action => runner.counterfactualActionExecutionKey(action)),
     'post-preparation root candidates must retain the exact provider execution set'
   );
-  // Build the exact synthetic R824 decision-point envelope locally. The
-  // test must not depend on non-exported StrategicPolicy helpers or mistake a
-  // fixture cursor for source-authenticated live chronology.
+  // Bind the producer identity to the same maintained post-owner-start
+  // preflight used by every forced branch, including its canonical state digest.
+  const r380EngineIdentityPreflight = runner.prepareCounterfactualRootDecision({
+    scenario: r380EngineScenarios[0],
+    legalActionsProvider: r380EngineLegalActionsProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 5
+  });
+  assert.deepEqual(
+    r380EngineIdentityPreflight.legalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+    r380EngineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    'the decision point must bind the exact same post-preparation owner candidate set used by the producer'
+  );
+  const r380EngineDecisionCursor = { turnNo: 1, actionIndex: 0, eventOrder: 0 };
   const r380EngineDecisionPointIdentity = {
     schema: Ensemble.DECISION_POINT_SCHEMA,
-    actorId: R380_ENGINE_ROOT_ID,
-    side: 'ally',
-    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
-    rootStateSha256: runner.hashJson({
-      combatants: r380EngineRootDecision.rootDecisionState
-    }),
-    candidateSetSha256: runner.hashJson(r380EngineRootCandidates),
-    candidateCount: r380EngineRootCandidates.length
+    actorId: r380EngineIdentityPreflight.actorId,
+    side: r380EngineIdentityPreflight.side,
+    decisionCursor: r380EngineDecisionCursor,
+    rootStateSha256: r380EngineIdentityPreflight.decisionStateSha256,
+    candidateSetSha256: runner.hashJson(r380EngineIdentityPreflight.legalActions),
+    candidateCount: r380EngineIdentityPreflight.legalActions.length
   };
   const r380EngineBeliefProviderIdentity = {
     id: 'r824-r380-engine-synthetic-worlds',
