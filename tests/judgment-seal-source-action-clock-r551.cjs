@@ -427,6 +427,70 @@ function combatant(id, side) {
   }], 'only the pre-action modifier is consumed');
 }
 
+// A resolver may return a detached copy of its working state. Exact
+// unchanged source-owned records still retain their clock through that copy.
+{
+  const applier = effects.makeCombatant({
+    id: 'r553-native-cloned-applier', side: 'ally', class: 'Cleric',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  const recipient = effects.makeCombatant({
+    id: 'r553-native-cloned-recipient', side: 'ally', class: 'Paladin',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  const enemy = effects.makeCombatant({
+    id: 'r553-native-cloned-enemy', side: 'enemy', class: 'Warrior',
+    maxHP: 1000, hp: 1000, tokens: 20, tokensMax: 40
+  });
+  effects.applyTimedModifier(
+    recipient, 'damage_taken', 1.32, 1, 'cloned source modifier', applier.id
+  );
+
+  let observedExpired = null;
+  const transition = api.nativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      'Synthetic Clone Support': ({ state }) => ({
+        afterState: structuredClone(state),
+        uncertainty: [],
+        mutations: []
+      })
+    },
+    publicEventProjector: ({ result }) => {
+      observedExpired = result.expiredSourceEffects;
+      return [];
+    }
+  });
+  const result = transition(
+    [applier, recipient, enemy],
+    {
+      actorId: applier.id,
+      skill: { name: 'Synthetic Clone Support', kind: 'support', cost: 0, ultimate: false },
+      targetId: recipient.id,
+      targetIds: [],
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      }
+    },
+    { rng: new api.triggers.RandomStream(553103) }
+  );
+
+  const afterRecipient = result.afterState.find(unit => unit.id === recipient.id);
+  assert.deepEqual(afterRecipient.effects, [],
+    'an exact pre-action source row consumes its clock even when the resolver returns cloned unit records');
+  assert.deepEqual(observedExpired, [{
+    targetId: recipient.id,
+    source: 'cloned source modifier',
+    key: 'damage_taken'
+  }]);
+}
+
 console.log(
-  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; Native non-attack actions consume only pre-existing source effects; new grants retain their first-action duration; applier-death retention remains unresolved and is quarantined by R173'
+  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; Native non-attack actions consume only pre-existing source effects across in-place/cloned resolver outputs; new grants retain their first-action duration; applier-death retention remains unresolved and is quarantined by R173'
 );
