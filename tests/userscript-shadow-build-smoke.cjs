@@ -1289,13 +1289,12 @@ async function runScenario({
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
     assert.equal(result?.selectedAction?.status, 'not_selected',
       'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
-    assert.equal(result?.decision?.selectionStatus, 'abstain_incomplete_mechanic_state');
-    assert.ok(result?.decision?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
-      'the missing source-backed mechanic state remains an explicit blocker');
-    assert.equal(result?.decision?.rankedActions?.length, result?.legalActionCount);
-    assert.ok(result?.decision?.rankedActions?.every(row =>
-      row.rankingEligible === false && row.decisionScore === null),
-    'legal candidates remain diagnostic but unscored without source mechanic state');
+    assert.equal(result?.selectionStatus, 'abstain_incomplete_mechanic_state');
+    assert.ok(result?.selectionBlockers?.some(row => row.field === 'chaosMarks'),
+      'the sanitized Shadow report retains the missing source-backed mechanic-state blocker');
+    assert.equal(result?.candidateAvailability, 'available');
+    assert.ok(result?.legalActionCount > 0,
+      'the complete legal inventory remains visible even though mechanic-state abstention withholds selection');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'mechanic-state abstention remains read-only and never sends an action request');
     assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
