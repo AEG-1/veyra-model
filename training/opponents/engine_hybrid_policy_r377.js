@@ -362,8 +362,8 @@ function createEnginePlusGameManagedSidePolicy({
         configSha256,
         rosterSize,
         engineActorRef,
-        enginePolicy: engineDescriptor,
-        gameManagedPolicy: gameManagedDescriptor,
+        enginePolicy: componentIdentity(engineDescriptor),
+        gameManagedPolicy: componentIdentity(gameManagedDescriptor),
         routing: 'one_explicit_actor_to_engine_policy_all_other_same-side_actors_to_independent_game_managed_policy',
         legalActionBoundary: 'delegates_only_current_actor_observable_candidates_no_action_generation_or_expansion',
         qualification: 'synthetic_scheduled_match_integration_only_not_source_authenticated'

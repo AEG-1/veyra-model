@@ -78,6 +78,14 @@ function compose(enginePolicy, gameManagedPolicy) {
     .digest('hex');
   assert.equal(hybrid.configSha256, expectedConfigSha256,
     'captured callback references must not change the established R377 config digest');
+  const description = hybrid.describe();
+  const publicComponentKeys = ['configSha256', 'id', 'stateful', 'version'];
+  assert.deepEqual(Object.keys(description.enginePolicy).sort(), publicComponentKeys,
+    'describe() preserves the historical four-field Engine component metadata');
+  assert.deepEqual(Object.keys(description.gameManagedPolicy).sort(), publicComponentKeys,
+    'describe() preserves the historical four-field game-managed component metadata');
+  assert.doesNotThrow(() => structuredClone(description),
+    'public descriptive metadata remains cloneable and does not expose private callbacks');
   const baseline = hybrid.snapshotState();
   assert.equal(hybrid.selectAction(input), 'candidate:0');
   assert.equal(engine.selections, 1);
