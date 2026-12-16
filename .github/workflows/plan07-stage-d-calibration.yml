@@ -1,0 +1,344 @@
+name: Veyra R557 v3 cross-fitted WPR calibration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/run_stage_d_calibration_r495.js
+      - tests/plan07-stage-d-calibration-runner-r495.cjs
+      - .github/workflows/plan07-stage-d-calibration.yml
+  pull_request:
+    paths:
+      - scripts/run_stage_d_calibration_r495.js
+      - tests/plan07-stage-d-calibration-runner-r495.cjs
+      - .github/workflows/plan07-stage-d-calibration.yml
+  workflow_dispatch:
+    inputs:
+      selection_run_id:
+        description: Exact latest successful main R494 selection workflow run ID (must equal latest)
+        required: false
+        default: ""
+  workflow_run:
+    workflows: ["Veyra R557 v3 one-shot WPR model selection"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: veyra-r557-v3-crossfit-calibration-once
+  cancel-in-progress: false
+
+jobs:
+  pull-request-validation:
+    name: Read-only R495 calibration contracts
+    if: \${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify source manifests and deterministic build
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --check scripts/run_stage_d_calibration_r495.js
+          node scripts/refresh-source-manifests.js
+          npm run build:refresh
+          npm run build:verify
+
+      - name: Exercise four-fold calibration and one-shot boundary contracts
+        run: node tests/plan07-stage-d-calibration-runner-r495.cjs
+
+  execute-calibration:
+    name: Trusted main-only R495 cross-fitted WPR calibration
+    if: \${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify main source manifests and deterministic build
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/refresh-source-manifests.js
+          npm run build:refresh
+          npm run build:verify
+
+      - name: Resolve latest successful main R494 selection and exact upstream training run
+        id: upstream
+        env:
+          GH_TOKEN: \${{ github.token }}
+          EVENT_NAME: \${{ github.event_name }}
+          INPUT_SELECTION_RUN_ID: \${{ inputs.selection_run_id }}
+          WORKFLOW_RUN_ID: \${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          SELECTION_WORKFLOWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100")"
+          SELECTION_WORKFLOW_ID="$(jq -r '.workflows[] | select(.name == "Veyra R557 v3 one-shot WPR model selection") | .id' <<<"$SELECTION_WORKFLOWS")"
+          if [[ -z "$SELECTION_WORKFLOW_ID" || "$SELECTION_WORKFLOW_ID" == "null" ]]; then
+            echo "The canonical R494 selection workflow is unavailable." >&2
+            exit 1
+          fi
+          SELECTION_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$SELECTION_WORKFLOW_ID/runs?branch=main&per_page=100")"
+          LATEST_SELECTION="$(jq -c '.workflow_runs | max_by(.run_number) // empty' <<<"$SELECTION_RUNS")"
+          if [[ -z "$LATEST_SELECTION" || "$LATEST_SELECTION" == "null" ]]; then
+            echo "No main R494 selection workflow run is available." >&2
+            exit 1
+          fi
+          LATEST_SELECTION_ID="$(jq -r '.id' <<<"$LATEST_SELECTION")"
+          SELECTION_STATUS="$(jq -r '.status' <<<"$LATEST_SELECTION")"
+          SELECTION_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$LATEST_SELECTION")"
+          SELECTION_SHA="$(jq -r '.head_sha // empty' <<<"$LATEST_SELECTION")"
+          if [[ "$SELECTION_STATUS" != "completed" || "$SELECTION_CONCLUSION" != "success" || -z "$SELECTION_SHA" ]]; then
+            echo "The latest main R494 run is not successful; refusing to fall back to an older selection receipt." >&2
+            exit 1
+          fi
+          case "$EVENT_NAME" in
+            workflow_run)
+              SELECTION_RUN_ID="$WORKFLOW_RUN_ID"
+              if [[ "$SELECTION_RUN_ID" != "$LATEST_SELECTION_ID" ]]; then
+                echo "A newer R494 run exists; refusing a stale selection receipt." >&2
+                exit 1
+              fi
+              ;;
+            workflow_dispatch)
+              SELECTION_RUN_ID="$LATEST_SELECTION_ID"
+              if [[ -n "$INPUT_SELECTION_RUN_ID" && "$INPUT_SELECTION_RUN_ID" != "$LATEST_SELECTION_ID" ]]; then
+                echo "The supplied selection run ID is not the latest successful main run." >&2
+                exit 1
+              fi
+              ;;
+            push)
+              SELECTION_RUN_ID="$LATEST_SELECTION_ID"
+              ;;
+            *)
+              echo "Unsupported event for R495 execution: $EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
+
+          mkdir -p "$RUNNER_TEMP/r495-input/selection-plan" "$RUNNER_TEMP/r495-input/training" "$RUNNER_TEMP/r495-input/selection-receipt"
+          SELECTION_PLAN_ARTIFACT="veyra-plan07-r557-v3-model-selection-plan-$SELECTION_RUN_ID"
+          gh run download "$SELECTION_RUN_ID" --name "$SELECTION_PLAN_ARTIFACT" --dir "$RUNNER_TEMP/r495-input/selection-plan"
+          SELECTION_PLAN="$RUNNER_TEMP/r495-input/selection-plan/r494-model-selection-plan.json"
+          test -s "$SELECTION_PLAN"
+          TRAINING_SHA="$(jq -r '.trainingSourceCommit // empty' "$SELECTION_PLAN")"
+          if [[ ! "$TRAINING_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "The immutable R494 plan does not contain an exact training source commit." >&2
+            exit 1
+          fi
+
+          TRAINING_WORKFLOWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100")"
+          TRAINING_WORKFLOW_ID="$(jq -r '.workflows[] | select(.name == "VEYRA preregistered model training and evaluation") | .id' <<<"$TRAINING_WORKFLOWS")"
+          if [[ -z "$TRAINING_WORKFLOW_ID" || "$TRAINING_WORKFLOW_ID" == "null" ]]; then
+            echo "The canonical R557 training workflow is unavailable." >&2
+            exit 1
+          fi
+          TRAINING_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$TRAINING_WORKFLOW_ID/runs?branch=main&per_page=100")"
+          TRAINING_RUN="$(jq -c --arg sha "$TRAINING_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | max_by(.run_number) // empty' <<<"$TRAINING_RUNS")"
+          if [[ -z "$TRAINING_RUN" || "$TRAINING_RUN" == "null" ]]; then
+            echo "No main R557 training run exists for the exact source commit bound by R494." >&2
+            exit 1
+          fi
+          TRAINING_RUN_ID="$(jq -r '.id' <<<"$TRAINING_RUN")"
+          TRAINING_SHA_CHECK="$(jq -r '.head_sha' <<<"$TRAINING_RUN")"
+          TRAINING_STATUS="$(jq -r '.status' <<<"$TRAINING_RUN")"
+          TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$TRAINING_RUN")"
+          if [[ "$TRAINING_SHA_CHECK" != "$TRAINING_SHA" || "$TRAINING_STATUS" != "completed" || "$TRAINING_CONCLUSION" != "success" ]]; then
+            echo "The latest training run for the exact R557 source commit is not successful; refusing to fall back to an older run." >&2
+            exit 1
+          fi
+          TRAINING_META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID")"
+          TRAINING_WORKFLOW_CHECK="$(jq -r '.workflow_id' <<<"$TRAINING_META")"
+          TRAINING_BRANCH="$(jq -r '.head_branch // empty' <<<"$TRAINING_META")"
+          TRAINING_CONCLUSION="$(jq -r '.conclusion // empty' <<<"$TRAINING_META")"
+          if [[ "$TRAINING_WORKFLOW_CHECK" != "$TRAINING_WORKFLOW_ID" || "$TRAINING_BRANCH" != "main" || "$TRAINING_CONCLUSION" != "success" ]]; then
+            echo "The upstream training run identity is invalid." >&2
+            exit 1
+          fi
+          git fetch origin main --no-tags
+          if ! git merge-base --is-ancestor "$TRAINING_SHA" origin/main; then
+            echo "The exact R557 training source commit is not an ancestor of current main." >&2
+            exit 1
+          fi
+
+          gh run download "$TRAINING_RUN_ID" --name "veyra-plan07-r557-v3-training-$TRAINING_SHA" --dir "$RUNNER_TEMP/r495-input/training"
+          gh run download "$TRAINING_RUN_ID" --name "veyra-plan07-r557-v3-training-preregistration-$TRAINING_SHA" --dir "$RUNNER_TEMP/r495-input/training"
+          gh run download "$SELECTION_RUN_ID" --name "veyra-plan07-r557-v3-model-selection-r494-$TRAINING_SHA" --dir "$RUNNER_TEMP/r495-input/selection-receipt"
+          TRAINING_FILE="$(find "$RUNNER_TEMP/r495-input/training" -type f -name 'plan07-r557-v3-training-run.json' -print -quit)"
+          PREREG_FILE="$(find "$RUNNER_TEMP/r495-input/training" -type f -name 'plan07-r557-v3-training-preregistration.json' -print -quit)"
+          SELECTION_RECEIPT="$(find "$RUNNER_TEMP/r495-input/selection-receipt" -type f -name 'r494-model-selection-receipt.json' -print -quit)"
+          [[ -n "$TRAINING_FILE" && -n "$PREREG_FILE" && -n "$SELECTION_RECEIPT" ]]
+          test -s "$TRAINING_FILE"
+          test -s "$PREREG_FILE"
+          test -s "$SELECTION_RECEIPT"
+          echo "selection_run_id=$SELECTION_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "selection_sha=$SELECTION_SHA" >> "$GITHUB_OUTPUT"
+          echo "training_run_id=$TRAINING_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "training_sha=$TRAINING_SHA" >> "$GITHUB_OUTPUT"
+          echo "selection_plan=$SELECTION_PLAN" >> "$GITHUB_OUTPUT"
+          echo "training_file=$TRAINING_FILE" >> "$GITHUB_OUTPUT"
+          echo "prereg_file=$PREREG_FILE" >> "$GITHUB_OUTPUT"
+          echo "selection_receipt=$SELECTION_RECEIPT" >> "$GITHUB_OUTPUT"
+
+      - name: Reject an existing R495 tag or global attempt artifact (tri-state)
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="veyra-plan07-r557-v3-model-calibration-r495-once"
+          TAG_URL="https://api.github.com/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+          TAG_BODY="$RUNNER_TEMP/r495-existing-tag.json"
+          set +e
+          TAG_HTTP_STATUS="$(curl --silent --show-error --location \
+            --output "$TAG_BODY" \
+            --write-out '%{http_code}' \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$TAG_URL")"
+          TAG_CURL_STATUS=$?
+          set -e
+          if [[ "$TAG_CURL_STATUS" -ne 0 ]]; then
+            echo "Could not determine the R495 reservation tag state." >&2
+            exit 1
+          fi
+          case "$TAG_HTTP_STATUS" in
+            404) ;;
+            200)
+              echo "R495 already has a permanent one-shot reservation tag." >&2
+              exit 1
+              ;;
+            *)
+              echo "R495 tag lookup returned HTTP $TAG_HTTP_STATUS; refusing to treat an unknown result as absence." >&2
+              exit 1
+              ;;
+          esac
+
+          ARTIFACTS="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=veyra-plan07-r557-v3-calibration-attempt-r495&per_page=100")"
+          EXISTING_COUNT="$(jq '.artifacts | length' <<<"$ARTIFACTS")"
+          if [[ "$EXISTING_COUNT" -ne 0 ]]; then
+            echo "R495 already has a retained global attempt marker." >&2
+            exit 1
+          fi
+
+      - name: Freeze exact R495 candidate and calibration seed plan without generating roots
+        env:
+          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
+          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+        run: |
+          set -euo pipefail
+          node scripts/run_stage_d_calibration_r495.js \
+            --prepare-plan \
+            --training "$TRAINING_FILE" \
+            --preregistration "$PREREG_FILE" \
+            --selection-plan "$SELECTION_PLAN" \
+            --selection-receipt "$SELECTION_RECEIPT" \
+            --plan-output "$RUNNER_TEMP/r495-calibration-plan.json"
+
+      - name: Retain immutable pre-read R495 calibration plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-calibration-plan-\${{ steps.upstream.outputs.training_sha }}
+          path: \${{ runner.temp }}/r495-calibration-plan.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Reserve the global one-shot calibration attempt before root generation
+        env:
+          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
+          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+        run: |
+          set -euo pipefail
+          node scripts/run_stage_d_calibration_r495.js \
+            --reserve \
+            --training "$TRAINING_FILE" \
+            --preregistration "$PREREG_FILE" \
+            --selection-plan "$SELECTION_PLAN" \
+            --selection-receipt "$SELECTION_RECEIPT" \
+            --plan "$RUNNER_TEMP/r495-calibration-plan.json" \
+            --attempt-marker "$RUNNER_TEMP/r495-calibration-attempt.json"
+
+      - name: Retain the global no-repeat R495 attempt marker
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-calibration-attempt-r495
+          path: \${{ runner.temp }}/r495-calibration-attempt.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create permanent one-shot R495 reservation tag
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/veyra-plan07-r557-v3-model-calibration-r495-once" \
+            -f sha="\${{ steps.upstream.outputs.training_sha }}"
+
+      - name: Execute only the frozen calibration partition
+        env:
+          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
+          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+        run: |
+          set -euo pipefail
+          node scripts/run_stage_d_calibration_r495.js \
+            --execute \
+            --training "$TRAINING_FILE" \
+            --preregistration "$PREREG_FILE" \
+            --selection-plan "$SELECTION_PLAN" \
+            --selection-receipt "$SELECTION_RECEIPT" \
+            --plan "$RUNNER_TEMP/r495-calibration-plan.json" \
+            --attempt-marker "$RUNNER_TEMP/r495-calibration-attempt.json" \
+            --output "$RUNNER_TEMP/r495-calibration-receipt.json" \
+            2>&1 | tee "$RUNNER_TEMP/r495-calibration.log"
+
+      - name: Retain immutable R495 cross-fitted calibration receipt
+        if: \${{ success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-calibration-r495-\${{ steps.upstream.outputs.training_sha }}
+          path: \${{ runner.temp }}/r495-calibration-receipt.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Retain one-shot R495 execution log
+        if: \${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-calibration-log-\${{ github.run_id }}
+          path: \${{ runner.temp }}/r495-calibration.log
+          if-no-files-found: ignore
+          retention-days: 30
