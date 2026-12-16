@@ -953,8 +953,26 @@ function cloneCombatantSnapshot(value) {
     }
     return safe;
   };
-  const sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
-  return structuredClone(sanitized);
+  let sanitized;
+  try {
+    sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
+  } catch (snapshotError) {
+    if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
+    const error = new TypeError('Stun status snapshot contains an uninspectable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
+  try {
+    return structuredClone(sanitized);
+  } catch (_cloneError) {
+    const error = new TypeError('Stun status snapshot contains an uncloneable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
 }
 
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
