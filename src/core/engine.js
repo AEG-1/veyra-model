@@ -2064,7 +2064,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let mirrorAegisCounterPlan = null;
   if (hasMirrorAegisCounterOutcome) {
     const mirrorTargetPreview = cloneCombatantSnapshot(targetBeforeHitPreview);
-    const mirrorIncomingPreview = applyDamage(mirrorTargetPreview, targetDamageInputPreflight, {
+    const mirrorIncomingPreview = applyDamage(mirrorTargetPreview, evaded ? 0 : targetDamageInputPreflight, {
       ignoreShield: !!sk.pierce,
       source: attackerRead.id || 'attacker',
       tag: sk.name || 'attack_preflight'

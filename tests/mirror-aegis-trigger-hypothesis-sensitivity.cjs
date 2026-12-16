@@ -238,6 +238,60 @@ const applicationPhases = Object.freeze(['after_primary_hit', 'after_retaliation
 const worlds = triggerHypotheses.flatMap(hypothesis =>
   applicationPhases.map(applicationPhase => runHypothesisWorld(hypothesis, applicationPhase)));
 assert.equal(worlds.length, 6);
+
+// A resolved evade is a known zero-contact outcome, not an unknown trigger.
+// Every source-trigger and application-phase hypothesis emits an explicit
+// non-trigger receipt; the exchange retaliation still proceeds normally.
+for (const hypothesis of triggerHypotheses) {
+  for (const applicationPhase of applicationPhases) {
+    const actor = structuredClone(initialState.actor);
+    const mirror = structuredClone(initialState.mirror);
+    mirror.class = null; // unclassified target uses its captured evadeChance.
+    mirror.evadeChance = 1;
+    const policy = {
+      schema: 'veyra.mirror_aegis.counter_hypothesis.v1',
+      hypothesisId: 'known-evade:' + hypothesis.worldId + ':' + applicationPhase,
+      evidenceClass: 'simulator_assumption',
+      assumption: 'Known evade is a zero-contact control for the selected trigger and timing assumptions.',
+      triggerRule: hypothesis.triggerRule,
+      applicationPhase,
+      counterOwnerId: mirror.id,
+      counterRecipientId: actor.id,
+      balancedDamageBase: 25,
+      outgoingMultiplier: 1,
+      targetDamageTakenMultiplier: 1
+    };
+    const result = api.engine.resolveAttack({
+      attacker: actor,
+      defender: mirror,
+      skill: { name: 'Slash' },
+      turnBonus: 1,
+      rng: new api.triggers.RandomStream(54201),
+      eventKey: 'mirror-aegis-known-evade-' + hypothesis.worldId + '-' + applicationPhase,
+      procConfig: [],
+      combatants: [actor, mirror],
+      resourceTransition: null,
+      riderOutcomes: { mirrorAegisCounter: policy }
+    });
+    assert.equal(result.evade.triggered, true,
+      'the known-evade fixture must resolve an actual evade');
+    assert.equal(result.damage.target.input, 0);
+    assert.equal(result.damage.target.blocked, 0);
+    assert.equal(result.damage.target.dealt, 0);
+    const event = result.riderEvents.find(row => row.effect === 'mirror_aegis_counter_hypothesis');
+    assert.ok(event, 'known evade retains the explicit hypothesis receipt');
+    assert.equal(event.hypothesisId, policy.hypothesisId);
+    assert.equal(event.triggered, false,
+      hypothesis.triggerRule + ' must not fire without resolved contact');
+    assert.deepEqual(event.triggerObservation, { input: 0, blocked: 0, dealt: 0 });
+    assert.equal(event.counter, null,
+      'a known evade must not apply Mirror Aegis counter damage');
+    assert.notEqual(result.damage.retaliation.ignored, true,
+      'known evasion cancels only the attack, not the exchange retaliation');
+    assert.ok(result.damage.retaliation.dealt > 0,
+      'the defender retaliation must still deal its ordinary positive damage');
+  }
+}
 for (const world of worlds) {
   assert.equal(world.hypothesisOnly, true);
   assert.equal(world.probability, null,
