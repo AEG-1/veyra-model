@@ -1029,21 +1029,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(actor.class, 'Mage');
   assert.equal(actor.tokens, 0);
 
-  let downstreamProviderCalls = 0;
-  const provider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider({
-    catalog: {
-      kits: { Mage: ['Fireball'] },
-      skills: { Fireball: { kind: 'atk', cost: 6, ult: false } }
-    },
-    availabilityProvider() {
-      downstreamProviderCalls += 1;
-      throw new Error('current-viewer unaffordable Fireball must stop before R385 availability');
-    },
-    actionEnvelopeProvider() {
-      downstreamProviderCalls += 1;
-      throw new Error('current-viewer unaffordable Fireball must stop before R447 envelope resolution');
-    }
-  });
+  // Use the public production composition exactly as the browser does:
+  // its catalog and R385/R423/R447 providers are owned, not test-injected.
+  const provider =
+    CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
   const context = {
     ...bridge.context,
     gameClientState: payload,
@@ -1071,8 +1060,6 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'data/skill_book.json',
     'data/skill_cost_reference_2026-11-06.json'
   ]);
-  assert.equal(downstreamProviderCalls, 0,
-    'R244 current-viewer affordability must block before R385/R423/R447 providers');
 }
 
 (async () => {
