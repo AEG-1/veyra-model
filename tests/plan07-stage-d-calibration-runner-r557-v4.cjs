@@ -20,17 +20,26 @@ assert.equal(Runner.CROSSFIT_FOLD_PROTOCOL.id, 'r557_v4_balanced_independent_sou
 
 const trainingClusters = Array.from({ length: 20 }, (_, i) => 'training-root-' + String(i).padStart(2, '0'));
 const selectionClusters = Array.from({ length: 12 }, (_, i) => 'selection-root-' + String(i).padStart(2, '0'));
+function sealRootManifest(splitPartitionScope, splitValues) {
+  const splitCore = {
+    trainingClusters: splitValues.trainingClusters,
+    modelSelectionClusters: splitValues.modelSelectionClusters,
+    calibrationClusters: splitValues.calibrationClusters,
+    finalTestClusters: splitValues.finalTestClusters
+  };
+  const splitManifest = { ...splitCore, sha256: Stack.Learning.digest(splitCore) };
+  const manifestCore = { splitPartitionScope, splitManifest };
+  return { ...manifestCore, sha256: Stack.Learning.digest(manifestCore) };
+}
+const trainingSplit = {
+  trainingClusters,
+  modelSelectionClusters: [],
+  calibrationClusters: [],
+  finalTestClusters: []
+};
 const training = {
   source: {
-    rootClusterManifest: {
-      splitPartitionScope: 'training',
-      splitManifest: {
-        trainingClusters,
-        modelSelectionClusters: [],
-        calibrationClusters: [],
-        finalTestClusters: []
-      }
-    }
+    rootClusterManifest: sealRootManifest('training', trainingSplit)
   }
 };
 const splitSelection = {
@@ -44,25 +53,20 @@ const selectionReceipt = {
   modelSelectionPartitionAccessed: true,
   calibrationPartitionAccessed: false,
   finalTestPartitionAccessed: false,
-  rootClusterManifest: {
-    splitPartitionScope: 'model_selection',
-    splitManifest: splitSelection
-  }
+  rootClusterManifest: sealRootManifest('model_selection', splitSelection)
 };
 const upstream = Runner.validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
 assert.equal(upstream.trainingClusters.length, 20);
 assert.equal(upstream.selectionClusters.length, 12);
 assert.equal(new Set([...upstream.trainingClusters, ...upstream.selectionClusters]).size, 32);
 
+const overlappingSelection = {
+  ...splitSelection,
+  modelSelectionClusters: [trainingClusters[0], ...selectionClusters.slice(1)]
+};
 assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training, {
   ...selectionReceipt,
-  rootClusterManifest: {
-    ...selectionReceipt.rootClusterManifest,
-    splitManifest: {
-      ...splitSelection,
-      modelSelectionClusters: [trainingClusters[0], ...selectionClusters.slice(1)]
-    }
-  }
+  rootClusterManifest: sealRootManifest('model_selection', overlappingSelection)
 }, Stack), error => error.code === 'R495_V4_ROOT_PARTITION_OVERLAP');
 
 let generationCalls = 0;
