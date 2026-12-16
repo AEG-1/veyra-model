@@ -119,6 +119,17 @@ assert.equal(admittedContinuationContract.basePopulation.contract.schema,
 assert.equal(admittedContinuationContract.featureProviderIdentitySha256,
   continuationFeatureIdentitySha256);
 assert.deepEqual(admittedContinuationContract.featureNames, ContinuationFeatures.FEATURE_NAMES);
+assert.throws(() => CandidateContinuationRows.validateCandidateContinuationTrainingContract({
+  populationContract: {
+    ...continuationPopulation.contract,
+    basePopulationContractSha256: '0'.repeat(64)
+  },
+  featureProvider: registeredContinuationProvider.provider,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'candidate-continuation row admission rejects a tampered full-identity base-population digest');
 
 
 const featureNames = ['signal'];
