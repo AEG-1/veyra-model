@@ -130,7 +130,7 @@ assert.deepEqual(manifest.safety, {
   mode: 'shadow_only',
   allowedRequestMethods: ['GET'],
   productionSubmissionEnabled: false,
-  productionActivationEnabled: false
+  modelAccepted: false
 });
 assert.deepEqual(manifest.sources.map(row => row.path), [
   'package.json',
