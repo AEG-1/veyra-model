@@ -2630,6 +2630,8 @@ assert.equal(Object.isFrozen(sessionParityResult.decisionPointIdentity.decisionC
 assert.equal(Object.isFrozen(sessionParityResult.predictions), true);
 assert.equal(Object.isFrozen(sessionParityResult.predictions[0]), true);
 assert.equal(Object.isFrozen(sessionParityResult.predictions[0].opponentPolicyIdentity), true);
+assert.equal(Object.getPrototypeOf(sessionParityResult.predictions[0].opponentPolicyIdentity), Object.prototype,
+  'trusted results preserve the established plain-object public data shape');
 assert.equal(Object.isFrozen(sessionParityResult.worldInventory), true);
 assert.throws(() => {
   sessionParityResult.predictions[0].probability = 0.0001;

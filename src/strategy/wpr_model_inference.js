@@ -89,7 +89,7 @@ function sameJsonValue(left, right) {
 // Accept only JSON-shaped, plain data. Descriptors are inspected before values
 // are copied so getters/accessors are never invoked while taking a trusted
 // model/calibration snapshot. Proxy reflection failures become one stable error.
-function immutableSnapshot(value) {
+function immutableSnapshot(value, { preserveObjectPrototype = false } = {}) {
   const copies = new WeakMap();
   const active = new WeakSet();
   const invalid = () => {
@@ -157,7 +157,7 @@ function immutableSnapshot(value) {
 
     if (prototype !== Object.prototype && prototype !== null
         || keys.some(key => typeof key !== 'string')) return invalid();
-    const copy = Object.create(null);
+    const copy = Object.create(preserveObjectPrototype ? prototype : null);
     copies.set(input, copy);
     active.add(input);
     for (const key of keys) {
@@ -2028,7 +2028,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     }),
     simulatorTrainingBinding: prepared.simulatorTrainingBinding,
     qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
-  });
+  }, { preserveObjectPrototype: true });
   TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
   return trustedResult;
 }
