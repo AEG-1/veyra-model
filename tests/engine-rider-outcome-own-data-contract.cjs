@@ -402,7 +402,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     };
   }
   function assertNativeMechanicRejected(label, roster, action, expectedField, expectedReason, getterCount = () => 0) {
-    const before = structuredClone(roster);
+    const before = snapshotOwnDescriptorShape(roster);
     assert.throws(() => nativeTransition(roster, action, {
       rng: new api.triggers.RandomStream(55818),
       eventKey: 'native-mechanic-state-preflight'
