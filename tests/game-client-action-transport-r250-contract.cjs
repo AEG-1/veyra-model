@@ -5512,6 +5512,16 @@ async function main() {
       burnTurns: 0,
       burnDamagePenaltyActive: false,
       burnActionPending: false,
+      // Keep the optional R244 knownness sidecar consistent with these
+      // explicitly synthetic test inputs. This does not create source evidence.
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
