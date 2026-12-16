@@ -263,21 +263,22 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
-  const unmodeledSet = {
-    ...set,
-    coverage: {
-      ...set.coverage,
-      mechanicCoverageComplete: false,
-      unmodeledMechanics: [{
-        mechanic: 'Bleed',
-        recipientId: 'recipient',
-        disposition: 'unbounded_application_or_refresh_clock',
-        rationale: 'A refresh may preserve a longer prior clock.',
-        eventLogIds: [41],
-        evidenceRefs: ['live-response:7001:log:41']
-      }]
-    }
-  };
+  const unmodeledSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: groups,
+    unmodeledMechanics: [{
+      mechanic: 'Bleed',
+      recipientId: 'recipient',
+      disposition: 'unbounded_application_or_refresh_clock',
+      rationale: 'A refresh may preserve a longer prior clock.',
+      eventLogIds: [41],
+      evidenceRefs: ['live-response:7001:log:41']
+    }]
+  });
   const result = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: unmodeledSet,
     actorId: 'actor',
@@ -411,7 +412,7 @@ assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'c
     scoreScenario({ legalActions: candidates }) {
       return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
     }
-  }), error => error && error.code === 'LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
   'a caller cannot relabel a truncated prefix as worst-case coverage');
 }
 
@@ -444,7 +445,8 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   scoreScenario({ legalActions: candidates }) {
     return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
   }
-}), /cannot change actor identity/);
+}), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+  'caller-authored scenario replacements lose the private builder capability');
 
 assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   matchId: 7001, turnNo: 4, actorId: 'actor', baselineState, sourceCursor,
@@ -738,6 +740,191 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
     'a single-field or differently ordered Bleed patch is never allowed');
   }
+}
+
+// Frostfire alternatives are admitted only as a complete top-level application
+// record on a missing source field. The Engine's own one-target status shape is
+// preserved; partial counters, extra fields and accessors are never normalized.
+{
+  const frostfireBaseline = structuredClone(baselineState);
+  const frostfireGroups = [{
+    id: 'frostfire-application-state',
+    rationale: 'Historical rates support bounded application alternatives, but the current actor/loadout remains unauthenticated.',
+    evidenceRefs: ['data/unit_frostfire_profiles.json', 'src/core/effects.js#addFrostfire'],
+    options: [
+      {
+        id: 'baseline-unobserved',
+        assumption: 'Keep the current Frostfire effect field unobserved.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'historical-application',
+        assumption: 'Simulator sensitivity: apply one historical-candidate Frostfire effect for two owner turns.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'recipient',
+          path: ['frostfireEffects'],
+          op: 'set',
+          value: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+        }]
+      }
+    ]
+  }];
+  const frostfireSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: frostfireBaseline,
+    sourceCursor,
+    hypothesisGroups: frostfireGroups,
+    unmodeledMechanics: [{
+      mechanic: 'Frostfire current actor rate',
+      recipientId: 'recipient',
+      disposition: 'current_actor_loadout_not_authenticated',
+      rationale: 'Historical rates are bounded sensitivity alternatives only; the current actor/loadout is not authenticated.',
+      eventLogIds: [41],
+      evidenceRefs: ['data/unit_frostfire_profiles.json', 'tests/frostfire-profile-current-loadout-gate-r549.cjs']
+    }]
+  });
+  assert.equal(frostfireSet.coverage.generatedScenarioCount, 2);
+  assert.equal(frostfireSet.coverage.truncated, false);
+  assert.equal(frostfireSet.hiddenStateSet.complete, false);
+  assert.equal(frostfireSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.equal(Object.hasOwn(frostfireBaseline[1], 'frostfireEffects'), false,
+    'Frostfire alternatives must not mutate the observed source roster');
+  assert.deepEqual(frostfireSet.scenarios.map(row => {
+    const recipient = row.initialState.find(unit => unit.id === 'recipient');
+    return Object.hasOwn(recipient, 'frostfireEffects') ? recipient.frostfireEffects : 'source-baseline-unchanged';
+  }), [
+    'source-baseline-unchanged',
+    [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+  ]);
+  const frostfireRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: frostfireSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ initialState, legalActions: candidates }) {
+      const hasFrostfire = Object.hasOwn(
+        initialState.find(unit => unit.id === 'recipient'), 'frostfireEffects'
+      );
+      const scores = hasFrostfire ? [0.2, 0.8] : [0.8, 0.2];
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: scores[index]
+      })) };
+    }
+  });
+  assert.equal(frostfireRanking.status, 'conditional_live_analysis');
+  assert.equal(frostfireRanking.worldCount, 2);
+  assert.equal(frostfireRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(frostfireRanking.hypothesisSet.scenarioCoverage.complete, true);
+  assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.complete, false);
+  assert.equal(frostfireRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,
+    'current_actor_loadout_not_authenticated');
+  assert.equal(frostfireRanking.recommendation.status,
+    'withheld_conditional_maximin_tie_with_unmodeled_mechanics');
+  assert.equal(frostfireRanking.recommendation.candidateHandle, null,
+    'opposite world leaders with equal worst-case scores must not yield an arbitrary action');
+  assert.equal(frostfireRanking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(Object.hasOwn(frostfireRanking.recommendation, 'worstCaseScore'), false);
+  assert.equal(frostfireRanking.rankedCandidates.every(row => row.worstCaseScore === null), true);
+  assert.equal(frostfireRanking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(frostfireRanking.liveSubmissionAuthorized, false);
+
+  for (const explicitValue of [[], null, 'malformed']) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient').frostfireEffects = explicitValue;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: sourceRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an explicit empty, null or malformed Frostfire source field must never be overwritten');
+  }
+  const sourceStateRoster = structuredClone(baselineState);
+  sourceStateRoster.find(unit => unit.id === 'recipient').sourceFieldStates = {
+    frostfireEffects: 'array_empty'
+  };
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sourceStateRoster, sourceCursor, hypothesisGroups: frostfireGroups
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'a sourceFieldStates entry other than absent also blocks a Frostfire patch');
+
+  const invalidValues = [
+    [], [{ remainingDamage: 1, totalDamage: 2, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 0, totalDamage: 0, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1.5, totalDamage: 1.5, turns: 2, turnsRemaining: 2 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 0, turnsRemaining: 0 }],
+    [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 2, extra: true }],
+    [{ remainingDamage: Number.MAX_SAFE_INTEGER + 1, totalDamage: Number.MAX_SAFE_INTEGER + 1, turns: 2, turnsRemaining: 2 }]
+  ];
+  for (const value of invalidValues) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: frostfireBaseline, sourceCursor,
+      hypothesisGroups: [{
+        ...frostfireGroups[0],
+        options: [frostfireGroups[0].options[0], {
+          ...frostfireGroups[0].options[1],
+          patches: [{ unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value }]
+        }]
+      }]
+    }), TypeError, 'malformed Frostfire application state must be rejected');
+  }
+
+  let getterCalls = 0;
+  const accessorEffect = { totalDamage: 10, turns: 2, turnsRemaining: 2 };
+  Object.defineProperty(accessorEffect, 'remainingDamage', {
+    enumerable: true,
+    get() { getterCalls += 1; return 10; }
+  });
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [accessorEffect]
+        }]
+      }]
+    }]
+  }), TypeError, 'Frostfire status accessors must be rejected');
+  assert.equal(getterCalls, 0, 'Frostfire hypothesis validation must never execute caller accessors');
+
+  const sparseEffects = [];
+  sparseEffects.length = 1;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: sparseEffects
+        }]
+      }]
+    }]
+  }), TypeError, 'sparse Frostfire status arrays must be rejected');
+
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: frostfireBaseline, sourceCursor,
+    hypothesisGroups: [{
+      ...frostfireGroups[0],
+      options: [frostfireGroups[0].options[0], {
+        ...frostfireGroups[0].options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects', 'remainingDamage'], op: 'set',
+          value: 10
+        }]
+      }]
+    }]
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+  'Frostfire remains a top-level atomic patch only');
 }
 
 // Per-world Native dispositions retain the reason a baseline candidate was
@@ -1049,6 +1236,252 @@ async function verifyStochasticUnresolvedOutcomeBoundary() {
     'unresolved Heal never enters a stochastic action-transition callback');
   assert.equal(yieldCalls, 0,
     'unresolved Heal is rejected before stochastic scenario execution yields');
+}
+
+assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: {
+    ...set,
+    scenarios: set.scenarios.map((scenario, index) => ({
+      ...scenario,
+      initialState: scenario.initialState.map(unit => unit.id === 'actor'
+        ? { ...unit, side: index === 0 ? 'ally' : 'enemy' } : unit)
+    }))
+  },
+  actorId: 'actor',
+  legalActions,
+  scoreScenario({ legalActions: candidates }) {
+    return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+  }
+}), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+'caller-authored scenario replacements are rejected before their fields are read');
+
+
+// Aegis overkill allocation is a typed Engine assumption, never a roster
+// patch and never a probability. It survives into the scenario trace for the
+// hypothesis-only policy consumer.
+{
+  const policySet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The source does not select how excess redirected damage is allocated.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'cap',
+          assumption: 'Cap each original share at available HP and discard excess.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute',
+          assumption: 'Transfer only excess share to the other participant.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
+    }]
+  });
+  assert.equal(policySet.coverage.generatedScenarioCount, 2);
+  assert.equal(policySet.coverage.probabilitiesAssigned, false);
+  assert.deepEqual(policySet.scenarios.map(row =>
+    row.hypothesisTrace[0].engineAssumptions.aegisOverkillPolicy
+  ), [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ]);
+  assert.equal(policySet.scenarios.every(row => row.hypothesisOnly === true), true);
+  assert.equal(policySet.scenarios.every(row => row.initialState
+    .find(unit => unit.id === 'recipient').hp === 70), true,
+  'Engine assumptions do not patch the observed HP state');
+
+  const invalidPolicies = [
+    { evidenceClass: 'cross_source_inference', engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: { aegisOverkillPolicy: 'choose_winner' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: {
+      aegisOverkillPolicy: 'cap_at_each_participant_hp', recipientPriority: 'protector'
+    } }
+  ];
+  for (const invalid of invalidPolicies) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState,
+      sourceCursor,
+      hypothesisGroups: [{
+        id: 'invalid-aegis-overkill-policy',
+        rationale: 'Invalid Engine assumptions must be rejected before scenario generation.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: ['one', 'two'].map(id => ({
+          id,
+          assumption: 'Synthetic option.',
+          patches: [],
+          ...invalid
+        }))
+      }]
+    }), /Engine assumptions/);
+  }
+  // Only the exact scenario object issued by the maintained live scorer may
+  // carry a typed Engine policy into Strategic Move. The policy is extracted
+  // once from the scorer's private trace snapshot, not by rereading a caller
+  // supplied scenario/trace/row in strategic_policy.js.
+  const policyCandidates = [{
+    actionId: 'aegis-overkill-contract-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    kind: 'atk',
+    targetId: 'enemy'
+  }];
+  const issuedPolicies = [];
+  let firstIssuedScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policySet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (firstIssuedScenario == null) firstIssuedScenario = scenario;
+      issuedPolicies.push(
+        LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario)
+      );
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.deepEqual(issuedPolicies, [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ], 'the scorer-issued scenario retains the exact typed, unweighted Engine alternative');
+
+  let untrustedReads = 0;
+  const mutablePolicySet = policySet;
+  assert.throws(() => Object.defineProperty(
+    mutablePolicySet.scenarios[0].hypothesisTrace[0],
+    'engineAssumptions',
+    {
+      enumerable: true,
+      get() {
+        untrustedReads += 1;
+        return { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' };
+      }
+    }
+  ), TypeError, 'builder-issued trace rows are immutable before they receive private Engine policy provenance');
+  assert.throws(() => Object.defineProperty(
+    mutablePolicySet.scenarios[0],
+    'hypothesisTrace',
+    { enumerable: true, get() { untrustedReads += 1; return []; } }
+  ), TypeError, 'builder-issued scenarios cannot be replaced with accessor-backed traces');
+
+  const forgedTraceRow = {};
+  Object.defineProperty(forgedTraceRow, 'engineAssumptions', {
+    enumerable: true,
+    get() {
+      untrustedReads += 1;
+      return { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' };
+    }
+  });
+  const forgedScenario = new Proxy({
+    hypothesisTrace: [forgedTraceRow],
+    initialState: baselineState
+  }, {
+    get() { untrustedReads += 1; throw new Error('untrusted scenario getter executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('untrusted scenario ownKeys executed'); }
+  });
+  const forgedHypothesisSet = new Proxy({ scenarios: [forgedScenario] }, {
+    get() { untrustedReads += 1; throw new Error('untrusted set getter executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('untrusted set ownKeys executed'); },
+    getOwnPropertyDescriptor() { untrustedReads += 1; throw new Error('untrusted set descriptor executed'); }
+  });
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: forgedHypothesisSet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+  'caller-controlled hypothesis-set/trace graphs are rejected by identity before any property access');
+  assert.equal(untrustedReads, 0,
+    'mutable trace accessors and Proxy traps are not executed while the scorer establishes policy provenance');
+
+  const accessorScenario = {};
+  Object.defineProperties(accessorScenario, {
+    hypothesisOnly: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('scenario getter executed'); }
+    },
+    hypothesisTrace: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('trace getter executed'); }
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(accessorScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const proxyScenario = new Proxy({}, {
+    get() { untrustedReads += 1; throw new Error('scenario get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('scenario ownKeys trap executed'); },
+    getOwnPropertyDescriptor() {
+      untrustedReads += 1;
+      throw new Error('scenario descriptor trap executed');
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(proxyScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const nestedPolicy = {};
+  Object.defineProperty(nestedPolicy, 'aegisOverkillPolicy', {
+    enumerable: true,
+    get() { untrustedReads += 1; throw new Error('Engine assumption getter executed'); }
+  });
+  const nestedRow = new Proxy({
+    engineAssumptions: nestedPolicy,
+    evidenceClass: 'simulator_assumption'
+  }, {
+    get() { untrustedReads += 1; throw new Error('trace row get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace row ownKeys trap executed'); }
+  });
+  const nestedTrace = new Proxy([nestedRow], {
+    get() { untrustedReads += 1; throw new Error('trace array get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace array ownKeys trap executed'); }
+  });
+  const forgedNestedScenario = {
+    hypothesisOnly: true,
+    hypothesisTrace: nestedTrace
+  };
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(forgedNestedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const inheritedScenario = Object.create({
+    hypothesisOnly: true,
+    hypothesisTrace: [{ evidenceClass: 'simulator_assumption',
+      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } }]
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(inheritedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy({
+      ...firstIssuedScenario
+    }),
+    /exact scenario issued by the maintained live hypothesis scorer/,
+    'copying a real trace must not copy its private scenario capability'
+  );
+  assert.equal(untrustedReads, 0,
+    'untrusted scenario, trace, row and Engine-assumption getters/Proxy traps never execute');
+
 }
 
 // Transport execution identity is deliberately narrower than the
