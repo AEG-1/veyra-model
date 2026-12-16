@@ -1806,10 +1806,10 @@ function resolveTrustedPublicStateWprFeatureProvider(modelIdentity, label) {
 }
 
 /**
- * Run the population-bound WPR models directly over #823's maintained
- * decision-time world projection. The callback remains the exact R273-trained
- * feature provider; this adapter only validates source/world/cutoff identity
- * and schedules one prediction for every supplied world x opponent-policy.
+ * Run population-bound WPR models over #823's decision-time world
+ * projection. The trusted path resolves the exact registered R273 provider
+ * from the model's pinned provider identity and derives only typed public
+ * roster features; callback-backed evaluation has a separate diagnostic API.
  *
  * R419 v6 stores simulatorVersion, not the simulator source/config digest.
  * This adapter therefore checks the complete runtime simulator descriptor
