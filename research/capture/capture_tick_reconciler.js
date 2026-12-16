@@ -333,11 +333,16 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
     const pathRead = ownDataValue(source, 'sourcePath');
     const status = statusRead.status === 'present' && typeof statusRead.value === 'string'
       ? statusRead.value : 'malformed_observation_metadata';
-    const normalizedValue = normalizedRead.status === 'present'
+    const candidateValue = normalizedRead.status === 'present'
       && Number.isSafeInteger(normalizedRead.value) && normalizedRead.value >= 0
       ? normalizedRead.value : null;
+    const statusValueConsistent = status === 'numeric_zero' || status === 'numeric_string_zero'
+      ? candidateValue === 0
+      : status === 'numeric_positive' || status === 'numeric_string_positive'
+        ? candidateValue != null && candidateValue > 0 : false;
+    const normalizedValue = statusValueConsistent ? candidateValue : null;
     return {
-      status,
+      status: statusValueConsistent ? status : 'malformed_observation_metadata',
       rawValue: rawRead.status === 'present' ? clone(rawRead.value) : null,
       normalizedValue: TOKEN_VALID_OBSERVATION_STATUSES.has(status) ? normalizedValue : null,
       sourcePath: pathRead.status === 'present' && typeof pathRead.value === 'string'
@@ -408,6 +413,10 @@ function observedActionTokenCost(row) {
     && (typeof actorKeyRead.value === 'string' || typeof actorKeyRead.value === 'number')
     && String(actorKeyRead.value).trim() !== ''
       ? String(actorKeyRead.value) : null;
+  const actorSideRead = ownDataValue(actor, 'side');
+  const actorSide = actorSideRead.status === 'present'
+    && ['ally', 'enemy'].includes(String(actorSideRead.value))
+      ? String(actorSideRead.value) : null;
   const skillNameRead = ownDataValue(skill, 'name');
   const skillName = skillNameRead.status === 'present'
     && typeof skillNameRead.value === 'string' && skillNameRead.value.trim()
@@ -418,6 +427,7 @@ function observedActionTokenCost(row) {
     logId: Number(row.logId),
     kind: row.kind ?? details?.kind ?? null,
     actorKey,
+    actorSide,
     actorBinding: actorKey == null ? 'actor_unresolved' : 'structured_event_actor_key',
     skillName,
     skillIdentityStatus: skillName == null ? 'missing_or_malformed' : 'observed_structured_skill_name',
@@ -429,7 +439,7 @@ function observedActionTokenCost(row) {
   };
 }
 
-function actionIntervalForTokenTransition(bundle, before, after, actorKey) {
+function actionIntervalForTokenTransition(bundle, before, after, actorKey, actorSide) {
   const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
   const conflicts = new Set((bundle.conflicts || []).map(item => Number(item.logId))
     .filter(Number.isSafeInteger));
@@ -482,18 +492,25 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey) {
   const actionRows = intervalRows.filter(actionLikeTokenLog).map(observedActionTokenCost);
   const unresolvedActorRows = actionRows.filter(row => row.actorKey == null);
   const actorRows = actionRows.filter(row => row.actorKey === actorKey);
+  const actorSideMismatches = actorSide == null ? []
+    : actorRows.filter(row => row.actorSide != null && row.actorSide !== actorSide);
+  const actorSideIdentityMatches = actorSideMismatches.length === 0;
   const allActionActorsResolved = unresolvedActorRows.length === 0;
   const allActionCostsObserved = actionRows.every(row =>
     TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
   const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
-  const reportedSkillCostTotal = intervalComplete && allActionActorsResolved && allActionCostsObserved
+  const reportedSkillCostTotal = intervalComplete && allActionActorsResolved
+      && allActionCostsObserved && actorSideIdentityMatches
     ? actorRows.reduce((sum, row) => sum + row.observedTokenCost, 0)
     : null;
   const actorCostObserved = actorRows.every(row =>
     TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
   return {
-    status: intervalComplete ? 'cursor_interval_observed' : intervalRows.length
-      ? 'timestamp_window_actions_observed_not_complete' : intervalStatus,
+    status: intervalComplete ? 'cursor_interval_observed'
+      : Number.isSafeInteger(beforeCursor) && Number.isSafeInteger(afterCursor)
+        && afterCursor >= beforeCursor && intervalRows.length
+        ? 'cursor_interval_rows_observed_not_complete'
+        : intervalRows.length ? 'timestamp_window_actions_observed_not_complete' : intervalStatus,
     coverage: {
       status: intervalStatus,
       reasonCode: intervalReason,
@@ -503,7 +520,9 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey) {
       observedActionCount: actionRows.length,
       unresolvedActorActionCount: unresolvedActorRows.length,
       allActionActorsResolved,
-      allActionCostsObserved
+      allActionCostsObserved,
+      actorSideIdentityMatches,
+      actorSideMismatchCount: actorSideMismatches.length
     },
     actionRows,
     actorActionRows: actorRows,
@@ -511,7 +530,8 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey) {
     reportedSkillCostTotalStatus: reportedSkillCostTotal == null
       ? 'not_established_from_complete_actor_action_interval'
       : 'sum_of_observed_skill_cost_fields_not_proven_token_debit',
-    actorActionCostsObserved: actorCostObserved
+    actorActionCostsObserved: actorCostObserved,
+    actorSideIdentityMatches
   };
 }
 
@@ -569,7 +589,8 @@ function buildTokenBalanceReconciliation(bundle) {
           || String(beforeUnit.side) === String(afterUnit.side);
         const observedBalanceDelta = beforeValid && afterValid && sideMatches
           ? afterBalance.normalizedValue - beforeBalance.normalizedValue : null;
-        const costEvidence = actionIntervalForTokenTransition(bundle, before, after, unitKey);
+        const costEvidence = actionIntervalForTokenTransition(bundle, before, after, unitKey,
+          afterUnit.side ?? beforeUnit.side ?? null);
         const netResidual = observedBalanceDelta != null && costEvidence.reportedSkillCostTotal != null
           ? observedBalanceDelta + costEvidence.reportedSkillCostTotal : null;
         transitions.push({

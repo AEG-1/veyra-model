@@ -177,6 +177,24 @@ function build(records) {
   assert.equal(alpha.netResidualAfterObservedCosts, null);
 }
 
+// A matching unit key with a contradictory event-side identity does not
+// contribute a cost total to that actor's reconciliation.
+{
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:1', 'enemy', 'Slash', 3),
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  assert.equal(alpha.observedBalanceDelta, -3);
+  assert.equal(alpha.costEvidence.coverage.actorSideIdentityMatches, false);
+  assert.equal(alpha.costEvidence.coverage.actorSideMismatchCount, 1);
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, null);
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+}
+
 // A cursor gap keeps visible observations but withholds complete action-cost
 // attribution and any net residual.
 {
