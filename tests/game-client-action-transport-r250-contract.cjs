@@ -5950,8 +5950,6 @@ async function main() {
       'the Native provider runs once for the baseline and once for each emitted mechanics scenario');
     assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, expectedNativeProviderCalls,
       'baseline and per-world enumerations receive distinct decision bindings rather than reusing the baseline echo');
-    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, expectedNativeProviderCalls,
-      'baseline and per-world enumerations receive distinct decision bindings rather than reusing the baseline echo');
     assert.ok(liveProviderBindings.every(row => row.providerId === liveProviderBindings[0].providerId
       && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
       && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
