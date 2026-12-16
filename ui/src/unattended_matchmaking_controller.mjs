@@ -73,6 +73,7 @@ export function createUnattendedMatchmakingController({
   let inFlightGeneration = null;
   let abortController = null;
   let pending = null;
+  const usedRequestIds = new Set();
   let matchedMatchId = null;
   let status = adapterAvailable ? 'disabled' : 'adapter_unavailable';
   let queueState = 'not_observed';
@@ -125,7 +126,11 @@ export function createUnattendedMatchmakingController({
   function makeRequestId() {
     let value;
     try { value = createRequestId(); } catch (_) { value = null; }
-    return typeof value === 'string' && REQUEST_ID_PATTERN.test(value) ? value : null;
+    if (typeof value !== 'string' || !REQUEST_ID_PATTERN.test(value) || usedRequestIds.has(value)) {
+      return null;
+    }
+    usedRequestIds.add(value);
+    return value;
   }
 
   function readAdapterResult(value, { requireMatchId = false } = {}) {
@@ -142,33 +147,35 @@ export function createUnattendedMatchmakingController({
     if (!enabled || generation !== expectedGeneration || !abortController?.signal) return null;
     const method = methods[name];
     if (!method) return null;
+    const actionOperation = name === 'joinQueue' ? 'join'
+      : name === 'startMatch' ? 'start' : null;
+    if (actionOperation && typeof args.requestId === 'string') {
+      // Record the request before crossing the adapter boundary. Stop or a
+      // lost response can then only leave a pending operation to reconcile;
+      // it can never silently erase a possibly-sent request.
+      pending = Object.freeze({
+        operation: actionOperation,
+        requestId: args.requestId,
+        matchId: typeof args.matchId === 'string' ? args.matchId : null
+      });
+      lastRequestOutcome = 'pending';
+    }
     try {
       const value = await Reflect.apply(method, adapter, [{ ...args, signal: abortController.signal }]);
       if (!enabled || generation !== expectedGeneration) return null;
       const result = readAdapterResult(value, { requireMatchId: true });
       if (!result) {
-        status = 'adapter_error';
+        status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
         lastErrorCode = 'MATCHMAKING_ADAPTER_RESULT_INVALID';
+        if (pending) lastRequestOutcome = 'ambiguous';
         return null;
       }
       return result;
     } catch (_) {
       if (!enabled || generation !== expectedGeneration) return null;
-      status = 'adapter_error';
+      status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
       lastErrorCode = 'MATCHMAKING_ADAPTER_CALL_FAILED';
-      if (typeof args.requestId === 'string') {
-        const operation = name === 'joinQueue' ? 'join'
-          : name === 'startMatch' ? 'start' : pending?.operation;
-        if (operation) {
-          pending = Object.freeze({
-            operation,
-            requestId: args.requestId,
-            matchId: typeof args.matchId === 'string' ? args.matchId : null
-          });
-          status = 'ambiguous_reconciliation_required';
-          lastRequestOutcome = 'ambiguous';
-        }
-      }
+      if (pending) lastRequestOutcome = 'ambiguous';
       return null;
     }
   }
@@ -179,8 +186,14 @@ export function createUnattendedMatchmakingController({
     lastErrorCode = null;
 
     if (result.status === 'unavailable') {
-      status = 'adapter_unavailable';
-      lastRequestOutcome = requestId ? 'ambiguous' : 'not_sent';
+      if (operation === 'join' || operation === 'start') {
+        pending = Object.freeze({ operation, requestId, matchId });
+        status = 'ambiguous_reconciliation_required';
+        lastRequestOutcome = 'ambiguous';
+      } else {
+        status = 'adapter_unavailable';
+        lastRequestOutcome = requestId ? 'ambiguous' : 'not_sent';
+      }
       return;
     }
     if (result.status === 'rejected') {
@@ -220,6 +233,14 @@ export function createUnattendedMatchmakingController({
         status = 'in_match';
         queueState = 'in_match';
         lastRequestOutcome = 'accepted';
+        return;
+      }
+      if (result.status === 'matched' && result.matchId) {
+        pending = null;
+        matchedMatchId = result.matchId;
+        status = 'matched';
+        queueState = 'matched';
+        lastRequestOutcome = 'not_applied';
         return;
       }
     } else if (operation === 'reconcile') {
@@ -378,8 +399,7 @@ export function createUnattendedMatchmakingController({
     status = pending ? 'reconciling' : 'checking_queue';
     lastErrorCode = null;
     publish();
-    schedule(generation, 0);
-    return true;
+    return schedule(generation, 0);
   }
 
   function stop() {
