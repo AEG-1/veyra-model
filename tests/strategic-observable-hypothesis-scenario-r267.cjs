@@ -2185,386 +2185,41 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       knownnessSha256: cell.knownnessSha256
     })), 'source-backed world identities retain exact state and knownness digests');
 
-  const makeStateWprEvaluation = (overrides = {}) => {
-    const probabilities = [0.71, 0.74, 0.38, 0.42];
-    const perWorld = realWorldCells.filter((cell, index, rows) =>
-      rows.findIndex(candidate => candidate.worldId === cell.worldId) === index
-    ).map((cell, index) => ({
-      worldId: cell.worldId,
-      worldStateSha256: cell.worldStateSha256,
-      knownnessSha256: cell.knownnessSha256,
-      minProbability: index === 0 ? 0.71 : 0.38,
-      maxProbability: index === 0 ? 0.74 : 0.42,
-      cellCount: 2
-    }));
-    return {
-      schema: 'veyra.wpr.conditional_world_matrix.r558.v2',
-      status: 'complete_conditional_world_matrix',
-      decisionPointIdentity: decisionPoint,
-      ownPolicyIdentity: policyIdentity('r558-controlled-policy', 'a'.repeat(64)),
-      simulatorIdentity,
-      featureProviderIdentity: {
-        schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
-        id: 'r558-feature-provider-fixture',
-        version: '1.0.0',
-        configSha256: 'b'.repeat(64),
-        sourceSha256: 'c'.repeat(64)
-      },
-      stateWorldCount: 2,
-      worldIdCount: 2,
-      opponentPolicyCount: 2,
-      expectedCellCount: 4,
-      completedCellCount: 4,
-      probabilitiesAssigned: false,
-      worldLikelihoodsAssigned: false,
-      weightedProbability: null,
-      aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
-      probabilityRange: { min: 0.38, max: 0.74 },
-      worldKnownness: realWorldCells.filter((cell, index, rows) =>
-        rows.findIndex(candidate => candidate.worldId === cell.worldId) === index
-      ).map(cell => ({
-        worldId: cell.worldId,
-        worldStateSha256: cell.worldStateSha256,
-        knownnessSha256: cell.knownnessSha256
-      })),
-      perWorld,
-      predictions: realWorldCells.map((cell, index) => ({
-        worldId: cell.worldId,
-        worldStateSha256: cell.worldStateSha256,
-        knownnessSha256: cell.knownnessSha256,
-        opponentPolicyIdentity: cell.opponentPolicyIdentity,
-        probability: probabilities[index],
-        rawProbability: probabilities[index] - 0.03,
-        calibrationKind: 'cluster_cross_fitted_platt',
-        modelSha256: ('d' + index).repeat(32),
-        calibrationSha256: ('e' + index).repeat(32),
-        populationContractSha256: ('f' + index).repeat(32)
-      })),
-      liveSubmissionAuthorized: false,
-      qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation',
-      worldPolicyGridComplete: true,
-      beliefProviderIdentity: beliefIdentity,
-      worldInventory: {
-        status: 'bounded_enumeration',
-        generatedWorldCount: 2,
-        theoreticalWorldCount: 5,
-        omittedWorldCount: 3,
-        complete: false,
-        likelihoodsAssigned: false
-      },
-      decisionEligibility: {
-        eventCursorBindingsAccepted: false,
-        exchangeScopedFeatureRowsExcluded: 0,
-        exchangeScopedFeatureRowsIncludedInPredictions: false,
-        decisionIneligibleFeatureRowsExcluded: 0,
-        decisionIneligibleFeatureRowsIncludedInPredictions: false
-      },
-      simulatorTrainingBinding: {
-        modelVersion: 6,
-        trainingBoundField: 'simulatorVersion',
-        runtimeDescriptorFieldsCompared: ['id', 'version', 'configSha256', 'sourceSha256'],
-        exactSimulatorSourceIdentityBoundToTraining: false
-      },
-      ...overrides
-    };
+  // Caller-shaped probability matrices are not an evaluator capability.
+  // The trusted R558 session path (including the genuine same-realm result,
+  // privacy gates and alias-world abstention) is covered by the dedicated
+  // strategic-multiworld-quality-r558 contract. Keep the R267 Engine consumer
+  // focused on preserving action choice when no trusted WPR artifact exists.
+  const callerShapedStateWprEvaluation = {
+    schema: 'veyra.wpr.conditional_world_matrix.r558.v2',
+    status: 'complete_conditional_world_matrix',
+    decisionPointIdentity: decisionPoint,
+    probabilitiesAssigned: false,
+    probabilityRange: { min: 0.38, max: 0.74 }
   };
-
-  const integratedWorldDecision = StrategicPolicy.chooseStrategicMove({
+  assert.equal(WprInference.isTrustedWprBeliefProjectionResult(callerShapedStateWprEvaluation), false);
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
     legalActions,
     luckSamples: 0,
     multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation()
+    stateWprEvaluation: callerShapedStateWprEvaluation
+  }), error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED',
+  'a caller-assembled WPR matrix cannot enter the maintained Strategic Move consumer');
+
+  const withoutWprDecision = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells)
   });
-  assert.equal(integratedWorldDecision.chosenAction.actionId, 'r558-candidate-a');
-  assert.deepEqual(integratedWorldDecision.chosenAction, integratedWorldDecision.rankedActions.find(row =>
-    row.multiWorld.candidateHandle === integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle).action);
-  assert.equal(integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle, 'candidate:0');
-  assert.equal(integratedWorldDecision.multiWorldPlanner.probabilitiesAssigned, false);
-  assert.equal(integratedWorldDecision.stateWpr.status, 'aligned_conditional_world_wpr');
-  assert.equal(integratedWorldDecision.stateWpr.stateWorldCount, 2);
-  assert.equal(integratedWorldDecision.stateWpr.worldIdCount, 2);
-  assert.equal(integratedWorldDecision.stateWpr.probability, null,
-    'state-WPR remains a conditional range and never collapses to a world-weighted scalar');
-  assert.deepEqual(integratedWorldDecision.stateWpr.probabilityRange, { min: 0.38, max: 0.74 });
-  assert.equal(integratedWorldDecision.stateWpr.completedCellCount, 4);
-  assert.deepEqual(integratedWorldDecision.stateWpr.worldKnownness, realWorldCells
-    .filter((cell, index, rows) => rows.findIndex(candidate => candidate.worldId === cell.worldId) === index)
-    .map(cell => ({
-      worldId: cell.worldId,
-      worldStateSha256: cell.worldStateSha256,
-      knownnessSha256: cell.knownnessSha256
-    })));
-  assert.deepEqual(integratedWorldDecision.stateWpr.calibrationKinds, ['cluster_cross_fitted_platt']);
-  assert.equal(integratedWorldDecision.stateWpr.liveSubmissionAuthorized, false);
-  assert.deepEqual(integratedWorldDecision.stateWpr.decisionEligibility, {
-    eventCursorBindingsAccepted: false,
-    exchangeScopedFeatureRowsExcluded: 0,
-    exchangeScopedFeatureRowsIncludedInPredictions: false,
-    decisionIneligibleFeatureRowsExcluded: 0,
-    decisionIneligibleFeatureRowsIncludedInPredictions: false
-  }, 'Strategic Move must retain the exact v1.6 decision-eligibility receipt from WPR');
-  assert.equal(integratedWorldDecision.stateWpr.worldInventory.complete, false,
-    'the joined decision must retain the upstream incomplete-world-inventory disposition');
-
-  // The WPR join preserves source-world identity for every prediction cell,
-  // while reconciling semantic diversity independently. Two source IDs that
-  // alias the same state/knownness materialization are one semantic world,
-  // not two, and do not produce a Strategic Move recommendation.
-  const aliasedWorldAIdentity = realWorldCells[0];
-  const aliasedWorldKnownness = aliasedWorldAIdentity.knownnessSha256;
-  const aliasedWorldCells = realWorldCells.map(item => item.worldId === 'r558-world-b'
-    ? {
-      ...item,
-      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
-      knownnessSha256: aliasedWorldKnownness
-    }
-    : item);
-  const aliasedStateWprEvaluation = makeStateWprEvaluation({ stateWorldCount: 1 });
-  aliasedStateWprEvaluation.worldKnownness = aliasedStateWprEvaluation.worldKnownness.map(row =>
-    row.worldId === 'r558-world-b' ? {
-      ...row,
-      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
-      knownnessSha256: aliasedWorldKnownness
-    } : row);
-  aliasedStateWprEvaluation.perWorld = aliasedStateWprEvaluation.perWorld.map(row =>
-    row.worldId === 'r558-world-b' ? {
-      ...row,
-      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
-      knownnessSha256: aliasedWorldKnownness
-    } : row);
-  aliasedStateWprEvaluation.predictions = aliasedStateWprEvaluation.predictions.map(row =>
-    row.worldId === 'r558-world-b' ? {
-      ...row,
-      worldStateSha256: aliasedWorldAIdentity.worldStateSha256,
-      knownnessSha256: aliasedWorldKnownness
-    } : row);
-  const aliasedIntegratedDecision = StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(aliasedWorldCells),
-    stateWprEvaluation: aliasedStateWprEvaluation
-  });
-  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.stateWorldCount, 1);
-  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.worldIdCount, 2);
-  assert.equal(aliasedIntegratedDecision.multiWorldPlanner.worldPolicyDiversity
-    .recommendationWithheldReasonCode, 'INSUFFICIENT_STATE_WORLD_DIVERSITY');
-  assert.equal(aliasedIntegratedDecision.stateWpr.status, 'aligned_conditional_world_wpr');
-  assert.equal(aliasedIntegratedDecision.stateWpr.stateWorldCount, 1);
-  assert.equal(aliasedIntegratedDecision.stateWpr.worldIdCount, 2);
-  assert.equal(aliasedIntegratedDecision.stateWpr.worldInventory.generatedWorldCount, 2,
-    'world inventory remains counted by source IDs despite one semantic world');
-  assert.equal(aliasedIntegratedDecision.stateWpr.probability, null);
-  assert.equal(aliasedIntegratedDecision.stateWpr.liveSubmissionAuthorized, false);
-  assert.equal(aliasedIntegratedDecision.chosenAction, null,
-    'the WPR alias join must not restore a withheld Strategic Move action');
-
-  // Equal world IDs and knownness digests are insufficient when the WPR
-  // matrix's state materialization differs from the corresponding rollout.
-  const mismatchedStateWprEvaluation = makeStateWprEvaluation();
-  mismatchedStateWprEvaluation.worldKnownness = mismatchedStateWprEvaluation.worldKnownness.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
-  mismatchedStateWprEvaluation.perWorld = mismatchedStateWprEvaluation.perWorld.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
-  mismatchedStateWprEvaluation.predictions = mismatchedStateWprEvaluation.predictions.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: mismatchedStateWprEvaluation
-  }), /state-world identity differs from the Strategic Move rollout grid/,
-  'the planner must reject WPR predictions based on a different state with the same source ID and knownness');
-
-  const decisionIneligibleProjectionDecision = StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      decisionEligibility: {
-        eventCursorBindingsAccepted: false,
-        exchangeScopedFeatureRowsExcluded: 2,
-        exchangeScopedFeatureRowsIncludedInPredictions: false,
-        decisionIneligibleFeatureRowsExcluded: 3,
-        decisionIneligibleFeatureRowsIncludedInPredictions: false
-      }
-    })
-  });
-  assert.equal(decisionIneligibleProjectionDecision.stateWpr.decisionEligibility
-    .decisionIneligibleFeatureRowsExcluded, 3,
-  'the planner must preserve the v1.6 count of diagnostic-only latest-exchange hypotheses excluded before prediction');
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      decisionEligibility: {
-        eventCursorBindingsAccepted: false,
-        exchangeScopedFeatureRowsExcluded: 2,
-        exchangeScopedFeatureRowsIncludedInPredictions: false,
-        decisionIneligibleFeatureRowsExcluded: 3,
-        decisionIneligibleFeatureRowsIncludedInPredictions: true
-      }
-    })
-  }), /decision-ineligible hypotheses/,
-  'the planner must reject any WPR projection that admits diagnostic-only hypotheses');
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      decisionEligibility: {
-        eventCursorBindingsAccepted: false,
-        exchangeScopedFeatureRowsExcluded: 2,
-        exchangeScopedFeatureRowsIncludedInPredictions: false,
-        decisionIneligibleFeatureRowsExcluded: -1,
-        decisionIneligibleFeatureRowsIncludedInPredictions: false
-      }
-    })
-  }), /decision-ineligible hypotheses/,
-  'the planner must reject an invalid v1.6 excluded-hypothesis count');
-
-  const v7TrainingBinding = {
-    modelVersion: 7,
-    trainingBoundField: 'full_r173_semantic_identity_v1',
-    runtimeDescriptorFieldsCompared: ['id', 'version', 'configSha256', 'sourceSha256'],
-    exactSimulatorSourceIdentityBoundToTraining: true
-  };
-  const v7JoinedDecision = StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      simulatorTrainingBinding: v7TrainingBinding,
-      simulatorIdentity
-    })
-  });
-  assert.equal(v7JoinedDecision.stateWpr.status, 'aligned_conditional_world_wpr');
-  assert.equal(v7JoinedDecision.stateWpr.probability, null);
-  assert.equal(v7JoinedDecision.stateWpr.liveSubmissionAuthorized, false);
-
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      worldIdCount: 1
-    })
-  }), /coverage or probability semantics/,
-  'the WPR join rejects source-world counts that disagree with the exact Strategic Move grid');
-
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      simulatorTrainingBinding: v7TrainingBinding,
-      simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
-    })
-  }), /stateWprEvaluation simulator identity differs from the Strategic Move rollout simulator/,
-  'a v7 state-WPR result with a different R173 source digest cannot join the planner');
-  
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      simulatorTrainingBinding: {
-        ...v7TrainingBinding,
-        exactSimulatorSourceIdentityBoundToTraining: false
-      },
-      simulatorIdentity
-    })
-  }), /simulator training-binding declaration is unsupported/,
-  'v7 cannot claim version-only simulator training provenance');
-
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      decisionPointIdentity: { ...decisionPoint, candidateSetSha256: '9'.repeat(64) }
-    })
-  }), error => error.code === 'STRATEGIC_STATE_WPR_DECISION_POINT_MISMATCH',
-  'WPR and Strategic Move cannot join different ordered candidate roots');
-
-  const misboundWprKnownness = makeStateWprEvaluation();
-  misboundWprKnownness.predictions = misboundWprKnownness.predictions.map((row, index) =>
-    index === 1 ? { ...row, knownnessSha256: '8'.repeat(64) } : row);
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: misboundWprKnownness
-  }), /prediction state-world identity differs from the matching Strategic Move world/,
-  'a WPR cell cannot reuse an opponent policy with a different world-knownness digest');
-
-  const extraWprPolicy = makeStateWprEvaluation();
-  extraWprPolicy.predictions = extraWprPolicy.predictions.map((row, index) =>
-    index === 0 ? { ...row, opponentPolicyIdentity: policyIdentity('undeclared-policy', '1'.repeat(64)) } : row);
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: extraWprPolicy
-  }), /undeclared or duplicate world-policy cell/);
-
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: makeEvaluation(realWorldCells),
-    stateWprEvaluation: makeStateWprEvaluation({
-      probabilitiesAssigned: true,
-      weightedProbability: 0.5
-    })
-  }), /coverage or probability semantics/,
-  'a weighted WPR value cannot enter the uncertainty-preserving consumer');
-
-  const incompleteJoinedEvaluation = makeEvaluation(realWorldCells.slice(0, 3), {
-    coverage: {
-      expectedCellCount: 4,
-      completedCellCount: 3,
-      missingCellKeys: [JSON.stringify([
-        'r558-world-b', 'r558-defensive-policy', '1.0.0', '9'.repeat(64)
-      ])],
-      gridComplete: false
-    }
-  });
-  assert.throws(() => StrategicPolicy.chooseStrategicMove({
-    state: rootState,
-    actorId: 'r558-actor',
-    legalActions,
-    luckSamples: 0,
-    multiWorldEvaluation: incompleteJoinedEvaluation,
-    stateWprEvaluation: makeStateWprEvaluation()
-  }), /complete Strategic Move world-policy rollout grid/);
+  assert.equal(withoutWprDecision.chosenAction.actionId, 'r558-candidate-a');
+  assert.equal(withoutWprDecision.multiWorldPlanner.chosenCandidateHandle, 'candidate:0');
+  assert.equal(withoutWprDecision.multiWorldPlanner.probabilitiesAssigned, false);
+  assert.equal(withoutWprDecision.stateWpr.status, 'not_supplied',
+    'conditional action selection remains available while no trusted source-bound WPR artifact is supplied');
 
   const worldKnownnessMismatch = realWorldCells.map((item, index) => index === 1
     ? { ...item, knownnessSha256: 'f'.repeat(64) }
