@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 116848,
-      "sha256": "f40518dd2bec7d3512090208c6d674adab7d9341045b07216350e8c163e27683"
+      "bytes": 128734,
+      "sha256": "6704fe53aa0772b1b2135eab1bbf37e1d699555a95782c0668760924d2a72e76"
     },
     {
       "id": "runtime/adapters/game_client_log_observation.js",
@@ -151,8 +151,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 71248,
-      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473"
+      "bytes": 85788,
+      "sha256": "1646c5472e193001549dff9467b010ade302ee3c2fce9c8951bd2a14f3df2667"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
@@ -207,29 +207,29 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 28640,
-      "sha256": "4609c0efd958291bb44ec7f4c2f3d9c65021e7e06f5a464affe9fdd7bc690688"
+      "bytes": 36136,
+      "sha256": "b4fca729a2a49827794fcedc75d385f4fe3dc8bc0d75f658b51edf4091f539ce"
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 23375,
-      "sha256": "062c22051ecf7eb68b9bf56d29d66beb9a4d05a80e76e0581f971280cadf3566"
+      "bytes": 25175,
+      "sha256": "cc28d4feed507cd0c2a8352ab8628aaa015afa31a265be14b5cb77888ffdd9fc"
     },
     {
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 175815,
-      "sha256": "3462d88c42377711b58c61327fb245a56c222582e21b135e94dbb869f6c0c6a4"
+      "bytes": 177707,
+      "sha256": "8b7909b4772e7fe82e2944afb328e54a34fc591601dec9d7012feb24b6c36fa1"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
       "oldId": "src/actions/native_availability_evidence_adapter_r385.js",
       "type": "js",
-      "bytes": 27377,
-      "sha256": "05f869bd89e0436055118a9aaea2c2fdfe660b15cc69fa2b221da4f8c4ef203b"
+      "bytes": 28906,
+      "sha256": "9125bc8978b632d37cfbfd454d77508a4a94f8c8edac5a1deecb7cb349164cfb"
     },
     {
       "id": "src/actions/native_availability_evidence_instrumentation.js",
