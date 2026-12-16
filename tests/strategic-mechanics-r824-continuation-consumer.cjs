@@ -443,7 +443,11 @@ assert.ok(omittedCandidate,
 assert.equal(omittedCandidate.availabilityByWorld.length, 2);
 assert.equal(omittedCandidate.availabilityByWorld[0].status, 'available');
 assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.legalityStatus,
-  'engine_projected_mechanics_hypothesis_not_server_authenticated');
+  'conditional_inferred_hypothesis_candidate');
+assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.candidateOrigin,
+  'hypothesis_generated_candidate');
+assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.candidateDerivedFromHypothesis,
+  true);
 assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.targetDisposition.status, 'eligible');
 assert.equal(omittedCandidate.availabilityByWorld[1].status, 'not_available');
 assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.status, 'not_available');
