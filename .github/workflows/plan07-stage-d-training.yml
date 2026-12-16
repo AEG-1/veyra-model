@@ -175,9 +175,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # R557.3 is retired: its one-shot development/training namespace has been consumed.
+  # Keep this legacy runner permanently disabled; R557.4 replaces it through PR #1260.
   training-root-development:
-    name: R557 v3 development training → R273 self-play → R369 initial fits
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    name: R557.3 development training (retired; permanently disabled)
+    if: ${{ false }}
     needs: [training-evaluation-validation]
     runs-on: ubuntu-latest
     timeout-minutes: 360
