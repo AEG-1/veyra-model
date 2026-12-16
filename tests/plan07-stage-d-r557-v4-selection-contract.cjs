@@ -402,8 +402,7 @@ const mismatchedCandidateModelShortlist = structuredClone(shortlist);
 const mismatchedCandidateModelGroup = mismatchedCandidateModelShortlist.candidateGroups
   .find(group => group.descriptor.cellKey === lineageCellKey
     && group.descriptor.policyKey === lineagePolicyKey);
-mismatchedCandidateModelGroup.candidates[0].model.modelSha256 =
-  runtime.Learning.digest('different fitted model');
+mismatchedCandidateModelGroup.candidates[0].model.coefficients[0] += 0.5;
 assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, mismatchedCandidateModelShortlist, runtime
 ), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
