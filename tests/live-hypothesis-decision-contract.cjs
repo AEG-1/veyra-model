@@ -821,16 +821,16 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     actionId: 'slash-hypothesis-recipient',
     targetId: 'recipient'
   };
+  const modifiedSlash = {
+    ...slash,
+    skill: { ...slash.skill, cost: 4 }
+  };
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: set,
     actorId: 'actor',
     legalActions,
     candidateSetProvider({ worldIndex }) {
       const addsHypothesisTarget = worldIndex === 1;
-      const modifiedSlash = {
-        ...slash,
-        skill: { ...slash.skill, cost: 4 }
-      };
       const actions = addsHypothesisTarget
         ? [modifiedSlash, powerSlash, hypothesisTargetSlash]
         : [slash, powerSlash];
