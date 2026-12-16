@@ -317,11 +317,20 @@ function observeProviderSkills(skills) {
 
 {
   const trapFailure = Object.freeze({ untrusted: true });
+  let descriptorTrapCalls = 0;
   const hostileArray = new Proxy(['Slash'], {
-    ownKeys() { throw trapFailure; }
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        descriptorTrapCalls += 1;
+        throw trapFailure;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
   });
   assert.throws(() => observeProviderSkills(hostileArray), /descriptor-snapshotted/,
-    'descriptor-trap failures must normalize to a stable projection error');
+    'length-descriptor trap failures must normalize to a stable projection error');
+  assert.equal(descriptorTrapCalls, 1,
+    'the adversarial proxy must exercise the descriptor read used by the projection');
   const revoked = Proxy.revocable(['Slash'], {});
   revoked.revoke();
   assert.throws(() => observeProviderSkills(revoked.proxy), /descriptor-snapshotted/,
