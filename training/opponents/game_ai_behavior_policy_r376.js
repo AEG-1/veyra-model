@@ -795,7 +795,7 @@ function snapshotReviveTargetPublicState(unit) {
   } catch (_reflectionError) {
     return null;
   }
-  if (!wrapperDescriptor || wrapperDescriptor.enumerable !== true
+  if (!wrapperDescriptor
       || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
     return null;
   }
@@ -1254,7 +1254,7 @@ function createGameAiBehaviorPolicy(options = {}) {
       advanceProfile(profile, reviveTargeted, chosen.slotIndex);
       return reviveTargeted.handle;
     } catch (error) {
-      // Invalid support observations/candidate identities must not consume an
+      // Invalid target observations/candidate identities must not consume an
       // actor's rotation slot, sticky target or even create a partial actor row.
       if (hadProfile) states.set(actorRef, profileBefore);
       else states.delete(actorRef);
