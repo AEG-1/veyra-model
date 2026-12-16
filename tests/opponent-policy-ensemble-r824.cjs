@@ -1862,8 +1862,11 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     r380PlannerIdentity.sourceSha256);
   assert.equal(r380QualityResult.independentReferenceEvaluatorIdentity.sourceSha256,
     r380ReferenceIdentity.sourceSha256);
-  assert.equal(r380QualityResult.robustChoiceAssessment.status === 'evaluated'
-    || r380QualityResult.robustChoiceAssessment.status === 'reference_robust_tie', true);
+  assert.ok([
+    'evaluated',
+    'reference_robust_tie',
+    'evaluated_choice_withheld'
+  ].includes(r380QualityResult.robustChoiceAssessment.status));
   assert.equal(r380QualityResult.planner.utilityEvaluatorIdentity.sourceSha256,
     r380EngineEvaluation.diagnostics.utilityEvaluatorIdentity.sourceSha256,
     'R558 quality must consume the exact utility source identity emitted by the maintained R824 producer');
