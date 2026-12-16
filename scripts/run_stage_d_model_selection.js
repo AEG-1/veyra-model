@@ -395,6 +395,18 @@ function validatePrerequisites(training, lock, Stack) {
   verifyTrainingReceipt(training, lock, Stack);
   return true;
 }
+function validateModelPolicyKey(policyKey, model) {
+  const expected = model && typeof model.policyId === 'string'
+      && typeof model.policyVersion === 'string'
+      && typeof model.policyConfigSha256 === 'string'
+    ? `${model.policyId}@${model.policyVersion}:${model.policyConfigSha256}`
+    : null;
+  if (typeof policyKey !== 'string' || !policyKey || expected === null || policyKey !== expected) {
+    fail('trained WPR model identity does not match the exact policy key under which it was stored',
+      'R494_MODEL_SELECTION_POLICY_KEY_MISMATCH');
+  }
+  return true;
+}
 function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manifestCell, Stack, providerIdentity) {
   if (!isRecord(modelEntry) || modelEntry.disposition !== 'trained_development_only_uncalibrated'
       || !isRecord(modelEntry.model) || !Array.isArray(modelEntry.rollouts)) {
@@ -402,6 +414,7 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
       'R494_MODEL_SELECTION_TRAINING_MODEL_INVALID');
   }
   const model = modelEntry.model;
+  validateModelPolicyKey(policyKey, model);
   Stack.Learning.validateWprModel(model);
   if (Stack.Learning.digest(modelEntry.rollouts) !== model.trainingRowsSha256
       || modelEntry.rollouts.length !== model.trainingRolloutCount) {
@@ -1416,6 +1429,7 @@ module.exports = Object.freeze({
   validatePrerequisites,
   verifyTrainingReceipt,
   validateSelectionSeedInventory,
+  validateModelPolicyKey,
   buildCandidateShortlist,
   buildSelectionPlan,
   validateSelectionPlan,
