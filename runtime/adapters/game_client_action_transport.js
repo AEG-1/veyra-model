@@ -1504,20 +1504,20 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
     fail('GAME_CLIENT_ENGINE_PROVIDER_ECHO_REQUIRED', 'live move submission requires Research243 decision-bound provider callback echo checks');
   }
   for (const [index, action] of legalActions.entries()) {
-    objectAt(action, \`legalActions[\${index}]\`);
+    objectAt(action, `legalActions[${index}]`);
     if (String(action.actorId ?? '') !== String(actorId)) {
-      fail('GAME_CLIENT_ENGINE_ACTION_ACTOR_MISMATCH', \`legal action \${index} belongs to another actor\`, { index, actorId, actionActorId: action.actorId ?? null });
+      fail('GAME_CLIENT_ENGINE_ACTION_ACTOR_MISMATCH', `legal action ${index} belongs to another actor`, { index, actorId, actionActorId: action.actorId ?? null });
     }
-    const evidence = objectAt(action.legalityEvidence, \`legalActions[\${index}].legalityEvidence\`);
-    const gates = objectAt(evidence.availabilityGates, \`legalActions[\${index}].legalityEvidence.availabilityGates\`);
+    const evidence = objectAt(action.legalityEvidence, `legalActions[${index}].legalityEvidence`);
+    const gates = objectAt(evidence.availabilityGates, `legalActions[${index}].legalityEvidence.availabilityGates`);
     const requiredGates = ['cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness', 'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'];
     if (Object.keys(gates).length !== requiredGates.length || requiredGates.some(name => !Object.prototype.hasOwnProperty.call(gates, name))) {
-      fail('GAME_CLIENT_ENGINE_SEVEN_GATES_INCOMPLETE', \`legal action \${index} does not carry the complete seven-gate decision record\`, { index });
+      fail('GAME_CLIENT_ENGINE_SEVEN_GATES_INCOMPLETE', `legal action ${index} does not carry the complete seven-gate decision record`, { index });
     }
     if (Object.values(gates).some(gate => !gate || !['satisfied', 'not_applicable'].includes(gate.status))) {
-      fail('GAME_CLIENT_ENGINE_GATE_NOT_SATISFIED', \`legal action \${index} contains a blocked or unknown availability gate\`, { index });
+      fail('GAME_CLIENT_ENGINE_GATE_NOT_SATISFIED', `legal action ${index} contains a blocked or unknown availability gate`, { index });
     }
-    objectAt(evidence.targetCoverage, \`legalActions[\${index}].legalityEvidence.targetCoverage\`);
+    objectAt(evidence.targetCoverage, `legalActions[${index}].legalityEvidence.targetCoverage`);
   }
   return metadata;
 }
@@ -2125,6 +2125,8 @@ async function runGameClientEngineTurn({
             chosenAction: chosen,
             chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
               ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
+            selectionStatus: 'selected_hypothesis_world_union_candidate',
+            selectionBlockers: [],
             chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
               ? 'live_hypothesis_conditional_world_union_min_score'
               : 'live_hypothesis_world_union_robust_min_score',
