@@ -59,7 +59,7 @@ export function mountVeyraStatusPanel({
   accountInput.addEventListener('input', render);
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
-  readOnlyNote.textContent = 'Read-only shadow mode: VEYRA reads battle state and previews decisions. It does not submit actions.';
+  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. Unattended matchmaking requires a supported target-page adapter and stays disabled when none is installed.';
   pinControls.append(accountLabel, sideLabel, readOnlyNote);
 
   const buttons = {};
@@ -180,6 +180,8 @@ export function mountVeyraStatusPanel({
     buttons.start.disabled = true;
     buttons.tick.disabled = true;
     buttons.shadowStart.disabled = true;
+    buttons.matchmakingStart.disabled = true;
+    buttons.matchmakingStop.disabled = typeof client.stopUnattendedMatchmaking !== 'function';
     accountInput.disabled = true;
     sideSelect.disabled = true;
     buttons.stop.disabled = typeof client.stop !== 'function';
