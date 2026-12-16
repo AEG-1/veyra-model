@@ -608,6 +608,261 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
 
 const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
 
+function snapshotTargetProviderResult(value, skillName) {
+  const code = 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID';
+  const failResult = (path, detail) => fail(
+    code,
+    skillName + ' target provider result ' + path + ' ' + detail
+  );
+  if (!value || typeof value !== 'object') {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+  let rootIsArray;
+  try {
+    rootIsArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, skillName + ' target provider result root could not be inspected');
+  }
+  if (rootIsArray) {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+
+  const active = new WeakSet();
+  let nodeCount = 0;
+  const maxNodes = 4096;
+  const maxDepth = 32;
+  const maxArrayLength = 10000;
+  const maxRecordProperties = 4096;
+  const maxTotalProperties = 16384;
+  const maxStringLength = 8192;
+  const maxTotalStringLength = 1024 * 1024;
+  let totalProperties = 0;
+  let totalStringLength = 0;
+
+  function snapshotText(text, path) {
+    if (text.length > maxStringLength) {
+      failResult(path, 'exceeds the per-string length limit');
+    }
+    totalStringLength += text.length;
+    if (totalStringLength > maxTotalStringLength) {
+      failResult(path, 'exceeds the aggregate string budget');
+    }
+    return text;
+  }
+
+  function identityErrorCode(path) {
+    if (path.endsWith('.targetId')
+        || (path.includes('.targetIds[') && path.endsWith(']'))) {
+      return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    }
+    if ((path.includes('.coverage.evaluatedUnitIds[')
+          || path.includes('.coverage.eligibleUnitIds[')) && path.endsWith(']')
+        || (path.includes('.coverage.excludedUnits[') && path.endsWith('.unitId'))) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (path.includes('.metadata.aegisRecipientIds[') && path.endsWith(']')) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
+  // Preserve the pre-snapshot typed identity contract for malformed identity
+  // arrays themselves (for example, a sparse targetIds array) as well as for
+  // their individual elements.
+  function identityArrayErrorCode(path) {
+    // Element-descriptor failures are reported at parent[index]; normalize
+    // that suffix back to the semantic identity-array field.
+    const arrayPath = path.replace(/\[\d+\]$/, '');
+    if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
+        || arrayPath.endsWith('.coverage.eligibleUnitIds')
+        || arrayPath.endsWith('.coverage.excludedUnits')) {
+      return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
+    }
+    if (arrayPath.endsWith('.metadata.aegisRecipientIds')) {
+      return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
+    }
+    return null;
+  }
+
+  function failArray(path, detail) {
+    const identityCode = identityArrayErrorCode(path);
+    if (identityCode) fail(identityCode, path + ' ' + detail);
+    failResult(path, detail);
+  }
+
+  function snapshot(node, path, depth) {
+    const identityCode = identityErrorCode(path);
+    if (identityCode) {
+      if (node == null || node === undefined) return node;
+      if (typeof node === 'string') {
+        const text = snapshotText(node, path);
+        if (text.trim()) return text;
+      }
+      if (typeof node === 'number' && Number.isSafeInteger(node)) return node;
+      fail(identityCode,
+        path + ' must be a nonempty primitive string or safe-integer numeric identity');
+    }
+    if (node === null || typeof node === 'boolean') return node;
+    if (typeof node === 'string') return snapshotText(node, path);
+    if (typeof node === 'number' && Number.isFinite(node)) return node;
+    if (typeof node !== 'object') failResult(path, 'must contain only JSON-safe primitive values and own-data records/arrays');
+    if (depth > maxDepth) failResult(path, 'exceeds the descriptor-graph depth limit');
+    nodeCount += 1;
+    if (nodeCount > maxNodes) failResult(path, 'exceeds the descriptor-graph node limit');
+    if (active.has(node)) failResult(path, 'contains a cyclic data graph');
+    active.add(node);
+
+    let isArray;
+    try {
+      isArray = Array.isArray(node);
+    } catch (_reflectionError) {
+      const identityCode = identityArrayErrorCode(path);
+      if (identityCode) {
+        fail(identityCode, path + ' identity array could not be inspected');
+      }
+      failResult(path, 'array identity could not be inspected');
+    }
+
+    // An array's own length descriptor is the only bounded way to know how
+    // much key materialization can follow. Enforce that budget before invoking
+    // Proxy getPrototypeOf/ownKeys traps or allocating the complete key list.
+    let arrayLength = null;
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+      } catch (_reflectionError) {
+        failArray(path, 'array length descriptor could not be inspected');
+      }
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
+          || lengthDescriptor.value > maxArrayLength) {
+        failArray(path, 'must have a bounded own safe-integer length');
+      }
+      arrayLength = lengthDescriptor.value;
+    }
+
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(node);
+      // The own-key inventory is now bounded for arrays. Collect it before
+      // individual descriptors so sparse arrays and extra properties can be
+      // rejected without materializing a partial snapshot.
+      keys = Reflect.ownKeys(node);
+    } catch (_reflectionError) {
+      const identityCode = identityArrayErrorCode(path);
+      if (identityCode) {
+        fail(identityCode, path + ' identity array could not be inspected');
+      }
+      failResult(path, 'own keys or prototype could not be inspected');
+    }
+    // Bound the caller-reported key inventory before aggregate accounting,
+    // key iteration, or any per-key descriptor reads. Arrays must report
+    // exactly their dense slots plus the non-enumerable length key.
+    if (isArray && keys.length !== arrayLength + 1) {
+      failArray(path, 'must be dense and contain no extra properties');
+    }
+    if (!isArray && keys.length > maxRecordProperties) {
+      failResult(path, 'record exceeds the per-record property-count limit');
+    }
+    totalProperties += keys.length;
+    if (totalProperties > maxTotalProperties) {
+      failResult(path, 'exceeds the aggregate property-count budget');
+    }
+
+    let result;
+    if (isArray) {
+      if (prototype !== Array.prototype) failArray(path, 'must use the ordinary Array prototype');
+      const length = arrayLength;
+      const rows = [];
+      for (const key of keys) {
+        if (key === 'length') continue;
+        if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
+            || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
+          failArray(path, 'must contain only in-range numeric indexes');
+        }
+      }
+      for (let index = 0; index < length; index += 1) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, String(index));
+        } catch (_reflectionError) {
+          failArray(path + '[' + index + ']', 'array element descriptor could not be inspected');
+        }
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          const identityCode = identityErrorCode(path + '[' + index + ']') || identityArrayErrorCode(path);
+          if (identityCode) {
+            fail(identityCode,
+              path + '[' + index + '] must be an own enumerable primitive identity data element');
+          }
+          failArray(path + '[' + index + ']', 'must be an own enumerable data element');
+        }
+        rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
+      }
+      result = rows;
+    } else {
+      if (prototype !== Object.prototype && prototype !== null) {
+        failResult(path, 'record must use the ordinary Object or null prototype');
+      }
+      result = Object.create(null);
+      for (const key of keys) {
+        if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
+        const boundedKey = snapshotText(key, path + '.<property>');
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, key);
+        } catch (_reflectionError) {
+          failResult(path + '.' + boundedKey, 'property descriptor could not be inspected');
+        }
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          // The provider-result graph is an outer boundary around target
+          // specs. Keep the existing target-spec identity error contract even
+          // when an accessor is rejected before validateTargetSpec runs.
+          const propertyPath = path + '.' + boundedKey;
+          const identityCode = key === 'targetId' || key === 'targetIds'
+            ? 'STRATEGY_TARGET_SPEC_ID_INVALID'
+            : identityErrorCode(propertyPath) || identityArrayErrorCode(propertyPath);
+          if (identityCode) {
+            fail(identityCode,
+              path + '.' + boundedKey + ' must be an own enumerable primitive identity data property');
+          }
+          failResult(path + '.' + boundedKey, 'must be an own enumerable data property');
+        }
+        Object.defineProperty(result, boundedKey, {
+          value: snapshot(descriptor.value, path + '.' + boundedKey, depth + 1),
+          enumerable: true,
+          writable: false,
+          configurable: false
+        });
+      }
+    }
+
+    active.delete(node);
+    return result;
+  }
+
+  const result = snapshot(value, 'root', 0);
+  // Accessors have already been rejected by the descriptor walk. The native
+  // cloneability check additionally rejects Proxy-backed graphs, whose
+  // descriptor traps can otherwise fabricate a mixed-version snapshot.
+  try {
+    structuredClone(value);
+  } catch (_cloneError) {
+    failResult('root', 'must be an ordinary cloneable own-data graph, not a Proxy or unsupported host object');
+  }
+  return result;
+}
+
+
+
 function validateTargetSpec(spec, skill, actor, byId, evidence) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
     throw new TypeError(`${skill.name} target provider entries must be objects`);
@@ -1227,36 +1482,196 @@ function withoutDecisionBinding(result) {
   return payload;
 }
 
-function validateRuntimeSkillInventoryReaderResult(result) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
-      'runtimeSkillInventoryProvider must return a synchronous object');
+const MAX_RUNTIME_SKILL_INVENTORY_SKILLS = 1024;
+const MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH = 256;
+const MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH = 4096;
+
+// Callback output is part of the decision-time inventory trust boundary. Take
+// one bounded descriptor snapshot and use only detached primitives afterwards;
+// Object.keys, direct property reads and Array#slice would execute caller
+// accessors on this callback result.
+function snapshotRuntimeSkillInventoryNames(value) {
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an inspectable ordinary array');
   }
-  const expected = ['complete', 'evidence', 'skillNames'];
-  const keys = Object.keys(result);
-  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(result, key));
-  const unknown = keys.filter(key => !expected.includes(key));
-  if (missing.length || unknown.length) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
-      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames',
-      { missingFields: missing, unknownFields: unknown.sort() });
-  }
-  if (result.complete !== true) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
-      'runtimeSkillInventoryProvider must explicitly return complete:true');
-  }
-  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
-      'runtimeSkillInventoryProvider requires a nonempty source evidence reference');
-  }
-  if (!Array.isArray(result.skillNames)) {
+  if (!isArray) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an array');
   }
+
+  let lengthDescriptor;
+  try {
+    // Read and bound the own length descriptor before prototype/key reflection.
+    // Over-limit arrays can be rejected without invoking either remaining
+    // caller-controlled Proxy reflection trap or materializing a key list.
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames length must be inspectable');
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > MAX_RUNTIME_SKILL_INVENTORY_SKILLS
+      || lengthDescriptor.enumerable !== false) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be a bounded ordinary dense array');
+  }
+
+  const length = lengthDescriptor.value;
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames prototype and keys must be inspectable');
+  }
+  // An extensible Proxy array may report arbitrary configurable phantom keys
+  // while retaining its valid non-configurable length descriptor. Reject the
+  // oversized key inventory before filter/includes work or element reflection.
+  if (keys.length > length + 1) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames own-key count exceeds its bounded dense-array shape');
+  }
+  if (prototype !== Array.prototype) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an ordinary dense array');
+  }
+  const expectedKeys = new Set(['length']);
+  for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
+  const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
+  const missingIndexes = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!keys.includes(String(index))) missingIndexes.push(index);
+  }
+  if (unknownKeys.length || missingIndexes.length || keys.length !== length + 1) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must contain only dense indexed elements',
+      { missingIndexes, unknownFields: unknownKeys.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const names = [];
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames element descriptors must be inspectable',
+        { index });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true
+        || typeof descriptor.value !== 'string'
+        || descriptor.value.length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
+        { index });
+    }
+    const name = descriptor.value.trim();
+    if (!name) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
+        { index });
+    }
+    names.push(name);
+  }
+  return names;
+}
+
+function validateRuntimeSkillInventoryReaderResult(result) {
+  if (!result || typeof result !== 'object') {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous own-data record');
+  }
+  let isArray;
+  try {
+    isArray = Array.isArray(result);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider result must be an inspectable own-data record');
+  }
+  if (isArray) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous own-data record');
+  }
+
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(result);
+    keys = Reflect.ownKeys(result);
+  } catch (_error) {
+    // A Proxy may throw an arbitrary object/value here. Never inspect that
+    // value's properties: even reading error.code could invoke another trap.
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider result descriptors must be inspectable');
+  }
+  // Classify real Promises only after reflection has completed successfully;
+  // this keeps the catch path independent of caller-controlled thrown values.
+  if (prototype === Promise.prototype) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return an ordinary or null-prototype record');
+  }
+
+  const expected = ['complete', 'evidence', 'skillNames'];
+  const missing = expected.filter(key => !keys.includes(key));
+  const unknown = keys.filter(key => typeof key !== 'string' || !expected.includes(key));
+  if (missing.length || unknown.length) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+      'runtimeSkillInventoryProvider must return exactly complete, evidence and skillNames as own-data fields',
+      { missingFields: missing, unknownFields: unknown.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
+  }
+
+  const values = Object.create(null);
+  for (const field of expected) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(result, field);
+    } catch (_error) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+        'runtimeSkillInventoryProvider field descriptors must be inspectable',
+        { field });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
+        'runtimeSkillInventoryProvider fields must be enumerable own data properties',
+        { field });
+    }
+    values[field] = descriptor.value;
+  }
+
+  if (values.complete !== true) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
+      'runtimeSkillInventoryProvider must explicitly return complete:true');
+  }
+  if (typeof values.evidence !== 'string'
+      || values.evidence.length > MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
+  }
+  const evidence = values.evidence.trim();
+  if (!evidence) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
+  }
+
   return {
     complete: true,
-    evidence: result.evidence.trim(),
-    skillNames: result.skillNames.slice()
+    evidence,
+    skillNames: snapshotRuntimeSkillInventoryNames(values.skillNames)
   };
 }
 
@@ -1856,6 +2271,7 @@ function createNativeLegalActionProvider({
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
         });
+        targetSet = snapshotTargetProviderResult(targetSet, skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);
@@ -1910,6 +2326,7 @@ function createNativeLegalActionProvider({
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
               : structuredClone(decisionContext)
           });
+          targetSet = snapshotTargetProviderResult(targetSet, skillName);
           if (requireDecisionBindingEcho) {
             assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
             targetSet = withoutDecisionBinding(targetSet);
@@ -2141,6 +2558,7 @@ function createNativeLegalActionProvider({
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
         });
+        targetSet = snapshotTargetProviderResult(targetSet, skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);
