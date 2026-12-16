@@ -19,7 +19,18 @@ const initialState = {
     hp: 5000,
     shield: 0,
     resource: 100,
-    resourceMax: 100
+    resourceMax: 100,
+    attackCore: 100,
+    attackEquipment: 20,
+    defenseCore: 100,
+    defenseEquipment: 20,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    chaosMarks: 0,
+    stunTurns: 0
   }),
   mirror: api.effects.makeCombatant({
     id: 'hypothesis-mirror-user',
@@ -27,9 +38,20 @@ const initialState = {
     class: 'Magic Knight',
     maxHP: 5000,
     hp: 5000,
-    shield: 25,
+    shield: 0,
     resource: 100,
-    resourceMax: 100
+    resourceMax: 100,
+    attackCore: 100,
+    attackEquipment: 20,
+    defenseCore: 100,
+    defenseEquipment: 20,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    chaosMarks: 0,
+    stunTurns: 0
   })
 };
 const initialStateSnapshot = structuredClone(initialState);
@@ -38,29 +60,27 @@ const initialStateText = JSON.stringify(initialState);
 const actions = Object.freeze([
   Object.freeze({
     id: 'shield_contact',
-    description: 'A 25-point attack is entirely absorbed by the target shield.',
-    incomingDamage: 25,
-    ignoreShield: false
+    description: 'A normal attack is fully absorbed by the target shield.',
+    targetShield: 1000000
   }),
   Object.freeze({
     id: 'hp_contact',
-    description: 'A 25-point piercing attack bypasses the same target shield.',
-    incomingDamage: 25,
-    ignoreShield: true
+    description: 'A normal attack reaches target HP with no target shield.',
+    targetShield: 0
   })
 ]);
 
 // The approved current-client receipt retains generic effects[] shapes but no
-// named Mirror Aegis trigger/activation event. R542's maintained test also says
-// the production attack Engine does not call mirrorAegisCounter. These transforms
-// are therefore local research assumptions, not Engine behavior or live rules.
+// named Mirror Aegis trigger/activation event. The maintained Engine now accepts
+// a caller-labelled counter hypothesis and executes it at an explicit phase;
+// the selected trigger/timing remain simulator assumptions, not live rules.
 const sourceContext = Object.freeze({
   currentClientReceipt: 'docs/evidence/current-client/manual-devtools-2026-12-08.json',
   receiptDisposition: 'generic effects[] only; no named Mirror Aegis trigger/activation relation',
   formulaSource: 'data/skill_riders.json :: nonSkillEffects["Mirror Aegis counter"]',
   formulaStatus: 'formula_observed',
   triggerStatus: 'unknown_trigger_eligibility',
-  existingImplementation: 'src/core/effects.js :: mirrorAegisCounter (amount helper only)',
+  existingImplementation: 'src/core/effects.js :: mirrorAegisCounter plus src/core/engine.js :: explicit conditional hypothesis transition',
   existingBoundaryTest: 'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs'
 });
 
@@ -85,59 +105,75 @@ const triggerHypotheses = Object.freeze([
     worldId: 'trigger_on_any_received_attack',
     triggerRule: 'any_positive_incoming_attack',
     assumption: 'Mirror Aegis counters any positive attack input, even when the target shield absorbs all HP damage.',
-    shouldTrigger: hit => hit.input > 0,
     expectedRanking: ['hp_contact', 'shield_contact']
   }),
   Object.freeze({
     worldId: 'trigger_on_shield_absorption',
     triggerRule: 'positive_shield_absorption',
     assumption: 'Mirror Aegis counters only when the incoming attack is absorbed by the target shield.',
-    shouldTrigger: hit => hit.blocked > 0,
     expectedRanking: ['hp_contact', 'shield_contact']
   }),
   Object.freeze({
     worldId: 'trigger_on_hp_damage',
     triggerRule: 'positive_hp_damage',
     assumption: 'Mirror Aegis counters only when the incoming attack reduces target HP.',
-    shouldTrigger: hit => hit.dealt > 0,
     expectedRanking: ['shield_contact', 'hp_contact']
   })
 ]);
 
-function runActionInClonedWorld(hypothesis, action) {
+function runActionInClonedWorld(hypothesis, action, applicationPhase) {
   const world = structuredClone(initialState);
+  world.mirror.shield = action.targetShield;
   const beforeActorHp = world.actor.hp;
   const beforeMirrorHp = world.mirror.hp;
   const beforeMirrorShield = world.mirror.shield;
+  const policy = {
+    schema: 'veyra.mirror_aegis.counter_hypothesis.v1',
+    hypothesisId: hypothesis.worldId + ':' + applicationPhase,
+    evidenceClass: 'simulator_assumption',
+    assumption: hypothesis.assumption + ' Counter application phase: ' + applicationPhase + '.',
+    triggerRule: hypothesis.triggerRule,
+    applicationPhase,
+    counterOwnerId: world.mirror.id,
+    counterRecipientId: world.actor.id,
+    balancedDamageBase: 25,
+    outgoingMultiplier: 1,
+    targetDamageTakenMultiplier: 1
+  };
 
-  // This direct synthetic attack input is only a bounded sensitivity probe.
-  // It is not a candidate emitted by R423/R553 and does not establish legality.
-  const hit = api.effects.applyDamage(world.mirror, action.incomingDamage, {
-    ignoreShield: action.ignoreShield,
-    source: 'hypothesis_only_mirror_aegis_probe',
-    tag: action.id
+  // Use the maintained attack Engine, not a parallel local damage transform.
+  // The exact source trigger and phase are supplied as unweighted alternatives.
+  const result = api.engine.resolveAttack({
+    attacker: world.actor,
+    defender: world.mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-' + hypothesis.worldId + '-' + applicationPhase + '-' + action.id,
+    procConfig: [],
+    combatants: [world.actor, world.mirror],
+    resourceTransition: null,
+    riderOutcomes: { mirrorAegisCounter: policy }
   });
-  const counterTriggered = hypothesis.shouldTrigger(hit);
-  const counter = counterTriggered
-    ? api.effects.mirrorAegisCounter({
-      balancedDamageBase: 25,
-      counterMultiplier: 10,
-      outgoingMultiplier: 1,
-      targetDamageTakenMultiplier: 1,
-      globalDamageMultiplier: 0.5,
-      target: world.actor
-    })
-    : null;
+  const event = result.riderEvents.find(row => row.effect === 'mirror_aegis_counter_hypothesis');
+  assert.ok(event, 'the Engine must emit a receipt for each explicitly selected trigger hypothesis');
+  assert.equal(event.hypothesisOnly, true);
+  assert.equal(event.evidenceClass, 'simulator_assumption');
+  assert.equal(event.probability, null);
+  assert.equal(event.formulaSourceRef, 'data/skill_riders.json#nonSkillEffects.Mirror Aegis counter');
+  const hit = result.damage.target;
+  const counter = event.counter;
 
   const targetHpLoss = beforeMirrorHp - world.mirror.hp;
   const actorHpLoss = beforeActorHp - world.actor.hp;
   return Object.freeze({
-    worldId: hypothesis.worldId,
+    worldId: hypothesis.worldId + ':' + applicationPhase,
+    applicationPhase,
     actionId: action.id,
     hypothesisOnly: true,
     disposition: 'inferred_hypothesis',
     triggerRule: hypothesis.triggerRule,
-    counterTriggered,
+    counterTriggered: event.triggered,
     incoming: {
       input: hit.input,
       blocked: hit.blocked,
@@ -151,27 +187,29 @@ function runActionInClonedWorld(hypothesis, action) {
       input: counter.input,
       dealt: counter.dealt
     } : null,
+    uncertainty: result.uncertainty,
     outcome: {
       targetHpLoss,
       actorHpLoss,
-      // This is deliberately a local direct-HP-delta comparator, not the
-      // maintained decision policy, a win probability or a qualification metric.
+      // This remains a bounded direct-HP-delta comparator, not a win
+      // probability, policy score, model qualification, or live permission.
       syntheticNetHpDelta: targetHpLoss - actorHpLoss
     }
   });
 }
 
-function runHypothesisWorld(hypothesis) {
-  const rows = actions.map(action => runActionInClonedWorld(hypothesis, action));
+function runHypothesisWorld(hypothesis, applicationPhase) {
+  const rows = actions.map(action => runActionInClonedWorld(hypothesis, action, applicationPhase));
   const ranked = rows.slice().sort((left, right) =>
     right.outcome.syntheticNetHpDelta - left.outcome.syntheticNetHpDelta
     || left.actionId.localeCompare(right.actionId));
   return Object.freeze({
-    worldId: hypothesis.worldId,
+    worldId: hypothesis.worldId + ':' + applicationPhase,
     hypothesisOnly: true,
     disposition: 'inferred_hypothesis',
     confidence: 'unqualified',
     triggerRule: hypothesis.triggerRule,
+    applicationPhase,
     assumption: hypothesis.assumption,
     probability: null,
     actionScores: Object.freeze(rows),
@@ -187,8 +225,10 @@ function runHypothesisWorld(hypothesis) {
   });
 }
 
-const worlds = triggerHypotheses.map(runHypothesisWorld);
-assert.equal(worlds.length, 3);
+const applicationPhases = Object.freeze(['after_primary_hit', 'after_retaliation']);
+const worlds = triggerHypotheses.flatMap(hypothesis =>
+  applicationPhases.map(applicationPhase => runHypothesisWorld(hypothesis, applicationPhase)));
+assert.equal(worlds.length, 6);
 for (const world of worlds) {
   assert.equal(world.hypothesisOnly, true);
   assert.equal(world.probability, null,
@@ -199,23 +239,27 @@ for (const world of worlds) {
 }
 
 const byWorld = Object.fromEntries(worlds.map(world => [world.worldId, world]));
-assert.deepEqual(byWorld.trigger_on_any_received_attack.ranking, ['hp_contact', 'shield_contact']);
-assert.deepEqual(byWorld.trigger_on_shield_absorption.ranking, ['hp_contact', 'shield_contact']);
-assert.deepEqual(byWorld.trigger_on_hp_damage.ranking, ['shield_contact', 'hp_contact']);
+for (const phase of applicationPhases) {
+  assert.deepEqual(byWorld['trigger_on_any_received_attack:' + phase].ranking, ['hp_contact', 'shield_contact']);
+  assert.deepEqual(byWorld['trigger_on_shield_absorption:' + phase].ranking, ['hp_contact', 'shield_contact']);
+  assert.deepEqual(byWorld['trigger_on_hp_damage:' + phase].ranking, ['shield_contact', 'hp_contact']);
 
-// Check that each transform exercised the expected, distinct event class.
-assert.equal(byWorld.trigger_on_any_received_attack.actionScores[0].counterTriggered, true);
-assert.equal(byWorld.trigger_on_any_received_attack.actionScores[1].counterTriggered, true);
-assert.equal(byWorld.trigger_on_shield_absorption.actionScores[0].counterTriggered, true);
-assert.equal(byWorld.trigger_on_shield_absorption.actionScores[1].counterTriggered, false);
-assert.equal(byWorld.trigger_on_hp_damage.actionScores[0].counterTriggered, false);
-assert.equal(byWorld.trigger_on_hp_damage.actionScores[1].counterTriggered, true);
+  // Check that each explicit Engine policy exercises the expected event class.
+  assert.equal(byWorld['trigger_on_any_received_attack:' + phase].actionScores[0].counterTriggered, true);
+  assert.equal(byWorld['trigger_on_any_received_attack:' + phase].actionScores[1].counterTriggered, true);
+  assert.equal(byWorld['trigger_on_shield_absorption:' + phase].actionScores[0].counterTriggered, true);
+  assert.equal(byWorld['trigger_on_shield_absorption:' + phase].actionScores[1].counterTriggered, false);
+  assert.equal(byWorld['trigger_on_hp_damage:' + phase].actionScores[0].counterTriggered, false);
+  assert.equal(byWorld['trigger_on_hp_damage:' + phase].actionScores[1].counterTriggered, true);
+}
 
-// The known formula is exercised only after each world-local trigger transform
-// decides to apply it. A trigger hit causes 10 × 25 × 1 × 1 × 0.5 = 125 damage.
+// The known formula is invoked only after each world-local trigger hypothesis
+// fires. A trigger applies 10 × 25 × 1 × 1 × 0.5 = 125 damage.
 for (const world of worlds) {
   for (const row of world.actionScores) {
     assert.equal(row.counter?.dealt ?? 0, row.counterTriggered ? 125 : 0);
+    assert.ok(row.uncertainty.includes(
+      'mirror_aegis_trigger_and_application_timing_are_simulator_assumptions'));
   }
 }
 
@@ -232,13 +276,65 @@ assert.equal(worlds.every(world => world.disposition !== 'supported_and_corrobor
 assert.equal(worlds.every(world => world.liveEligible !== true), true);
 assert.equal(worlds.every(world => world.trainingEligible !== true), true);
 
+// A hypothesis is not allowed to change a different owner or combine with
+// unrelated rider outcomes whose ordering has not been captured.
+function assertMirrorAegisPolicyRejected(label, policy, extraOutcomes = {}) {
+  const actor = structuredClone(initialState.actor);
+  const mirror = structuredClone(initialState.mirror);
+  const before = structuredClone([actor, mirror]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker: actor,
+    defender: mirror,
+    skill: { name: 'Slash' },
+    turnBonus: 1,
+    rng: new api.triggers.RandomStream(54201),
+    eventKey: 'mirror-aegis-invalid-' + label,
+    procConfig: [],
+    combatants: [actor, mirror],
+    resourceTransition: null,
+    riderOutcomes: { mirrorAegisCounter: policy, ...extraOutcomes }
+  }), error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_HYPOTHESIS_INVALID',
+  label + ': invalid policies must be rejected with the stable contract code');
+  assert.deepEqual([actor, mirror], before,
+    label + ': policy rejection must precede all combatant mutation');
+}
+const validPolicy = {
+  schema: 'veyra.mirror_aegis.counter_hypothesis.v1',
+  hypothesisId: 'invalid-test-policy',
+  evidenceClass: 'simulator_assumption',
+  assumption: 'explicit test-only assumption',
+  triggerRule: 'any_positive_incoming_attack',
+  applicationPhase: 'after_primary_hit',
+  counterOwnerId: initialState.mirror.id,
+  counterRecipientId: initialState.actor.id,
+  balancedDamageBase: 25,
+  outgoingMultiplier: 1,
+  targetDamageTakenMultiplier: 1
+};
+assertMirrorAegisPolicyRejected('unknown-trigger', {
+  ...validPolicy, triggerRule: 'always'
+});
+assertMirrorAegisPolicyRejected('wrong-owner', {
+  ...validPolicy, counterOwnerId: initialState.actor.id
+});
+assertMirrorAegisPolicyRejected('missing-application-phase', (() => {
+  const incomplete = { ...validPolicy };
+  delete incomplete.applicationPhase;
+  return incomplete;
+})());
+assertMirrorAegisPolicyRejected('mixed-outcomes', validPolicy, { radiantGuardReduction: null });
+assertMirrorAegisPolicyRejected('unknown-probability-field', {
+  ...validPolicy, triggerProbability: 0.5
+});
+
 const report = {
-  schema: 'veyra.mirror_aegis.trigger_hypothesis_sensitivity.v1',
+  schema: 'veyra.mirror_aegis.trigger_hypothesis_sensitivity.v2',
   scenarioId: 'mirror-aegis-shield-vs-hp-contact',
   baseline: unknownBaseline,
   worlds: worlds.map(world => ({
     worldId: world.worldId,
     triggerRule: world.triggerRule,
+    applicationPhase: world.applicationPhase,
     ranking: world.ranking,
     actionScores: world.actionScores.map(row => ({
       actionId: row.actionId,
@@ -255,5 +351,5 @@ const report = {
   unmodeledAlternatives: worlds[0].unmodeledAlternatives
 };
 
-console.log('Mirror Aegis trigger sensitivity passed:');
+console.log('Mirror Aegis Engine trigger/phase sensitivity passed:');
 console.log(JSON.stringify(report, null, 2));
