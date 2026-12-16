@@ -121,6 +121,10 @@ const TEST_GROUPS = Object.freeze({
     'tests/strategic-multiworld-quality-r558.cjs',
     // Run the focused mark-lifecycle regression before broader R824 orchestration and rollout fixtures.
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',
+    'tests/opponent-policy-engine-brand-guilt-world-policy-r824.cjs',
+    'tests/opponent-policy-engine-heal-response-r824.cjs',
+    'tests/opponent-policy-engine-sanctified-breach-response-r824.cjs',
+    'tests/opponent-policy-engine-target-reselection-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/strategic-mechanics-r824-continuation-consumer.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
