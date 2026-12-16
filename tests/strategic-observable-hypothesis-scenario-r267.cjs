@@ -1748,4 +1748,165 @@ assert.equal(baseline.initialState[0].side, 'ally',
 }
 
 
+// Per-world Native receipts keep actionable eligibility and excluded-target
+// reasons attached to the candidate union rather than reducing absence to false.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'venom', skill: { name: 'Venom Rend' }, targetId: 'enemy-1' }
+  ];
+  const dispositionSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'per-world-disposition',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'per-world-disposition',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://per-world-disposition']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'eligible-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'excluded-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const nativeMetadata = worldIndex => ({
+    skillDispositionReport: [
+      {
+        skillName: 'Slash',
+        status: 'legal_candidates',
+        reasonCode: null,
+        targetCoverage: {
+          eligibleUnitIds: ['enemy-1'],
+          excludedUnits: []
+        }
+      },
+      {
+        skillName: 'Venom Rend',
+        status: worldIndex === 0 ? 'legal_candidates' : 'excluded',
+        reasonCode: worldIndex === 0 ? null : 'TARGET_EXCLUDED_BY_MECHANICS',
+        reason: worldIndex === 0 ? null : 'world-specific target restriction',
+        unresolvedGates: [],
+        targetCoverage: {
+          eligibleUnitIds: worldIndex === 0 ? ['enemy-1'] : [],
+          excludedUnits: worldIndex === 0 ? [] : [{
+            unitId: 'enemy-1',
+            reasonCode: 'TARGET_EXCLUDED_BY_MECHANICS',
+            reason: 'world-specific target restriction'
+          }]
+        }
+      }
+    ]
+  });
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: dispositionSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider({ worldIndex }) {
+      const legalActions = worldIndex === 0 ? actions : [actions[0]];
+      return { legalActions, complete: true, metadata: nativeMetadata(worldIndex) };
+    },
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.9 : 0.5
+      })) };
+    }
+  });
+  const venom = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[1]));
+  assert.ok(venom);
+  assert.equal(venom.availabilityByWorld[0].status, 'available');
+  assert.equal(venom.availabilityByWorld[0].candidateDisposition.legalityStatus,
+    'verified_current_viewer_provider');
+  assert.equal(venom.availabilityByWorld[1].status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+    'TARGET_EXCLUDED_BY_MECHANICS');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.skillStatus, 'excluded');
+}
+
+// A candidate can be enumerated and legal in a world while the Engine outcome
+// is not rankable because a required mechanic input is unknown. Keep its
+// availability and diagnostic row; never turn a null score into a numeric rank.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'shield', skill: { name: 'Shield Ward' }, targetId: 'ally-2' }
+  ];
+  const unscorableSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'engine-unscorable',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'engine-unscorable',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://engine-unscorable']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'world-0', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'world-1', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: unscorableSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider: () => ({ legalActions: actions, complete: true }),
+    scoreScenario({ legalActions, worldIndex }) {
+      return {
+        rankedActions: legalActions.map((action, index) => {
+          const unscorable = worldIndex === 1 && index === 0;
+          return {
+            action,
+            rankingEligible: !unscorable,
+            decisionScore: unscorable ? null : (index === 0 ? 0.8 : 0.4),
+            ...(unscorable ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['target.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const slash = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[0]));
+  assert.equal(slash.status, 'outcome_unresolved');
+  assert.equal(slash.availability.presentWorldCount, 2);
+  assert.equal(slash.availabilityByWorld[0].status, 'available');
+  assert.equal(slash.availabilityByWorld[1].status, 'outcome_unresolved');
+  assert.equal(slash.availabilityByWorld[1].reasonCode, 'incomplete_mechanic_state_abstention');
+  assert.deepEqual(slash.availabilityByWorld[1].unresolvedInputs, ['target.poisonTurns']);
+  assert.equal(slash.worldCount, 1,
+    'the Engine-unscorable world is not counted as a finite score');
+  assert.equal(slash.worstCaseScore, null);
+  assert.equal(result.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.liveSubmissionAuthorized, false);
+}
+
+
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
