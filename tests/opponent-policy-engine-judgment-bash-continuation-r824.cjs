@@ -309,7 +309,7 @@ try {
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
     horizonPlies: 8,
-    searchPlies: 1,
+    searchPlies: 2,
     nodeBudget: 1,
     maxCandidates: 1,
     maxCells: 4,
