@@ -4,7 +4,8 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const {
-  buildActorObservableSelectorInput
+  buildActorObservableSelectorInput,
+  createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
 
 const MECHANIC_FIELDS = [
@@ -220,6 +221,111 @@ function projectedOpponent(input) {
   assert.equal(getterCalls, 0);
   const opponent = projectedOpponent(input);
   assert.deepEqual(opponent.public.effects, [{ kind: 'Taunt' }]);
+}
+
+
+// The optional current-viewer skill provider is a second observation ingress.
+// Skill fields must be own data: accessors and inherited clocks cannot execute
+// or appear as current runtime-known availability/cooldown state.
+function observeProviderSkills(skills) {
+  const provider = createVeyraObservationKeyProvider({
+    actorKnownSkillsProvider: () => skills
+  });
+  return provider({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [{
+      actionId: 'slash-1',
+      actorId: 'ally-1',
+      targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    turnObservation: null
+  });
+}
+
+{
+  let getterCalls = 0;
+  const inherited = Object.create(Object.prototype);
+  Object.defineProperty(inherited, 'cooldownRemaining', {
+    enumerable: true,
+    get() { getterCalls += 1; return 3; }
+  });
+  const skill = Object.create(inherited);
+  Object.defineProperties(skill, {
+    name: { enumerable: true, value: 'Slash' },
+    available: {
+      enumerable: true,
+      get() { getterCalls += 1; return true; }
+    },
+    chargesRemaining: { enumerable: true, value: 0 },
+    tokenCost: { enumerable: true, value: 0 },
+    mode: {
+      enumerable: true,
+      get() { getterCalls += 1; return 'normal'; }
+    }
+  });
+  const observation = observeProviderSkills([skill]);
+  assert.equal(getterCalls, 0,
+    'provider skill accessors and inherited cooldown accessors must never execute');
+  assert.deepEqual(observation.actorKnownSkills, [{
+    index: 0, skillName: 'Slash', chargesRemaining: 0, tokenCost: 0
+  }], 'known zero costs/charges survive, while accessor and inherited fields stay unknown');
+}
+
+{
+  let getterCalls = 0;
+  const skill = { skillName: 'Mend', available: false };
+  Object.defineProperty(skill, 'name', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'Poison'; }
+  });
+  const observation = observeProviderSkills([skill]);
+  assert.equal(getterCalls, 0,
+    'an accessor-backed preferred name must not execute when an own data fallback exists');
+  assert.deepEqual(observation.actorKnownSkills, [{
+    index: 0, skillName: 'Mend', available: false
+  }]);
+}
+
+{
+  let getterCalls = 0;
+  const skill = {};
+  Object.defineProperty(skill, 'name', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'fabricated'; }
+  });
+  assert.throws(() => observeProviderSkills([skill]), /own data name/);
+  assert.equal(getterCalls, 0,
+    'an accessor-only skill name must fail closed without invoking the getter');
+}
+
+{
+  let getterCalls = 0;
+  const accessorSlot = [];
+  Object.defineProperty(accessorSlot, '0', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'Slash'; }
+  });
+  assert.throws(() => observeProviderSkills(accessorSlot), /dense own-data entry/);
+  assert.equal(getterCalls, 0,
+    'an accessor-backed skill array slot must not execute');
+  assert.throws(() => observeProviderSkills(new Array(1)), /dense own-data entry/,
+    'a sparse skill array must not silently erase an inventory position');
+}
+
+{
+  const trapFailure = Object.freeze({ untrusted: true });
+  const hostileArray = new Proxy(['Slash'], {
+    ownKeys() { throw trapFailure; }
+  });
+  assert.throws(() => observeProviderSkills(hostileArray), /descriptor-snapshotted/,
+    'descriptor-trap failures must normalize to a stable projection error');
+  const revoked = Proxy.revocable(['Slash'], {});
+  revoked.revoke();
+  assert.throws(() => observeProviderSkills(revoked.proxy), /descriptor-snapshotted/,
+    'revoked skill-array proxies must fail closed');
 }
 
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
