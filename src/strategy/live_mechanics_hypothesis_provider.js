@@ -199,6 +199,7 @@ function buildLiveMechanicsHypothesisSet({
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const latestAegisByRecipient = new Map();
+  const statusSensitivityByMechanicRecipient = new Map();
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -436,6 +437,7 @@ const seenAegisLogIds = new Set();
     }
 
     let currentStatusStateKnown = false;
+    let statusPatchEligible = false;
     if (row.effect === 'Poison') {
       const turns = inspectProjectedOwnField(recipient, 'poisonTurns');
       const poisoned = inspectProjectedOwnField(recipient, 'poisoned');
@@ -447,6 +449,7 @@ const seenAegisLogIds = new Set();
       // The legacy boolean can establish inactive state, but "true" does not
       // identify the remaining clock and therefore cannot bound the worlds.
       currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
+      statusPatchEligible = !turns.present && !poisoned.present;
     } else {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
@@ -460,13 +463,109 @@ const seenAegisLogIds = new Set();
       // state. A partial source projection cannot be patched or scored as if
       // the missing partner were known.
       currentStatusStateKnown = stacks.present && turns.present;
+      // The bounded sensitivity contract supports the Engine's 1..3 stack
+      // range and the decision patch validator's 1..20 owner-turn range.
+      // Durations outside that deliberately narrow range remain unmodeled;
+      // they are never clamped into an apparently supported state.
+      statusPatchEligible = !stacks.present && !turns.present
+        && row.durationFullTurns <= 20;
     }
     if (currentStatusStateKnown) continue;
 
+    if (statusPatchEligible) {
+      const key = row.effect + ':' + recipientId;
+      let sensitivity = statusSensitivityByMechanicRecipient.get(key);
+      if (!sensitivity) {
+        sensitivity = {
+          mechanic: row.effect,
+          recipientId,
+          events: [],
+          patchEligible: true
+        };
+        statusSensitivityByMechanicRecipient.set(key, sensitivity);
+      }
+      sensitivity.events.push({
+        logId: row.logId,
+        durationFullTurns: row.durationFullTurns,
+        evidenceRef: liveRef(matchId, row.logId)
+      });
+      sensitivity.patchEligible = sensitivity.patchEligible && statusPatchEligible;
+    }
+
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
       row.effect === 'Poison'
-        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
-        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.');
+        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). A single event with explicitly absent current status fields may support an expired-versus-applied-duration sensitivity, but this is not a verified current counter: a longer pre-existing clock and event-to-decision owner-turn chronology remain unresolved.'
+        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. A single event with explicitly absent current fields and a duration inside the bounded sensitivity range may support expired / one-stack / maximum-stack alternatives, but a longer pre-existing clock and event-to-decision owner-turn chronology remain unresolved.');
+  }
+  // Build one atomic group per status/recipient only when exactly one valid
+  // same-response event is available. Repeated rows have no trusted chronology
+  // or transition order, so they remain unmodeled rather than being collapsed
+  // to an invented max/min duration. These are sensitivity worlds, not current
+  // state facts; the unmodeled record below keeps robust ranking withheld.
+  const statusHypothesisGroups = [];
+  for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
+    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef];
+    let options;
+    if (sensitivity.mechanic === 'Poison') {
+      options = [
+        {
+          id: 'expired-before-decision-cursor',
+          assumption: 'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{ unitId: sensitivity.recipientId, path: ['poisonTurns'], op: 'set', value: 0 }]
+        },
+        {
+          id: 'active-at-applied-duration',
+          assumption: 'Simulator alternative: the observed Poison application remains active at the current snapshot with exactly its event duration ('
+            + event.durationFullTurns + ' turns); this assumes no longer pre-existing clock and no intervening owner-turn decrement.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{ unitId: sensitivity.recipientId, path: ['poisonTurns'], op: 'set', value: event.durationFullTurns }]
+        }
+      ];
+    } else if (sensitivity.mechanic === 'Bleed') {
+      options = [
+        {
+          id: 'expired-before-decision-cursor',
+          assumption: 'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{ unitId: sensitivity.recipientId, path: ['bleedStacks', 'bleedTurns'], op: 'set', value: { bleedStacks: 0, bleedTurns: 0 } }]
+        },
+        {
+          id: 'active-one-stack-at-applied-duration',
+          assumption: 'Simulator alternative: one Bleed stack remains active at the event duration ('
+            + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{ unitId: sensitivity.recipientId, path: ['bleedStacks', 'bleedTurns'], op: 'set', value: { bleedStacks: 1, bleedTurns: event.durationFullTurns } }]
+        },
+        {
+          id: 'active-three-stacks-at-applied-duration',
+          assumption: 'Simulator sensitivity extreme: the Bleed stack count has reached the Engine cap of three while the event duration ('
+            + event.durationFullTurns + ' turns) remains; a longer pre-existing clock is not represented.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{ unitId: sensitivity.recipientId, path: ['bleedStacks', 'bleedTurns'], op: 'set', value: { bleedStacks: 3, bleedTurns: event.durationFullTurns } }]
+        }
+      ];
+    } else {
+      continue;
+    }
+    statusHypothesisGroups.push({
+      id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-' + event.logId,
+      rationale: 'A same-response status application/refresh event is linked to the recipient and its positive event-duration provenance. Current typed status fields are explicitly absent, so bounded simulator alternatives may be compared. The event duration is not a current remaining clock; repeated-event order, any longer prior clock, and intervening owner-turn chronology remain unresolved.',
+      evidenceRefs,
+      options
+    });
   }
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
@@ -568,7 +667,7 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups];
+  const hypothesisGroups = [...aegisHypothesisGroups, ...statusHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
