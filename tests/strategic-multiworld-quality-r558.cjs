@@ -831,6 +831,28 @@ const permutedTieResult = Quality.evaluateStrategicMultiWorldQuality({
 assert.equal(permutedTieCell.ndcgAtK, permutedTieResult.ranking.perCell[0].ndcgAtK,
   'NDCG must be invariant when candidate enumeration swaps members of an equal-score predicted tie');
 
+// Exercise a predicted tie block that straddles @k: only one of the tied
+// candidates occupies the final included position, so its expected gain must
+// average over the entire tie block, not depend on whichever candidate index
+// happens to be sorted first.
+const cutoffTiePlannerValues = plannerUtilities.map(values => values.slice());
+cutoffTiePlannerValues[0] = [10, 8, 8];
+const cutoffTieReferenceValues = referenceUtilities.map(values => values.slice());
+cutoffTieReferenceValues[0] = [0, 3, 2];
+const cutoffTieResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(cutoffTiePlannerValues, cutoffTieReferenceValues),
+  k: 2
+});
+const permutedCutoffTieReferenceValues = referenceUtilities.map(values => values.slice());
+permutedCutoffTieReferenceValues[0] = [0, 2, 3];
+const permutedCutoffTieResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(cutoffTiePlannerValues, permutedCutoffTieReferenceValues),
+  k: 2
+});
+assert.equal(cutoffTieResult.ranking.perCell[0].ndcgAtK,
+  permutedCutoffTieResult.ranking.perCell[0].ndcgAtK,
+  'NDCG cutoff must average a tied block that crosses @k before and after candidate permutation');
+
 const pairwisePlannerValues = plannerUtilities.map(values => values.slice());
 pairwisePlannerValues[0] = [10, 9, 5];
 pairwisePlannerValues[1] = [10, 9, 5];
