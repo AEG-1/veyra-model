@@ -256,38 +256,64 @@ function summarizeRobustLeaders(aggregates) {
   return {unique:leaders.length===1,leader:leaders.length===1?leaders[0]:null,leaders};
 }
 
-function uniqueRobustChoice(aggregates) {
-  const summary=summarizeRobustLeaders(aggregates);
-  return summary.leader?.candidateHandle??null;
-}
-
-function buildReferenceRobustChoiceAssessment(evaluatedCandidateHandle,referenceAggregates,label) {
-  const reference=summarizeRobustLeaders(referenceAggregates);let evaluated=null;
-  if(evaluatedCandidateHandle!==null){
-    if(typeof evaluatedCandidateHandle!=='string'||!/^candidate:(0|[1-9][0-9]*)$/.test(evaluatedCandidateHandle))
-      fail(label+' robust choice candidate handle is malformed');
-    evaluated=referenceAggregates.find(row=>row.candidateHandle===evaluatedCandidateHandle)||null;
-    if(!evaluated)fail(label+' robust choice candidate is outside the independent reference candidate set');
+function buildReferenceRobustChoiceAssessment(evaluatedChoiceSummary,referenceAggregates,label) {
+  if (!evaluatedChoiceSummary || typeof evaluatedChoiceSummary !== 'object'
+      || typeof evaluatedChoiceSummary.unique !== 'boolean'
+      || !Array.isArray(evaluatedChoiceSummary.leaders) || evaluatedChoiceSummary.leaders.length === 0
+      || evaluatedChoiceSummary.unique !== (evaluatedChoiceSummary.leaders.length === 1)) {
+    fail(label + ' robust choice summary must preserve its complete leader set');
   }
-  const leader=reference.leader,comparable=Boolean(evaluated&&leader);
-  return {metric:'independent_reference_maximin_choice_agreement',
-    aggregation:'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
-    status:!evaluated?'evaluated_choice_withheld':!reference.unique?'reference_robust_tie':'evaluated',
-    evaluatedCandidateHandle,referenceCandidateHandle:leader?.candidateHandle??null,
-    referenceLeaderCandidateHandles:reference.leaders.map(row=>row.candidateHandle).sort(),
-    agreement:comparable?evaluatedCandidateHandle===leader.candidateHandle:null,
-    evaluatedCandidateRobustOrderRank:evaluated?.robustOrderRank??null,
-    evaluatedCandidateWorstCaseReferenceUtility:evaluated?.worstCaseUtility??null,
-    referenceWorstCaseUtility:leader?.worstCaseUtility??null,
-    worstCaseUtilityGap:comparable?leader.worstCaseUtility-evaluated.worstCaseUtility:null,
-    evaluatedCandidateWorstCaseReferenceRegret:evaluated?.worstCaseRegret??null,
-    referenceWorstCaseRegret:leader?.worstCaseRegret??null,
-    worstCaseRegretGap:comparable?evaluated.worstCaseRegret-leader.worstCaseRegret:null,
-    evaluatedCandidateWorstReferenceRank:evaluated?.rankRange.worst??null,
-    referenceWorstRank:leader?.rankRange.worst??null,
-    worstCaseRankGap:comparable?evaluated.rankRange.worst-leader.rankRange.worst:null,
-    referenceLeaderTieCount:reference.leaders.length,probabilitiesAssigned:false,worldLikelihoodsAssigned:false,
-    interpretation:'descriptive_choice_comparison_on_the_same_enumerated_cells_not_expected_utility_or_probability'};
+  const evaluatedCandidateHandle = evaluatedChoiceSummary.unique
+    ? evaluatedChoiceSummary.leader?.candidateHandle ?? null : null;
+  if (evaluatedChoiceSummary.unique && evaluatedCandidateHandle === null) {
+    fail(label + ' unique robust choice must identify its leader');
+  }
+  if (!evaluatedChoiceSummary.unique && evaluatedChoiceSummary.leader !== null) {
+    fail(label + ' tied robust choice must not expose an arbitrary leader');
+  }
+  const evaluatedChoiceLeaderCandidateHandles = evaluatedChoiceSummary.leaders
+    .map(row => row.candidateHandle).sort();
+  if (new Set(evaluatedChoiceLeaderCandidateHandles).size !== evaluatedChoiceLeaderCandidateHandles.length) {
+    fail(label + ' robust choice leader set contains duplicate candidates');
+  }
+  const reference = summarizeRobustLeaders(referenceAggregates);
+  let evaluated = null;
+  if (evaluatedCandidateHandle !== null) {
+    if (typeof evaluatedCandidateHandle !== 'string'
+        || !/^candidate:(0|[1-9][0-9]*)$/.test(evaluatedCandidateHandle)) {
+      fail(label + ' robust choice candidate handle is malformed');
+    }
+    evaluated = referenceAggregates.find(row => row.candidateHandle === evaluatedCandidateHandle) || null;
+    if (!evaluated) fail(label + ' robust choice candidate is outside the independent reference candidate set');
+  }
+  const leader = reference.leader;
+  const comparable = Boolean(evaluated && leader);
+  return {
+    metric: 'independent_reference_maximin_choice_agreement',
+    aggregation: 'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+    status: !evaluated ? 'evaluated_choice_withheld' : !reference.unique ? 'reference_robust_tie' : 'evaluated',
+    evaluatedChoiceStatus: evaluatedChoiceSummary.unique ? 'unique_robust_choice' : 'withheld_robust_tie',
+    evaluatedChoiceLeaderCandidateHandles,
+    evaluatedChoiceTieCount: evaluatedChoiceSummary.unique ? 0 : evaluatedChoiceSummary.leaders.length,
+    evaluatedCandidateHandle,
+    referenceCandidateHandle: leader?.candidateHandle ?? null,
+    referenceLeaderCandidateHandles: reference.leaders.map(row => row.candidateHandle).sort(),
+    agreement: comparable ? evaluatedCandidateHandle === leader.candidateHandle : null,
+    evaluatedCandidateRobustOrderRank: evaluated?.robustOrderRank ?? null,
+    evaluatedCandidateWorstCaseReferenceUtility: evaluated?.worstCaseUtility ?? null,
+    referenceWorstCaseUtility: leader?.worstCaseUtility ?? null,
+    worstCaseUtilityGap: comparable ? leader.worstCaseUtility - evaluated.worstCaseUtility : null,
+    evaluatedCandidateWorstCaseReferenceRegret: evaluated?.worstCaseRegret ?? null,
+    referenceWorstCaseRegret: leader?.worstCaseRegret ?? null,
+    worstCaseRegretGap: comparable ? evaluated.worstCaseRegret - leader.worstCaseRegret : null,
+    evaluatedCandidateWorstReferenceRank: evaluated?.rankRange.worst ?? null,
+    referenceWorstRank: leader?.rankRange.worst ?? null,
+    worstCaseRankGap: comparable ? evaluated.rankRange.worst - leader.rankRange.worst : null,
+    referenceLeaderTieCount: reference.leaders.length,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    interpretation: 'descriptive_choice_comparison_on_the_same_enumerated_cells_not_expected_utility_or_probability'
+  };
 }
 
 function prepareReferenceRanking(referenceValues, requestedK) {
@@ -837,7 +863,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
   const ndcgValues = perCell.map(row => row.ndcgAtK);
     const comparisonAggregates=aggregateRobustCandidateValues(cells,candidateCount,
       plannerCell=>byKey.get(cellKey(plannerCell.worldId,plannerCell.opponentPolicyIdentity)).candidateScores.map(row=>row.score),label);
-    const comparisonChoice=uniqueRobustChoice(comparisonAggregates);
+    const comparisonChoice=summarizeRobustLeaders(comparisonAggregates);
     const deltas = perCell.map(row => row.deltaNdcgVsPlanner);
     const selectedCellCount = normalizedRegrets.length;
     comparisons.push({
@@ -1180,7 +1206,8 @@ function evaluateStrategicMultiWorldQuality({
   ]));
   const referenceRobustAggregates=aggregateRobustCandidateValues(cells,candidateCount,
     cell=>referenceCellsByKey.get(cell.cellKey).candidateReferences.map(row=>row.utility),'independent reference');
-  const plannerRobustChoiceAssessment=buildReferenceRobustChoiceAssessment(expectedChosen,referenceRobustAggregates,'planner');
+  const plannerRobustChoice=summarizeRobustLeaders(aggregate);
+  const plannerRobustChoiceAssessment=buildReferenceRobustChoiceAssessment(plannerRobustChoice,referenceRobustAggregates,'planner');
   const comparisonResults=evaluateComparisonEvaluations(comparisonEvaluations,{
     decisionPoint,candidateCount,cells,cellsByKey,referenceCellsByKey,referenceRobustAggregates,
     plannerUtilityEvaluatorIdentity,referenceEvaluatorIdentity,horizonPlies,requestedK,plannerQualityByKey,referenceRankingsByKey
