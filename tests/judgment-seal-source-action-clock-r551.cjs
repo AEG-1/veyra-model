@@ -428,7 +428,5 @@ function combatant(id, side) {
 }
 
 console.log(
-  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; the applier action does; applier-death retention remains unresolved and is quarantined by R173'
-);console.log(
-  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; the applier action does; applier-death retention remains unresolved and is quarantined by R173'
+  'Judgment Seal Engine clock contract passed: recipient and unrelated turns do not consume source-owned duration; Native non-attack actions consume only pre-existing source effects; new grants retain their first-action duration; applier-death retention remains unresolved and is quarantined by R173'
 );
