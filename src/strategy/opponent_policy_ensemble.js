@@ -2,6 +2,7 @@
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
+const SkillRules = __require('src/core/skill_rules.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
@@ -637,15 +638,475 @@ function createActorObservableContinuationSelector(policy, label) {
   policy,
   label);
 }
-function createR376OpponentPolicyDescriptor(options = {
-}) {
-  const frozenOptions = clone(options);
+function snapshotR376ActorProfile(profile, label) {
+  if (!isRecord(profile)) throw new TypeError(label + ' must be an actor behavior profile');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(profile);
+  } catch (_error) {
+    throw new TypeError(label + ' could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') {
+      throw new TypeError(label + ' contains an unsupported symbol property');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profile, key);
+    } catch (_error) {
+      if (key === 'targetPosterior') {
+        const error = new TypeError(label + '.targetPosterior could not be safely inspected');
+        error.code = 'R376_TARGET_POSTERIOR_INVALID';
+        throw error;
+      }
+      throw new TypeError(label + '.' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      if (key === 'targetPosterior') {
+        const error = new TypeError(label + '.targetPosterior must be an enumerable own-data property');
+        error.code = 'R376_TARGET_POSTERIOR_INVALID';
+        throw error;
+      }
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    snapshot[key] = key === 'targetPosterior'
+      ? GameAI.normalizeTargetPosterior(descriptor.value)
+      : clone(descriptor.value);
+  }
+  return snapshot;
+}
+
+function snapshotR376ActorProfiles(profiles, label) {
+  if (!isRecord(profiles)) throw new TypeError(label + ' must be an actor profile map');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(profiles);
+  } catch (_error) {
+    throw new TypeError(label + ' could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const actorRef of keys) {
+    if (typeof actorRef !== 'string') throw new TypeError(label + ' contains an unsupported symbol key');
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profiles, actorRef);
+    } catch (_error) {
+      throw new TypeError(label + '.' + actorRef + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError(label + '.' + actorRef + ' must be an enumerable own-data profile');
+    }
+    snapshot[actorRef] = snapshotR376ActorProfile(descriptor.value, label + '.' + actorRef);
+  }
+  return snapshot;
+}
+
+function snapshotR376DescriptorOptions(options) {
+  if (!isRecord(options)) throw new TypeError('R376 descriptor options must be an object');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(options);
+  } catch (_error) {
+    throw new TypeError('R376 descriptor options could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') throw new TypeError('R376 descriptor options contain an unsupported symbol key');
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch (_error) {
+      throw new TypeError('R376 descriptor option ' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError('R376 descriptor option ' + key + ' must be an enumerable own-data property');
+    }
+    if (key === 'profiles') {
+      snapshot.profiles = descriptor.value === undefined
+        ? undefined : snapshotR376ActorProfiles(descriptor.value, 'profiles');
+    } else if (key === 'defaultProfile') {
+      snapshot.defaultProfile = descriptor.value === undefined
+        ? undefined : snapshotR376ActorProfile(descriptor.value, 'defaultProfile');
+    } else {
+      snapshot[key] = clone(descriptor.value);
+    }
+  }
+  return snapshot;
+}
+
+function createR376OpponentPolicyDescriptor(options = {}) {
+  const frozenOptions = snapshotR376DescriptorOptions(options);
   const first = GameAI.createGameAiBehaviorPolicy(frozenOptions);
   return Object.freeze({
     id: first.id,
     version: first.version,
     configSha256: first.configSha256,
     createPolicy: () => GameAI.createGameAiBehaviorPolicy(clone(frozenOptions))
+  });
+}
+
+const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1';
+const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
+
+function normalizeR380SupportProfile(profile, label) {
+  const normalized = snapshotR376ActorProfile(profile, label);
+  if (normalized.supportTargetRule != null
+      && normalized.supportTargetRule !== R380_SUPPORT_TRIAGE_RULE) {
+    const error = new TypeError(label + '.supportTargetRule is fixed by the R380 support-triage policy');
+    error.code = 'R380_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+  // Bind the opt-in rule into the underlying R376 configuration digest as
+  // well as the outer R380 versioned policy identity.
+  normalized.supportTargetRule = R380_SUPPORT_TRIAGE_RULE;
+  return normalized;
+}
+
+function createR380SupportTriagePolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R380 descriptor options must be an object');
+  const id = requiredText(options.id, 'R380 descriptor id');
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {};
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R380 profiles, defaultProfile and configuration must be objects');
+  }
+  const normalizedProfiles = {};
+  const profileSnapshot = snapshotR376ActorProfiles(profiles, 'R380 profiles');
+  for (const [actorRef, profile] of Object.entries(profileSnapshot)) {
+    normalizedProfiles[actorRef] = normalizeR380SupportProfile(
+      profile, 'profiles.' + actorRef);
+  }
+  const frozenOptions = {
+    id,
+    version: R380_SUPPORT_TRIAGE_POLICY_VERSION,
+    seed: options.seed ?? 38001,
+    profiles: normalizedProfiles,
+    defaultProfile: normalizeR380SupportProfile(defaultProfile, 'defaultProfile'),
+    configuration: clone(configuration)
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        const beforeSelection = base.snapshotState();
+        try {
+          // R380 selection is implemented in the maintained R376 profile path;
+          // this descriptor adds the immutable policy identity only.
+          return base.selectAction(input);
+        } catch (error) {
+          // Preserve actor rotation and target history on any rejected decision.
+          base.restoreState(beforeSelection);
+          throw error;
+        }
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r380_public_health_support_triage',
+        supportTargetRule: R380_SUPPORT_TRIAGE_RULE,
+        targetInformation: 'same_side_actor_observable_hp_and_max_hp',
+        tieBreak: 'lowest_structural_slot_then_candidate_index',
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
+
+const R381_TOKEN_CONSERVATION_POLICY_VERSION = 'r381-token-conservation-v1';
+
+/**
+ * A resource-conserving opponent archetype. It chooses the lowest fixed token
+ * cost among the exact actor-observable candidates supplied by the Engine.
+ * Costs must be projected as own data properties by a provider that has
+ * already validated them against the canonical skill book; this policy never
+ * treats an absent/invalid cost as zero and never creates a candidate.
+ */
+function createR381TokenConservationPolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R381 descriptor options must be an object');
+  const optionKeys = Object.keys(options);
+  if (optionKeys.some(key => key !== 'id')) {
+    throw new TypeError('R381 descriptor accepts only its stable id');
+  }
+  const id = requiredText(options.id, 'R381 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R381 descriptor id must be a short stable identifier');
+  }
+  const version = R381_TOKEN_CONSERVATION_POLICY_VERSION;
+  const identity = Object.freeze({
+    schema: 'veyra.r381.token_conservation_policy.v1',
+    id,
+    version,
+    selectionRule: 'minimum_nonnegative_safe_integer_token_cost',
+    candidateCostField: 'cost',
+    costAuthority: 'verified_against_src_core_skill_rules_data_skill_book_json',
+    tieBreak: 'lowest_current_candidate_index',
+    missingOrInvalidCost: 'reject',
+    evidenceClass: 'simulator_assumption'
+  });
+  const configSha256 = R173.hashJson(identity);
+
+  function selectAction(input) {
+    if (!isRecord(input) || !Array.isArray(input.candidates) || input.candidates.length === 0) {
+      const error = new TypeError('R381 requires a nonempty actor-observable legal candidate set');
+      error.code = 'R381_CANDIDATE_SET_INVALID';
+      throw error;
+    }
+    let selected = null;
+    for (let index = 0; index < input.candidates.length; index += 1) {
+      const candidate = input.candidates[index];
+      if (!isRecord(candidate)) {
+        const error = new TypeError('R381 candidate ' + index + ' must be an own-data record');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      let handleDescriptor;
+      let skillDescriptor;
+      let costDescriptor;
+      try {
+        handleDescriptor = Object.getOwnPropertyDescriptor(candidate, 'handle');
+        skillDescriptor = Object.getOwnPropertyDescriptor(candidate, 'skill');
+        costDescriptor = Object.getOwnPropertyDescriptor(candidate, 'cost');
+      } catch (_error) {
+        const error = new TypeError('R381 could not inspect candidate ' + index);
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      const expectedHandle = 'candidate:' + index;
+      if (!handleDescriptor || handleDescriptor.enumerable !== true
+          || !Object.hasOwn(handleDescriptor, 'value')
+          || handleDescriptor.value !== expectedHandle) {
+        const error = new TypeError('R381 candidate handles must bind to the exact current ordered candidate set');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      if (!skillDescriptor || skillDescriptor.enumerable !== true
+          || !Object.hasOwn(skillDescriptor, 'value')
+          || typeof skillDescriptor.value !== 'string' || !skillDescriptor.value.trim()) {
+        const error = new TypeError('R381 candidate skill name must be an explicit own-data string');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      const skillName = skillDescriptor.value;
+      const canonicalCost = SkillRules.skillBook().skills?.[skillName]?.cost;
+      if (!Number.isSafeInteger(canonicalCost) || canonicalCost < 0) {
+        const error = new Error('R381 cannot resolve a fixed canonical token cost for candidate skill ' + skillName);
+        error.code = 'R381_TOKEN_COST_UNKNOWN';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      if (!costDescriptor || costDescriptor.enumerable !== true
+          || !Object.hasOwn(costDescriptor, 'value')) {
+        const error = new Error('R381 requires an explicit own-data token cost for every candidate');
+        error.code = 'R381_TOKEN_COST_UNKNOWN';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      const cost = costDescriptor.value;
+      if (!Number.isSafeInteger(cost) || cost < 0) {
+        const error = new TypeError('R381 candidate token cost must be a nonnegative safe integer');
+        error.code = 'R381_TOKEN_COST_INVALID';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      if (cost !== canonicalCost) {
+        const error = new Error('R381 projected cost does not match the canonical skill-book token cost for ' + skillName);
+        error.code = 'R381_TOKEN_COST_MISMATCH';
+        error.candidateHandle = expectedHandle;
+        error.canonicalCost = canonicalCost;
+        error.projectedCost = cost;
+        throw error;
+      }
+      if (selected === null || cost < selected.cost) {
+        selected = { handle: expectedHandle, cost, index };
+      }
+    }
+    return selected.handle;
+  }
+
+  const createPolicy = () => Object.freeze({
+    id,
+    version,
+    configSha256,
+    selectAction,
+    describe() {
+      return {
+        schema: identity.schema,
+        id,
+        version,
+        configSha256,
+        policyFamily: 'r381_token_conservation',
+        selectionRule: identity.selectionRule,
+        candidateCostField: identity.candidateCostField,
+        costAuthority: identity.costAuthority,
+        tieBreak: identity.tieBreak,
+        missingOrInvalidCost: identity.missingOrInvalidCost,
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      };
+    }
+  });
+  return Object.freeze({ id, version, configSha256, createPolicy });
+}
+
+const R382_STUN_FOCUS_POLICY_VERSION = 'r382-stun-focus-v1';
+
+function createR382StunFocusPolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R382 descriptor options must be an object');
+  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
+  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
+    throw new TypeError('R382 descriptor contains unsupported options');
+  }
+  const id = requiredText(options.id, 'R382 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R382 descriptor id must be a short stable identifier');
+  }
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R382 profiles, defaultProfile and configuration must be objects');
+  }
+  if (configuration.stunAwareTargetPreference != null
+      && configuration.stunAwareTargetPreference !== true) {
+    const error = new TypeError('R382 fixes stunAwareTargetPreference to true');
+    error.code = 'R382_STUN_FOCUS_CONFIGURATION_INVALID';
+    throw error;
+  }
+  const frozenOptions = {
+    id,
+    version: R382_STUN_FOCUS_POLICY_VERSION,
+    seed: options.seed ?? 38201,
+    profiles: snapshotR376ActorProfiles(profiles, 'R382 profiles'),
+    defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R382 defaultProfile'),
+    configuration: {
+      ...clone(configuration),
+      stunAwareTargetPreference: true
+    }
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        return base.selectAction(input);
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r382_public_stun_focus',
+        targetRule: 'prefer_known_active_stun_then_apply_configured_r376_target_type',
+        targetStatusField: 'actor_observable_public.stunTurns',
+        unknownStatus: 'not_treated_as_zero_or_active',
+        targetDomain: 'current_engine_projected_legal_attack_candidates_only',
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
+const R383_STUN_AVOIDANCE_POLICY_VERSION = 'r383-stun-avoidance-v1';
+
+function createR383StunAvoidancePolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R383 descriptor options must be an object');
+  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
+  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
+    throw new TypeError('R383 descriptor contains unsupported options');
+  }
+  const id = requiredText(options.id, 'R383 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R383 descriptor id must be a short stable identifier');
+  }
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R383 profiles, defaultProfile and configuration must be objects');
+  }
+  if (configuration.stunAvoidanceTargetPreference != null
+      && configuration.stunAvoidanceTargetPreference !== true) {
+    const error = new TypeError('R383 fixes stunAvoidanceTargetPreference to true');
+    error.code = 'R383_STUN_AVOIDANCE_CONFIGURATION_INVALID';
+    throw error;
+  }
+  if (configuration.stunAwareTargetPreference === true) {
+    const error = new TypeError('R383 stun avoidance cannot be combined with R382 stun focus');
+    error.code = 'R383_STUN_TARGET_PREFERENCE_CONFLICT';
+    throw error;
+  }
+  const frozenOptions = {
+    id,
+    version: R383_STUN_AVOIDANCE_POLICY_VERSION,
+    seed: options.seed ?? 38301,
+    profiles: snapshotR376ActorProfiles(profiles, 'R383 profiles'),
+    defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R383 defaultProfile'),
+    configuration: {
+      ...clone(configuration),
+      stunAvoidanceTargetPreference: true
+    }
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        return base.selectAction(input);
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r383_public_stun_avoidance',
+        targetRule: 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains_then_apply_configured_r376_target_type',
+        targetStatusField: 'actor_observable_public.stunTurns',
+        unknownStatus: 'retained_as_unresolved_candidate_not_assumed_inactive',
+        targetDomain: 'current_engine_projected_legal_attack_candidates_only',
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
   });
 }
 
@@ -3152,6 +3613,10 @@ module.exports = Object.freeze({
   PER_WORLD_EVALUATION_SCHEMA,
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
+  createR380SupportTriagePolicyDescriptor,
+  createR381TokenConservationPolicyDescriptor,
+  createR382StunFocusPolicyDescriptor,
+  createR383StunAvoidancePolicyDescriptor,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
