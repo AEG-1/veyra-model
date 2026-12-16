@@ -5894,7 +5894,17 @@ async function main() {
         }
       }
     });
-    assert.equal(liveResult.status, 'shadow_only');
+    assert.equal(liveResult.status, 'shadow_only', JSON.stringify({
+      analysisStatus: liveResult.decision.liveHypothesisAnalysisStatus,
+      selectionStatus: liveResult.decision.selectionStatus,
+      blockers: liveResult.decision.selectionBlockers,
+      candidateSetCoverage: liveResult.decision.liveHypothesisAnalysis?.candidateSetCoverage,
+      recommendation: liveResult.decision.liveHypothesisAnalysis?.recommendation,
+      candidateRows: liveResult.decision.liveHypothesisAnalysis?.rankedCandidates?.map(row => ({
+        handle: row.candidateHandle, status: row.status, worlds: row.worldCount,
+        availability: row.availability, contractStable: row.contractStable
+      }))
+    }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
