@@ -539,6 +539,68 @@ assert.deepEqual(target.frostfireEffects, []);
     'the two Native owner-start transactions must conserve the refreshed total exactly');
 }
 
+// Shield-source ambiguity must be preflighted before the Frostfire parent
+// replacement. Oathshield and generic aggregate shield are each valid on their
+// own, but their positive overlap has no captured absorption priority.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-direct-ambiguous-shield-atomicity',
+    side: 'enemy', maxHP: 100000, hp: 100000, shield: 150
+  });
+  unit.oathShieldLayer = { remaining: 50, capacity: 50, turnsRemaining: 1 };
+  const inactiveHistory = {
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
+  };
+  const activeRow = {
+    remainingDamage: 22375, turnsRemaining: 2, totalDamage: 22375, turns: 2
+  };
+  const originalParent = [inactiveHistory, activeRow];
+  unit.frostfireEffects = originalParent;
+  const hpBefore = unit.hp;
+  const shieldBefore = unit.shield;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.shield, shieldBefore);
+  assert.equal(unit.oathShieldLayer.remaining, 50);
+  assert.strictEqual(unit.frostfireEffects, originalParent);
+  assert.strictEqual(unit.frostfireEffects[0], inactiveHistory);
+  assert.strictEqual(unit.frostfireEffects[1], activeRow);
+  assert.equal(activeRow.remainingDamage, 22375);
+  assert.equal(activeRow.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-native-ambiguous-shield-atomicity',
+    side: 'enemy', maxHP: 100000, hp: 100000, shield: 150
+  });
+  unit.oathShieldLayer = { remaining: 50, capacity: 50, turnsRemaining: 1 };
+  const inactiveHistory = {
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
+  };
+  const activeRow = {
+    remainingDamage: 22375, turnsRemaining: 2, totalDamage: 22375, turns: 2
+  };
+  const originalParent = [inactiveHistory, activeRow];
+  unit.frostfireEffects = originalParent;
+  const hpBefore = unit.hp;
+  const shieldBefore = unit.shield;
+  assert.throws(() => lifecycle.prepareActorTurn([unit], unit.id), error =>
+    error?.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.shield, shieldBefore);
+  assert.equal(unit.oathShieldLayer.remaining, 50);
+  assert.strictEqual(unit.frostfireEffects, originalParent);
+  assert.strictEqual(unit.frostfireEffects[0], inactiveHistory);
+  assert.strictEqual(unit.frostfireEffects[1], activeRow);
+  assert.equal(activeRow.remainingDamage, 22375);
+  assert.equal(activeRow.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'Native preflight failure must not consume the owner-start marker');
+}
+
 // Both the direct tick helper and native owner-turn entry reject unsafe
 // imported counters before damage, clocks, or the owner-start marker change.
 for (const [field, value] of [
