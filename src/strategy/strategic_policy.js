@@ -492,7 +492,7 @@ function settleDeterministicTokenTransition(afterState, ledger) {
   };
 }
 
-function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0) {
+function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null) {
   const action = normalizeAction(actionInput);
   if (action.outcomeStatus === 'unresolved') {
     const error = new Error(`cannot simulate ${action.skill.name}: its action legality is known but its outcome mechanics are unresolved`);
@@ -521,7 +521,8 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       combatants: executionRoster,
       resourceTransition: action.resourceTransition,
       riderOutcomes: action.riderOutcomes || {},
-      eventKey: action.eventKey
+      eventKey: action.eventKey,
+      aegisOverkillPolicy
     });
     const afterState = preview.afterState.combatants;
     const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
@@ -1870,7 +1871,8 @@ function chooseStrategicMove({
   maxPlies = 4,
   nodeBudget = 2500,
   actionValueModel = null,
-  actionFeatureProvider = null
+  actionFeatureProvider = null,
+  aegisOverkillPolicy = null
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
@@ -1898,6 +1900,12 @@ function chooseStrategicMove({
   if (!Number.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
+  if (aegisOverkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
+    const error = new TypeError('aegisOverkillPolicy is not a supported hypothesis-only Aegis allocation policy');
+    error.code = 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID';
+    throw error;
+  }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
   const unresolvedOutcomeActions = normalizedActions
@@ -1956,7 +1964,7 @@ function chooseStrategicMove({
       };
     } else {
       try {
-        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy);
       } catch (error) {
         // Invalid caller proc input must become a no-score candidate row. It
         // cannot make a different candidate appear to be the complete set.
