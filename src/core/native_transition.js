@@ -841,7 +841,7 @@ function validateNativeMechanicState(roster) {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
       }
-      for (const field of Object.keys(NATIVE_MECHANIC_STATE_FIELDS)) {
+      for (const field of NATIVE_R246_MECHANIC_FIELDS) {
         const stateDescriptor = sourceDescriptors[field];
         if (!stateDescriptor) nativeMechanicStateFailure(field, 'source_state_missing');
         if (knownness[field]) {
