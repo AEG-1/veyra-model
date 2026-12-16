@@ -6166,8 +6166,10 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.deepEqual(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics
       .map(row => [row.mechanic, row.recipientId, row.eventLogIds]), [
+      ['Bleed', 'game-client:ally:2', [15]],
+      ['Burn', 'game-client:ally:2', [16]],
       ['Poison', 'game-client:ally:2', [14]]
-    ]);
+    ], 'the finite product leaves status refresh/application clocks explicitly unmodeled');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
       'enumerated_mechanics_only_unmodeled_states_remain');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.status,
