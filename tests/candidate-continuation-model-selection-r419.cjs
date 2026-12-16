@@ -48,6 +48,78 @@ assert.equal(registeredContinuationIdentity.configSha256, registeredContinuation
   'registered config digest must match provider-authored identity');
 assert.equal(SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider('not-registered'), null);
 
+// Exercise the real candidate-continuation row-admission contract against a
+// full-identity R419 v2 source population. This catches both dangling runner
+// resolver exports and accidental routing through the older v1 inference
+// population contract before any fit or inference can be considered.
+const CandidateContinuationRows = require('../training/wpr/candidate_continuation_training_rows.js');
+const R419Population = require('../training/wpr/engine_selfplay_wpr_population.js');
+const EngineSimulatorIdentity = require('../src/strategy/engine_simulator_identity.js');
+const { sha256Hex, stable } = require('../src/core/sha256.js');
+const simulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+const basePopulation = R419Population.validatePopulationDomain({
+  schema: 'veyra.wpr.population_domain.r419.v2',
+  populationId: 'engine_vs_defense_ai',
+  matchMode: '1v1',
+  sourceKind: 'engine_simulator',
+  labelSource: 'engine_terminal_outcome',
+  seedProtocol: 'deterministic_no_luck',
+  policyId: 'r419-continuation-contract-candidate',
+  policyVersion: '1.0.0',
+  policyConfigSha256: '1'.repeat(64),
+  simulatorVersion: simulatorIdentity.version,
+  simulatorIdentity,
+  simulatorIdentitySha256: sha256Hex(stable(simulatorIdentity)),
+  opponentPolicyId: 'r419-continuation-contract-opponent',
+  opponentPolicyVersion: '1.0.0',
+  opponentPolicyConfigSha256: '2'.repeat(64),
+  teammatePolicyId: null,
+  teammatePolicyVersion: null,
+  teammatePolicyConfigSha256: null,
+  controllerCounts: {
+    ally: { engine: 1, gameAi: 0, player: 0 },
+    enemy: { engine: 0, gameAi: 1, player: 0 }
+  },
+  startingAliveCounts: { ally: 1, enemy: 1 }
+});
+const continuationFeatureIdentitySha256 = sha256Hex(stable(registeredContinuationIdentity));
+const continuationPopulation = R419Population.validateCandidateContinuationPopulationContract({
+  schema: 'veyra.wpr.candidate_continuation_population.r419.v3',
+  target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+  labelSource: 'r824_same_process_simulator_terminal_state_outcome',
+  drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+  receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
+  rootActionSemantics: 'exogenous_verified_candidate_not_policy_selected',
+  targetPolicySemantics: 'controlled_actor_continuation_policy_after_root_action',
+  policyIdentitySource: 'r824_rollout_configuration.continuationPolicyIdentity',
+  basePopulationContract: basePopulation.contract,
+  basePopulationContractSha256: basePopulation.sha256,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames,
+  utilityEvaluatorIdentity: {
+    id: 'r419-continuation-contract-utility',
+    version: '1.0.0',
+    configSha256: '3'.repeat(64)
+  },
+  rolloutConfigurationSha256: '4'.repeat(64),
+  branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
+  minimumIndependentMatchClusters: 5
+});
+const admittedContinuationContract = CandidateContinuationRows.validateCandidateContinuationTrainingContract({
+  populationContract: continuationPopulation.contract,
+  featureProvider: registeredContinuationProvider.provider,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+});
+assert.equal(admittedContinuationContract.basePopulation.identityBound, true);
+assert.equal(admittedContinuationContract.basePopulation.contract.schema,
+  'veyra.wpr.population_domain.r419.v2');
+assert.equal(admittedContinuationContract.featureProviderIdentitySha256,
+  continuationFeatureIdentitySha256);
+assert.deepEqual(admittedContinuationContract.featureNames, ContinuationFeatures.FEATURE_NAMES);
+
 
 const featureNames = ['signal'];
 
