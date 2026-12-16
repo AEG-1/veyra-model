@@ -29,6 +29,12 @@ assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
 assert.equal(report.candidateWprBudgetFormulaBound, true);
 assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
+assert.equal(report.wprModelSelectionRunnerImplemented, true,
+  'the finite policy-matched WPR lambda shortlist must be frozen without cross-policy ranking');
+assert.equal(report.wprSelectionPlanFrozenBeforeRootGeneration, true);
+assert.equal(report.wprSelectionUsesPolicyMatchedRollouts, true);
+assert.equal(report.wprSelectionPreservesCalibrationAndFinalTestPartitions, true,
+  'model-selection execution cannot open calibration/final-test partitions');
 assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: true,
   wprTrainerOptionsPersisted: true
