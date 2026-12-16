@@ -28,6 +28,7 @@ const ATTEMPT_SCHEMA = IS_R557_V4
 const RECEIPT_SCHEMA = IS_R557_V4
   ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1'
   : 'veyra.plan07.stage_d.model_selection_receipt.r494.v1';
+const PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1';
 const PROVIDER_ID = 'veyra-public-state-win-features';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -867,14 +868,23 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               rootInventory
             );
             modelRows.push({ policyKey, modelEntry });
+            const trainingClusterIds = modelEntry.model.trainingInitialStateClusters.slice().sort();
+            const trainingRootIdentities = modelEntry.model.trainingRootIdentities.map(root => ({
+              cluster: root.cluster,
+              initialStateSha256: String(root.initialStateSha256).toLowerCase()
+            })).sort((left, right) => left.cluster.localeCompare(right.cluster));
             policyDispositions.push({
               policyRole: descriptor.role,
               policyKey,
               policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
               disposition: 'READY_FOR_MODEL_SELECTION',
               trainingRolloutCount: modelEntry.model.trainingRolloutCount,
-              trainingClusterCount: modelEntry.model.trainingInitialStateClusters.length,
-              trainingRowsSha256: modelEntry.model.trainingRowsSha256
+              trainingClusterCount: trainingClusterIds.length,
+              trainingRowsSha256: modelEntry.model.trainingRowsSha256,
+              trainingClusterIds,
+              trainingClusterIdsSha256: Stack.Learning.digest(trainingClusterIds),
+              trainingRootIdentities,
+              trainingRootIdentitiesSha256: Stack.Learning.digest(trainingRootIdentities)
             });
             continue;
           }
@@ -883,11 +893,23 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               'R494_MODEL_SELECTION_POLICY_DISPOSITION_INVALID');
           }
           const blocker = isRecord(modelEntry.blocker) ? modelEntry.blocker : null;
+          const reasonCode = typeof blocker?.code === 'string' && blocker.code.trim()
+            ? blocker.code.trim()
+            : modelEntry.disposition === 'NOT_RUN'
+              ? 'STAGE_D_POLICY_TRAINING_ENTRY_NOT_RUN'
+              : 'STAGE_D_POLICY_TRAINING_NOT_QUALIFIED';
+          const reason = typeof blocker?.message === 'string' && blocker.message.trim()
+            ? blocker.message.trim()
+            : modelEntry.disposition === 'NOT_RUN'
+              ? 'The preregistered policy has an explicit NOT_RUN training disposition.'
+              : 'The preregistered policy has an explicit NOT_QUALIFIED training disposition.';
           policyDispositions.push({
             policyRole: descriptor.role,
             policyKey,
             policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
             disposition: modelEntry.disposition,
+            reasonCode,
+            reason,
             blocker: blocker ? {
               code: typeof blocker.code === 'string' ? blocker.code : null,
               message: typeof blocker.message === 'string' ? blocker.message : null
@@ -1009,6 +1031,319 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
     policyGroupCount: descriptors.length
   });
 }
+
+function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModules()) {
+  if (!IS_R557_V4) {
+    fail('the separately versioned R557.4 preselection gate cannot run under the R557.3 protocol',
+      'R494_PRESELECTION_GATE_PROTOCOL_MISMATCH');
+  }
+  if (!isRecord(training) || !isRecord(lock) || !isRecord(shortlist)
+      || !Array.isArray(shortlist.cellSummaries) || !Array.isArray(shortlist.candidateGroups)) {
+    fail('R557.4 preselection gate requires the validated training receipt, lock and maintained shortlist',
+      'R494_PRESELECTION_GATE_INPUT_INVALID');
+  }
+  const manifest = training.source?.rootClusterManifest;
+  const split = manifest?.splitManifest;
+  const source = manifest?.source;
+  if (!isRecord(manifest) || !isRecord(split) || !isRecord(source)
+      || manifest.splitPartitionScope !== 'training'
+      || split.trainingClusters?.length !== TRAINING_ROOT_COUNT
+      || split.modelSelectionClusters?.length !== 0
+      || split.calibrationClusters?.length !== 0
+      || split.finalTestClusters?.length !== 0
+      || training.source.rootCount !== TRAINING_ROOT_COUNT) {
+    fail('R557.4 preselection gate requires the exact 20-root training-only manifest',
+      'R494_PRESELECTION_GATE_TRAINING_MANIFEST_INVALID');
+  }
+  const providerIdentity = providerIdentityFromLock(lock);
+  if (!same(shortlist.providerIdentity, providerIdentity)) {
+    fail('preselection shortlist provider identity differs from the exact preregistration',
+      'R494_PRESELECTION_GATE_PROVIDER_IDENTITY_MISMATCH');
+  }
+  const expectedCellKeys = POPULATIONS.flatMap(populationId =>
+    MODES.map(matchMode => normalizeCellKey(populationId, matchMode)));
+  if (shortlist.cellSummaries.length !== expectedCellKeys.length
+      || lock.cells.length !== expectedCellKeys.length
+      || manifest.cells.length !== expectedCellKeys.length) {
+    fail('R557.4 preselection gate must account for all six population/mode cells',
+      'R494_PRESELECTION_GATE_CELL_COVERAGE_INCOMPLETE');
+  }
+  const summaries = new Map();
+  for (const summary of shortlist.cellSummaries) {
+    if (!isRecord(summary) || typeof summary.cellKey !== 'string'
+        || summaries.has(summary.cellKey)) {
+      fail('preselection shortlist has a missing, malformed or duplicate cell summary',
+        'R494_PRESELECTION_GATE_CELL_COVERAGE_INVALID');
+    }
+    summaries.set(summary.cellKey, summary);
+  }
+  const lockCells = new Map(lock.cells.map(cell => [cell.cellKey, cell]));
+  const manifestCells = new Map(manifest.cells.map(cell => [
+    normalizeCellKey(cell.populationId, cell.matchMode), cell
+  ]));
+  if (lockCells.size !== expectedCellKeys.length || manifestCells.size !== expectedCellKeys.length) {
+    fail('preselection source matrices contain duplicate or missing population/mode cells',
+      'R494_PRESELECTION_GATE_CELL_COVERAGE_INVALID');
+  }
+  const groupsByKey = new Map();
+  for (const group of shortlist.candidateGroups) {
+    const descriptor = group?.descriptor;
+    if (!isRecord(descriptor) || typeof descriptor.cellKey !== 'string'
+        || typeof descriptor.policyKey !== 'string') {
+      fail('preselection candidate group has no exact cell/policy identity',
+        'R494_PRESELECTION_GATE_CANDIDATE_GROUP_INVALID');
+    }
+    const key = descriptor.cellKey + '\u0000' + descriptor.policyKey;
+    if (groupsByKey.has(key)) {
+      fail('preselection shortlist duplicates a cell/policy candidate group',
+        'R494_PRESELECTION_GATE_CANDIDATE_GROUP_DUPLICATE');
+    }
+    groupsByKey.set(key, group);
+  }
+
+  let readyPolicyCount = 0;
+  let notQualifiedPolicyCount = 0;
+  let notRunPolicyCount = 0;
+  const cells = [];
+  for (const cellKey of expectedCellKeys) {
+    const summary = summaries.get(cellKey);
+    const lockCell = lockCells.get(cellKey);
+    const manifestCell = manifestCells.get(cellKey);
+    if (!summary || !lockCell || !manifestCell
+        || summary.populationId !== lockCell.populationContract.populationId
+        || summary.matchMode !== lockCell.populationContract.matchMode
+        || summary.populationContractSha256 !== lockCell.populationContractSha256
+        || manifestCell.populationContractSha256 !== lockCell.populationContractSha256
+        || !Array.isArray(manifestCell.roots)
+        || manifestCell.roots.length !== TRAINING_ROOT_COUNT
+        || !Array.isArray(summary.policyDispositions)
+        || summary.policyDispositions.length !== 2) {
+      fail('preselection cell does not bind its exact contract, 20-root manifest and two policy dispositions: ' + cellKey,
+        'R494_PRESELECTION_GATE_CELL_BINDING_MISMATCH');
+    }
+    const rootsByCluster = new Map();
+    for (const root of manifestCell.roots) {
+      const clusterId = requireSha(root.clusterId, cellKey + '.root.clusterId');
+      const initialStateSha256 = requireSha(root.initialStateSha256, cellKey + '.root.initialStateSha256');
+      if (rootsByCluster.has(clusterId)) {
+        fail('preselection training root manifest duplicates an independent cluster: ' + cellKey,
+          'R494_PRESELECTION_GATE_TRAINING_ROOT_DUPLICATE');
+      }
+      rootsByCluster.set(clusterId, initialStateSha256);
+    }
+    if (rootsByCluster.size !== TRAINING_ROOT_COUNT) {
+      fail('preselection training root manifest does not contain 20 distinct source clusters: ' + cellKey,
+        'R494_PRESELECTION_GATE_TRAINING_ROOT_INVALID');
+    }
+
+    const expectedPolicies = ['A', 'B'].map(policyRole => {
+      const identity = lockCell.policies?.[policyRole];
+      if (!isRecord(identity) || typeof identity.id !== 'string' || !identity.id.trim()
+          || typeof identity.version !== 'string' || !identity.version.trim()
+          || !/^[a-f0-9]{64}$/i.test(identity.configSha256 || '')) {
+        fail('preselection preregistration has an incomplete policy identity: ' + cellKey,
+          'R494_PRESELECTION_GATE_POLICY_IDENTITY_INVALID');
+      }
+      return {
+        policyRole,
+        policyKey: identity.id + '@' + identity.version + ':' + identity.configSha256,
+        policyIdentity: {
+          id: identity.id,
+          version: identity.version,
+          configSha256: identity.configSha256.toLowerCase()
+        }
+      };
+    });
+    if (expectedPolicies[0].policyKey === expectedPolicies[1].policyKey) {
+      fail('preselection cell repeats a policy identity: ' + cellKey,
+        'R494_PRESELECTION_GATE_POLICY_IDENTITY_DUPLICATE');
+    }
+    const dispositions = [];
+    let readyInCell = 0;
+    let candidateCountInCell = 0;
+    for (const expected of expectedPolicies) {
+      const matches = summary.policyDispositions.filter(row => row?.policyRole === expected.policyRole);
+      if (matches.length !== 1) {
+        fail('preselection must retain exactly one disposition for each declared policy: ' + cellKey,
+          'R494_PRESELECTION_GATE_POLICY_DISPOSITION_INCOMPLETE');
+      }
+      const row = matches[0];
+      if (!isRecord(row) || row.policyKey !== expected.policyKey
+          || !same(row.policyIdentity, expected.policyIdentity)) {
+        fail('preselection policy disposition differs from its exact preregistered policy identity: ' + cellKey,
+          'R494_PRESELECTION_GATE_POLICY_IDENTITY_MISMATCH');
+      }
+      const groupKey = cellKey + '\u0000' + expected.policyKey;
+      const group = groupsByKey.get(groupKey) || null;
+      if (row.disposition === 'READY_FOR_MODEL_SELECTION') {
+        const clusterIds = row.trainingClusterIds;
+        const rootIdentities = row.trainingRootIdentities;
+        if (!Array.isArray(clusterIds) || !Array.isArray(rootIdentities)
+            || clusterIds.some(value => typeof value !== 'string' || !value.trim())
+            || new Set(clusterIds).size !== clusterIds.length
+            || clusterIds.length < MIN_V4_TRAINING_SOURCE_CLUSTERS
+            || row.trainingClusterCount !== clusterIds.length
+            || !Array.isArray(rootIdentities)
+            || rootIdentities.length !== clusterIds.length
+            || row.trainingClusterIdsSha256 !== Stack.Learning.digest(clusterIds)
+            || row.trainingRootIdentitiesSha256 !== Stack.Learning.digest(rootIdentities)
+            || !/^[a-f0-9]{64}$/i.test(row.trainingRowsSha256 || '')
+            || !Number.isSafeInteger(row.trainingRolloutCount) || row.trainingRolloutCount < 1
+            || !group || group.candidates?.length !== CANDIDATE_LAMBDAS.length
+            || group.descriptor.candidateCount !== CANDIDATE_LAMBDAS.length
+            || group.descriptor.cellKey !== cellKey
+            || group.descriptor.policyKey !== expected.policyKey
+            || !same(group.descriptor.policyIdentity, expected.policyIdentity)) {
+          fail('R557.4 READY policy lacks 12 validated independent source clusters, row digest or exact candidate group: ' + cellKey,
+            'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
+        }
+        const seenRootIdentities = new Set();
+        const seenClusters = new Set();
+        for (const rootIdentity of rootIdentities) {
+          if (!isRecord(rootIdentity)
+              || Object.keys(rootIdentity).sort().join('|') !== 'cluster|initialStateSha256') {
+            fail('preselection root-to-cluster map has an invalid exact row shape: ' + cellKey,
+              'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_INVALID');
+          }
+          const cluster = rootIdentity.cluster;
+          const stateSha256 = requireSha(rootIdentity.initialStateSha256,
+            cellKey + '.trainingRootIdentity.initialStateSha256');
+          if (typeof cluster !== 'string' || !cluster.trim()
+              || seenClusters.has(cluster) || seenRootIdentities.has(stateSha256)
+              || rootsByCluster.get(cluster) !== stateSha256) {
+            fail('preselection training row cluster mapping does not match the pinned 20-root manifest: ' + cellKey,
+              'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
+          }
+          seenClusters.add(cluster);
+          seenRootIdentities.add(stateSha256);
+        }
+        if (!same([...seenClusters].sort(), clusterIds.slice().sort())
+            || clusterIds.some(cluster => !rootsByCluster.has(cluster))) {
+          fail('preselection policy training cluster list differs from its exact root-to-cluster map: ' + cellKey,
+            'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
+        }
+        if (group.descriptor.groupSha256 !== Stack.Learning.digest((({ groupSha256, ...core }) => core)(group.descriptor))
+            || group.descriptor.candidateSetSha256 !== Stack.Learning.digest(
+              group.candidates.map(candidate => candidate.descriptor))) {
+          fail('preselection candidate group digest does not reproduce: ' + cellKey,
+            'R494_PRESELECTION_GATE_CANDIDATE_GROUP_DIGEST_MISMATCH');
+        }
+        readyPolicyCount += 1;
+        readyInCell += 1;
+        candidateCountInCell += group.candidates.length;
+        groupsByKey.delete(groupKey);
+        dispositions.push({
+          policyRole: expected.policyRole,
+          policyKey: expected.policyKey,
+          policyIdentity: expected.policyIdentity,
+          disposition: row.disposition,
+          trainingRolloutCount: row.trainingRolloutCount,
+          trainingClusterCount: clusterIds.length,
+          trainingRowsSha256: row.trainingRowsSha256.toLowerCase(),
+          trainingClusterIds: clusterIds.slice().sort(),
+          trainingRootIdentities: rootIdentities.map(root => ({
+            cluster: root.cluster,
+            initialStateSha256: root.initialStateSha256.toLowerCase()
+          })).sort((left, right) => left.cluster.localeCompare(right.cluster)),
+          candidateGroupSha256: group.descriptor.groupSha256,
+          candidateSetSha256: group.descriptor.candidateSetSha256,
+          candidateCount: group.candidates.length
+        });
+      } else if (row.disposition === 'NOT_QUALIFIED' || row.disposition === 'NOT_RUN') {
+        if (group || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
+            || typeof row.reason !== 'string' || !row.reason.trim()
+            || (row.disposition === 'NOT_QUALIFIED' && row.blocker != null
+              && (!isRecord(row.blocker) || typeof row.blocker.code !== 'string'
+                || typeof row.blocker.message !== 'string'))) {
+          fail('blocked or unrun policy disposition must be explicit and cannot carry a candidate group: ' + cellKey,
+            'R494_PRESELECTION_GATE_BLOCKED_DISPOSITION_INVALID');
+        }
+        if (row.disposition === 'NOT_QUALIFIED') notQualifiedPolicyCount += 1;
+        else notRunPolicyCount += 1;
+        dispositions.push({
+          policyRole: expected.policyRole,
+          policyKey: expected.policyKey,
+          policyIdentity: expected.policyIdentity,
+          disposition: row.disposition,
+          reasonCode: row.reasonCode,
+          reason: row.reason,
+          blocker: row.blocker || null,
+          trainingRolloutCount: Number.isSafeInteger(row.rolloutCount) ? row.rolloutCount : null,
+          decisiveCount: Number.isSafeInteger(row.decisiveCount) ? row.decisiveCount : null,
+          rootClusterCount: Number.isSafeInteger(row.rootClusterCount) ? row.rootClusterCount : null
+        });
+      } else {
+        fail('preselection found an invalid, excluded or unsupported policy disposition: ' + cellKey,
+          'R494_PRESELECTION_GATE_POLICY_DISPOSITION_INVALID');
+      }
+    }
+    if (summary.policyGroupCount !== readyInCell
+        || summary.candidateCount !== candidateCountInCell
+        || !Array.isArray(summary.policyGroups)
+        || summary.policyGroups.length !== readyInCell
+        || summary.disposition !== (readyInCell ? 'CANDIDATE_SET_FROZEN' : 'NOT_RUN_NO_TRAINED_WPR_MODELS')) {
+      fail('cell shortlist aggregate differs from its complete two-policy disposition set: ' + cellKey,
+        'R494_PRESELECTION_GATE_CELL_AGGREGATE_MISMATCH');
+    }
+    cells.push({
+      cellKey,
+      populationId: lockCell.populationContract.populationId,
+      matchMode: lockCell.populationContract.matchMode,
+      populationContractSha256: lockCell.populationContractSha256,
+      candidateSetDisposition: summary.disposition,
+      policyDispositions: dispositions
+    });
+  }
+  if (groupsByKey.size !== 0 || shortlist.policyGroupCount !== readyPolicyCount
+      || shortlist.candidateCount !== shortlist.candidateGroups.reduce(
+        (sum, group) => sum + group.candidates.length, 0)
+      || readyPolicyCount < 1) {
+    fail('R557.4 preselection gate cannot pass with unbound, omitted or zero eligible policy groups',
+      'R494_PRESELECTION_GATE_CANDIDATE_COVERAGE_MISMATCH');
+  }
+  const core = {
+    schema: PRESELECTION_GATE_SCHEMA,
+    status: 'passed_with_explicit_policy_dispositions',
+    protocolVersion: 'r557.4',
+    trainingReceiptSha256: requireSha(training.receiptSha256, 'training.receiptSha256'),
+    trainingSourceCommit: requireText(training.sourceCommit, 'training.sourceCommit'),
+    trainingLockSha256: requireSha(lock.lockSha256, 'training.lockSha256'),
+    trainingLockIdentitySha256: requireSha(lock.identitySha256, 'training.identitySha256'),
+    trainingSourceInventorySha256: Stack.Learning.digest(lock.sourceSha256),
+    rootGeneratorId: requireText(source.rootGeneratorId, 'training.rootGeneratorManifest.source.rootGeneratorId'),
+    rootGeneratorVersion: requireText(source.rootGeneratorVersion, 'training.rootGeneratorManifest.source.rootGeneratorVersion'),
+    rootGeneratorConfigSha256: requireSha(source.rootGeneratorConfigSha256, 'training.rootGeneratorManifest.source.rootGeneratorConfigSha256'),
+    seedManifestSha256: requireSha(source.seedManifestSha256, 'training.rootGeneratorManifest.source.seedManifestSha256'),
+    trainingRootCount: TRAINING_ROOT_COUNT,
+    minimumIndependentSourceClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
+    trainingRootManifestSha256: requireSha(manifest.sha256, 'training.rootClusterManifest.sha256'),
+    trainingSplitManifestSha256: requireSha(split.sha256, 'training.rootClusterManifest.splitManifest.sha256'),
+    sourceRootRegistrySha256: requireSha(source.sourceRootRegistrySha256, 'training.rootClusterManifest.source.sourceRootRegistrySha256'),
+    populationRootReceiptRegistrySha256: requireSha(
+      training.source.populationRootReceiptRegistrySha256,
+      'training.source.populationRootReceiptRegistrySha256'
+    ),
+    providerIdentity,
+    cellCount: cells.length,
+    policyDispositionCount: cells.reduce((sum, cell) => sum + cell.policyDispositions.length, 0),
+    readyPolicyCount,
+    notQualifiedPolicyCount,
+    notRunPolicyCount,
+    candidateCount: shortlist.candidateCount,
+    candidateManifestSha256: requireSha(shortlist.candidateManifestSha256, 'shortlist.candidateManifestSha256'),
+    cells,
+    selectionPartitionRead: false,
+    selectionRootsGenerated: false,
+    attemptReserved: false,
+    calibrationPartitionRead: false,
+    finalTestPartitionRead: false,
+    modelQualification: 'not_qualified'
+  };
+  return Object.freeze(Object.assign({}, core, {
+    gateSha256: Stack.Learning.digest(core)
+  }));
+}
+
 function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules()) {
   if (!isRecord(seedManifest) || !Array.isArray(seedManifest.seeds)) {
     fail('R557 seed manifest is invalid', 'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
@@ -1111,13 +1446,16 @@ function validateCurrentMainSourceAgainstTrainingLock(lock, currentMainRoot = pa
 }
 function buildSelectionPlan(training, lock, runtime = loadModules()) {
   validatePrerequisites(training, lock, runtime);
-  const selectionSeeds = validateSelectionSeedInventory(
-    runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION), lock, runtime
-  );
   const sourceFiles = currentSourceIdentity(lock);
   validateSourceAgainstTrainingLock(lock, sourceFiles);
   validateCurrentMainSourceAgainstTrainingLock(lock);
   const shortlist = buildCandidateShortlist(training, lock, runtime);
+  const preselectionGate = IS_R557_V4
+    ? buildR557V4PreselectionGate(training, lock, shortlist, runtime)
+    : null;
+  const selectionSeeds = validateSelectionSeedInventory(
+    runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION), lock, runtime
+  );
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
     fail('no trained policy-bound WPR models exist for a finite model-selection shortlist',
       'R494_MODEL_SELECTION_NO_CANDIDATES');
@@ -1147,6 +1485,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     })),
     trainingSeedIds: lock.r557.trainingSeedIds.slice().sort(),
     candidateManifestSha256: shortlist.candidateManifestSha256,
+    ...(IS_R557_V4 ? { preselectionGate } : {}),
     candidateCount: shortlist.candidateCount,
     policyGroupCount: shortlist.policyGroupCount,
     cells: shortlist.cellSummaries,
@@ -1879,7 +2218,9 @@ module.exports = Object.freeze({
   MIN_DECISIVE_ROLLOUTS,
   MIN_DECISIVE_CLUSTERS,
   MIN_V4_TRAINING_SOURCE_CLUSTERS,
+  PRESELECTION_GATE_SCHEMA,
   providerIdentityFromLock,
+  buildR557V4PreselectionGate,
   validatePrerequisites,
   verifyTrainingReceipt,
   validateTrainingRootManifest,
