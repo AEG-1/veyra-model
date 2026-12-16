@@ -207,6 +207,94 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateBurnStatePatch({ roster, unitId, path, op, value }) {
+  const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (!Array.isArray(path) || path.length !== fields.length
+      || fields.some((field, index) => path[index] !== field) || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Burn hypothesis patches must set burnTurns and both penalty latches atomically');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Burn hypothesis patch requires an existing recipient');
+
+  let recipientDescriptors;
+  try {
+    recipientDescriptors = Object.getOwnPropertyDescriptors(recipient);
+  } catch (_reflectionError) {
+    throw new TypeError('Burn hypothesis recipient source descriptors must be safely readable');
+  }
+  const sourceStatesDescriptor = recipientDescriptors.sourceFieldStates;
+  if (fields.some(field => Object.prototype.hasOwnProperty.call(recipientDescriptors, field))) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Burn hypothesis may not overwrite any source-present Burn tuple field');
+  }
+  if (!sourceStatesDescriptor
+      || !Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
+      || !sourceStatesDescriptor.enumerable) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Burn hypotheses require the normalizer-issued own-data source-field ledger');
+  }
+  const sourceStates = sourceStatesDescriptor.value;
+  if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Burn hypotheses require a complete own-data source-field ledger');
+  }
+  let sourceDescriptors;
+  try {
+    sourceDescriptors = Object.getOwnPropertyDescriptors(sourceStates);
+  } catch (_reflectionError) {
+    throw new TypeError('Burn source-field descriptors must be safely readable');
+  }
+  for (const field of fields) {
+    const descriptor = sourceDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable || descriptor.value !== 'absent') {
+      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+        'Burn hypotheses require explicit source absence for ' + field);
+    }
+  }
+
+  let valueDescriptors;
+  let isArray;
+  let prototype;
+  try {
+    isArray = Array.isArray(value);
+    prototype = value && typeof value === 'object' ? Object.getPrototypeOf(value) : null;
+    if (value && typeof value === 'object' && !isArray) {
+      valueDescriptors = Object.getOwnPropertyDescriptors(value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError('Burn tuple descriptors must be safely readable');
+  }
+  if (!value || typeof value !== 'object' || isArray || !valueDescriptors
+      || (prototype !== Object.prototype && prototype !== null)) {
+    throw new TypeError('Burn hypothesis patch value must be a plain own-data state tuple');
+  }
+  const keys = Reflect.ownKeys(valueDescriptors);
+  if (keys.length !== fields.length
+      || keys.some(key => typeof key !== 'string' || !fields.includes(key))) {
+    throw new TypeError('Burn hypothesis patch value requires exactly three own-data fields');
+  }
+  for (const field of fields) {
+    const descriptor = valueDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable) {
+      throw new TypeError('Burn hypothesis tuple fields must be enumerable own data properties');
+    }
+  }
+  const turns = valueDescriptors.burnTurns.value;
+  const penaltyActive = valueDescriptors.burnDamagePenaltyActive.value;
+  const actionPending = valueDescriptors.burnActionPending.value;
+  if (!Number.isSafeInteger(turns) || turns < 0
+      || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
+      || (turns === 0 && penaltyActive)
+      || (actionPending
+        && !((turns === 1 && penaltyActive === true)
+          || (turns === 0 && penaltyActive === false)))) {
+    throw new TypeError('Burn hypothesis tuple has an incoherent clock and penalty-latch state');
+  }
+}
+
 function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
@@ -275,6 +363,13 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
 }
 
 function validateHypothesisPatch(patch) {
+  if (Array.isArray(patch.path) && patch.path.length === 3
+      && patch.path[0] === 'burnTurns'
+      && patch.path[1] === 'burnDamagePenaltyActive'
+      && patch.path[2] === 'burnActionPending'
+      && patch.op === 'set') {
+    return validateBurnStatePatch(patch);
+  }
   if (Array.isArray(patch.path) && patch.path.length === 2
       && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
       && patch.op === 'set') {
@@ -402,6 +497,23 @@ function buildLiveHypothesisSet({
             },
             bleedTurns: {
               value: bleedState.bleedTurns, enumerable: true, writable: true, configurable: true
+            }
+          });
+        } else if (patch.path.length === 3
+            && patch.path[0] === 'burnTurns'
+            && patch.path[1] === 'burnDamagePenaltyActive'
+            && patch.path[2] === 'burnActionPending') {
+          const burnState = clone(patch.value);
+          Object.defineProperties(recipient, {
+            burnTurns: {
+              value: burnState.burnTurns, enumerable: true, writable: true, configurable: true
+            },
+            burnDamagePenaltyActive: {
+              value: burnState.burnDamagePenaltyActive,
+              enumerable: true, writable: true, configurable: true
+            },
+            burnActionPending: {
+              value: burnState.burnActionPending, enumerable: true, writable: true, configurable: true
             }
           });
         } else {
