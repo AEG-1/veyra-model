@@ -222,7 +222,7 @@ jobs:
           echo "selection_receipt=$SELECTION_RECEIPT" >> "$GITHUB_OUTPUT"
 
       - name: Materialize the exact R557 training source snapshot
-        id: training-source
+        id: training_source
         env:
           TRAINING_SHA: ${{ steps.upstream.outputs.training_sha }}
         run: |
@@ -277,7 +277,7 @@ jobs:
 
       - name: Freeze exact R495 candidate and calibration seed plan without generating roots
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training_source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
@@ -302,7 +302,7 @@ jobs:
 
       - name: Reserve the global one-shot calibration attempt before root generation
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training_source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
@@ -337,7 +337,7 @@ jobs:
 
       - name: Execute only the frozen calibration partition
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training_source.outputs.source_root }}
           TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
           PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
           SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}

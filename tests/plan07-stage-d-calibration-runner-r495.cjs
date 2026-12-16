@@ -455,7 +455,7 @@ assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json'
 const workflowSource = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/plan07-stage-d-calibration.yml'), 'utf8');
 assert.ok(workflowSource.includes('git archive "$TRAINING_SHA" | tar -x -C "$SOURCE_ROOT"'));
 assert.ok(workflowSource.includes('test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"'));
-assert.equal(workflowSource.split('VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training-source.outputs.source_root }}').length - 1, 3,
+assert.equal(workflowSource.split('VEYRA_CALIBRATION_SOURCE_ROOT: ${{ steps.training_source.outputs.source_root }}').length - 1, 3,
   'plan, reservation and execution must all load the exact R557 source snapshot');
 assert.equal(workflowSource.includes('VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}'), false,
   'current main must not silently substitute its later simulator source for the frozen training source');
