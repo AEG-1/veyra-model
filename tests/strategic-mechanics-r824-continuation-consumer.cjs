@@ -290,17 +290,21 @@ function createRolloutContextProvider({
       const worldState = structuredClone(initialState);
       if (scaleFixture) {
         // The controlled actor must get another real owner turn in every root
-        // candidate branch. Keep one reachable opponent durable and reduce only
-        // enemy attack power so the controlled side remains byte-for-byte equal
-        // across mechanics worlds. The root and ally attack channels are never
-        // rewritten: R824 binds the same fresh owner snapshot to every world.
-        const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
+        // candidate branch. Keep two reachable opponents durable so an opening
+        // Power Slash can eliminate its selected target without removing the
+        // last legal target before the next controlled-actor decision. Reduce
+        // only enemy attack power; the controlled side remains byte-for-byte
+        // equal across mechanics worlds and R824 keeps its shared owner root.
+        const durableTargetIds = new Set(['enemy-paladin-1', 'enemy-paladin-2']);
+        const durableTargets = worldState.filter(unit => durableTargetIds.has(String(unit.id)));
         const baselineRootActor = initialState.find(unit => String(unit.id) === actorId);
-        if (!baselineRootActor || !durableTarget) {
-          throw new Error('R824 scale fixture is missing its root actor or durable target');
+        if (!baselineRootActor || durableTargets.length !== durableTargetIds.size) {
+          throw new Error('R824 scale fixture is missing its root actor or durable opponents');
         }
-        durableTarget.hp = 380000;
-        durableTarget.maxHP = 380000;
+        for (const target of durableTargets) {
+          target.hp = 380000;
+          target.maxHP = 380000;
+        }
         for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
           enemy.attackCore = 1000;
         }
@@ -741,16 +745,16 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       ],
       candidateFamilies: ['Slash', 'Power Slash'],
       terminalReceiptCompletenessRequired: true,
-      durableReachableOpponent: {
-        unitId: 'enemy-paladin-1',
+      durableReachableOpponents: ['enemy-paladin-1', 'enemy-paladin-2'].map(unitId => ({
+        unitId,
         hp: 380000,
         maxHP: 380000,
-        opponentAttackCore: 1000,
-        sharedControlledActorAttackCore: 260000,
-        slashDamageBeforeTargetModifiers: 130000,
-        maximumOwnerActionsWithinHorizon: 4,
-        controlledSideStatePreservedAcrossMechanicsWorlds: true
-      }
+        opponentAttackCore: 1000
+      })),
+      sharedControlledActorAttackCore: 260000,
+      slashDamageBeforeTargetModifiers: 130000,
+      maximumOwnerActionsWithinHorizon: 4,
+      controlledSideStatePreservedAcrossMechanicsWorlds: true
     },
     dimensions: {
       mechanicsWorldCount: scaleHypothesisSet.scenarios.length,
