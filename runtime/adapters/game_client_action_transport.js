@@ -1689,6 +1689,7 @@ async function runGameClientEngineTurn({
   // R244 snapshot and make the later hypothesis analysis observe a different
   // event batch under the same response/cursor identity.
   let preCallbackR246Observation = null;
+  let preCallbackR246ObservationFailed = false;
   let preCallbackR246ObservationError = null;
   if (typeof hypothesisAnalysisProvider === 'function') {
     try {
@@ -1699,7 +1700,9 @@ async function runGameClientEngineTurn({
     } catch (error) {
       // Preserve the pre-callback projection failure for the existing
       // hypothesis-analysis error boundary. It must not be recomputed from a
-      // response that caller callbacks may have mutated.
+      // response that caller callbacks may have mutated, even if a hostile
+      // reflection boundary throws a non-Error value.
+      preCallbackR246ObservationFailed = true;
       preCallbackR246ObservationError = error;
     }
   }
@@ -1992,7 +1995,7 @@ async function runGameClientEngineTurn({
       // Reuse the exact immutable R246 batch captured before any caller
       // callback. Never re-read mutable payload/new_logs at this late stage.
       hypothesisAnalysisStage = 'source_projection';
-      if (preCallbackR246ObservationError) throw preCallbackR246ObservationError;
+      if (preCallbackR246ObservationFailed) throw preCallbackR246ObservationError;
       const observed = preCallbackR246Observation;
       if (!observed) {
         fail('GAME_CLIENT_R246_PRECALLBACK_SNAPSHOT_UNAVAILABLE',
