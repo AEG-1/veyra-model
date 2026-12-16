@@ -13,6 +13,7 @@
  */
 
 const crypto = nativeRequire('crypto');
+const utilTypes = nativeRequire('util').types;
 
 const STATE_SCHEMA = 'veyra.engine_plus_game_managed_side_policy_state_r377_v1';
 const POLICY_VERSION = 'r377-engine-plus-game-managed-side-v1';
@@ -25,42 +26,152 @@ function clone(value) {
   return structuredClone(value);
 }
 
-function policyDescriptor(policy, label) {
-  if (!isRecord(policy) || typeof policy.selectAction !== 'function'
-      || typeof policy.id !== 'string' || !policy.id.trim()
-      || typeof policy.version !== 'string' || !policy.version.trim()
-      || typeof policy.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(policy.configSha256)) {
-    throw new TypeError(`${label} requires id, version, SHA-256 configSha256 and synchronous selectAction`);
-  }
-  const hasSnapshot = typeof policy.snapshotState === 'function';
-  const hasRestore = typeof policy.restoreState === 'function';
-  if (hasSnapshot !== hasRestore) {
-    throw new TypeError(`${label} must provide both snapshotState and restoreState, or neither`);
-  }
-  return Object.freeze({
-    id: policy.id,
-    version: policy.version,
-    configSha256: policy.configSha256.toLowerCase(),
-    stateful: hasSnapshot
-  });
+function descriptorError(label, field, reason) {
+  const error = new TypeError(label + '.' + field + ' ' + reason);
+  error.code = 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID';
+  return error;
 }
 
+function hasPrototypeDataProperty(value, field, label) {
+  const visited = new Set();
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch (_error) {
+    throw descriptorError(label, field, 'prototype chain could not be inspected safely');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if ((typeof prototype !== 'object' && typeof prototype !== 'function')
+        || visited.has(prototype) || depth >= 64) {
+      throw descriptorError(label, field, 'prototype chain is invalid or exceeds the inspection bound');
+    }
+    visited.add(prototype);
+    depth += 1;
+    let inheritedDescriptor;
+    try {
+      inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_error) {
+      throw descriptorError(label, field, 'prototype property could not be inspected safely');
+    }
+    if (inheritedDescriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_error) {
+      throw descriptorError(label, field, 'prototype chain could not be inspected safely');
+    }
+  }
+  return false;
+}
+
+function ownDataProperty(value, field, label, optional = false) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(value, field);
+  } catch (_error) {
+    throw descriptorError(label, field, 'could not be inspected safely');
+  }
+  if (!descriptor) {
+    const inherited = hasPrototypeDataProperty(value, field, label);
+    if (optional && !inherited) return undefined;
+    throw descriptorError(label, field, inherited
+      ? 'must be an own data property; inherited callbacks are not accepted'
+      : 'must be an own data property');
+  }
+  if (!Object.hasOwn(descriptor, 'value')) {
+    throw descriptorError(label, field, 'must be an own data property; accessors are not accepted');
+  }
+  return descriptor.value;
+}
+
+function policyDescriptor(policy, label) {
+  // util.types.isProxy is a native Node check; it does not execute caller
+  // traps. Reject Proxy wrappers before property/prototype reflection so an
+  // extensible target cannot lie about inherited state hooks or mutate itself
+  // while this boundary is inspected.
+  if (utilTypes.isProxy(policy)) {
+    throw descriptorError(label, 'component', 'must not be a Proxy object; proxy reflection cannot establish the component state contract');
+  }
+  if (!isRecord(policy)) {
+    throw new TypeError(label + ' must be an ordinary policy object');
+  }
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(policy);
+  } catch (_error) {
+    throw descriptorError(label, 'policy', 'prototype chain could not be inspected safely');
+  }
+  if (utilTypes.isProxy(prototype)) {
+    throw descriptorError(label, 'policy', 'prototype chain must not contain Proxy objects');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw descriptorError(label, 'policy', 'must use Object.prototype or null; inherited policy surfaces are not accepted');
+  }
+  const id = ownDataProperty(policy, 'id', label);
+  const version = ownDataProperty(policy, 'version', label);
+  const configSha256 = ownDataProperty(policy, 'configSha256', label);
+  const selectAction = ownDataProperty(policy, 'selectAction', label);
+  const snapshotState = ownDataProperty(policy, 'snapshotState', label, true);
+  const restoreState = ownDataProperty(policy, 'restoreState', label, true);
+  if (typeof id !== 'string' || !id.trim()
+      || typeof version !== 'string' || !version.trim()
+      || typeof configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(configSha256)
+      || typeof selectAction !== 'function') {
+    throw new TypeError(label + ' requires own-data id, version, SHA-256 configSha256 and synchronous selectAction');
+  }
+  if (snapshotState != null && typeof snapshotState !== 'function') {
+    throw new TypeError(label + ' snapshotState must be a function when supplied');
+  }
+  if (restoreState != null && typeof restoreState !== 'function') {
+    throw new TypeError(label + ' restoreState must be a function when supplied');
+  }
+  const hasSnapshot = typeof snapshotState === 'function';
+  const hasRestore = typeof restoreState === 'function';
+  if (hasSnapshot !== hasRestore) {
+    throw new TypeError(label + ' must provide both snapshotState and restoreState, or neither');
+  }
+  return Object.freeze({
+    id,
+    version,
+    configSha256: configSha256.toLowerCase(),
+    stateful: hasSnapshot,
+    selectAction,
+    snapshotState: hasSnapshot ? snapshotState : null,
+    restoreState: hasRestore ? restoreState : null
+  });
+}
 function hashIdentity(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
 }
 
 function identityStillMatches(policy, expected, label) {
   const actual = policyDescriptor(policy, label);
+  const changedCallbacks = {
+    selectAction: actual.selectAction !== expected.selectAction,
+    snapshotState: actual.snapshotState !== expected.snapshotState,
+    restoreState: actual.restoreState !== expected.restoreState
+  };
   if (actual.id !== expected.id || actual.version !== expected.version
-      || actual.configSha256 !== expected.configSha256 || actual.stateful !== expected.stateful) {
-    const error = new Error(`${label} identity changed after hybrid policy construction`);
+      || actual.configSha256 !== expected.configSha256 || actual.stateful !== expected.stateful
+      || Object.values(changedCallbacks).some(Boolean)) {
+    const error = new Error(label + ' identity or callback references changed after hybrid policy construction');
     error.code = 'R377_COMPONENT_POLICY_IDENTITY_CHANGED';
-    error.expected = expected;
-    error.actual = actual;
+    error.expected = {
+      id: expected.id,
+      version: expected.version,
+      configSha256: expected.configSha256,
+      stateful: expected.stateful
+    };
+    error.actual = {
+      id: actual.id,
+      version: actual.version,
+      configSha256: actual.configSha256,
+      stateful: actual.stateful
+    };
+    error.changedCallbacks = changedCallbacks;
     throw error;
   }
 }
-
 function readActorRef(input, rosterSize) {
   if (!isRecord(input) || !isRecord(input.observation)
       || !isRecord(input.observation.perspective) || !Array.isArray(input.candidates)
@@ -92,7 +203,7 @@ function readActorRef(input, rosterSize) {
 
 function stateSnapshot(policy, descriptor) {
   return descriptor.stateful
-    ? { stateful: true, state: clone(policy.snapshotState()) }
+    ? { stateful: true, state: clone(Reflect.apply(descriptor.snapshotState, policy, [])) }
     : { stateful: false, state: null };
 }
 
@@ -126,14 +237,23 @@ function createEnginePlusGameManagedSidePolicy({
 
   const engineDescriptor = policyDescriptor(enginePolicy, 'enginePolicy');
   const gameManagedDescriptor = policyDescriptor(gameManagedPolicy, 'gameManagedPolicy');
+  // Callback references are process-local guards, not serialized policy
+  // identity. Keep the historical four-field component identity so R377
+  // config digests remain byte-for-byte stable.
+  const componentIdentity = descriptor => Object.freeze({
+    id: descriptor.id,
+    version: descriptor.version,
+    configSha256: descriptor.configSha256,
+    stateful: descriptor.stateful
+  });
   const identity = Object.freeze({
     schema: 'veyra.engine_plus_game_managed_side_policy_r377_v1',
     id,
     version,
     engineActorRef,
     rosterSize,
-    enginePolicy: engineDescriptor,
-    gameManagedPolicy: gameManagedDescriptor
+    enginePolicy: componentIdentity(engineDescriptor),
+    gameManagedPolicy: componentIdentity(gameManagedDescriptor)
   });
   const configSha256 = hashIdentity(identity);
 
@@ -159,12 +279,12 @@ function createEnginePlusGameManagedSidePolicy({
       for (const item of restoreOrder) {
         if (!item.descriptor.stateful) continue;
         attempted.push(item);
-        item.policy.restoreState(clone(item.part.state));
+        Reflect.apply(item.descriptor.restoreState, item.policy, [clone(item.part.state)]);
       }
     } catch (error) {
       const rollbackErrors = [];
       for (const item of attempted.reverse()) {
-        try { item.policy.restoreState(clone(before[item.label === 'enginePolicy' ? 'engine' : 'gameManaged'].state)); }
+        try { Reflect.apply(item.descriptor.restoreState, item.policy, [clone(before[item.label === 'enginePolicy' ? 'engine' : 'gameManaged'].state)]); }
         catch (rollbackError) { rollbackErrors.push(rollbackError); }
       }
       if (rollbackErrors.length) {
@@ -183,8 +303,9 @@ function createEnginePlusGameManagedSidePolicy({
     identityStillMatches(gameManagedPolicy, gameManagedDescriptor, 'gameManagedPolicy');
     const { actorRef, handles } = readActorRef(input, rosterSize);
     const selectedComponent = actorRef === engineActorRef ? enginePolicy : gameManagedPolicy;
+    const selectedDescriptor = actorRef === engineActorRef ? engineDescriptor : gameManagedDescriptor;
     const selectedRole = actorRef === engineActorRef ? 'engine' : 'game_managed';
-    const selectedHandle = selectedComponent.selectAction(input);
+    const selectedHandle = Reflect.apply(selectedDescriptor.selectAction, selectedComponent, [input]);
     if (selectedHandle && typeof selectedHandle.then === 'function') {
       const error = new TypeError(`${selectedRole} policy ${selectedComponent.id} must be synchronous`);
       error.code = 'R377_ASYNC_POLICY_NOT_SUPPORTED';
