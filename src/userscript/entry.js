@@ -164,6 +164,14 @@
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
+  const matchmakingApi = ownDataGlobal('__VEYRA_MATCHMAKING_CONTROLLER_R508');
+  const cryptoSnapshot = readDataProperty(root, 'crypto');
+  const cryptoObject = cryptoSnapshot.status === 'valid' ? cryptoSnapshot.value : null;
+  const randomUuidSnapshot = cryptoObject ? readDataProperty(cryptoObject, 'randomUUID') : { status: 'missing' };
+  const randomUuidMethod = randomUuidSnapshot.status === 'valid'
+    && typeof randomUuidSnapshot.value === 'function' ? randomUuidSnapshot.value : null;
+  const createMatchmakingRequestId = randomUuidMethod
+    ? () => 'veyra-' + reflectApplyImpl(randomUuidMethod, cryptoObject, []) : null;
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
     // Never defer URL resolution to a page-controlled getter after install.
@@ -178,7 +186,8 @@
             : !nowImpl ? 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE'
               : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
                 : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
-                  : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
+                  : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE'
+                    : !matchmakingApi ? 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE' : null;
 
   if (bootstrapFailureCode) {
     try { showBootstrapFailure(bootstrapFailureCode); } catch (_) { /* best-effort static startup diagnostic */ }
@@ -319,23 +328,33 @@
   let destroyed = false;
   let pageHideListener = null;
   let pageHideRemoveEventListener = null;
+  let visibilityChangeListener = null;
+  let visibilityChangeRemoveEventListener = null;
   try {
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
       locationRef,
       fetchImpl,
       AbortControllerImpl,
+      reflectApplyImpl,
       URLCtor,
       URLSearchParamsCtor,
       setTimeoutImpl,
       clearTimeoutImpl,
       nowImpl,
+      matchmakingApi,
+      // No matchmaking page adapter is connected until its initiation and
+      // reconciliation contract is supported by approved source evidence.
+      matchmakingAdapter: null,
+      createMatchmakingRequestId,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
       getStatus: () => host.getStatus(),
       getCompactPolicyInfo: () => engineApi.policy?.modelInfo ?? null,
       startShadow: pin => host.startShadow(pin),
+      startUnattendedMatchmaking: () => host.startUnattendedMatchmaking(),
+      stopUnattendedMatchmaking: () => host.stopUnattendedMatchmaking(),
       stop: () => host.stop(),
       tickNow: () => host.tickNow()
     });
@@ -383,6 +402,38 @@
     pageHideRemoveEventListener = null;
   }
 
+  // A visibility transition means the page is no longer in the same
+  // foreground interaction context. Stop rather than polling in the
+  // background or trying to inspect a page-controlled visibility getter.
+  // The user can explicitly start a fresh read-only session after returning.
+  const readDocumentLifecycleMethod = name => {
+    const snapshot = readDataProperty(doc, name);
+    return snapshot.status === 'valid' && typeof snapshot.value === 'function'
+      ? snapshot.value : null;
+  };
+  try {
+    const addDocumentLifecycleListener = readDocumentLifecycleMethod('addEventListener');
+    visibilityChangeRemoveEventListener = readDocumentLifecycleMethod('removeEventListener');
+    if (addDocumentLifecycleListener && visibilityChangeRemoveEventListener) {
+      visibilityChangeListener = () => {
+        if (destroyed) return;
+        try { host.stop(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
+        try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
+      };
+      reflectApplyImpl(addDocumentLifecycleListener, doc,
+        ['visibilitychange', visibilityChangeListener]);
+    }
+  } catch (_) {
+    if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
+      try {
+        reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
+          ['visibilitychange', visibilityChangeListener]);
+      } catch (_) {}
+    }
+    visibilityChangeListener = null;
+    visibilityChangeRemoveEventListener = null;
+  }
+
   function cleanupMountedResources() {
     // One failed teardown operation must not strand the remaining resources.
     // Host errors stay private; the panel/listener/mount are independently
@@ -393,6 +444,14 @@
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
+    if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
+      try {
+        reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
+          ['visibilitychange', visibilityChangeListener]);
+      } catch (_) {}
+    }
+    visibilityChangeListener = null;
+    visibilityChangeRemoveEventListener = null;
     try { panel.destroy(); } catch (_) {}
     try { mountRoot.remove(); } catch (_) {}
   }
@@ -400,6 +459,12 @@
   const installed = Object.freeze({
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
+    startUnattendedMatchmaking() {
+      return !destroyed && host.startUnattendedMatchmaking() === true;
+    },
+    stopUnattendedMatchmaking() {
+      return host.stopUnattendedMatchmaking() === true;
+    },
     destroy() {
       if (destroyed) return false;
       destroyed = true;

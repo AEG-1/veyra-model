@@ -21,6 +21,7 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js
@@ -51,6 +52,7 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js

@@ -22,7 +22,7 @@ const { readAdvancedResource, applyResourceTransition, snapshotResourceTransitio
 // transaction. Capture-backed Aegis cases split this burst independently of
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
-function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
+function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverkillPolicy = null } = {}) {
   if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
     return finalWishBurst(target, { evaded });
   }
@@ -40,9 +40,18 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_STATE_INVALID';
     throw error;
   }
+  if (aegisOverkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
+    const error = new TypeError('Final Wish Aegis overkill policy is unsupported');
+    error.code = 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_POLICY_INVALID';
+    error.aegisOverkillPolicy = aegisOverkillPolicy;
+    throw error;
+  }
   const recipientShare = Math.floor(incomingDamage / 2);
   const protectorShare = incomingDamage - recipientShare;
-  if (recipientShare > target.hp || protectorShare > protector.hp) {
+  const recipientOverflow = Math.max(0, recipientShare - target.hp);
+  const protectorOverflow = Math.max(0, protectorShare - protector.hp);
+  if ((recipientOverflow > 0 || protectorOverflow > 0) && aegisOverkillPolicy === null) {
     const error = new Error('Final Wish Aegis burst would overkill a participant; simultaneous lethal allocation is unresolved');
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_UNRESOLVED';
     error.incomingDamage = incomingDamage;
@@ -52,17 +61,37 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     error.protectorHP = protector.hp;
     throw error;
   }
-  // The captured effect carries ignore_shield=1. Preserve that flag on both
-  // shares after interception; it is not converted into a shield-absorbing hit.
-  const recipientResult = applyDamage(target, recipientShare, {
+  // Final Wish carries ignore_shield=1. The hypothesis policies change only
+  // how an over-cap share is allocated; they do not add shield absorption.
+  // Redistribute only to HP that remains after the recipient's initial share;
+  // if both participants are already over cap, neither has spare capacity.
+  const redistribute = aegisOverkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientSpareCapacity = Math.max(0, target.hp - recipientShare);
+  const protectorSpareCapacity = Math.max(0, protector.hp - protectorShare);
+  const reallocatedToProtector = redistribute
+    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+  const reallocatedToRecipient = redistribute
+    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
+  const recipientAppliedShare = recipientShare
+    - reallocatedToProtector + reallocatedToRecipient;
+  const protectorAppliedShare = protectorShare
+    - reallocatedToRecipient + reallocatedToProtector;
+  const recipientResult = applyDamage(target, recipientAppliedShare, {
     ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
   });
-  const protectorResult = applyDamage(protector, protectorShare, {
+  const protectorResult = applyDamage(protector, protectorAppliedShare, {
     ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
   });
+  const dealtTotal = recipientResult.dealt + protectorResult.dealt;
+  const wastedDamage = incomingDamage - dealtTotal;
+  if (wastedDamage < 0 || !Number.isFinite(wastedDamage)) {
+    const error = new Error('Final Wish Aegis burst allocation did not conserve its input');
+    error.code = 'STRATEGY_FINAL_WISH_AEGIS_CONSERVATION_FAILURE';
+    throw error;
+  }
   return {
     triggered: true, source: 'Final Wish', tag: 'poison_burst',
-    input: incomingDamage, blocked: 0, postShieldDamage: recipientShare,
+    input: incomingDamage, blocked: 0, postShieldDamage: recipientAppliedShare,
     dealt: recipientResult.dealt, hpBefore: recipientResult.hpBefore,
     hpAfter: recipientResult.hpAfter, hpDelta: recipientResult.hpDelta,
     killed: recipientResult.killed, revived: recipientResult.revived,
@@ -70,8 +99,12 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     aegisPostHitDisposition: 'split_recipient_floor_protector_remainder',
     aegisRedirect: {
       incomingDamage, recipientId: String(target.id), protectorId: String(protector.id),
-      recipientShare, protectorShare, recipientResult, protectorResult,
-      blockedTotal: 0, dealtTotal: recipientResult.dealt + protectorResult.dealt,
+      recipientShare, protectorShare, overkillPolicy: aegisOverkillPolicy,
+      recipientOverflow, protectorOverflow,
+      reallocatedToRecipient,
+      reallocatedToProtector,
+      wastedDamage, recipientResult, protectorResult,
+      blockedTotal: 0, dealtTotal,
       ignoreShield: true, reconciled: true
     }
   };
@@ -90,7 +123,10 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   mirror_aegis_counter: 'trigger_eligibility_unknown',
   varkhoryn_crit_curse: 'trigger_eligibility_unknown',
   cleric_passive: 'trigger_eligibility_unknown',
-  keraunion_thunder_chain: 'estimate_only_do_not_sample'
+  keraunion_thunder_chain: 'estimate_only_do_not_sample',
+  // Mana Shield has a known amount formula, but catalog chance alone is not
+  // an observed actor trigger profile for this event.
+  mana_shield: 'actor_trigger_profile_required_no_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   poison: Object.freeze(['duration']),
@@ -759,7 +795,7 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
   'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
-  'stunTurns', 'poisonTurns', 'poisoned', 'burnTurns',
+  'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
   'effects', 'targetMarks',
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
@@ -878,12 +914,113 @@ function snapshotAttackCombatantFields(unit, fields) {
   return Object.freeze(snapshot);
 }
 
+function cloneCombatantSnapshot(value) {
+  const safeCopies = new Map();
+  const safeRecord = unit => {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
+    if (safeCopies.has(unit)) return safeCopies.get(unit);
+    let stunDescriptor;
+    try {
+      stunDescriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      const error = new TypeError('Stun status requires an inspectable own data counter');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = 'reflection_failure';
+      throw error;
+    }
+    if (!stunDescriptor || Object.prototype.hasOwnProperty.call(stunDescriptor, 'value')) {
+      safeCopies.set(unit, unit);
+      return unit;
+    }
+    const safe = {};
+    safeCopies.set(unit, safe);
+    for (const key of Reflect.ownKeys(unit)) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, key);
+      } catch (_reflectionError) {
+        const error = new TypeError('Stun status snapshot contains an uninspectable field');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      Object.defineProperty(safe, key, {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        writable: true,
+        configurable: true
+      });
+    }
+    return safe;
+  };
+  let sanitized;
+  try {
+    sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
+  } catch (snapshotError) {
+    if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
+    const error = new TypeError('Stun status snapshot contains an uninspectable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
+  try {
+    return structuredClone(sanitized);
+  } catch (_cloneError) {
+    const error = new TypeError('Stun status snapshot contains an uncloneable combatant graph');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    throw error;
+  }
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
-  eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
+  eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  if (aegisOverkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
+    const error = new TypeError('aegisOverkillPolicy is not a supported hypothesis-only Aegis allocation policy');
+    error.code = 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID';
+    throw error;
+  }
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   procConfig = snapshotStatusProcConfig(procConfig);
+  const inspectStunCounter = unit => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      return { turns: 0, valid: false, reason: 'reflection_failure' };
+    }
+    if (!descriptor) return { turns: 0, valid: false, reason: 'missing_own_data' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { turns: 0, valid: false, reason: 'accessor' };
+    }
+    const turns = descriptor.value;
+    if (!Number.isSafeInteger(turns) || turns < 0) {
+      return { turns: 0, valid: false, reason: 'invalid_value' };
+    }
+    return {
+      turns,
+      valid: true,
+      writable: descriptor.writable === true,
+      reason: descriptor.writable === true ? null : 'not_writable'
+    };
+  };
+  const defenderStunCounter = inspectStunCounter(defender);
+  if (!defenderStunCounter.valid) {
+    const error = new TypeError('Defender Stun formula state is unavailable; an own safe-integer data counter is required');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = defenderStunCounter.reason;
+    error.unitRole = 'defender';
+    throw error;
+  }
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();
@@ -1131,7 +1268,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (cleanseRecipient) {
       // Preflight the existing native cleanse reducer on a clone so validation
       // cannot leave a partially-mutated event-time roster.
-      applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(cleanseRecipient), cleanse.effectName);
+      applyBlessedRecoveryCleanseOutcome(attackerRead, cloneCombatantSnapshot(cleanseRecipient), cleanse.effectName);
     }
   } else if (sk.name === 'Blessed Recovery' && !hasBlessedRecoveryCleanse) {
     const error = new Error('Blessed Recovery requires an explicit R453 event-time outcome; the cleanse trigger and any applied heal amount are not inferred');
@@ -1193,7 +1330,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Run the existing transition against a deep copy before any HP, shield,
     // resource, or status mutation. This proves that the exact named status is
     // present and safely removable in the event-time recipient snapshot.
-    applyBlessedRecoveryCleanseOutcome(attackerRead, structuredClone(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
+    applyBlessedRecoveryCleanseOutcome(attackerRead, cloneCombatantSnapshot(blessedRecoveryRecipient), blessedRecoveryCleanse.effectName);
   }
   const heavenMercyOutcome = riderOutcomes.heavenMercy ?? null;
   if (heavenMercyOutcome != null) {
@@ -1387,7 +1524,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // any later combatant projection spreads the original attacker. A spread
   // would execute unrelated own shield-ledger accessors before the shared
   // validator could reject them.
-  const attackerCurrent = { ...attackerRead,
+  const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
     attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
     attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
     petAttackContribution: (attackerRead.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
@@ -1397,7 +1534,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...defender,
+  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
     defenseCore: (defender.defenseCore || 0) * activeModifier(defender, 'defense_core'),
     defenseEquipment: (defender.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
     petDefenseContribution: (defender.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
@@ -1470,7 +1607,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const classBar = barFactor({ unit: attackerRead, skill: sk, fullResource });
   const powerSlashMultiplier = sk.name === 'Power Slash'
     ? (sk.powerSlashMultiplier || 12) : (sk.powerSlashMultiplier || 1);
-  const unroundedRetalBase = (defender.stunTurns > 0 || (resolveCombatClass(attackerRead) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
+  const defenderStunTurns = defenderStunCounter.turns;
+  const unroundedRetalBase = (defenderStunTurns > 0 || (resolveCombatClass(attackerRead) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
   // Captured attack formulas expose exchange_self_damage_base as an integer
   // before armor/global/owner-taken multipliers. Preserve that stage boundary:
   // rounding only after those multipliers creates one-point residuals (for
@@ -1480,7 +1618,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const poisonedTarget = isPoisonActive(defender);
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
-    + (Number(defender.stunTurns || 0) > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
+    + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
     + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
     || (Array.isArray(defender.buffs) && defender.buffs.length > 0)
@@ -1642,7 +1780,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // allocated. Preview the exact source ledger and floor-removed arithmetic
   // before mutating either participant, so normal and Aegis paths share one
   // post-strip state.
-  const targetBeforeHitPreview = structuredClone(defender);
+  const targetBeforeHitPreview = cloneCombatantSnapshot(defender);
   if (riders.shieldStripRate && targetBeforeHitPreview.shield > 0) {
     stripShield(targetBeforeHitPreview, riders.shieldStripRate, {
       source: sk.name || 'shield_strip', rounding: 'floor_removed'
@@ -1688,12 +1826,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
         const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
-        const previewProtector = cloneAegisEngineOwnedCombatants(protector);
+        const previewProtector = cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(protector));
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
-          { source: attackerRead.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
+          { source: attackerRead.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
+            overkillPolicy: aegisOverkillPolicy });
       }
     }
   }
@@ -1735,7 +1874,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy is not combined with a same-exchange Miracle Thread revival and its heal cut',
         { recipientId: String(defender.id), primaryRecipientResult: incomingAegisPreview.recipientResult });
     }
-    const retaliationPreviewTarget = structuredClone(attackerRead);
+    const retaliationPreviewTarget = cloneCombatantSnapshot(attackerRead);
     const retaliationPreview = applyDamage(retaliationPreviewTarget, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -1800,7 +1939,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Simulate retaliation against a clone so shields/layers count toward
     // survival. A raw HP-vs-damage comparison incorrectly rejects protected
     // Paladins whose own shields absorb the retaliation.
-    const retaliationPreview = structuredClone(attackerRead);
+    const retaliationPreview = cloneCombatantSnapshot(attackerRead);
     applyDamage(retaliationPreview, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -1843,7 +1982,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewDefender = incomingAegisPreviewTarget
     || (hasAegisLifecycle
       ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
-      : structuredClone(targetBeforeHitPreview));
+      : cloneCombatantSnapshot(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
@@ -1853,12 +1992,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     });
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(attackerRead)
-    : structuredClone(attackerRead);
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
+    : cloneCombatantSnapshot(attackerRead);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(allCombatants)
-    : structuredClone(allCombatants);
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
+    : cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
@@ -1955,7 +2094,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (riders.postHit === 'final_wish_burst') {
     if (incomingAegis && previewProtector) {
-      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded });
+      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded, aegisOverkillPolicy });
     } else {
       finalWishBurst(previewDefender, { evaded });
     }
@@ -1992,12 +2131,27 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
 
   const effectiveStunOathshieldProcs = new Set();
   for (const [proc, input] of stunProcInputs) {
-    if (input.oathshieldRate == null || input.recipientId == null
-        || stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
-    const procTargetAlive = proc.recipient === 'attacker'
+    // Validate the Stun destination only when the event is known to have
+    // triggered, was not evaded and its target survives the exchange. This
+    // prevents partial live commits without turning a missing/false trigger
+    // into a zero-effect or action-wide failure.
+    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    const targetsAttacker = proc.recipient === 'attacker';
+    const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
+    if (!procTargetAlive) continue;
+    const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
+    if (!stunCounter.valid || !stunCounter.writable) {
+      const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = stunCounter.reason;
+      error.unitRole = targetsAttacker ? 'attacker' : 'defender';
+      throw error;
+    }
+    if (input.oathshieldRate == null || input.recipientId == null) continue;
     const recipient = previewById.get(input.recipientId);
-    if (procTargetAlive && recipient && recipient.side === attackerRead.side) {
+    if (recipient && recipient.side === attackerRead.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
   }
@@ -2169,7 +2323,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let targetEvent;
   if (incomingAegis && !evaded && targetCritDamage > 0) {
     aegisRedirect = applyAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
-      { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
+      { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
+            overkillPolicy: aegisOverkillPolicy });
     targetEvent = { ...aegisRedirect.recipientResult,
       input: aegisRedirect.incomingDamage, blocked: aegisRedirect.blockedTotal, dealt: aegisRedirect.dealtTotal,
       aegisRecipientDealt: aegisRedirect.recipientResult.dealt,
@@ -2177,6 +2332,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       aegisRedirect: {
         protectorId: aegisRedirect.protectorId, recipientShare: aegisRedirect.recipientShare,
         protectorShare: aegisRedirect.protectorShare, protectorResult: aegisRedirect.protectorResult,
+        overkillPolicy: aegisRedirect.overkillPolicy,
+        recipientOverflow: aegisRedirect.recipientOverflow,
+        protectorOverflow: aegisRedirect.protectorOverflow,
+        reallocatedToRecipient: aegisRedirect.reallocatedToRecipient,
+        reallocatedToProtector: aegisRedirect.reallocatedToProtector,
+        wastedDamage: aegisRedirect.wastedDamage,
         blockedTotal: aegisRedirect.blockedTotal, dealtTotal: aegisRedirect.dealtTotal
       } };
   } else {
@@ -2295,7 +2456,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Deterministic post-hit skill effects. Each uses its own named ledger entry.
   if (riders.postHit === 'final_wish_burst') {
     riderEvents.push(incomingAegis
-      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded })
+      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded, aegisOverkillPolicy })
       : finalWishBurst(defender, { evaded }));
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate && !evaded && targetEvent.dealt > 0 && attacker.alive) {
@@ -2752,5 +2913,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot };
 

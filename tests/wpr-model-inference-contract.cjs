@@ -9,6 +9,9 @@ const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
+const CurrentBeliefProvider = global.__require('src/strategy/opponent_runtime_state_belief.js');
+assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.9.0',
+  'WPR inference contract must track the exact maintained R246 belief producer schema');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
@@ -1139,6 +1142,25 @@ assert.deepEqual(matrix.perWorld.map(row => ({
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
 
+// A single fully enumerated state/policy cell remains a valid conditional
+// forecast. The output must not imply world likelihoods or a weighted result.
+const knownSubsetMatrix = inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: [worldA],
+  opponentPolicies: [opponentA],
+  predictions: [predictionRows[0]]
+});
+assert.equal(knownSubsetMatrix.status, 'complete_conditional_world_matrix');
+assert.equal(knownSubsetMatrix.expectedCellCount, 1);
+assert.equal(knownSubsetMatrix.completedCellCount, 1);
+assert.equal(knownSubsetMatrix.stateWorldCount, 1);
+assert.equal(knownSubsetMatrix.opponentPolicyCount, 1);
+assert.equal(knownSubsetMatrix.probabilitiesAssigned, false);
+assert.equal(knownSubsetMatrix.worldLikelihoodsAssigned, false);
+assert.equal(knownSubsetMatrix.weightedProbability, null);
+assert.equal(knownSubsetMatrix.predictions.length, 1);
+assert.equal(knownSubsetMatrix.liveSubmissionAuthorized, false);
+
 // Distinct source IDs can be aliases of the same semantic state/knownness
 // materialization. Preserve both source-ID × policy cells and provenance rows,
 // but report one semantic state world to consumers.
@@ -1149,11 +1171,9 @@ const aliasWorldA = Object.freeze({
   worldId: aliasWorldId,
   evidenceRef: aliasEvidenceRef,
   evidenceSha256: digest({ evidenceRef: aliasEvidenceRef })
-});
 const aliasObservationA = Object.freeze({
   ...observations.get(worldA.worldId),
   worldIdentity: aliasWorldA
-});
 const aliasPredictionA = evaluatorA.evaluate(
   aliasObservationA, makeContext(boundA.domain, opponentA, aliasWorldA)
 );
@@ -1161,7 +1181,6 @@ const aliasPredictionB = evaluatorB.evaluate(
   aliasObservationA, makeContext(boundB.domain, opponentB, aliasWorldA)
 );
 const aliasMatrix = inference.evaluateWprConditionalWorldMatrix({
-  decisionPointIdentity,
   stateWorlds: [worldA, aliasWorldA],
   opponentPolicies: [opponentA, opponentB],
   predictions: [
@@ -1170,7 +1189,6 @@ const aliasMatrix = inference.evaluateWprConditionalWorldMatrix({
     { worldId: aliasWorldId, opponentPolicyIdentity: opponentA, prediction: aliasPredictionA },
     { worldId: aliasWorldId, opponentPolicyIdentity: opponentB, prediction: aliasPredictionB }
   ]
-});
 assert.equal(aliasMatrix.stateWorldCount, 1,
   'identical state and knownness digests count as one semantic WPR world');
 assert.equal(aliasMatrix.worldIdCount, 2,
@@ -1185,16 +1203,13 @@ assert.deepEqual(aliasMatrix.worldKnownness[0], {
   worldId: worldA.worldId,
   worldStateSha256: worldA.worldStateSha256,
   knownnessSha256: worldA.knownnessSha256
-});
 assert.deepEqual(aliasMatrix.worldKnownness[1], {
   worldId: aliasWorldId,
   worldStateSha256: aliasWorldA.worldStateSha256,
   knownnessSha256: aliasWorldA.knownnessSha256
-});
 assert.equal(aliasMatrix.probabilitiesAssigned, false);
 assert.equal(aliasMatrix.worldLikelihoodsAssigned, false);
 assert.equal(aliasMatrix.weightedProbability, null);
-
 // The feature payload itself must be bound to the declared state world
 // and exclusive decision point, not merely accompanied by side metadata.
 assert.throws(() => evaluatorA.evaluate({
@@ -1305,7 +1320,7 @@ const beliefProjectionSourceResponseSha256 = digest({
   fixture: 'one-response-many-state-worlds'
 });
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
+  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
   provider: beliefProviderIdentity,
   sourceEvidence: {
     source: 'synthetic_r558_source_response_fixture',
@@ -2161,6 +2176,43 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
 
+// The current R246 producer is v1.9.0, but its real projection still has no
+// authenticated exclusive decision cursor and therefore remains WPR-unready.
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: {
+    ...beliefProjection,
+    schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+    decisionPointReady: false,
+    wprReady: false,
+    decisionPointIdentity: null,
+    worldObservations: []
+  },
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+
+// Version admission stays exact: retired v1.4 and not-yet-integrated future
+// projections cannot borrow the current v1.9 decision-time contract.
+for (const unsupportedSchema of [
+  'veyra.opponent_runtime_state_features.v1.4.0',
+  'veyra.opponent_runtime_state_features.v1.10.0',
+  'veyra.opponent_runtime_state_features.v1.11.0',
+  'veyra.opponent_runtime_state_features.v1.12.0'
+]) {
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: { ...beliefProjection, schema: unsupportedSchema },
+    modelBundles: [
+      { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+  'unsupported WPR feature schema must remain rejected: ' + unsupportedSchema);
+}
+
 const tamperedKnownness = structuredClone(beliefProjection);
 tamperedKnownness.worldObservations[0].knownnessMap.extraLatentField = 'unknown';
 assert.throws(() => inference.evaluateWprBeliefProjection({
@@ -2572,7 +2624,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
+  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
   provider: beliefProviderIdentity,
   sourceEvidence: beliefProjection.sourceEvidence,
   decisionPointIdentity,

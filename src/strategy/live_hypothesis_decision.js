@@ -371,28 +371,177 @@ function buildLiveHypothesisSet({
   };
 }
 
+function candidateContractIdentity(action) {
+  record(action, 'candidate action');
+  const material = clone(action);
+  // Decision keys, callback echoes and source receipts are invocation-bound
+  // evidence, not execution semantics. Compare the actual action contract:
+  // actor/skill/target, gates already validated by the caller, resource/token
+  // transitions, proc rules and action parameters.
+  delete material.actionId;
+  delete material.legalityEvidence;
+  delete material.tokenTransitionEvidence;
+  delete material.currentViewerSkillDescriptor;
+  delete material.providerCallbackBinding;
+  delete material.decisionBinding;
+  if (material.skill && typeof material.skill === 'object') {
+    delete material.skill.costEvidence;
+  }
+  delete material.outcomeStatus;
+  delete material.outcomeReasonCode;
+  delete material.outcomeUnresolvedInputs;
+  delete material.outcomeEvidence;
+  delete material.hypothesisCandidateEvidence;
+  return stableJson(material);
+}
 
-function candidateOutcomeDisposition(action, label) {
-  const outcomeStatus = action?.outcomeStatus;
-  if (outcomeStatus == null) return null;
-  if (outcomeStatus !== 'unresolved') {
-    throw new TypeError(label + ' has an unsupported outcome status');
+function candidateExecutionIdentity(action) {
+  record(action, 'candidate action');
+  const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
+  if (typeof skillName !== 'string' || !skillName.trim()) {
+    throw new TypeError('candidate action must have a stable skill name');
+  }
+  const targetIds = Array.isArray(action.targetIds) ? action.targetIds.map(String) : [];
+  // Match the maintained transport action fingerprint exactly. Per-world
+  // descriptor/callback evidence and derived mechanic transitions are not
+  // request identity; they are retained in candidateContractIdentity().
+  return JSON.stringify([
+    String(action.actorId ?? ''),
+    skillName,
+    action.targetId == null ? null : String(action.targetId),
+    targetIds,
+    action.mode ?? null,
+    action.variant ?? null
+  ]);
+}
+
+function unresolvedOutcome(action) {
+  if (action?.outcomeStatus == null) return null;
+  if (action.outcomeStatus !== 'unresolved') {
+    throw new TypeError('legal action has an unsupported outcome status');
   }
   const inputs = action.outcomeUnresolvedInputs;
   if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
       || !Array.isArray(inputs) || inputs.length === 0
       || inputs.some(value => typeof value !== 'string' || !value.trim())
       || new Set(inputs).size !== inputs.length) {
-    throw new TypeError(label + ' has malformed unresolved-outcome metadata');
+    throw new TypeError('legal action has malformed unresolved-outcome metadata');
   }
   return {
     reasonCode: action.outcomeReasonCode,
-    unresolvedInputs: inputs.slice(),
-    evidence: typeof action.outcomeEvidence === 'string' && action.outcomeEvidence.trim()
-      ? action.outcomeEvidence : null
+    unresolvedInputs: inputs.slice()
   };
 }
 
+
+function candidateDispositionForWorld(action, metadata, available, unresolved = null, {
+  baselineAction = null,
+  hypothesisTrace = []
+} = {}) {
+  const trace = Array.isArray(hypothesisTrace) ? hypothesisTrace : [];
+  const baselineContractMatches = Boolean(baselineAction
+    && candidateExecutionIdentity(action) === candidateExecutionIdentity(baselineAction)
+    && candidateContractIdentity(action) === candidateContractIdentity(baselineAction));
+  const candidateDerivedFromHypothesis = trace.length > 0 && !baselineContractMatches;
+  const candidateOrigin = baselineContractMatches
+    ? 'baseline_current_viewer_candidate'
+    : candidateDerivedFromHypothesis
+      ? (baselineAction ? 'hypothesis_modified_candidate' : 'hypothesis_generated_candidate')
+      : 'unattributed_per_world_provider_candidate';
+  const hypothesisEvidenceClasses = [...new Set(trace
+    .map(row => row?.evidenceClass)
+    .filter(value => EVIDENCE_CLASSES.has(value)))].sort();
+  const hypothesisAssumptions = trace.map(row => ({
+    groupId: typeof row?.groupId === 'string' ? row.groupId : null,
+    optionId: typeof row?.optionId === 'string' ? row.optionId : null,
+    assumption: typeof row?.assumption === 'string' ? row.assumption : null,
+    evidenceClass: EVIDENCE_CLASSES.has(row?.evidenceClass) ? row.evidenceClass : null,
+    evidenceRefs: Array.isArray(row?.evidenceRefs)
+      ? [...new Set(row.evidenceRefs.filter(value => typeof value === 'string' && value.trim()))]
+      : []
+  }));
+  const provenance = {
+    candidateOrigin,
+    candidateDerivedFromHypothesis,
+    mechanicsWorldBasis: trace.length > 0 ? 'hypothesis_world' : 'baseline_current_response',
+    hypothesisEvidenceClasses,
+    ...(trace.length > 0 ? { hypothesisAssumptions } : {})
+  };
+  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
+    return { status: 'unresolved_provider_disposition', ...provenance };
+  }
+  const skillName = typeof action?.skill === 'string'
+    ? action.skill : action?.skill?.name;
+  const rows = metadata.skillDispositionReport.filter(row =>
+    String(row?.skillName ?? '') === String(skillName ?? ''));
+  if (rows.length !== 1) {
+    return { status: 'unresolved_provider_disposition', ...provenance };
+  }
+  const row = rows[0];
+  const targetId = action?.targetId == null ? null : String(action.targetId);
+  const coverage = row.targetCoverage;
+  const eligibleTargets = Array.isArray(coverage?.eligibleUnitIds)
+    ? coverage.eligibleUnitIds.map(String) : [];
+  const excludedTargets = Array.isArray(coverage?.excludedUnits)
+    ? coverage.excludedUnits : [];
+  const excludedTarget = targetId == null ? null : excludedTargets.find(item =>
+    String(item?.unitId ?? '') === targetId);
+  const targetDisposition = targetId == null ? null
+    : eligibleTargets.includes(targetId) ? { status: 'eligible' }
+      : excludedTarget ? {
+        status: 'excluded',
+        reasonCode: excludedTarget.reasonCode ?? null,
+        reason: excludedTarget.reason ?? null
+      } : { status: 'not_materialized' };
+  if (!available) {
+    return {
+      status: 'not_available',
+      legalityStatus: 'not_available_in_world',
+      providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable',
+      ...provenance,
+      skillStatus: row.status ?? null,
+      reasonCode: row.reasonCode ?? null,
+      reason: row.reason ?? null,
+      unresolvedGates: Array.isArray(row.unresolvedGates)
+        ? row.unresolvedGates.slice() : [],
+      targetDisposition
+    };
+  }
+  const gates = action?.legalityEvidence?.availabilityGates;
+  const gateStatus = gates && typeof gates === 'object' && !Array.isArray(gates)
+    ? Object.fromEntries(Object.entries(gates).map(([name, gate]) => [name, {
+      status: gate?.status ?? null,
+      reasonCode: gate?.reasonCode ?? null,
+      reason: gate?.reason ?? null
+    }]))
+    : null;
+  return {
+    status: unresolved || action?.outcomeStatus === 'unresolved' ? 'outcome_unresolved' : 'available',
+    legalityStatus: candidateDerivedFromHypothesis
+      ? 'conditional_inferred_hypothesis_candidate'
+      : baselineContractMatches
+        ? 'verified_current_viewer_provider'
+        : 'unattributed_per_world_provider_candidate',
+    providerDispositionStatus: 'current_viewer_provider_returned_candidate',
+    ...provenance,
+    skillStatus: row.status ?? null,
+    targetDisposition,
+    availabilityGates: gateStatus,
+    ...(unresolved ? {
+      outcomeReasonCode: unresolved.reasonCode,
+      outcomeUnresolvedInputs: unresolved.unresolvedInputs.slice()
+    } : {})
+  };
+}
+function candidateOutcomeDisposition(action, label) {
+  const outcomeStatus = action?.outcomeStatus;
+  if (outcomeStatus == null) return null;
+  if (outcomeStatus !== 'unresolved') {
+    throw new TypeError(label + ' has an unsupported outcome status');
+    throw new TypeError(label + ' has malformed unresolved-outcome metadata');
+    unresolvedInputs: inputs.slice(),
+    evidence: typeof action.outcomeEvidence === 'string' && action.outcomeEvidence.trim()
+      ? action.outcomeEvidence : null
 function validateWorldCandidateProviderIdentity(value, label) {
   record(value, label);
   if (value.schema !== LIVE_WORLD_CANDIDATE_PROVIDER_IDENTITY_SCHEMA
@@ -400,15 +549,10 @@ function validateWorldCandidateProviderIdentity(value, label) {
       || typeof value.version !== 'string' || !value.version.trim()
       || typeof value.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.configSha256)) {
     throw new TypeError(label + ' must bind an exact maintained Engine candidate-provider identity');
-  }
-  return {
     schema: value.schema,
     id: value.id,
     version: value.version,
     configSha256: value.configSha256.toLowerCase()
-  };
-}
-
 function validateWorldCandidateSet({
   provided, scenario, worldIndex, actorId, providerIdentity
 }) {
@@ -424,20 +568,17 @@ function validateWorldCandidateSet({
       || !Array.isArray(provided.actions)
       || provided.actions.length > MAX_LIVE_WORLD_CANDIDATES) {
     throw new TypeError('world candidate provider must return an explicit, bounded maintained-Engine subset with evidence');
-  }
   const identity = validateWorldCandidateProviderIdentity(
     provided.providerIdentity, 'world candidate provider identity'
   );
   if (providerIdentity && stableJson(identity) !== stableJson(providerIdentity)) {
     fail('LIVE_HYPOTHESIS_WORLD_CANDIDATE_PROVIDER_MISMATCH',
       'every hypothesis world must use the same exact candidate-provider identity');
-  }
   record(provided.coverage, 'world candidate provider coverage');
   const expectedEnumerationStatus = provided.complete ? 'complete' : 'incomplete';
   if (provided.coverage.completenessScope !== 'maintained_engine_supported_subset'
       || provided.coverage.enumerationStatus !== expectedEnumerationStatus) {
     throw new TypeError('world candidate coverage must state completeness only for the maintained supported subset');
-  }
   const rosterIds = new Set(scenario.initialState.map(unit => String(unit.id)));
   const actionRows = provided.actions.map((action, index) => {
     record(action, 'world candidate action ' + index);
@@ -458,8 +599,6 @@ function validateWorldCandidateSet({
   });
   if (new Set(actionRows.map(row => row.key)).size !== actionRows.length) {
     throw new TypeError('world candidate set contains duplicate execution-equivalent actions');
-  }
-  return {
     complete: provided.complete,
     evidence: provided.evidence,
     evidenceClass: provided.evidenceClass,
@@ -472,9 +611,6 @@ function validateWorldCandidateSet({
         ? provided.coverage.unresolvedMechanics.map(String) : []
     },
     actionRows
-  };
-}
-
 function publicCandidateView(action, roster) {
   const positionById = new Map(roster.map((unit, index) => [
     String(unit.id),
@@ -487,26 +623,19 @@ function publicCandidateView(action, roster) {
     skill: String(skill),
     kind: String(action.kind ?? action.skill?.kind ?? 'other'),
     targetRefs: targetIds.map(id => positionById.get(String(id)))
-  };
   if (result.targetRefs.length === 1) result.targetRef = result.targetRefs[0];
   for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
     const value = action[field] ?? action.skill?.[field];
     if (typeof value === 'string' || typeof value === 'boolean'
         || (typeof value === 'number' && Number.isFinite(value))) result[field] = value;
-  }
   return result;
-}
-
 function scoreWorldSpecificLiveCandidateUnion({
   hypothesisSet, actorId, legalActions, scoreScenario, worldLegalActionsProvider,
   scoreBasis = 'caller_supplied_maintained_engine_scorer'
-} = {}) {
   if (typeof worldLegalActionsProvider !== 'function') {
     throw new TypeError('worldLegalActionsProvider must enumerate supported candidates independently in each mechanics world');
-  }
   if (typeof scoreBasis !== 'string' || !scoreBasis.trim()) {
     throw new TypeError('scoreBasis must identify the maintained per-world scoring basis');
-  }
   const coverage = hypothesisSet.coverage;
   const hiddenStateSet = hypothesisSet.hiddenStateSet;
   const scenarioCoverageComplete = coverage.truncated === false
@@ -519,19 +648,16 @@ function scoreWorldSpecificLiveCandidateUnion({
   const rootCandidateKeys = legalActions.map(candidateIdentity);
   if (new Set(rootCandidateKeys).size !== rootCandidateKeys.length) {
     throw new TypeError('caller-verified root candidate set contains duplicate stable execution identities');
-  }
   for (const action of legalActions) {
     if (String(action.actorId ?? '') !== actorId) {
       fail('LIVE_HYPOTHESIS_ROOT_CANDIDATE_ACTOR_MISMATCH',
         'the caller-verified root candidate set must belong to the original decision actor');
     }
-  }
   const rootOutcomeUnresolvedByKey = new Map();
   legalActions.forEach((action, index) => {
     const disposition = candidateOutcomeDisposition(action, 'root legal action ' + index);
     if (disposition) rootOutcomeUnresolvedByKey.set(rootCandidateKeys[index], disposition);
   });
-
   const candidateByKey = new Map();
   legalActions.forEach((action, index) => {
     const key = rootCandidateKeys[index];
@@ -546,7 +672,6 @@ function scoreWorldSpecificLiveCandidateUnion({
       ranks: []
     });
   });
-
   const worldResults = [];
   let commonProviderIdentity = null;
   let totalWorldCandidateCells = 0;
@@ -587,7 +712,6 @@ function scoreWorldSpecificLiveCandidateUnion({
     if (totalWorldCandidateCells > 32768) {
       throw new RangeError('live hypothesis world-candidate workload exceeds 32,768 world/action cells');
     }
-
     const worldCandidateMap = new Map();
     for (const { key, action } of normalized.actionRows) {
       if (!candidateByKey.has(key)) {
@@ -614,7 +738,6 @@ function scoreWorldSpecificLiveCandidateUnion({
         reasonCode: null
       });
     }
-
     const worldActions = normalized.actionRows.map(row => row.action);
     const scoreableActions = worldActions.filter(action =>
       candidateOutcomeDisposition(action, 'world candidate ' + worldIndex) == null);
@@ -699,8 +822,6 @@ function scoreWorldSpecificLiveCandidateUnion({
       worldSetKey: [...worldCandidateMap.keys()].sort().join('\n'),
       candidateMap: worldCandidateMap
     });
-  }
-
   const worldCandidateSetsComplete = worldResults.every(world => world.complete);
   const robustCoverageComplete = scenarioCoverageComplete
     && mechanicCoverageComplete && worldCandidateSetsComplete;
@@ -714,7 +835,6 @@ function scoreWorldSpecificLiveCandidateUnion({
   derivedKeys.forEach((key, index) => {
     candidateByKey.get(key).candidateHandle = 'hypothesis-candidate:' + index;
   });
-
   const rankedCandidates = orderedKeys.map(key => {
     const candidate = candidateByKey.get(key);
     const perWorld = worldResults.map(world => {
@@ -779,7 +899,6 @@ function scoreWorldSpecificLiveCandidateUnion({
         && allWorldsScored && rootOutcome == null,
       evidenceClasses: [...new Set(perWorld.map(row => row.evidenceClass))],
       evidenceRefs: [...new Set(perWorld.flatMap(row => row.evidenceRefs))].sort()
-    };
     return resultRow;
   }).sort((a, b) => {
     if (a.robustlyAvailableAndScoredInEveryWorld !== b.robustlyAvailableAndScoredInEveryWorld) {
@@ -804,13 +923,11 @@ function scoreWorldSpecificLiveCandidateUnion({
       status: 'withheld_incomplete_hypothesis_scenario_coverage',
       candidateHandle: null,
       liveSubmissionAuthorized: false
-    };
   } else if (!worldCandidateSetsComplete) {
     recommendation = {
       status: 'withheld_incomplete_world_candidate_enumeration',
       candidateHandle: null,
       liveSubmissionAuthorized: false
-    };
   } else if (unresolvedRoot) {
     recommendation = {
       status: 'withheld_unresolved_root_candidate_outcomes',
@@ -821,20 +938,17 @@ function scoreWorldSpecificLiveCandidateUnion({
         unresolvedInputs: value.unresolvedInputs.slice()
       })),
       liveSubmissionAuthorized: false
-    };
   } else if (!uniqueRobustUnionLeader) {
     recommendation = {
       status: 'withheld_no_unique_robust_union_leader',
       candidateHandle: null,
       liveSubmissionAuthorized: false
-    };
   } else if (!bestRobustUnion.rootVerified) {
     recommendation = {
       status: 'withheld_non_root_candidate_union_leader',
       candidateHandle: null,
       bestConditionalUnionCandidateHandle: bestRobustUnion.candidateHandle,
       liveSubmissionAuthorized: false
-    };
   } else if (!mechanicCoverageComplete) {
     recommendation = {
       status: 'conditional_root_candidate_with_unmodeled_mechanics',
@@ -843,7 +957,6 @@ function scoreWorldSpecificLiveCandidateUnion({
       unmodeledMechanics: coverage.unmodeledMechanics || [],
       qualification: 'conditional_on_unmodeled_mechanics_remaining',
       liveSubmissionAuthorized: false
-    };
   } else {
     recommendation = {
       status: 'conditional_root_candidate_in_incomplete_hypothesis_set',
@@ -853,9 +966,6 @@ function scoreWorldSpecificLiveCandidateUnion({
         world.bestCandidateKey === worldResults[0]?.bestCandidateKey),
       qualification: 'not_qualified_source_and_server_legality_authentication_still_required',
       liveSubmissionAuthorized: false
-    };
-  }
-
   const core = {
     schema: LIVE_RANKING_SCHEMA,
     candidateAnalysis: 'world_specific_mechanics_candidate_union',
@@ -908,14 +1018,12 @@ function scoreWorldSpecificLiveCandidateUnion({
       liveSubmissionAuthorized: false
     },
     liveSubmissionAuthorized: false
-  };
   return { ...core, analysisSha256: sha256Hex(core) };
-}
-
 function scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet,
   actorId,
   legalActions,
+  candidateSetProvider = null,
   scoreScenario,
   worldLegalActionsProvider = null,
   scoreBasis
@@ -923,8 +1031,11 @@ function scoreLiveCandidatesAcrossHypotheses({
   if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
-  if (!Array.isArray(legalActions) || legalActions.length === 0) {
-    throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
+  if (!Array.isArray(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
+    throw new TypeError('legalActions must be the baseline current-viewer candidate array; an empty baseline is allowed only with a per-world provider');
+  }
+  if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
+    throw new TypeError('candidateSetProvider must be a synchronous maintained current-viewer provider');
   }
   if (typeof scoreScenario !== 'function') throw new TypeError('scoreScenario must be the maintained policy scorer');
   if (worldLegalActionsProvider != null) {
@@ -967,61 +1078,164 @@ function scoreLiveCandidatesAcrossHypotheses({
       || hiddenStateSet.complete !== false || hiddenStateSet.probabilitiesAssigned !== false) {
     throw new TypeError('live hypothesis set must remain explicitly incomplete and probability-free');
   }
+
   const scenarioCoverageComplete = coverage.truncated === false
     && coverage.optionCoverageComplete !== false;
   const mechanicCoverageComplete = coverage.mechanicCoverageComplete !== false;
   const robustCoverageComplete = scenarioCoverageComplete && mechanicCoverageComplete;
-  const candidateKeys = legalActions.map(candidateIdentity);
-  if (new Set(candidateKeys).size !== candidateKeys.length) {
-    throw new TypeError('live legal-action set contains duplicate stable execution identities');
-  }
-  const candidateByKey = new Map(candidateKeys.map((key, index) => [key, { handle: 'candidate:' + index }]));
-  const perCandidate = new Map(candidateKeys.map((key, index) => [key, {
-    handle: 'candidate:' + index, inputOrder: index, scores: [], ranks: []
-  }]));
-  const outcomeUnresolvedByKey = new Map();
-  legalActions.forEach((action, index) => {
-    const outcomeStatus = action?.outcomeStatus;
-    if (outcomeStatus == null) return;
-    if (outcomeStatus !== 'unresolved') {
-      throw new TypeError('legal action has an unsupported outcome status');
-    }
-    const inputs = action.outcomeUnresolvedInputs;
-    if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
-        || !Array.isArray(inputs) || inputs.length === 0
-        || inputs.some(value => typeof value !== 'string' || !value.trim())
-        || new Set(inputs).size !== inputs.length) {
-      throw new TypeError('legal action has malformed unresolved-outcome metadata');
-    }
-    outcomeUnresolvedByKey.set(candidateKeys[index], {
-      reasonCode: action.outcomeReasonCode,
-      unresolvedInputs: inputs.slice()
-    });
-  });
-  const scoreableCandidateKeys = candidateKeys.filter(key => !outcomeUnresolvedByKey.has(key));
-  const scoreableCandidateKeySet = new Set(scoreableCandidateKeys);
-  const scoreableActions = legalActions.filter((action, index) =>
-    !outcomeUnresolvedByKey.has(candidateKeys[index]));
+  const worldCount = hypothesisSet.scenarios.length;
   const baselineIdentity = rosterIdentity(hypothesisSet.scenarios[0].initialState);
-  const baselineActor = baselineIdentity.find(unit => unit.id === actorId);
-  if (!baselineActor) throw new TypeError('current actor is absent from the hypothesis baseline');
+  if (!baselineIdentity.some(unit => unit.id === actorId)) {
+    throw new TypeError('current actor is absent from the hypothesis baseline');
+  }
+
+  const baselineKeys = legalActions.map(candidateIdentity);
+  if (new Set(baselineKeys).size !== baselineKeys.length) {
+    throw new TypeError('live baseline candidate set contains duplicate stable action identities');
+  }
+  const baselineExecutionKeys = legalActions.map(candidateExecutionIdentity);
+  if (new Set(baselineExecutionKeys).size !== baselineExecutionKeys.length) {
+    throw new TypeError('live baseline candidate set contains duplicate execution identities');
+  }
+  const baselineActionByExecution = new Map(legalActions.map(action => [
+    candidateExecutionIdentity(action), action
+  ]));
+
+  const union = new Map();
   const worldBestHandles = [];
+  const worldCandidateSets = [];
+  const worldCandidateMetadata = [];
+  let candidateSetsComplete = true;
+  let candidateSetsVary = false;
+  let anyUnresolvedOutcome = false;
 
   for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
     const identity = rosterIdentity(scenario.initialState);
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
-      fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH', 'live hypothesis worlds cannot change actor identity, side or roster position');
+      fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
+        'live hypothesis worlds cannot change actor identity, side or roster position');
     }
-    if (scoreableCandidateKeys.length === 0) {
-      // Preserve the complete candidate identity set in the result, but do
-      // not invoke any generic scorer when every legal action lacks outcome
-      // mechanics. A no-op score call would still cross the safety boundary.
+
+    let providerResult = legalActions;
+    let worldSetComplete = true;
+    if (candidateSetProvider) {
+      providerResult = candidateSetProvider({
+        initialState: clone(scenario.initialState),
+        scenario: Object.freeze({
+          scenarioId: String(scenario.scenarioId),
+          hypothesisTrace: clone(scenario.hypothesisTrace || []),
+          hypothesisOnly: true
+        }),
+        worldIndex,
+        baselineLegalActions: clone(legalActions)
+      });
+      if (providerResult && typeof providerResult.then === 'function') {
+        throw new TypeError('candidateSetProvider must be synchronous');
+      }
+      if (Array.isArray(providerResult)) {
+        providerResult = { legalActions: providerResult, complete: true };
+      } else {
+        record(providerResult, 'candidateSetProvider result');
+        if (!Array.isArray(providerResult.legalActions)
+            || typeof providerResult.complete !== 'boolean') {
+          throw new TypeError('candidateSetProvider must return an action array or {legalActions, complete}');
+        }
+        worldSetComplete = providerResult.complete;
+      }
+    }
+    const worldActions = providerResult.legalActions || providerResult;
+    const worldMetadata = providerResult.metadata
+      || Object.getOwnPropertyDescriptor(worldActions, '_nativeDecisionMetadata')?.value
+      || null;
+    if (!Array.isArray(worldActions)) {
+      throw new TypeError('each mechanics world must provide a current-viewer candidate array');
+    }
+    if (!worldSetComplete) candidateSetsComplete = false;
+    const worldRows = [];
+    const executionKeys = new Set();
+    const contractKeys = new Set();
+
+    for (const [actionIndex, action] of worldActions.entries()) {
+      record(action, 'world candidate ' + actionIndex);
+      if (String(action.actorId ?? '') !== String(actorId)) {
+        fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
+          'a mechanics world cannot create a candidate for another actor');
+      }
+      const contractKey = candidateContractIdentity(action);
+      const executionKey = candidateExecutionIdentity(action);
+      if (executionKeys.has(executionKey)) {
+        fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
+          'a mechanics world returned duplicate execution identities');
+      }
+      executionKeys.add(executionKey);
+      contractKeys.add(contractKey);
+      let aggregate = union.get(executionKey);
+      if (!aggregate) {
+        aggregate = {
+          handle: 'candidate:' + union.size,
+          executionKey,
+          inputOrder: union.size,
+          contractKeys: new Set(),
+          presentWorldIndexes: [],
+          scores: [],
+          ranks: [],
+          unresolvedWorlds: [],
+          firstAction: action
+        };
+        union.set(executionKey, aggregate);
+      }
+      aggregate.contractKeys.add(contractKey);
+      aggregate.presentWorldIndexes.push(worldIndex);
+      const unresolved = unresolvedOutcome(action);
+      if (unresolved) {
+        aggregate.unresolvedWorlds.push({
+          worldIndex,
+          disposition: 'action_outcome_unresolved',
+          reasonCode: unresolved.reasonCode,
+          unresolvedInputs: unresolved.unresolvedInputs
+        });
+        anyUnresolvedOutcome = true;
+      }
+      worldRows.push({
+        action,
+        executionKey,
+        contractKey,
+        unresolved
+      });
+    }
+
+    const worldSetKey = [...executionKeys].sort().join('\n');
+    worldCandidateMetadata.push(worldMetadata);
+    const worldCandidateSet = {
+      worldIndex,
+      scenarioId: String(scenario.scenarioId),
+      complete: worldSetComplete,
+      reasonCode: typeof providerResult.reasonCode === 'string' ? providerResult.reasonCode : null,
+      candidateCount: worldActions.length,
+      scoreableCandidateCount: 0,
+      scoredCandidateCount: 0,
+      engineUnscorableCandidateCount: 0,
+      outcomeUnresolvedCandidateCount: worldRows.filter(row => row.unresolved).length,
+      executionKeys: [...executionKeys].sort(),
+      contractKeys: [...contractKeys].sort(),
+      actionByExecution: new Map(worldRows.map(row => [row.executionKey, row.action])),
+      worldSetKey
+    };
+    worldCandidateSets.push(worldCandidateSet);
+    if (worldIndex > 0 && worldSetKey !== worldCandidateSets[0].worldSetKey) {
+      candidateSetsVary = true;
+    }
+
+    const scoreableRows = worldRows.filter(row => !row.unresolved);
+    worldCandidateSet.scoreableCandidateCount = scoreableRows.length;
+    if (scoreableRows.length === 0) {
       worldBestHandles.push(null);
       continue;
     }
+    const scoreableKeys = new Set(scoreableRows.map(row => row.contractKey));
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
-      legalActions: clone(scoreableActions),
+      legalActions: clone(scoreableRows.map(row => row.action)),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: clone(scenario.hypothesisTrace || []),
@@ -1030,145 +1244,231 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldIndex
     });
     if (result && typeof result.then === 'function') {
-      throw new TypeError('live hypothesis scoreScenario must be synchronous');
+      fail('LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED', 'live hypothesis scoreScenario must be synchronous');
     }
     if (!result || !Array.isArray(result.rankedActions)
-        || result.rankedActions.length !== scoreableCandidateKeys.length) {
-      throw new TypeError('live hypothesis world did not score the complete outcome-resolvable candidate set');
+        || result.rankedActions.length !== scoreableRows.length) {
+      fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
+    const scoredRows = [];
     const seen = new Set();
-    const rows = result.rankedActions.map(row => {
+    for (const row of result.rankedActions) {
       if (!row || !row.action) {
-        throw new TypeError('live hypothesis world returned a malformed candidate score row');
+        fail('LIVE_HYPOTHESIS_SCORE_ROW_MALFORMED', 'live hypothesis world returned a malformed candidate score row');
       }
-      const key = candidateIdentity(row.action);
-      if (!scoreableCandidateKeySet.has(key) || seen.has(key)) {
-        throw new TypeError('live hypothesis world changed the outcome-resolvable candidate set');
+      const contractKey = candidateContractIdentity(row.action);
+      const executionKey = candidateExecutionIdentity(row.action);
+      const expected = scoreableRows.find(candidate => candidate.executionKey === executionKey);
+      if (!expected || !scoreableKeys.has(contractKey) || expected.contractKey !== contractKey
+          || seen.has(executionKey)) {
+        fail('LIVE_HYPOTHESIS_SCORE_CONTRACT_MISMATCH', 'live hypothesis world changed the outcome-resolvable world candidate set');
       }
-      seen.add(key);
+      seen.add(executionKey);
+      if (row.rankingEligible === false) {
+        const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+          ? row.decisionBasis : null;
+        const inputValidationCode = typeof row.inputValidation?.code === 'string'
+          ? row.inputValidation.code : null;
+        const reasonCode = inputValidationCode
+          || (typeof row.deterministic?.reasonCode === 'string' ? row.deterministic.reasonCode : null)
+          || decisionBasis || 'engine_outcome_not_rankable';
+        const unresolvedSource = Array.isArray(row.procResolutionUncertainty)
+          ? row.procResolutionUncertainty
+          : (Array.isArray(row.deterministic?.unresolvedInputs)
+              ? row.deterministic.unresolvedInputs : []);
+        const unresolvedInputs = [...new Set(unresolvedSource.map(item =>
+          typeof item === 'string' ? item
+            : (item && typeof item.field === 'string' ? item.field : null)
+        ).filter(value => typeof value === 'string' && value.trim()))].sort();
+        const aggregate = union.get(executionKey);
+        aggregate.unresolvedWorlds.push({
+          worldIndex,
+          disposition: 'engine_unscorable',
+          reasonCode,
+          unresolvedInputs,
+          ...(decisionBasis ? { decisionBasis } : {}),
+          ...(inputValidationCode ? { inputValidationCode } : {})
+        });
+        worldCandidateSet.engineUnscorableCandidateCount += 1;
+        anyUnresolvedOutcome = true;
+        continue;
+      }
       if (!Number.isFinite(row.decisionScore)) {
-        throw new TypeError('live hypothesis world returned an invalid candidate score');
+        fail('LIVE_HYPOTHESIS_SCORE_VALUE_INVALID', 'live hypothesis world returned an invalid candidate score');
       }
-      return { key, score: row.decisionScore };
-    });
-    if (seen.size !== scoreableCandidateKeys.length) {
-      throw new TypeError('live hypothesis world did not score the complete outcome-resolvable candidate set');
+      scoredRows.push({ executionKey, score: row.decisionScore });
     }
-    const scoredRows = rows.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    if (seen.size !== scoreableRows.length) {
+      fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world omitted or duplicated an outcome-resolvable candidate');
+    }
+    worldCandidateSet.scoredCandidateCount = scoredRows.length;
+    scoredRows.sort((left, right) =>
+      right.score - left.score || left.executionKey.localeCompare(right.executionKey));
     const bestScore = scoredRows[0]?.score ?? null;
     const bestRows = bestScore == null ? [] : scoredRows.filter(row => row.score === bestScore);
-    worldBestHandles.push(bestRows.length === 1 ? candidateByKey.get(bestRows[0].key).handle : null);
+    const bestKey = bestRows.length === 1 ? bestRows[0].executionKey : null;
+    const bestAggregate = bestKey == null ? null : union.get(bestKey);
+    worldBestHandles.push(bestAggregate ? bestAggregate.handle : null);
     scoredRows.forEach((row, rankIndex) => {
-      const aggregate = perCandidate.get(row.key);
+      const aggregate = union.get(row.executionKey);
       aggregate.scores.push(row.score);
       aggregate.ranks.push(rankIndex + 1);
     });
   }
-  const rankedCandidates = [...perCandidate.entries()].map(([key, row]) => {
-    const unresolvedOutcome = outcomeUnresolvedByKey.get(key);
-    if (unresolvedOutcome) {
+
+  const rankedCandidates = [...union.values()].map(row => {
+    const presentWorldCount = row.presentWorldIndexes.length;
+    const absentWorldIndexes = Array.from({ length: worldCount }, (_, index) => index)
+      .filter(index => !row.presentWorldIndexes.includes(index));
+    const contractStable = row.contractKeys.size === 1;
+    const scoreComplete = row.scores.length === worldCount && presentWorldCount === worldCount;
+    const scoreMin = row.scores.length ? Math.min(...row.scores) : null;
+    const scoreMax = row.scores.length ? Math.max(...row.scores) : null;
+    const rankMin = row.ranks.length ? Math.min(...row.ranks) : null;
+    const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
+    const availabilityByWorld = worldCandidateSets.map(world => {
+      const action = world.actionByExecution.get(row.executionKey) || row.firstAction;
+      const unresolved = row.unresolvedWorlds.find(value => value.worldIndex === world.worldIndex) || null;
+      const present = world.actionByExecution.has(row.executionKey);
+      const hypothesisTrace = hypothesisSet.scenarios[world.worldIndex].hypothesisTrace || [];
+      const baselineAction = baselineActionByExecution.get(row.executionKey) || null;
       return {
-        candidateHandle: row.handle,
-        status: 'outcome_unresolved',
-        scoreRange: null,
-        evaluatedMinimumScore: null,
-        worstCaseScore: null,
-        bestCaseScore: null,
-        rankRange: null,
-        worstRank: null,
-        worldCount: 0,
-        reasonCode: unresolvedOutcome.reasonCode,
-        unresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
-        inputOrder: row.inputOrder
+        worldIndex: world.worldIndex,
+        scenarioId: world.scenarioId,
+        status: unresolved ? 'outcome_unresolved' : present ? 'available' : 'not_available',
+        reasonCode: unresolved?.reasonCode || (!present ? world.reasonCode : null),
+        unresolvedInputs: unresolved?.unresolvedInputs || [],
+        hypothesisTrace: clone(hypothesisTrace),
+        candidateDisposition: candidateDispositionForWorld(
+          action, worldCandidateMetadata[world.worldIndex], present, unresolved,
+          { baselineAction, hypothesisTrace }
+        )
       };
-    }
-    const scoreMin = Math.min(...row.scores);
-    const scoreMax = Math.max(...row.scores);
-    const rankMin = Math.min(...row.ranks);
-    const rankMax = Math.max(...row.ranks);
+    });
+    const status = row.unresolvedWorlds.length ? 'outcome_unresolved'
+      : presentWorldCount === worldCount && scoreComplete && contractStable ? 'ranked'
+        : presentWorldCount === 0 ? 'unavailable_in_all_worlds'
+          : 'conditionally_available_or_unscored';
     return {
       candidateHandle: row.handle,
-      status: 'ranked',
-      scoreRange: { min: scoreMin, max: scoreMax },
-      // A minimum over a truncated subset is not a worst-case over the
-      // declared hypothesis set. Keep it visible under an explicit name and
-      // withhold the global worst-case field until every declared world exists.
+      status,
+      scoreRange: scoreMin == null ? null : { min: scoreMin, max: scoreMax },
       evaluatedMinimumScore: scoreMin,
-      worstCaseScore: robustCoverageComplete ? scoreMin : null,
+      worstCaseScore: robustCoverageComplete && candidateSetsComplete && scoreComplete
+        && contractStable && row.unresolvedWorlds.length === 0 ? scoreMin : null,
       bestCaseScore: scoreMax,
-      rankRange: { best: rankMin, worst: rankMax },
+      rankRange: rankMin == null ? null : { best: rankMin, worst: rankMax },
       worstRank: rankMax,
       worldCount: row.scores.length,
+      availability: {
+        presentWorldCount,
+        totalWorldCount: worldCount,
+        presentWorldIndexes: row.presentWorldIndexes.slice(),
+        absentWorldIndexes,
+        unresolvedOutcomeWorlds: row.unresolvedWorlds.map(value => ({
+          worldIndex: value.worldIndex,
+          disposition: value.disposition || 'action_outcome_unresolved',
+          reasonCode: value.reasonCode,
+          unresolvedInputs: value.unresolvedInputs.slice(),
+          ...(value.decisionBasis ? { decisionBasis: value.decisionBasis } : {}),
+          ...(value.inputValidationCode ? { inputValidationCode: value.inputValidationCode } : {})
+        }))
+      },
+      availabilityByWorld,
+      contractStable,
+      executionKey: row.executionKey,
       inputOrder: row.inputOrder
     };
-  }).sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'ranked' ? -1 : 1;
-    if (a.status !== 'ranked') return a.inputOrder - b.inputOrder;
-    return b.evaluatedMinimumScore - a.evaluatedMinimumScore || a.inputOrder - b.inputOrder;
+  }).sort((left, right) => {
+    if (left.evaluatedMinimumScore == null && right.evaluatedMinimumScore != null) return 1;
+    if (right.evaluatedMinimumScore == null && left.evaluatedMinimumScore != null) return -1;
+    return (right.evaluatedMinimumScore ?? -Infinity) - (left.evaluatedMinimumScore ?? -Infinity)
+      || left.inputOrder - right.inputOrder;
   });
-  const scoredCandidates = rankedCandidates.filter(candidate => candidate.status === 'ranked');
-  const best = scoredCandidates[0] || null;
-  const second = scoredCandidates[1] || null;
-  const uniqueMaximin = robustCoverageComplete
-    && Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
-  const uniqueModeledMaximin = Boolean(best
-    && (!second || best.evaluatedMinimumScore > second.evaluatedMinimumScore));
-  const bestAcrossWorlds = worldBestHandles.length === hypothesisSet.scenarios.length
+
+  const modeledCandidates = rankedCandidates.filter(row =>
+    row.status === 'ranked' && row.evaluatedMinimumScore != null
+      && row.availability.presentWorldCount === worldCount && row.contractStable);
+  const modeledBest = modeledCandidates[0] || null;
+  const modeledSecond = modeledCandidates[1] || null;
+  const uniqueModeledMaximin = Boolean(modeledBest
+    && (!modeledSecond || modeledBest.evaluatedMinimumScore > modeledSecond.evaluatedMinimumScore));
+  const robustCandidates = modeledCandidates.filter(row => row.worstCaseScore != null);
+  const best = robustCandidates[0] || null;
+  const second = robustCandidates[1] || null;
+  const uniqueMaximin = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const bestAcrossWorlds = worldBestHandles.length === worldCount
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
-  const recommendation = outcomeUnresolvedByKey.size ? {
-    status: 'withheld_unresolved_action_outcomes',
-    candidateHandle: null,
-    unresolvedCandidates: [...outcomeUnresolvedByKey.entries()].map(([key, value]) => ({
-      candidateHandle: candidateByKey.get(key).handle,
-      reasonCode: value.reasonCode,
-      unresolvedInputs: value.unresolvedInputs.slice()
-    })),
-    liveSubmissionAuthorized: false
-  } : !scenarioCoverageComplete ? {
-    status: 'withheld_incomplete_hypothesis_scenario_coverage',
+  const completeWorldPolicyGrid = scenarioCoverageComplete && candidateSetsComplete;
+  const recommendation = !completeWorldPolicyGrid ? {
+    status: 'withheld_incomplete_world_candidate_coverage',
     candidateHandle: null,
     liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete && hypothesisSet.scenarios.length < 2 ? {
+  } : !mechanicCoverageComplete && worldCount < 2 ? {
     status: 'baseline_diagnostic_only_unmodeled_mechanics',
     candidateHandle: null,
-    modeledWorldCount: hypothesisSet.scenarios.length,
+    modeledWorldCount: worldCount,
     unmodeledMechanics: coverage.unmodeledMechanics || [],
     liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete && !uniqueModeledMaximin ? {
+  } : anyUnresolvedOutcome ? {
+    status: 'withheld_unresolved_action_outcomes',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete ? (!uniqueModeledMaximin ? {
     status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
     candidateHandle: null,
-    modeledWorldCount: hypothesisSet.scenarios.length,
-    unmodeledMechanics: coverage.unmodeledMechanics || [],
     liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete ? {
+  } : {
     status: 'conditional_candidate_with_unmodeled_mechanics',
-    candidateHandle: best.candidateHandle,
-    conditionalModeledScore: best.evaluatedMinimumScore,
+    candidateHandle: modeledBest.candidateHandle,
+    conditionalModeledScore: modeledBest.evaluatedMinimumScore,
     uniquelyBestInEveryModeledWorld: bestAcrossWorlds,
     mechanicCoverageComplete: false,
-    modeledWorldCount: hypothesisSet.scenarios.length,
+    modeledWorldCount: worldCount,
     unmodeledMechanics: coverage.unmodeledMechanics || [],
     qualification: 'conditional_on_enumerated_mechanics_unmodeled_states_remain',
     liveSubmissionAuthorized: false
-  } : !uniqueMaximin ? {
-    status: 'withheld_maximin_tie',
+  }) : !uniqueMaximin ? {
+    status: candidateSetsVary && !best
+      ? 'withheld_world_specific_candidate_availability'
+      : 'withheld_maximin_tie',
     candidateHandle: null,
     liveSubmissionAuthorized: false
   } : {
     status: 'conditional_live_candidate_in_incomplete_hypothesis_set',
     candidateHandle: best.candidateHandle,
     worstCaseScore: best.worstCaseScore,
-    uniquelyBestInEveryWorld: bestAcrossWorlds,
+    uniquelyBestInEveryWorld: true,
     hypothesisSetComplete: false,
-    modeledWorldCount: hypothesisSet.scenarios.length,
+    modeledWorldCount: worldCount,
     qualification: 'not_qualified_source_and_legality_authorization_still_required',
     liveSubmissionAuthorized: false
+  };
+
+  const candidateSetCoverage = {
+    complete: completeWorldPolicyGrid,
+    variesAcrossWorlds: candidateSetsVary,
+    allWorlds: worldCandidateSets.map(row => ({
+      worldIndex: row.worldIndex,
+      scenarioId: row.scenarioId,
+      complete: row.complete,
+      reasonCode: row.reasonCode,
+      candidateCount: row.candidateCount,
+      scoreableCandidateCount: row.scoreableCandidateCount,
+      scoredCandidateCount: row.scoredCandidateCount,
+      engineUnscorableCandidateCount: row.engineUnscorableCandidateCount,
+      outcomeUnresolvedCandidateCount: row.outcomeUnresolvedCandidateCount,
+      dispositionsAvailable: worldCandidateMetadata[row.worldIndex] != null
+    }))
   };
   return {
     schema: LIVE_RANKING_SCHEMA,
     status: 'conditional_live_analysis',
-    candidateSetSource: 'caller_verified_current_viewer_legal_action_set',
-    candidateSetUnchangedAcrossWorlds: true,
+    candidateSetSource: candidateSetProvider
+      ? 'source_bound_native_provider_per_mechanics_world'
+      : 'caller_verified_current_viewer_legal_action_set',
+    candidateSetUnchangedAcrossWorlds: !candidateSetsVary,
+    candidateSetCoverage,
     hypothesisSet: {
       complete: false,
       probabilitiesAssigned: false,
@@ -1177,14 +1477,15 @@ function scoreLiveCandidatesAcrossHypotheses({
         complete: scenarioCoverageComplete,
         truncated: coverage.truncated === true,
         theoreticalScenarioCount: Number.isSafeInteger(coverage.theoreticalScenarioCount)
-          ? coverage.theoreticalScenarioCount : hypothesisSet.scenarios.length,
-        generatedScenarioCount: hypothesisSet.scenarios.length,
+          ? coverage.theoreticalScenarioCount : worldCount,
+        generatedScenarioCount: worldCount,
         optionCoverageComplete: coverage.optionCoverageComplete !== false,
         optionCoverageByGroup: coverage.optionCoverageByGroup || {}
       },
       mechanicCoverage: {
         complete: mechanicCoverageComplete,
-        rankingScope: mechanicCoverageComplete ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
+        rankingScope: mechanicCoverageComplete
+          ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
         unmodeledMechanics: coverage.unmodeledMechanics || []
       },
       assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
@@ -1193,7 +1494,11 @@ function scoreLiveCandidatesAcrossHypotheses({
           evidenceClass: String(row.evidenceClass)
         }]))).values()]
     },
-    worldCount: hypothesisSet.scenarios.length,
+    worldCount,
+    worldRecommendations: worldBestHandles.map((handle, worldIndex) => ({
+      worldIndex,
+      candidateHandle: handle
+    })),
     probabilitiesAssigned: false,
     rankedCandidates,
     recommendation,
@@ -1201,4 +1506,9 @@ function scoreLiveCandidatesAcrossHypotheses({
   };
 }
 
-module.exports = { buildLiveHypothesisSet, scoreLiveCandidatesAcrossHypotheses };
+module.exports = {
+  buildLiveHypothesisSet,
+  scoreLiveCandidatesAcrossHypotheses,
+  candidateContractIdentity,
+  candidateExecutionIdentity
+};

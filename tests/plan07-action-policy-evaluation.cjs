@@ -12,6 +12,38 @@ const CONTINUATION = {
   configSha256: 'a'.repeat(64)
 };
 
+function matchedTerminalBranchAudit(actionId, scenarioId) {
+  return {
+    actionId,
+    scenarioId,
+    branchId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]),
+    terminalEventId: 'synthetic-branch:' + JSON.stringify([actionId, scenarioId]) + ':terminal',
+    finalStateSha256: 'a'.repeat(64),
+    primaryWinnerSide: 'ally',
+    primaryDraw: false,
+    primaryOutcomeKnown: true,
+    primaryUtility: 1,
+    independentWinnerSide: 'ally',
+    independentUtility: 1,
+    agreement: true
+  };
+}
+
+function unresolvedTerminalBranchReceipt(actionId, scenarioId) {
+  const branchId = 'synthetic-unknown-branch:' + JSON.stringify([actionId, scenarioId]);
+  return {
+    scenarioId,
+    reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+    branchId,
+    terminalEventId: branchId + ':terminal',
+    finalStateSha256: 'b'.repeat(64),
+    terminalEventType: 'terminal',
+    outcomeKnown: false,
+    winnerSide: null,
+    draw: null
+  };
+}
+
 function makeRow(cluster, {
   complete = true,
   reverse = false,
@@ -34,14 +66,55 @@ function makeRow(cluster, {
     scenarioUtilities: scenarioIds.map(scenarioId => ({ scenarioId, utility }))
   });
   const rootSnapshot = { syntheticRoot: cluster };
+  const actions = singleCandidate
+    ? [action('only-legal-action', highFeature, highUtility)]
+    : [
+      action('high-utility-action', highFeature, highUtility),
+      action('low-utility-action', lowFeature, lowUtility)
+    ];
   return {
     provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
     complete: true,
     terminal: true,
     candidateOutcomesComplete: true,
+    candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+    enumeratedCandidateIdentities: actions.map(action => ({
+      actionId: action.actionId, skillName: action.actionId
+    })),
+    candidateOutcomeCoverage: {
+      schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+      enumeratedCandidateCount: actions.length,
+      scoredCandidateCount: actions.length,
+      excludedUnresolvedCandidateCount: 0,
+      pairedScenarioCount: scenarioIds.length,
+      emittedCandidateOutcomesComplete: true,
+      allEnumeratedCandidateOutcomesComplete: true,
+      globalOptimalActionLabelEligible: complete,
+      qualificationEligible: false
+    },
+    excludedCandidateOutcomes: [],
     candidateSetComplete: complete,
     candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
     globalOptimalActionLabelEligible: complete,
+    terminalUtilityEvaluatorAgreement: (() => {
+      const branchAudits = actions.flatMap(candidate => scenarioIds.map(scenarioId =>
+        matchedTerminalBranchAudit(candidate.actionId, scenarioId)));
+      const comparisonCount = branchAudits.length;
+      return {
+        schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+        primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+        independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+        expectedComparisonCount: comparisonCount,
+        comparisonsAttempted: comparisonCount,
+        matchedCount: comparisonCount,
+        rejectedCount: 0,
+        unresolvedCount: 0,
+        comparedBranchCount: comparisonCount,
+        allBranchesAgree: true,
+        disposition: 'all_candidate_seed_branches_matched',
+        branchAudits
+      };
+    })(),
     initialStateCluster: cluster,
     sourceInitialStateSha256: Learning.digest(rootSnapshot),
     sourceInitialStateSnapshot: rootSnapshot,
@@ -57,12 +130,7 @@ function makeRow(cluster, {
       sourceMatchId: `synthetic-source-${scenarioId}`,
       syntheticOnly: true
     })),
-    actions: singleCandidate
-      ? [action('only-legal-action', highFeature, highUtility)]
-      : [
-        action('high-utility-action', highFeature, highUtility),
-        action('low-utility-action', lowFeature, lowUtility)
-      ]
+    actions
   };
 }
 
@@ -91,6 +159,460 @@ function trainModel(
 }
 
 
+// The known-subset trainer accepts only explicit excluded-outcome records
+// that reconcile to a real paired scenario. This fixture is diagnostic-only:
+// it can train from complete scored siblings, but cannot claim global labels.
+{
+  const rows = Array.from({ length: 5 }, (_, index) => makeRow(
+    'unresolved-candidate-root-' + index,
+    { complete: false }
+  ));
+  for (const row of rows) {
+    const excludedActionId = 'unresolved-seal-' + row.initialStateCluster;
+    const unresolvedScenarioIds = row.sourceScenarioProvenance.map(source =>
+      unresolvedTerminalBranchReceipt(excludedActionId, source.scenarioId));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount = 1;
+    row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
+    row.candidateOutcomeCoverage.globalOptimalActionLabelEligible = false;
+    row.globalOptimalActionLabelEligible = false;
+    row.enumeratedCandidateIdentities.push({
+      actionId: excludedActionId, skillName: 'Judgment Seal'
+    });
+    row.excludedCandidateOutcomes = [{
+      actionId: excludedActionId,
+      skillName: 'Judgment Seal',
+      status: 'excluded_unresolved_terminal_outcome',
+      reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      unresolvedScenarioIds
+    }];
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount = row.candidateOutcomeCoverage.enumeratedCandidateCount
+      * row.candidateOutcomeCoverage.pairedScenarioCount;
+    terminalAudit.comparisonsAttempted = terminalAudit.expectedComparisonCount;
+    terminalAudit.unresolvedCount = unresolvedScenarioIds.length;
+    terminalAudit.allBranchesAgree = false;
+    terminalAudit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
+  }
+  const model = Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(model.candidateSetQualificationEligible, false);
+  assert.equal(model.globalOptimalActionLabels, false);
+  assert.equal(model.excludedCandidateOutcomeCount, rows.length);
+  assert.equal(model.incompleteCandidateOutcomeRowCount, rows.length);
+
+  const missingIdentityManifest = rows.map(row => {
+    const copy = structuredClone(row);
+    delete copy.enumeratedCandidateIdentities;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missingIdentityManifest,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an excluded candidate requires the exact enumerated identity manifest');
+
+  const mismatchedExcludedSkill = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].skillName = 'Forged Skill';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: mismatchedExcludedSkill,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded skill names must match their source enumerated action IDs');
+
+  const foreignExcludedIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    const excludedId = copy.excludedCandidateOutcomes[0].actionId;
+    const identity = copy.enumeratedCandidateIdentities.find(candidate =>
+      candidate.actionId === excludedId);
+    identity.actionId = 'different-enumerated-action';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'scored and excluded IDs must exactly partition the enumerated candidate manifest');
+
+  const duplicateIdentity = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.enumeratedCandidateIdentities.push({ ...copy.enumeratedCandidateIdentities[0] });
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateIdentity,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'enumerated candidate manifests cannot duplicate action identities');
+
+  const malformed = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [{ ...excluded.unresolvedScenarioIds[0], scenarioId: 'not-a-paired-scenario' }]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformed,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded terminal outcomes must bind to an actual paired scenario');
+
+  const missing = rows.map(row => {
+    const copy = { ...row };
+    delete copy.excludedCandidateOutcomes;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: missing,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a nonzero exclusion count cannot omit its detailed exclusion records');
+
+  const duplicate = rows.map(row => {
+    const excluded = row.excludedCandidateOutcomes[0];
+    return {
+      ...row,
+      candidateOutcomeCoverage: {
+        ...row.candidateOutcomeCoverage,
+        enumeratedCandidateCount: row.actions.length + 2,
+        excludedUnresolvedCandidateCount: 2
+      },
+      excludedCandidateOutcomes: [excluded, { ...excluded }]
+    };
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicate,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate excluded action identities cannot be counted as independent candidates');
+
+  const incomplete = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: []
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: incomplete,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'an exclusion must bind unknown outcomes for every paired scenario');
+
+  const duplicateScenario = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [
+        excluded.unresolvedScenarioIds[0],
+        { ...excluded.unresolvedScenarioIds[0] }
+      ]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: duplicateScenario,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'duplicate unresolved scenario records cannot be counted twice');
+
+  const partialScenarioRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0];
+    excluded.unresolvedScenarioIds = [excluded.unresolvedScenarioIds[0]];
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.unresolvedCount -= 1;
+    audit.matchedCount += 1;
+    audit.comparedBranchCount += 1;
+    audit.branchAudits.push(matchedTerminalBranchAudit(
+      excluded.actionId, copy.sourceScenarioProvenance[1].scenarioId));
+    return copy;
+  });
+  const partialScenarioModel = Learning.trainActionValueModel({
+    rows: partialScenarioRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(partialScenarioModel.excludedCandidateOutcomeCount, rows.length,
+    'one explicitly unresolved paired scenario is sufficient to exclude a candidate without fabricating the other outcome');
+
+  const malformedBranchReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedBranchReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a matched terminal branch must bind a SHA-256 final-state receipt');
+
+  const foreignTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'the stored branch receipt must preserve the exact terminal event identity');
+
+  const foreignExcludedTerminalEventReceipt = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].terminalEventId = 'foreign-branch:terminal';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: foreignExcludedTerminalEventReceipt,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain their exact branch-bound terminal event identity');
+
+  const malformedExcludedFinalState = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].finalStateSha256 = 'not-a-sha';
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformedExcludedFinalState,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes retain a canonical final-state digest');
+
+  const fabricatedKnownTuple = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].winnerSide = 'ally';
+    copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0].outcomeKnown = true;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: fabricatedKnownTuple,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded unknown outcomes cannot contain a fabricated winner or known outcome flag');
+
+  const crossPartitionBranchCollision = rows.map(row => {
+    const copy = structuredClone(row);
+    const excluded = copy.excludedCandidateOutcomes[0].unresolvedScenarioIds[0];
+    const matched = copy.terminalUtilityEvaluatorAgreement.branchAudits[0];
+    excluded.branchId = matched.branchId;
+    excluded.terminalEventId = matched.terminalEventId;
+    excluded.finalStateSha256 = matched.finalStateSha256;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: crossPartitionBranchCollision,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one branch identity cannot be reused for a scored and excluded candidate/scenario pair');
+
+  const evaluatorDisagreement = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.branchAudits[0].independentUtility = 0;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: evaluatorDisagreement,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'a branch marked agreed cannot carry different primary and independent utilities');
+
+  const delimiterCollisionRows = rows.map(row => {
+    const copy = structuredClone(row);
+    const originalScenarioIds = copy.sourceScenarioProvenance.map(source => source.scenarioId);
+    const scenarioIds = ['b\\u0000c', 'c'];
+    const remapScenarioId = scenarioId => {
+      const index = originalScenarioIds.indexOf(scenarioId);
+      if (index < 0) throw new Error('delimiter collision fixture references an unknown original scenario');
+      return scenarioIds[index];
+    };
+    copy.sourceScenarioProvenance = copy.sourceScenarioProvenance.map((source, index) => ({
+      ...source, scenarioId: scenarioIds[index]
+    }));
+    copy.excludedCandidateOutcomes = copy.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: excluded.unresolvedScenarioIds.map(entry => ({
+        ...entry,
+        scenarioId: remapScenarioId(entry.scenarioId)
+      }))
+    }));
+    const originalScoredActionIds = copy.actions.map(action => action.actionId);
+    const originalSkillByActionId = new Map(copy.enumeratedCandidateIdentities.map(identity => [identity.actionId, identity.skillName]));
+    copy.actions = copy.actions.map((action, index) => ({
+      ...action,
+      actionId: index === 0 ? 'a' : 'a\\u0000b',
+      scenarioUtilities: action.scenarioUtilities.map((sample, sampleIndex) => ({
+        ...sample, scenarioId: scenarioIds[sampleIndex]
+      }))
+    }));
+    copy.enumeratedCandidateIdentities = [
+      ...copy.actions.map((action, index) => ({
+        actionId: action.actionId,
+        skillName: originalSkillByActionId.get(originalScoredActionIds[index])
+      })),
+      ...copy.excludedCandidateOutcomes.map(excluded => ({
+        actionId: excluded.actionId, skillName: excluded.skillName
+      }))
+    ];
+    const audit = copy.terminalUtilityEvaluatorAgreement;
+    audit.branchAudits = copy.actions.flatMap(action => action.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
+    audit.expectedComparisonCount = copy.candidateOutcomeCoverage.enumeratedCandidateCount
+      * copy.candidateOutcomeCoverage.pairedScenarioCount;
+    audit.comparisonsAttempted = audit.expectedComparisonCount;
+    audit.matchedCount = audit.branchAudits.length;
+    audit.rejectedCount = 0;
+    audit.unresolvedCount = copy.excludedCandidateOutcomes.reduce(
+      (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
+    audit.comparedBranchCount = audit.branchAudits.length;
+    audit.allBranchesAgree = false;
+    audit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
+    return copy;
+  });
+  const delimiterCollisionModel = Learning.trainActionValueModel({
+    rows: delimiterCollisionRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(delimiterCollisionModel.trainingInitialStateClusters.length, rows.length,
+    'candidate/scenario pair identities are collision-safe for arbitrary string IDs');
+
+  const auditMismatch = rows.map(row => {
+    const copy = structuredClone(row);
+    copy.terminalUtilityEvaluatorAgreement.unresolvedCount += 1;
+    return copy;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: auditMismatch,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'unresolved candidate details must reconcile to the independent terminal comparison audit');
+
+  const nonSkillRows = rows.map(row => ({
+    ...row,
+    enumeratedCandidateIdentities: row.enumeratedCandidateIdentities.map(identity =>
+      identity.actionId === row.excludedCandidateOutcomes[0].actionId
+        ? { ...identity, skillName: null } : identity),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      skillName: null
+    }))
+  }));
+  const nonSkillModel = Learning.trainActionValueModel({
+    rows: nonSkillRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(nonSkillModel.excludedCandidateOutcomeCount, rows.length,
+    'native actions without a skill name remain identifiable by their action ID');
+
+  const overlap = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      actionId: row.actions[0].actionId
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: overlap,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one action cannot be both scored and excluded');
+}
+
 // A deliberately high-branching fit must be rejected from the conservative
 // sum-of-n-choose-2 bound before the pair-comparison array is created. Five
 // independent roots satisfy the source-cluster floor; each state has 142
@@ -109,6 +631,29 @@ function trainModel(
         utility: actionIndex
       }))
     }));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
+    row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
+    terminalAudit.expectedComparisonCount = branchAudits.length;
+    terminalAudit.comparisonsAttempted = branchAudits.length;
+    terminalAudit.matchedCount = branchAudits.length;
+    terminalAudit.rejectedCount = 0;
+    terminalAudit.unresolvedCount = 0;
+    terminalAudit.comparedBranchCount = branchAudits.length;
+    terminalAudit.allBranchesAgree = true;
+    terminalAudit.disposition = 'all_candidate_seed_branches_matched';
+    terminalAudit.branchAudits = branchAudits;
     return row;
   });
   assert.throws(() => Learning.trainActionValueModel({
@@ -137,12 +682,22 @@ function trainModel(
   });
   const mixedRows = baseRows.map(row => {
     const sameFeature = row.actions[0];
-    row.actions.push({
+    const addedAction = {
       ...sameFeature,
       actionId: 'same-feature-mid-utility',
       meanUtility: 5,
       scenarioUtilities: sameFeature.scenarioUtilities.map(sample => ({ ...sample, utility: 5 }))
-    });
+    };
+    row.actions.push(addedAction);
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.scoredCandidateCount += 1;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    terminalAudit.expectedComparisonCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparisonsAttempted += addedAction.scenarioUtilities.length;
+    terminalAudit.matchedCount += addedAction.scenarioUtilities.length;
+    terminalAudit.comparedBranchCount += addedAction.scenarioUtilities.length;
+    terminalAudit.branchAudits.push(...addedAction.scenarioUtilities.map(sample =>
+      matchedTerminalBranchAudit(addedAction.actionId, sample.scenarioId)));
     return row;
   });
   const mixedModel = Learning.trainActionValueModel({
@@ -185,13 +740,36 @@ function trainModel(
   const rows = Array.from({ length: 5 }, (_, rootIndex) => {
     const row = makeRow('uninformative-only-root-' + rootIndex);
     const template = row.actions[0];
-    row.actions = [10, 5, 0].map((utility, actionIndex) => ({
+    row.actions = [1, 0.5, 0].map((utility, actionIndex) => ({
       ...template,
       actionId: 'same-feature-action-' + actionIndex,
       features: { score: 0.5 },
       meanUtility: utility,
       scenarioUtilities: template.scenarioUtilities.map(sample => ({ ...sample, utility }))
     }));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
+    row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
+    const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
+    terminalAudit.expectedComparisonCount = branchAudits.length;
+    terminalAudit.comparisonsAttempted = branchAudits.length;
+    terminalAudit.matchedCount = branchAudits.length;
+    terminalAudit.rejectedCount = 0;
+    terminalAudit.unresolvedCount = 0;
+    terminalAudit.comparedBranchCount = branchAudits.length;
+    terminalAudit.allBranchesAgree = true;
+    terminalAudit.disposition = 'all_candidate_seed_branches_matched';
+    terminalAudit.branchAudits = branchAudits;
     return row;
   });
   assert.throws(() => Learning.trainActionValueModel({
@@ -384,6 +962,8 @@ assert.throws(() => Learning.validateActionValueModel({
   'changing the fixed comparison ceiling invalidates the model digest');
 
 const legacyActionModel = { ...model };
+delete legacyActionModel.incompleteCandidateOutcomeRowCount;
+delete legacyActionModel.excludedCandidateOutcomeCount;
 delete legacyActionModel.trainerOptions;
 delete legacyActionModel.rankingTrainerOptions;
 delete legacyActionModel.rankingPairBudget;
@@ -418,6 +998,8 @@ assert.equal(
   'adding the optional trainer metadata does not change model inference'
 );
 const priorMetadataActionModel = { ...model };
+delete priorMetadataActionModel.incompleteCandidateOutcomeRowCount;
+delete priorMetadataActionModel.excludedCandidateOutcomeCount;
 delete priorMetadataActionModel.rankingTrainerOptions;
 delete priorMetadataActionModel.rankingPairBudget;
 // A legacy v6 model may have the earlier ridge trainer options and unbound
@@ -454,6 +1036,9 @@ assert.equal(Learning.validateActionValueModel(priorMetadataActionModel), true,
       pairEpochOperations: model.rankingPairBudget.pairEpochOperations
     }
   };
+  // This historical v6 shape predates the outcome-subset counters.
+  delete legacyRankingBudgetModel.incompleteCandidateOutcomeRowCount;
+  delete legacyRankingBudgetModel.excludedCandidateOutcomeCount;
   const legacyRankingBudgetCore = {
     policyVersion: legacyRankingBudgetModel.policyVersion,
     continuationPolicyId: legacyRankingBudgetModel.continuationPolicyId,
@@ -932,6 +1517,29 @@ function assertR273PolicyPerspectiveLabels() {
       draw: true,
       outcomeKnown: true
     });
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome({
+        winnerSide: null, draw: null, outcomeKnown: false
+      }, {
+        type: 'terminal', winnerSide: null, draw: null, outcomeKnown: false
+      }),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      'a fully present explicit unknown terminal tuple is a candidate-local exclusion, not a draw'
+    );
+    for (const malformedUnknown of [
+      { type: 'terminal', winnerSide: null, draw: false, outcomeKnown: false },
+      { type: 'terminal', winnerSide: 'ally', draw: null, outcomeKnown: false },
+      { type: 'terminal', winnerSide: null, outcomeKnown: false },
+      { type: 'terminal', draw: null, outcomeKnown: false }
+    ]) {
+      assert.throws(
+        () => SelfPlay.projectPrimaryActionTerminalOutcome({
+          winnerSide: null, draw: null, outcomeKnown: false
+        }, malformedUnknown),
+        error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+        'partial or contradictory unknown terminal tuples remain malformed'
+      );
+    }
     assert.throws(
       () => SelfPlay.projectPrimaryActionTerminalOutcome(
         { winnerSide: 'enemy', terminalReason: 'elimination' },

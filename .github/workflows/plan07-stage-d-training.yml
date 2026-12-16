@@ -11,6 +11,7 @@ on:
       - dist/veyra-headless-runtime-r508.cjs
       - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
+      - tests/supported-subset-1v1-wpr-integration.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
@@ -25,6 +26,8 @@ on:
       - tests/strategic-multiworld-quality-r558.cjs
       - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js
@@ -58,11 +61,13 @@ on:
       - dist/veyra-headless-runtime-r508.cjs
       - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
+      - tests/supported-subset-1v1-wpr-integration.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
+      - tests/strategic-mechanics-r824-continuation-consumer.cjs
       - tests/candidate-continuation-feature-provider-r419.cjs
       - tests/strategic-multiworld-r824-consumer-r558.cjs
       - tests/strategic-observable-hypothesis-scenario-r267.cjs
@@ -72,6 +77,8 @@ on:
       - tests/strategic-multiworld-quality-r558.cjs
       - tests/strategic-multiworld-quality-r558-scale-probe.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
       - scripts/refresh-source-manifests.js

@@ -59,7 +59,7 @@ export function mountVeyraStatusPanel({
   accountInput.addEventListener('input', render);
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
-  readOnlyNote.textContent = 'Read-only shadow mode: VEYRA reads battle state and previews decisions. It does not submit actions.';
+  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change or page navigation stops polling; select Start shadow again when you return. Unattended matchmaking stays disabled without a supported target-page adapter.';
   pinControls.append(accountLabel, sideLabel, readOnlyNote);
 
   const buttons = {};
@@ -73,9 +73,50 @@ export function mountVeyraStatusPanel({
     }
   }
 
+  const MATCHMAKING_STATUSES = new Set([
+    'adapter_unavailable', 'disabled', 'stopped_pending_reconciliation',
+    'checking_queue', 'idle', 'joining_queue', 'queued', 'matched',
+    'starting_match', 'in_match', 'reconciling',
+    'ambiguous_reconciliation_required', 'rejected', 'adapter_error'
+  ]);
+  const MATCHMAKING_OUTCOMES = new Set([
+    'not_sent', 'pending', 'ambiguous', 'accepted', 'rejected',
+    'not_applied', 'reconciled'
+  ]);
+  const MATCHMAKING_ERRORS = new Set([
+    'MATCHMAKING_SCHEDULER_UNAVAILABLE',
+    'MATCHMAKING_ADAPTER_CALL_FAILED',
+    'MATCHMAKING_ADAPTER_RESULT_INVALID',
+    'MATCHMAKING_ADAPTER_TIMEOUT',
+    'MATCHMAKING_REQUEST_TIMEOUT_UNAVAILABLE',
+    'MATCHMAKING_REQUEST_ID_UNAVAILABLE',
+    'MATCHMAKING_ABORT_CONTROLLER_UNAVAILABLE'
+  ]);
+
+  function summarizeMatchmaking(value) {
+    const source = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    return Object.freeze({
+      status: MATCHMAKING_STATUSES.has(source?.status) ? source.status : 'adapter_unavailable',
+      adapterAvailable: source?.adapterAvailable === true,
+      enabled: source?.enabled === true,
+      queueState: typeof source?.queueState === 'string'
+        && ['not_observed', 'idle', 'queued', 'matched', 'in_match', 'started',
+          'ambiguous', 'not_applied', 'rejected', 'unavailable'].includes(source.queueState)
+        ? source.queueState : 'not_observed',
+      pendingOperation: ['join', 'start'].includes(source?.pendingOperation)
+        ? source.pendingOperation : null,
+      requestOutcome: MATCHMAKING_OUTCOMES.has(source?.requestOutcome)
+        ? source.requestOutcome : 'not_sent',
+      lastErrorCode: MATCHMAKING_ERRORS.has(source?.lastErrorCode)
+        ? source.lastErrorCode : null
+    });
+  }
+
   const actions = [
     ['start', 'Start', 'start'],
     ['shadowStart', 'Start shadow', 'startShadow'],
+    ['matchmakingStart', 'Enable unattended matchmaking', 'startUnattendedMatchmaking'],
+    ['matchmakingStop', 'Disable unattended matchmaking', 'stopUnattendedMatchmaking'],
     ['stop', 'Stop', 'stop'],
     ['tick', 'Run one decision', 'tickNow']
   ];
@@ -88,9 +129,12 @@ export function mountVeyraStatusPanel({
       if (destroyed) return;
       // Stop is the safety control: it must not depend on a successful
       // diagnostic read from the same host it is trying to stop.
-      if (key === 'stop') {
+      if (key === 'stop' || key === 'matchmakingStop') {
+        // Stop remains available without a diagnostic read. This also lets a
+        // user disable matchmaking while the state panel is temporarily unavailable.
         try {
-          if (typeof client.stop === 'function') client.stop();
+          const stopMethod = key === 'stop' ? 'stop' : method;
+          if (typeof client[stopMethod] === 'function') client[stopMethod]();
         } catch (_) {
           // The panel never forwards raw host exceptions into page-visible UI.
         }
@@ -117,6 +161,11 @@ export function mountVeyraStatusPanel({
           accountInput.value = '';
           sideSelect.value = '';
         }
+      } else if (key === 'matchmakingStart') {
+        const matchmaking = summarizeMatchmaking(current.matchmaking);
+        if (!matchmaking.adapterAvailable || matchmaking.enabled
+            || typeof client[method] !== 'function') return;
+        client[method]();
       } else {
         if (!productionAuthorized) return;
         if (typeof client[method] === 'function') client[method]();
@@ -133,6 +182,8 @@ export function mountVeyraStatusPanel({
     buttons.start.disabled = true;
     buttons.tick.disabled = true;
     buttons.shadowStart.disabled = true;
+    buttons.matchmakingStart.disabled = true;
+    buttons.matchmakingStop.disabled = typeof client.stopUnattendedMatchmaking !== 'function';
     accountInput.disabled = true;
     sideSelect.disabled = true;
     buttons.stop.disabled = typeof client.stop !== 'function';
@@ -171,6 +222,11 @@ export function mountVeyraStatusPanel({
     buttons.shadowStart.disabled = !shadowAvailable || shadowRunning || !validAccountPin || !validSidePin;
     accountInput.disabled = !shadowAvailable || shadowRunning;
     sideSelect.disabled = !shadowAvailable || shadowRunning;
+    const matchmaking = summarizeMatchmaking(current.matchmaking);
+    buttons.matchmakingStart.disabled = !matchmaking.adapterAvailable || matchmaking.enabled
+      || typeof client.startUnattendedMatchmaking !== 'function';
+    buttons.matchmakingStop.disabled = !matchmaking.enabled
+      || typeof client.stopUnattendedMatchmaking !== 'function';
     buttons.stop.disabled = typeof client.stop !== 'function';
     status.textContent = JSON.stringify({
       status: current.status || 'unknown',
@@ -191,6 +247,7 @@ export function mountVeyraStatusPanel({
       lastReconciliation: current.lastReconciliation ?? null,
       turnCycleObservation: current.turnCycleObservation ?? null,
       turnCycleObservationError: current.turnCycleObservationError ?? null,
+      matchmaking,
       lastResult: current.lastResult ?? null,
       lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null

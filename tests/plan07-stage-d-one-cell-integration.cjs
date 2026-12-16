@@ -15,6 +15,92 @@ const Runner = require('../scripts/run_stage_d_training.js');
 const skillBook = require('../data/skill_book.json');
 const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 
+// Unknown outcomes are excludable only after the final event is proven to be
+// the terminal event for this exact branch and final-state digest. These
+// negative controls must stay independent of any R557 partition access.
+{
+  const finalState = { matchId: 'terminal-contract-fixture', turnNo: 7, winnerSide: null };
+  const finalStateHash = Runner.digest(finalState);
+  const row = {
+    branchId: 'branch-terminal-contract',
+    terminalEventId: 'branch-terminal-contract:terminal',
+    finalStateHash,
+    winnerSide: null,
+    draw: null,
+    outcomeKnown: false
+  };
+  const terminalEvent = {
+    eventId: row.terminalEventId,
+    type: 'terminal',
+    branchId: row.branchId,
+    finalStateHash,
+    winnerSide: null,
+    draw: null,
+    outcomeKnown: false
+  };
+  const trace = {
+    branchId: row.branchId,
+    finalState,
+    events: [terminalEvent]
+  };
+  assert.strictEqual(
+    Runner.validatePrimaryActionTerminalTrace(row, trace, 'fixture-action'),
+    terminalEvent
+  );
+  assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, terminalEvent),
+    error => error?.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+
+  // Unknownness is not a generic fallback: missing or non-null terminal
+  // outcome fields remain malformed trace evidence, not candidate exclusions.
+  for (const malformedUnknown of [
+    { ...terminalEvent, winnerSide: undefined },
+    { ...terminalEvent, draw: undefined },
+    { ...terminalEvent, draw: false }
+  ]) {
+    assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(row, malformedUnknown),
+      error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+  }
+  for (const malformedSummary of [
+    { ...row, winnerSide: undefined },
+    { ...row, draw: undefined },
+    { ...row, winnerSide: 'ally' }
+  ]) {
+    assert.throws(() => Runner.projectPrimaryActionTerminalOutcome(malformedSummary, terminalEvent),
+      error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+  }
+
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, type: 'status' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'an ordinary last event cannot be downgraded to an excluded unresolved terminal outcome');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, eventId: 'foreign-branch:terminal' }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a terminal event from a foreign branch cannot pass on a coincidentally identical final-state digest');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace({
+    ...row,
+    terminalEventId: 'foreign-branch:terminal'
+  }, trace, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the branch row terminalEventId must agree with the terminal trace event identity');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: []
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'a missing terminal event is a root-level trace failure');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    branchId: 'different-branch'
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the candidate branch');
+  assert.throws(() => Runner.validatePrimaryActionTerminalTrace(row, {
+    ...trace,
+    events: [{ ...terminalEvent, finalStateHash: Runner.digest({ mismatch: true }) }]
+  }, 'fixture-action'), error => error?.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+  'the terminal event must remain bound to the actual final state');
+}
+
 async function main() {
 let prepared = null;
 if (!fs.existsSync(trainingLockPath)) {
@@ -252,19 +338,33 @@ assert.notEqual(result.actionOracle.disposition, 'NOT_RUN',
   'the R273 action-oracle generator itself must execute');
 assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
 
-// The Judgment Seal applier-death boundary must remain quarantined as exactly
-// one source root whenever action-oracle generation executes, even when other
-// roots produce usable rows. This is the real R557.3 bounded-run shape (four
-// rows plus one blocked root), so these assertions must not live under the
-// rowCount === 0 branch.
+// Root 010 contains a pre-terminal mechanics gap: the simulator cannot
+// complete a Judgment Seal owner-expiry transition after its applier is
+// defeated. That is not an explicit terminal unknown tuple, so it must remain
+// a root-level block with zero candidate/scenario terminal comparisons. The
+// candidate-local continuation rule is separately tested with real terminal
+// receipts in plan07-named-action-policy-baselines.cjs.
 assert.ok(result.actionOracle.generation);
 assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
-assert.equal(result.actionOracle.blockedRootCount, 1,
-  'the unresolved Judgment Seal owner-expiry boundary must remain isolated to one source root');
-const onlyBlockedRoot = result.actionOracle.generation.blocked[0];
-assert.equal(onlyBlockedRoot.initialStateCluster, root010.initialStateCluster,
-  'only R557.3 root 010 has the admitted Judgment Seal candidate that reaches the applier-death boundary');
-assert.match(onlyBlockedRoot.message, /Judgment Seal.*owner-expiry is unresolved/);
+const blockedRoot010 = result.actionOracle.generation.blocked.find(row =>
+  row.initialStateCluster === root010.initialStateCluster);
+assert.ok(blockedRoot010,
+  'root 010 remains blocked while Judgment Seal owner-expiry mechanics are unresolved');
+assert.equal(blockedRoot010.code, 'ACTION_ORACLE_BLOCKED');
+assert.match(blockedRoot010.message, /Judgment Seal.*owner-expiry is unresolved/);
+assert.deepEqual(blockedRoot010.terminalUtilityAudit, {
+  expectedComparisonCount: 0,
+  comparisonsAttempted: 0,
+  matchedCount: 0,
+  rejectedCount: 0,
+  unresolvedCount: 0,
+  disposition: 'root_quarantined_before_terminal_utility_comparison',
+  primaryEvaluator: 'r173-terminal-predicate-winner-map',
+  independentEvaluator: 'r273-final-roster-survivor-recount'
+});
+assert.equal(result.actionOracle.rows.some(row =>
+  row.initialStateCluster === root010.initialStateCluster), false,
+  'a pre-terminal mechanics failure cannot be relabeled as candidate-local terminal unknown');
 for (const blocked of result.actionOracle.generation.blocked) {
   assert.ok(blocked.code);
   assert.ok(blocked.message);
@@ -278,6 +378,13 @@ for (const blocked of result.actionOracle.generation.blocked) {
   assert.ok(Number.isSafeInteger(audit.unresolvedCount));
   assert.equal(audit.comparisonsAttempted,
     audit.matchedCount + audit.rejectedCount + audit.unresolvedCount);
+}
+for (const row of result.actionOracle.rows) {
+  assert.equal(row.candidateOutcomesComplete, true);
+  assert.equal(row.candidateOutcomeCoverage.emittedCandidateOutcomesComplete, true);
+  assert.equal(row.candidateOutcomeCoverage.scoredCandidateCount, row.actions.length);
+  assert.equal(row.actions.every(action =>
+    action.pairedScenarioCount === row.candidateOutcomeCoverage.pairedScenarioCount), true);
 }
 
 if (result.actionOracle.rowCount > 0) {

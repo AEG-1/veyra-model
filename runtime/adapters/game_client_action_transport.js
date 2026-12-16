@@ -1025,6 +1025,22 @@ function randomRequestId(cryptoImpl) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function normalizeCsrfToken(value) {
+  if (typeof value !== 'string') return null;
+  const token = value.trim();
+  return /^[0-9a-f]+$/i.test(token) ? token : null;
+}
+
+function readOwnPageCsrfToken() {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(globalThis, 'PVP_ACTION_CSRF');
+  } catch {
+    return null;
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+  return normalizeCsrfToken(descriptor.value);
+}
 function parseCsrfToken(html) {
   const match = /PVP_ACTION_CSRF\s*=\s*["']([0-9a-fA-F]+)["']/.exec(String(html || ''));
   if (!match) fail('GAME_CLIENT_ACTION_CSRF_NOT_FOUND', 'PVP_ACTION_CSRF token was not present in the battle page HTML');
@@ -1225,17 +1241,21 @@ function createGameClientActionTransport({
       if (typeof csrfProvider === 'function') {
         const supplied = await csrfProvider({ matchId: matchKey, signal });
         throwIfRequestDeadlineExpired(signal);
-        if (supplied != null && String(supplied).trim()) {
-          const token = String(supplied).trim();
-          csrfByMatch.set(matchKey, token);
-          return token;
+        // Credential admission accepts primitive strings only. Never coerce
+        // page/provider objects: String() can execute caller-controlled hooks.
+        const suppliedToken = normalizeCsrfToken(supplied);
+        if (suppliedToken !== null) {
+          csrfByMatch.set(matchKey, suppliedToken);
+          return suppliedToken;
         }
       }
-      // The legacy page exposes the same per-match token as a page-global.
-      // In a browser `globalThis` is the page window; tests inject csrfProvider.
-      if (typeof globalThis.PVP_ACTION_CSRF === 'string' && /^[0-9a-f]+$/i.test(globalThis.PVP_ACTION_CSRF)) {
-        csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
-        return globalThis.PVP_ACTION_CSRF;
+      // Read the shared page token without invoking a page-defined getter.
+      // Accessor-backed, inherited, malformed or uninspectable values are
+      // unavailable and fall through to the bounded same-origin page GET.
+      const pageToken = readOwnPageCsrfToken();
+      if (pageToken !== null) {
+        csrfByMatch.set(matchKey, pageToken);
+        return pageToken;
       }
       const response = await fetchNoRedirect(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
@@ -1417,8 +1437,12 @@ function actionFingerprint(action) {
   ]);
 }
 
-function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho = true } = {}) {
-  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+function assertCompleteNativeDecisionSet(legalActions, actorId, {
+  requireDecisionBindingEcho = true,
+  allowEmpty = false,
+  allowIncomplete = false
+} = {}) {
+  if (!Array.isArray(legalActions) || (!allowEmpty && legalActions.length === 0)) {
     fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS', 'the native legal-action provider returned no legal actions');
   }
   const metadata = legalActions._nativeDecisionMetadata;
@@ -1429,10 +1453,6 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
   const dispositions = metadata.skillDispositionReport;
   const runtimeSkillNames = runtimeInventory.skillNames;
-  // The catalog may retain class-kit diagnostics outside the exact
-  // same-response me.skills inventory. Only one disposition per runtime
-  // inventory name is authoritative for this live decision; unrelated rows
-  // cannot make an otherwise complete inventory unresolved or incomplete.
   const runtimeSkillNameSet = new Set(Array.isArray(runtimeSkillNames)
     ? runtimeSkillNames.map(String) : []);
   const inventoryDispositionRows = Array.isArray(dispositions)
@@ -1450,11 +1470,6 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
     const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
     return !runtimeSkillNameSet.has(String(name ?? ''));
   }) : legalActions.slice();
-  // A target partition can be exhaustive while only a subset of its
-  // declared target specs receives a complete action envelope. Such a row is
-  // diagnostic-only, not a complete decision set. Match the stricter
-  // forValueObservation() completeActionSet contract: partial materialization
-  // remains unresolved at the one-turn boundary.
   const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'legal_candidates_outcome_unresolved']);
   const partialCandidateSkillNames = runtimeDispositions
     .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
@@ -1477,6 +1492,11 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || evaluated.length !== combined.length
       || evaluated.some(id => !combined.includes(id));
   });
+  const emptySetHasExplicitExclusions = legalActions.length === 0
+    && runtimeDispositions.length === runtimeSkillNames?.length
+    && runtimeDispositions.length > 0
+    && runtimeDispositions.every(row => row?.status === 'excluded'
+      && Number(row.legalActionCount || 0) === 0);
   if (runtimeInventory.mode !== 'decision_bound_runtime_inventory'
       || runtimeInventory.evidence?.complete !== true
       || !Array.isArray(runtimeSkillNames) || runtimeSkillNames.length === 0
@@ -1484,8 +1504,9 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || !Array.isArray(dispositions) || dispositions.length === 0
       || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
       || actionsOutsideInventory.length > 0
-      || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0) {
-    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move decisions require a complete, decision-bound current skill inventory, explicit dispositions, exhaustive target partitions and full action-envelope materialization for every declared candidate; partial candidate sets are diagnostic-only and class-kit fallback is not authoritative', {
+      || (!allowIncomplete && (unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0))
+      || (legalActions.length === 0 && (!allowEmpty || (!allowIncomplete && !emptySetHasExplicitExclusions)))) {
+    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live decisions require a complete, decision-bound current skill inventory and explicit availability/target/action dispositions; an empty per-world candidate set is complete only when every inventoried skill is explicitly excluded', {
       runtimeSkillInventoryMode: runtimeInventory.mode ?? null,
       runtimeInventoryComplete: runtimeInventory.evidence?.complete ?? null,
       runtimeSkillCount: Array.isArray(runtimeSkillNames) ? runtimeSkillNames.length : null,
@@ -1495,7 +1516,8 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
       partialCandidateSkillNames,
-      malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null)
+      malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null),
+      emptySetHasExplicitExclusions
     });
   }
   if (requireDecisionBindingEcho && (metadata.providerCallbackBindingEchoRequired !== true || !metadata.decisionBinding)) {
@@ -1520,7 +1542,6 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   return metadata;
 }
 
-
 /**
  * Summarize the exact candidate-set proof already enforced by
  * assertCompleteNativeDecisionSet(). This is scoped to the same-response
@@ -1533,13 +1554,25 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   if (!Array.isArray(skillNames) || !Array.isArray(dispositions)
       || skillNames.length === 0 || new Set(skillNames).size !== skillNames.length) return null;
 
-  // Disposition reports can include catalog rows outside the live me.skills
-  // inventory. Only the exact inventory names participate in this receipt.
   const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
   const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
   if (inventoryRows.some(row => !row)) return null;
   const legalRows = inventoryRows.filter(row => ['legal_candidates', 'legal_candidates_outcome_unresolved'].includes(row?.status));
   const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
+  if (legalActions.length === 0 && excludedRows.length === inventoryRows.length
+      && excludedRows.every(row => Number(row.legalActionCount || 0) === 0)) {
+    return Object.freeze({
+      status: 'complete_for_current_viewer_inventory_no_candidates',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: skillNames.length,
+      legalSkillCount: 0,
+      excludedSkillCount: excludedRows.length,
+      legalActionCount: 0,
+      evaluatedTargetEntries: 0,
+      eligibleTargetEntries: 0,
+      excludedTargetEntries: 0
+    });
+  }
   if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
 
   let candidateActionCount = 0;
@@ -1836,9 +1869,25 @@ async function runGameClientEngineTurn({
   };
   assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context, effectiveActionResolvers);
-  const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
+  const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, {
+    requireDecisionBindingEcho,
+    allowEmpty: hypothesisAnalysisProvider != null,
+    allowIncomplete: hypothesisAnalysisProvider != null
+  });
   const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
-  let decision = chooseMove({
+  const baselineCandidateSetComplete = candidateSetCoverage !== null;
+  let decision = !baselineCandidateSetComplete || legalActions.length === 0 ? {
+    selectionStatus: 'abstained_unresolved_proc_outcomes',
+    chosenAction: null,
+    chosenScore: null,
+    selectionBlockers: [{
+      code: baselineCandidateSetComplete ? 'BASELINE_CANDIDATE_SET_EMPTY' : 'BASELINE_CANDIDATE_SET_INCOMPLETE',
+      reason: baselineCandidateSetComplete
+        ? 'no own action is available in the baseline mechanics world'
+        : 'the baseline action set is not complete; per-world Native enumeration must establish each mechanics case'
+    }],
+    rankedActions: []
+  } : chooseMove({
     ...strategyOptions,
     state: { combatants: engineInput.roster },
     actorId,
@@ -1846,15 +1895,30 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  if (decision.selectionStatus === 'abstain_unresolved_action_outcomes') {
-    if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
-        || decision.selectionBlockers.length === 0) {
-      fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
-        'a Heal outcome abstention requires a null choice and explicit unresolved action blockers');
+  const explicitNoSelectionStatuses = [
+    'abstained_unresolved_proc_outcomes',
+    'abstain_unresolved_action_outcomes',
+    'abstain_incomplete_mechanic_state',
+    'abstain_incomplete_engine_input'
+  ];
+  const explicitDecisionAbstention = decision.chosenAction === null
+    && explicitNoSelectionStatuses.includes(decision.selectionStatus);
+  const noProviderReturnStatuses = [
+    'abstain_unresolved_action_outcomes',
+    'abstain_incomplete_mechanic_state',
+    'abstain_incomplete_engine_input'
+  ];
+  if (decision.chosenAction === null
+      && noProviderReturnStatuses.includes(decision.selectionStatus)
+      && hypothesisAnalysisProvider == null) {
+    if (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
+      fail('GAME_CLIENT_ENGINE_DECISION_ABSTENTION_INVALID',
+        'an explicit policy abstention requires a null choice and at least one typed blocker');
     }
-    // The current-viewer candidate set is complete, but the effect outcome is
-    // not. Preserve that receipt and return before hypothesis analysis,
-    // fingerprinting or any transport submission path.
+    // Keep every verified current-viewer candidate and its policy blocker in
+    // the read-only result. Incomplete mechanics are not converted into an
+    // arbitrary choice or a transport error; a configured hypothesis consumer
+    // may still evaluate additional bounded worlds above this boundary.
     return {
       status: 'shadow_only',
       matchId: matchIdentity.matchIdString,
@@ -1866,6 +1930,7 @@ async function runGameClientEngineTurn({
       candidateSetCoverage,
       legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
       selectionStatus: decision.selectionStatus,
+      selectionBlockers: decision.selectionBlockers,
       chosenAction: null,
       submission: {
         status: 'disabled',
@@ -1876,11 +1941,13 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  const explicitDecisionAbstention = decision.chosenAction == null
-    && decision.selectionStatus === 'abstained_unresolved_proc_outcomes';
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  let chosenFromWorldCandidateSet = false;
+  let worldCandidateActionsByExecution = new Map();
+  let worldCandidateAnalysisEnabled = false;
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
+  let hypothesisAnalysisStage = 'not_started';
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
       throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
@@ -1890,6 +1957,7 @@ async function runGameClientEngineTurn({
       // The action-turn response has already passed exact match/turn/own-actor
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
+      hypothesisAnalysisStage = 'source_projection';
       const observed = extractLiveCombatStatObservationsResearch246(payload, {
         sinceLogId,
         includeRosterState: false
@@ -1980,6 +2048,7 @@ async function runGameClientEngineTurn({
         supportObservationCount: observed.supportObservations.length,
         unmatchedLogRows: observed.logRows.filter(row => !row.hasDetails).length
       };
+      hypothesisAnalysisStage = 'hypothesis_provider';
       const hypothesisSet = await hypothesisAnalysisProvider({
         matchId: matchIdentity.matchId,
         turnNo: turn.turnNo,
@@ -1999,19 +2068,74 @@ async function runGameClientEngineTurn({
         && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
         && hypothesisSet.coverage.unmodeledMechanics.length > 0;
       if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
+        worldCandidateAnalysisEnabled = true;
+        hypothesisAnalysisStage = 'per_world_candidate_enumeration_and_scoring';
+        const baselineInventory = nativeDecisionMetadata.runtimeInventory;
+        const baselineProviderBinding = nativeDecisionMetadata.decisionBinding;
+        const perWorldCandidateProvider = ({ initialState, worldIndex }) => {
+          try {
+            hypothesisAnalysisStage = 'per_world_native_provider_invocation';
+            const worldActions = legalActionsProvider(
+              initialState, actorId, context, effectiveActionResolvers
+            );
+            hypothesisAnalysisStage = 'per_world_native_candidate_validation';
+            const worldMetadata = assertCompleteNativeDecisionSet(worldActions, actorId, {
+              requireDecisionBindingEcho,
+              allowEmpty: true
+            });
+            hypothesisAnalysisStage = 'per_world_inventory_identity_validation';
+            const worldInventory = worldMetadata.runtimeInventory;
+            const worldBinding = worldMetadata.decisionBinding;
+            const sameSkillInventory = Array.isArray(worldInventory?.skillNames)
+              && worldInventory.skillNames.length === baselineInventory.skillNames.length
+              && worldInventory.skillNames.every((name, index) => name === baselineInventory.skillNames[index]);
+            const sameInventoryProvider = Boolean(
+              baselineProviderBinding && worldBinding
+              && worldBinding.providerId === baselineProviderBinding.providerId
+              && worldBinding.providerConfigSha256 === baselineProviderBinding.providerConfigSha256
+            );
+            if (String(worldMetadata.actorId ?? '') !== String(nativeDecisionMetadata.actorId ?? '')
+                || worldInventory.mode !== baselineInventory.mode
+                || worldInventory.evidence?.complete !== true
+                || !sameSkillInventory || !sameInventoryProvider
+                || worldMetadata.providerCallbackBindingEchoRequired !== true) {
+              fail('GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
+                'a mechanics world must reuse the exact current-viewer skill inventory and provider identity');
+            }
+            hypothesisAnalysisStage = 'per_world_candidate_capture';
+            for (const action of worldActions) {
+              const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(action);
+              const prior = worldCandidateActionsByExecution.get(executionKey);
+              if (!prior) worldCandidateActionsByExecution.set(executionKey, action);
+            }
+            return { legalActions: worldActions, complete: true, metadata: worldMetadata };
+          } catch (error) {
+            return {
+              legalActions: [],
+              complete: false,
+              metadata: null,
+              reasonCode: typeof error?.code === 'string'
+                ? error.code : 'GAME_CLIENT_HYPOTHESIS_WORLD_CANDIDATE_SET_UNAVAILABLE'
+            };
+          }
+        };
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
             actorId,
             legalActions,
-            scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => hypothesisChooseMove({
+            candidateSetProvider: perWorldCandidateProvider,
+            scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => {
+              hypothesisAnalysisStage = 'world_policy_scoring';
+              return hypothesisChooseMove({
               ...strategyOptions,
               state: { combatants: initialState },
               actorId,
               legalActions: worldActions,
               actionResolvers: effectiveActionResolvers,
               hypothesisScenario: scenario
-            })
+              });
+            }
           }),
           scenarioScoreBasis: hypothesisScoreBasis
         };
@@ -2022,27 +2146,77 @@ async function runGameClientEngineTurn({
           scenarioScoreBasis: hypothesisScoreBasis,
           sourceCursorStatus: liveEventSummary.cursor.status
         };
+        hypothesisAnalysisStage = 'recommendation_binding';
         const recommendation = rankedAnalysis.recommendation;
         if (typeof recommendation.candidateHandle === 'string') {
-          const match = /^candidate:(0|[1-9][0-9]*)$/.exec(recommendation.candidateHandle);
-          const selectedIndex = match ? Number(match[1]) : -1;
-          if (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= legalActions.length) {
-            throw new TypeError('live hypothesis analysis returned a candidate handle outside the current legal set');
+          const candidateRow = rankedAnalysis.rankedCandidates.find(row =>
+            row.candidateHandle === recommendation.candidateHandle);
+          const executionKey = candidateRow?.executionKey;
+          const worldAction = typeof executionKey === 'string'
+            ? worldCandidateActionsByExecution.get(executionKey) : null;
+          if (!candidateRow || candidateRow.status !== 'ranked' || !worldAction
+              || candidateRow.contractStable !== true
+              || candidateRow.availability?.presentWorldCount !== rankedAnalysis.worldCount) {
+            throw new TypeError('live hypothesis recommendation did not resolve to one stable candidate present in every mechanics world');
           }
-          // Selection maps directly back to the already verified live array;
-          // hypothesis worlds never create or mutate a transport candidate.
-          chosen = legalActions[selectedIndex];
+          const baselineAction = legalActions.find(action =>
+            LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
+          // Execution identity is intentionally narrower than the semantic
+          // action contract. A root candidate with the same request tuple must
+          // not replace a per-world Native candidate whose cost, transitions,
+          // proc rules or parameters differ.
+          if (baselineAction
+              && LiveHypothesisDecision.candidateContractIdentity(baselineAction)
+                !== LiveHypothesisDecision.candidateContractIdentity(worldAction)) {
+            fail('GAME_CLIENT_HYPOTHESIS_BASELINE_CANDIDATE_CONTRACT_MISMATCH',
+              'the baseline action shares a transport key with the selected world candidate but has a different semantic contract');
+          }
+          // Prefer the root object only after semantic contract equality is
+          // established; otherwise only the verified world object is eligible.
+          chosen = baselineAction || worldAction;
+          chosenFromWorldCandidateSet = !baselineAction;
           decision = {
             ...decision,
             chosenAction: chosen,
             chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
               ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
+            selectionStatus: 'selected_hypothesis_world_union_candidate',
+            selectionBlockers: [],
             chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
-              ? 'live_hypothesis_conditional_modeled_world_min_score'
-              : 'live_hypothesis_robust_min_score',
+              ? 'live_hypothesis_conditional_world_union_min_score'
+              : 'live_hypothesis_world_union_robust_min_score',
+            chosenCandidateAvailability: candidateRow.availability,
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
           };
+        } else if (worldCandidateAnalysisEnabled) {
+          const preserveBaselineDiagnostic = recommendation.status
+            === 'baseline_diagnostic_only_unmodeled_mechanics';
+          if (preserveBaselineDiagnostic && chosen != null) {
+            // One unchanged baseline world is not a counterfactual choice set.
+            // Keep the independently verified baseline decision and attach
+            // the unmodelled-mechanics diagnostic without calling it robust.
+            decision = {
+              ...decision,
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          } else {
+            chosen = null;
+            decision = {
+              ...decision,
+              chosenAction: null,
+              chosenScore: null,
+              selectionStatus: 'abstain_unresolved_action_outcomes',
+              selectionBlockers: [{
+                code: 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_SELECTION_WITHHELD',
+                reason: recommendation.status
+              }],
+              chosenDecisionBasis: 'per_world_candidate_union_withheld',
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          }
         } else {
           const preserveBaselineDiagnostic = recommendation.status
             === 'baseline_diagnostic_only_unmodeled_mechanics';
@@ -2077,23 +2251,85 @@ async function runGameClientEngineTurn({
         decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
       }
     } catch (error) {
-      // Hypothesis analysis is additive. It cannot block the verified baseline
-      // decision or relax current candidate/permission/release gates.
+      // A failed per-world re-enumeration cannot silently fall back to the
+      // baseline set: doing so would discard candidate possibilities from
+      // other mechanics worlds. Keep diagnostics, but abstain for this turn.
       const coverageIncomplete = error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
       liveHypothesisAnalysisStatus = {
         status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
-        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
+        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED',
+        stage: hypothesisAnalysisStage,
       };
-      if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+      if (worldCandidateAnalysisEnabled) {
+        chosen = null;
+        decision = {
+          ...decision,
+          chosenAction: null,
+          chosenScore: null,
+          selectionStatus: 'abstain_unresolved_action_outcomes',
+          selectionBlockers: [{
+            code: 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_ANALYSIS_UNAVAILABLE',
+            reasonCode: liveHypothesisAnalysisStatus.code
+          }],
+          chosenDecisionBasis: 'per_world_candidate_union_abstained',
+          ...(liveEventSummary ? { liveHypothesisEvidence: liveEventSummary } : {})
+        };
+      } else if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
+  if (hypothesisAnalysisProvider != null && !worldCandidateAnalysisEnabled) {
+    // Hypothesis support is additive, not a bypass around incomplete Native
+    // inventory. Only an actually enumerated and validated candidate set for
+    // every mechanics world may repair an incomplete root candidate list.
+    if (legalActions.length === 0) {
+      fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+        'the current viewer has no legal candidates and no validated mechanics-world enumeration supplied one');
+    }
+    if (!baselineCandidateSetComplete) {
+      fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'the nonempty baseline action set is incomplete and no validated mechanics-world candidate enumeration repaired it');
+    }
+  }
   if (chosen == null) {
-    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
-        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
+    const allowedNoChoiceStatuses = [
+      'abstained_unresolved_proc_outcomes',
+      'abstain_unresolved_action_outcomes',
+      'abstain_incomplete_mechanic_state',
+      'abstain_incomplete_engine_input'
+    ];
+    const requiresTypedBlocker = decision.selectionStatus !== 'abstained_unresolved_proc_outcomes';
+    if (!allowedNoChoiceStatuses.includes(decision.selectionStatus)
+        || (requiresTypedBlocker
           && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
-        'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
+        'the Strategic Move policy omitted a chosen action without an explicit typed abstention');
+    }
+    if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
+      // Shadow remains the product's read-only browser state surface even
+      // when mechanics worlds withhold an action choice. Preserve the typed
+      // decision/availability diagnostics and explicit no-request outcome.
+      return {
+        status: 'shadow_only',
+        matchId: matchIdentity.matchIdString,
+        matchIdentity,
+        turnNo: turn.turnNo,
+        actorId,
+        actorBattleKey,
+        legalActionCount: legalActions.length,
+        candidateSetCoverage,
+        legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+        selectionStatus: decision.selectionStatus,
+        selectionBlockers: Array.isArray(decision.selectionBlockers) ? decision.selectionBlockers : [],
+        chosenAction: null,
+        submission: {
+          status: 'disabled',
+          code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+          requestSent: false,
+          releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+        },
+        decision
+      };
     }
     return {
       status: 'decision_abstained',
@@ -2115,12 +2351,18 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  const fingerprint = actionFingerprint(chosen);
-  const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
-  if (!candidateAction) {
-    fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_LEGAL_SET', 'Strategic Move policy output did not map exactly to one candidate from the current native legal-action set', {
-      chosenAction: chosen
-    });
+  const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(chosen);
+  const baselineCandidateAction = legalActions.find(action =>
+    LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
+  const worldCandidateAction = chosenFromWorldCandidateSet
+    ? worldCandidateActionsByExecution.get(executionKey) : null;
+  const candidateAction = baselineCandidateAction || worldCandidateAction;
+  if (!candidateAction || (!baselineCandidateAction && !chosenFromWorldCandidateSet)
+      || (chosenFromWorldCandidateSet && worldCandidateAction !== chosen)) {
+    fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_VERIFIED_WORLD_SET',
+      'Strategic Move policy output must map to the exact baseline candidate or to an action emitted by the maintained Native provider for a mechanics world', {
+        chosenAction: chosen
+      });
   }
   // Continue producing a read-only shadow decision while the release lock is
   // closed.  Do not call even a caller-supplied transport.submit(): wrappers

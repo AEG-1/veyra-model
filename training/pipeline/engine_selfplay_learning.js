@@ -91,10 +91,34 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   if (!row || row.provenance?.kind !== 'engine_self_play') fail('historical or unknown provenance cannot train the action policy','SELFPLAY_PROVENANCE_REJECTED');
   if (row.provenance?.humanActionLabels === true || row.provenance?.historicalWinnerLabel === true) fail('historical behavior/result labels are forbidden','SELFPLAY_LABEL_LEAKAGE');
   if (row.complete !== true || row.terminal !== true) fail('action-value labels require complete terminal branches','SELFPLAY_BRANCH_INCOMPLETE');
-  if (row.candidateOutcomesComplete !== true) fail('every enumerated action must have complete terminal counterfactuals','SELFPLAY_CANDIDATE_OUTCOMES_INCOMPLETE');
+  if (row.candidateOutcomesComplete !== true
+      || row.candidateOutcomeScope !== 'complete_terminal_pairs_for_emitted_candidates_only') {
+    fail('every emitted action must have complete paired terminal counterfactuals', 'SELFPLAY_CANDIDATE_OUTCOMES_INCOMPLETE');
+  }
+  const outcomeCoverage = row.candidateOutcomeCoverage;
+  if (!outcomeCoverage || outcomeCoverage.schema !== 'veyra.action_candidate_outcome_coverage.r390.v1'
+      || !Number.isSafeInteger(outcomeCoverage.enumeratedCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.scoredCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.excludedUnresolvedCandidateCount)
+      || !Number.isSafeInteger(outcomeCoverage.pairedScenarioCount)
+      || outcomeCoverage.enumeratedCandidateCount < 1
+      || outcomeCoverage.scoredCandidateCount !== row.actions?.length
+      || outcomeCoverage.excludedUnresolvedCandidateCount < 0
+      || outcomeCoverage.enumeratedCandidateCount
+        !== outcomeCoverage.scoredCandidateCount + outcomeCoverage.excludedUnresolvedCandidateCount
+      || outcomeCoverage.pairedScenarioCount < 2
+      || outcomeCoverage.emittedCandidateOutcomesComplete !== true
+      || outcomeCoverage.allEnumeratedCandidateOutcomesComplete
+        !== (outcomeCoverage.excludedUnresolvedCandidateCount === 0)
+      || outcomeCoverage.qualificationEligible !== false) {
+    fail('candidate outcome coverage receipt does not reconcile with scored and excluded actions', 'SELFPLAY_CANDIDATE_OUTCOME_COVERAGE_INVALID');
+  }
+  const expectedGlobalOptimal = outcomeCoverage.allEnumeratedCandidateOutcomesComplete
+    && row.candidateSetComplete === true;
   if (typeof row.candidateSetComplete !== 'boolean' || typeof row.candidateSetScope !== 'string' || !row.candidateSetScope.trim()
       || typeof row.globalOptimalActionLabelEligible !== 'boolean'
-      || row.globalOptimalActionLabelEligible !== row.candidateSetComplete
+      || row.globalOptimalActionLabelEligible !== expectedGlobalOptimal
+      || outcomeCoverage.globalOptimalActionLabelEligible !== expectedGlobalOptimal
       || (row.candidateSetComplete && row.candidateSetScope !== 'complete_catalog_action_set')
       || (!row.candidateSetComplete && row.candidateSetScope === 'complete_catalog_action_set')) {
     fail('candidate-set completeness metadata is missing or internally inconsistent','SELFPLAY_CANDIDATE_SET_METADATA_INVALID', {
@@ -102,8 +126,12 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
       globalOptimalActionLabelEligible: row.globalOptimalActionLabelEligible ?? null
     });
   }
-  if (candidateSetMode === 'complete_catalog_only' && row.candidateSetComplete !== true) {
-    fail('partial legal-action sets cannot generate global optimal-move training/evaluation labels','SELFPLAY_CANDIDATE_SET_INCOMPLETE', {
+  if (candidateSetMode === 'complete_catalog_only'
+      && (row.candidateSetComplete !== true
+        || outcomeCoverage.allEnumeratedCandidateOutcomesComplete !== true
+        || outcomeCoverage.excludedUnresolvedCandidateCount !== 0
+        || row.globalOptimalActionLabelEligible !== true)) {
+    fail('partial candidate sets or unresolved terminal action outcomes cannot generate global optimal-move training/evaluation labels','SELFPLAY_CANDIDATE_SET_INCOMPLETE', {
       candidateSetScope: row.candidateSetScope, unresolvedSkillNames: row.unresolvedSkillNames || [],
       unresolvedNativeActionNames: row.unresolvedNativeActionNames || [],
       partiallyRestrictedSkillNames: row.partiallyRestrictedSkillNames || []
@@ -132,6 +160,67 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   }
   const reference=[...scenarios].sort();
   if(reference.length<2) fail('at least two common random scenarios are required');
+  if (outcomeCoverage.pairedScenarioCount !== reference.length) {
+    fail('candidate outcome coverage paired-scenario count does not match emitted action scenarios',
+      'SELFPLAY_CANDIDATE_OUTCOME_COVERAGE_INVALID');
+  }
+  const excludedOutcomes = row.excludedCandidateOutcomes;
+  if (!Array.isArray(excludedOutcomes)
+      || excludedOutcomes.length !== outcomeCoverage.excludedUnresolvedCandidateCount) {
+    fail('excluded candidate outcome records do not match the coverage receipt count',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
+  const scoredActionIds = new Set(row.actions.map(action => action.actionId));
+  const excludedActionIds = new Set();
+  // One branch identity belongs to exactly one candidate/scenario comparison,
+  // whether its outcome was scored or explicitly excluded.
+  const branchIds = new Set();
+  for (const excluded of excludedOutcomes) {
+    if (!excluded || Object.keys(excluded).sort().join('|')
+          !== 'actionId|reasonCode|skillName|status|unresolvedScenarioIds'
+        || typeof excluded.actionId !== 'string' || !excluded.actionId.trim()
+        || !(excluded.skillName === null
+          || (typeof excluded.skillName === 'string' && excluded.skillName.trim()))
+        || excluded.status !== 'excluded_unresolved_terminal_outcome'
+        || excluded.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+        || scoredActionIds.has(excluded.actionId) || excludedActionIds.has(excluded.actionId)
+        || !Array.isArray(excluded.unresolvedScenarioIds)
+        || excluded.unresolvedScenarioIds.length === 0
+        || excluded.unresolvedScenarioIds.length > reference.length) {
+      fail('excluded candidate outcome record is malformed, duplicated, incomplete, or overlaps a scored action',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    excludedActionIds.add(excluded.actionId);
+    const unresolvedIds = new Set();
+    for (const entry of excluded.unresolvedScenarioIds) {
+      if (!entry || Object.keys(entry).sort().join('|')
+            !== 'branchId|draw|finalStateSha256|outcomeKnown|reasonCode|scenarioId|terminalEventId|terminalEventType|winnerSide'
+          || typeof entry.scenarioId !== 'string' || !reference.includes(entry.scenarioId)
+          || entry.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+          || typeof entry.branchId !== 'string' || !entry.branchId.trim()
+          || entry.terminalEventId !== entry.branchId + ':terminal'
+          || !/^[a-f0-9]{64}$/i.test(entry.finalStateSha256 || '')
+          || entry.terminalEventType !== 'terminal'
+          || entry.outcomeKnown !== false
+          || entry.winnerSide !== null
+          || entry.draw !== null
+          || branchIds.has(entry.branchId)
+          || unresolvedIds.has(entry.scenarioId)) {
+        fail('excluded candidate outcome lacks a unique branch-bound terminal event and explicit unknown outcome receipt',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      branchIds.add(entry.branchId);
+      unresolvedIds.add(entry.scenarioId);
+    }
+  }
+  if (excludedOutcomes.length > 0
+      && (row.globalOptimalActionLabelEligible !== false
+        || outcomeCoverage.globalOptimalActionLabelEligible !== false
+        || outcomeCoverage.allEnumeratedCandidateOutcomesComplete !== false
+        || outcomeCoverage.qualificationEligible !== false)) {
+    fail('rows with excluded candidate outcomes cannot carry global-optimal or qualification eligibility',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
   if(!Array.isArray(row.sourceScenarioProvenance)||row.sourceScenarioProvenance.length!==reference.length) fail('source scenario provenance must cover every paired scenario');
   const provenanceIds=new Set();
   for(const source of row.sourceScenarioProvenance){
@@ -141,6 +230,127 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     provenanceIds.add(source.scenarioId);
   }
   if(stable([...provenanceIds].sort())!==stable(reference)) fail('source scenario provenance does not match the paired outcome scenarios');
+
+  // Reconcile every enumerated candidate/scenario comparison exactly once:
+  // either a matched terminal branch or an explicit unresolved receipt. An
+  // excluded candidate may still have independently matched sibling scenarios.
+  const terminalAudit = row.terminalUtilityEvaluatorAgreement;
+  const branchAudits = terminalAudit?.branchAudits;
+  const expectedComparisonCount = outcomeCoverage.enumeratedCandidateCount
+    * outcomeCoverage.pairedScenarioCount;
+  const unresolvedScenarioCount = excludedOutcomes.reduce(
+    (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
+  const enumeratedActionIds = new Set([...scoredActionIds, ...excludedActionIds]);
+  if (excludedOutcomes.length > 0) {
+    const candidateIdentities = row.enumeratedCandidateIdentities;
+    if (!Array.isArray(candidateIdentities)
+        || candidateIdentities.length !== outcomeCoverage.enumeratedCandidateCount) {
+      fail('excluded candidate outcomes require the exact enumerated candidate identity manifest',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    const identityByActionId = new Map();
+    for (const identity of candidateIdentities) {
+      if (!identity || Object.keys(identity).sort().join('|') !== 'actionId|skillName'
+          || typeof identity.actionId !== 'string' || !identity.actionId.trim()
+          || !(identity.skillName === null
+            || (typeof identity.skillName === 'string' && identity.skillName.trim()))
+          || identityByActionId.has(identity.actionId)) {
+        fail('enumerated candidate identity manifest is malformed or contains duplicate action IDs',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      identityByActionId.set(identity.actionId, identity.skillName);
+    }
+    if (identityByActionId.size !== enumeratedActionIds.size
+        || [...identityByActionId.keys()].some(actionId => !enumeratedActionIds.has(actionId))) {
+      fail('scored and excluded candidate IDs do not exactly partition the enumerated candidate identity manifest',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    for (const excluded of excludedOutcomes) {
+      if (identityByActionId.get(excluded.actionId) !== excluded.skillName) {
+        fail('excluded candidate skill name does not match its enumerated source candidate identity',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+    }
+  }
+  if (!terminalAudit || terminalAudit.schema !== 'veyra.action_terminal_utility_agreement.r390.v1'
+      || !Array.isArray(branchAudits)
+      || terminalAudit.expectedComparisonCount !== expectedComparisonCount
+      || terminalAudit.comparisonsAttempted !== expectedComparisonCount
+      || terminalAudit.rejectedCount !== 0
+      || terminalAudit.unresolvedCount !== unresolvedScenarioCount
+      || terminalAudit.matchedCount !== branchAudits.length
+      || terminalAudit.comparedBranchCount !== branchAudits.length
+      || terminalAudit.matchedCount + terminalAudit.rejectedCount + terminalAudit.unresolvedCount
+        !== terminalAudit.comparisonsAttempted
+      || terminalAudit.allBranchesAgree !== (unresolvedScenarioCount === 0)
+      || terminalAudit.disposition !== (unresolvedScenarioCount > 0
+        ? 'scoreable_candidate_subset_only_unresolved_candidates_excluded'
+        : 'all_candidate_seed_branches_matched')
+      || enumeratedActionIds.size !== outcomeCoverage.enumeratedCandidateCount) {
+    fail('terminal utility audit does not reconcile scored, excluded and paired outcomes',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
+  const expectedPrimaryEvaluator = { id: 'r173-terminal-predicate-winner-map', version: '1' };
+  const expectedIndependentEvaluator = { id: 'r273-final-roster-survivor-recount', version: '1' };
+  if (stable(terminalAudit.primaryEvaluator) !== stable(expectedPrimaryEvaluator)
+      || stable(terminalAudit.independentEvaluator) !== stable(expectedIndependentEvaluator)) {
+    fail('terminal utility audit evaluator identities do not match the registered independent evaluators',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
+  const outcomePairs = new Set();
+  const branchAuditKeys = [
+    'actionId', 'agreement', 'branchId', 'finalStateSha256', 'terminalEventId',
+    'independentUtility', 'independentWinnerSide', 'primaryDraw',
+    'primaryOutcomeKnown', 'primaryUtility', 'primaryWinnerSide', 'scenarioId'
+  ].sort();
+  const winnerSides = new Set(['ally', 'enemy', 'draw']);
+  const validUtility = value => Number.isFinite(value)
+    && (value === 0 || value === 0.5 || value === 1);
+  for (const auditRow of branchAudits) {
+    if (!auditRow || Object.keys(auditRow).sort().join('|') !== branchAuditKeys.slice().sort().join('|')
+        || typeof auditRow.actionId !== 'string' || !enumeratedActionIds.has(auditRow.actionId)
+        || typeof auditRow.scenarioId !== 'string' || !reference.includes(auditRow.scenarioId)
+        || typeof auditRow.branchId !== 'string' || !auditRow.branchId.trim()
+        || auditRow.terminalEventId !== auditRow.branchId + ':terminal'
+        || branchIds.has(auditRow.branchId)
+        || !/^[a-f0-9]{64}$/i.test(auditRow.finalStateSha256 || '')
+        || !winnerSides.has(auditRow.primaryWinnerSide)
+        || !winnerSides.has(auditRow.independentWinnerSide)
+        || auditRow.primaryOutcomeKnown !== true
+        || typeof auditRow.primaryDraw !== 'boolean'
+        || auditRow.primaryDraw !== (auditRow.primaryWinnerSide === 'draw')
+        || auditRow.independentWinnerSide !== auditRow.primaryWinnerSide
+        || !validUtility(auditRow.primaryUtility)
+        || !validUtility(auditRow.independentUtility)
+        || auditRow.independentUtility !== auditRow.primaryUtility
+        || (auditRow.primaryWinnerSide === 'draw' && auditRow.primaryUtility !== 0.5)
+        || (auditRow.primaryWinnerSide !== 'draw' && ![0, 1].includes(auditRow.primaryUtility))
+        || auditRow.agreement !== true) {
+      fail('matched terminal branch audit is malformed, unbound, or disagrees across evaluators',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    branchIds.add(auditRow.branchId);
+    const pair = JSON.stringify([auditRow.actionId, auditRow.scenarioId]);
+    if (outcomePairs.has(pair)) {
+      fail('matched terminal branch audit duplicates a candidate/scenario comparison',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    outcomePairs.add(pair);
+  }
+  for (const excluded of excludedOutcomes) {
+    for (const entry of excluded.unresolvedScenarioIds) {
+      const pair = JSON.stringify([excluded.actionId, entry.scenarioId]);
+      if (outcomePairs.has(pair)) {
+        fail('a candidate/scenario comparison cannot be both matched and unresolved',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      outcomePairs.add(pair);
+    }
+  }
+  if (outcomePairs.size !== expectedComparisonCount) {
+    fail('terminal branch audits and unresolved receipts do not cover every candidate/scenario pair',
+      'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+  }
   for(const a of row.actions) {
     const got=a.scenarioUtilities.map(x=>x.scenarioId).sort();
     if(stable(got)!==stable(reference)) fail('candidate actions must share identical paired scenarios');
@@ -197,6 +407,11 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   if(typeof policyVersion!=='string'||!policyVersion) fail('frozen continuation policyVersion is required');
   if(typeof continuationPolicyId!=='string'||!continuationPolicyId.trim()) fail('continuationPolicyId is required');
   if(!/^[a-f0-9]{64}$/i.test(continuationPolicyConfigSha256||'')) fail('continuationPolicyConfigSha256 must be SHA-256');
+  // Run the aggregate n*(n-1)/2 budget preflight before row-level receipt
+  // validation and before X/Y, gradient buffers or pairwise-comparison objects
+  // are allocated. This keeps the hard compute ceiling authoritative even when
+  // an oversized caller also supplies malformed or incomplete rows.
+  const rankingPairBudget = preflightActionValueRankingBudget(rows, rankingTrainerOptions);
   const simulatorVersions = new Set();
   for(const row of rows){
     validateActionState(row,featureNames,candidateSetMode);
@@ -205,9 +420,6 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
     if(row.continuationPolicyConfigSha256!==continuationPolicyConfigSha256) fail('action rows mix continuation policy configs');
     simulatorVersions.add(row.simulatorVersion);
   }
-  // The conservative n*(n-1)/2 preflight happens before X/Y, gradient
-  // buffers or the pairwise-comparison objects are allocated.
-  const rankingPairBudget = preflightActionValueRankingBudget(rows, rankingTrainerOptions);
   if(simulatorVersions.size!==1) fail('action rows mix simulator versions');
   const trainingInitialStateClusters=[...new Set(rows.map(row=>row.initialStateCluster))].sort();
   if(trainingInitialStateClusters.length<5) fail('action-value training requires at least five independent initial-state clusters');
@@ -265,10 +477,18 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   const trainingRowsSha256=digest(rows);
   const candidateSetScopeCounts = Object.fromEntries([...rows.reduce((map,row) => map.set(row.candidateSetScope,(map.get(row.candidateSetScope)||0)+1),new Map()).entries()].sort((a,b)=>a[0].localeCompare(b[0])));
   const incompleteCandidateSetRowCount = rows.filter(row => row.candidateSetComplete !== true).length;
-  const globalOptimalActionLabels = incompleteCandidateSetRowCount === 0;
-  const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only' && globalOptimalActionLabels;
+  const incompleteCandidateOutcomeRowCount = rows.filter(row =>
+    row.candidateOutcomeCoverage?.allEnumeratedCandidateOutcomesComplete !== true).length;
+  const excludedCandidateOutcomeCount = rows.reduce((sum, row) =>
+    sum + row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount, 0);
+  const globalOptimalActionLabels = rows.every(row => row.globalOptimalActionLabelEligible === true);
+  const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only'
+    && incompleteCandidateSetRowCount === 0 && incompleteCandidateOutcomeRowCount === 0
+    && excludedCandidateOutcomeCount === 0 && globalOptimalActionLabels;
   const modelCore={policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames,coefficients,rankingCoefficients,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,
+    incompleteCandidateOutcomeRowCount,excludedCandidateOutcomeCount,
+    globalOptimalActionLabels,candidateSetQualificationEligible,
     trainerOptions: { lambda: trainerOptions.lambda },
     rankingObjective: ACTION_VALUE_RANKING_OBJECTIVE,
     trainingPairComparisonCount: comparisons.length,
@@ -286,7 +506,9 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
       uninformativePairComparisonCount
     }),
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,
+    incompleteCandidateOutcomeRowCount,excludedCandidateOutcomeCount,
+    globalOptimalActionLabels,candidateSetQualificationEligible,
     trainerOptions,rankingTrainerOptions,modelSha256:digest(modelCore)});
 }
 function validateActionValueRankingTrainerOptions(value) {
@@ -327,13 +549,35 @@ function validateActionValueTrainerOptions(value) {
 
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
+  // Retain inference compatibility for historical ActionValue model
+  // artifacts created before candidate-outcome subset accounting was added.
+  // New trained models always carry both counters; partial presence is invalid.
+  const hasOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) && Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const hasPartialOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) !== Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const incompleteCandidateOutcomeRowCount = hasOutcomeCoverageCounts
+    ? model.incompleteCandidateOutcomeRowCount : 0;
+  const excludedCandidateOutcomeCount = hasOutcomeCoverageCounts
+    ? model.excludedCandidateOutcomeCount : 0;
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
       || !model.candidateSetScopeCounts || typeof model.candidateSetScopeCounts !== 'object'
       || !Number.isInteger(model.incompleteCandidateSetRowCount) || model.incompleteCandidateSetRowCount < 0
+      || hasPartialOutcomeCoverageCounts
+      || !Number.isInteger(incompleteCandidateOutcomeRowCount) || incompleteCandidateOutcomeRowCount < 0
+      || !Number.isInteger(excludedCandidateOutcomeCount) || excludedCandidateOutcomeCount < 0
       || typeof model.globalOptimalActionLabels !== 'boolean'
       || typeof model.candidateSetQualificationEligible !== 'boolean'
-      || model.globalOptimalActionLabels !== (model.incompleteCandidateSetRowCount === 0)
-      || model.candidateSetQualificationEligible !== (model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels)) {
+      || model.globalOptimalActionLabels !== (
+        model.incompleteCandidateSetRowCount === 0
+        && incompleteCandidateOutcomeRowCount === 0
+        && excludedCandidateOutcomeCount === 0
+      )
+      || model.candidateSetQualificationEligible !== (
+        model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels
+      )) {
     fail('action-value model candidate-set qualification metadata is invalid','SELFPLAY_MODEL_CANDIDATE_SET_METADATA_INVALID');
   }
   if(typeof model.policyVersion!=='string'||!model.policyVersion||typeof model.continuationPolicyId!=='string'||!model.continuationPolicyId
@@ -407,6 +651,10 @@ function validateActionValueModel(model) {
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     candidateSetMode:model.candidateSetMode,candidateSetScopeCounts:model.candidateSetScopeCounts,incompleteCandidateSetRowCount:model.incompleteCandidateSetRowCount,
     globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible,
+    ...(hasOutcomeCoverageCounts ? {
+      incompleteCandidateOutcomeRowCount,
+      excludedCandidateOutcomeCount
+    } : {}),
     ...(trainerOptions ? { trainerOptions } : {}),
     ...(rankingTrainerOptions ? {
       rankingObjective: model.rankingObjective,

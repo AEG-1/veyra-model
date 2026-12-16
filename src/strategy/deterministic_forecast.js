@@ -3,34 +3,166 @@
 
 // Deterministic-first action preview. Strategic selection is implemented in
 // strategic_policy.js; this module remains the single-action mechanics primitive.
-const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig } = __require("src/core/engine.js");
+const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
 
 const REQUIRED_UNIT_FIELDS = Object.freeze([
-  'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource', 'chaosMarks',
+  'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
+const REQUIRED_MECHANIC_STATE_FIELDS = Object.freeze([
+  'chaosMarks', 'stunTurns', 'burnTurns',
+  'burnDamagePenaltyActive', 'burnActionPending'
+]);
+const MECHANIC_STATE_TYPES = Object.freeze({
+  chaosMarks: 'nonnegative_safe_integer',
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean'
+});
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function deterministicMechanicStateFailure(unit, label, field, reason) {
+  const error = new TypeError(`${label}.${field} is not a valid deterministic mechanic-state input`);
+  error.code = field === 'chaosMarks'
+    ? 'STRATEGY_CHAOS_MARK_STATE_INVALID' : 'STRATEGY_MECHANIC_STATE_INVALID';
+  let unitId = null;
+  try {
+    const idDescriptor = unit && typeof unit === 'object'
+      ? Object.getOwnPropertyDescriptor(unit, 'id') : null;
+    if (idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+        && typeof idDescriptor.value === 'string') unitId = idDescriptor.value;
+  } catch (_reflectionError) {
+    unitId = null;
+  }
+  error.unitId = unitId;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function readDeterministicSourceFieldState(unit, label, field) {
+  let sidecarDescriptor;
+  try {
+    sidecarDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_reflection_failure');
+  }
+  if (!sidecarDescriptor) return null;
+  if (!Object.prototype.hasOwnProperty.call(sidecarDescriptor, 'value')) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_accessor');
+  }
+  const sidecar = sidecarDescriptor.value;
+  let array;
+  let prototype;
+  try {
+    array = Array.isArray(sidecar);
+    prototype = sidecar && typeof sidecar === 'object' ? Object.getPrototypeOf(sidecar) : null;
+  } catch (_reflectionError) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_reflection_failure');
+  }
+  if (!sidecar || typeof sidecar !== 'object' || array
+      || (prototype !== Object.prototype && prototype !== null)) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_map_invalid');
+  }
+  let stateDescriptor;
+  try {
+    stateDescriptor = Object.getOwnPropertyDescriptor(sidecar, field);
+  } catch (_reflectionError) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_reflection_failure');
+  }
+  if (!stateDescriptor) {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_missing');
+  }
+  if (!Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+      || typeof stateDescriptor.value !== 'string') {
+    deterministicMechanicStateFailure(unit, label, field, 'source_state_accessor_or_invalid');
+  }
+  return stateDescriptor.value;
+}
+
+function validateDeterministicMechanicState(unit, label) {
+  const values = Object.create(null);
+  for (const field of REQUIRED_MECHANIC_STATE_FIELDS) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      deterministicMechanicStateFailure(unit, label, field, 'reflection_failure');
+    }
+    if (!descriptor) {
+      let inherited = false;
+      try {
+        let prototype = Object.getPrototypeOf(unit);
+        const seen = new Set([unit]);
+        for (let depth = 0; prototype !== null; depth += 1) {
+          if (depth >= 64 || seen.has(prototype)) {
+            deterministicMechanicStateFailure(unit, label, field, 'prototype_cycle_or_depth_limit');
+          }
+          seen.add(prototype);
+          const row = Object.getOwnPropertyDescriptor(prototype, field);
+          if (row) { inherited = true; break; }
+          prototype = Object.getPrototypeOf(prototype);
+        }
+      } catch (_reflectionError) {
+        deterministicMechanicStateFailure(unit, label, field, 'reflection_failure');
+      }
+      deterministicMechanicStateFailure(unit, label, field, inherited ? 'inherited' : 'absent');
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      deterministicMechanicStateFailure(unit, label, field, 'accessor');
+    }
+    const value = descriptor.value;
+    values[field] = value;
+    const valueType = MECHANIC_STATE_TYPES[field];
+    const valid = valueType === 'boolean'
+      ? typeof value === 'boolean'
+      : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (!valid) {
+      deterministicMechanicStateFailure(unit, label, field,
+        valueType === 'boolean' ? 'invalid_boolean' : 'invalid_nonnegative_safe_integer');
+    }
+    const sourceFieldState = readDeterministicSourceFieldState(unit, label, field);
+    if (sourceFieldState !== null) {
+      const expected = valueType === 'boolean'
+        ? value ? 'boolean_true' : 'boolean_false'
+        : value === 0 ? 'number_zero' : 'number_positive';
+      if (sourceFieldState !== expected) {
+        deterministicMechanicStateFailure(unit, label, field, 'source_state_value_mismatch');
+      }
+    }
+  }
+
+  // Burn's action-phase snapshot can represent either the one-turn active
+  // final tick or the explicit terminal-action tuple retained by R246.
+  // Cleansing may leave a positive clock with both penalty latches false.
+  const burnTurns = values.burnTurns;
+  const burnPenaltyActive = values.burnDamagePenaltyActive;
+  const burnActionPending = values.burnActionPending;
+  if (burnTurns === 0 && burnPenaltyActive === true) {
+    deterministicMechanicStateFailure(unit, label, 'burnDamagePenaltyActive',
+      'inconsistent_burn_lifecycle_tuple');
+  }
+  const validPendingBurnTuple = (burnTurns === 0 && burnPenaltyActive === false)
+    || (burnTurns === 1 && burnPenaltyActive === true);
+  if (burnActionPending === true && !validPendingBurnTuple) {
+    deterministicMechanicStateFailure(unit, label, 'burnActionPending',
+      'inconsistent_burn_lifecycle_tuple');
+  }
 }
 
 function validateUnit(unit, label) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`${label} must be a combatant object`);
   }
-  if (!Object.prototype.hasOwnProperty.call(unit, 'chaosMarks')
-      || typeof unit.chaosMarks !== 'number' || !Number.isSafeInteger(unit.chaosMarks)
-      || unit.chaosMarks < 0) {
-    const error = new TypeError(`${label}.chaosMarks must be an explicit nonnegative safe integer`);
-    error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
-    error.unitId = unit.id == null ? null : String(unit.id);
-    error.value = unit.chaosMarks;
-    throw error;
-  }
+  validateDeterministicMechanicState(unit, label);
   const missing = REQUIRED_UNIT_FIELDS.filter(key => {
     if (key === 'id' || key === 'side' || key === 'class') {
       return unit[key] == null || String(unit[key]).trim() === '';
@@ -64,7 +196,7 @@ function cloneRosterGraph({ attacker, defender, combatants }) {
   if (!originals.includes(defender)) originals.push(defender);
 
   // Map by object identity, not ID: repeated IDs must not silently merge units.
-  const copies = originals.map(unit => structuredClone(unit));
+  const copies = cloneCombatantSnapshot(originals);
   const byOriginal = new Map(originals.map((unit, index) => [unit, copies[index]]));
   const attackerCopy = byOriginal.get(attacker);
   const defenderCopy = byOriginal.get(defender);
@@ -151,7 +283,8 @@ function resolveDeterministicAttackPreview({
   combatants = null,
   resourceTransition = null,
   riderOutcomes = {},
-  eventKey = 'deterministic-preview'
+  eventKey = 'deterministic-preview',
+  aegisOverkillPolicy = null
 }) {
   validateUnit(attacker, 'attacker');
   validateUnit(defender, 'defender');
@@ -181,12 +314,7 @@ function resolveDeterministicAttackPreview({
   }
   const effectiveLuck = effectiveLuckInputs(attacker, defender, sk);
   validateProbability(effectiveLuck.defenderEvadeChanceEffective, 'effective defender evade chance');
-  const graph = cloneRosterGraph({ attacker, defender, combatants });
-  // The deterministic engine mutates combatants as it applies one action. Work
-  // exclusively on clones so callers can safely evaluate many alternatives.
-  graph.attacker.critChance = 0;
-  graph.defender.retaliationCritChance = 0;
-  graph.defender.evadeChance = 0;
+  let graph;
 
   const deterministicProcs = [];
   const engineResolutionProcs = [];
@@ -214,21 +342,67 @@ function resolveDeterministicAttackPreview({
     }
   }
 
-  const result = resolveAttack({
-    attacker: graph.attacker,
-    defender: graph.defender,
-    skill: sk,
-    turnBonus,
-    rng: new RandomStream(0),
-    eventKey,
-    modifiers,
-    procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
-    combatants: graph.combatants,
-    resourceTransition,
-    riderOutcomes
-  });
-
   const forcedCrit = Boolean((sk.riders || {}).forceCrit);
+  let result;
+  try {
+    // Keep snapshot construction inside the same typed-unavailable boundary as
+    // the Engine call. A Proxy can fail before resolveAttack is reached.
+    graph = cloneRosterGraph({ attacker, defender, combatants });
+    // The deterministic engine mutates combatants as it applies one action.
+    // Work exclusively on clones so callers can safely evaluate many alternatives.
+    graph.attacker.critChance = 0;
+    graph.defender.retaliationCritChance = 0;
+    graph.defender.evadeChance = 0;
+    result = resolveAttack({
+      attacker: graph.attacker,
+      defender: graph.defender,
+      skill: sk,
+      turnBonus,
+      rng: new RandomStream(0),
+      eventKey,
+      modifiers,
+      procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
+      combatants: graph.combatants,
+      resourceTransition,
+      riderOutcomes,
+      aegisOverkillPolicy
+    });
+  
+  } catch (error) {
+    if (error?.code !== 'STRATEGY_STUN_STATUS_STATE_INVALID') throw error;
+    const unitRole = error.unitRole === 'attacker' ? 'attacker' : 'defender';
+    return {
+      task: 'deterministic_attack_preview',
+      modelVersion: 'deterministic_attack_preview_v1',
+      status: 'unavailable',
+      reasonCode: 'stun_status_state_unknown',
+      unresolvedInputs: [unitRole + '.stunTurns'],
+      inputValidation: {
+        status: 'unavailable',
+        code: error.code,
+        field: error.field || 'stunTurns',
+        reason: error.reason || 'unknown',
+        unitRole
+      },
+      scope: Array.isArray(combatants) ? 'caller_supplied_roster' : 'attacker_defender_pair_only',
+      deterministic: {
+        status: 'unavailable',
+        rankingEligible: false,
+        criticalRandomnessDisabled: !forcedCrit,
+        forcedCriticalIsSkillDeterministic: forcedCrit,
+        retaliationCriticalRandomnessDisabled: true,
+        evasionRandomnessDisabled: true,
+        appliedProcNames: deterministicProcs.map(proc => proc.name),
+        engineResolutionProcNames: engineResolutionProcs.map(proc => proc.name),
+        deferredProcs
+      },
+      luckInputs: { ...effectiveLuck, deferredProcs },
+      selectedAction: { attackerId: attacker.id, defenderId: defender.id, skill: sk.name, turnBonus },
+      result: null,
+      afterState: null
+    };
+  }
+
   return {
     task: 'deterministic_attack_preview',
     modelVersion: 'deterministic_attack_preview_v1',
@@ -257,7 +431,7 @@ function resolveDeterministicAttackPreview({
 }
 
 /** Evaluate supplied skill/target alternatives using only deterministic action resolution. */
-function evaluateDeterministicAttackOptions({ attacker, targets, skills, combatants = null, turnBonus = 1, modifiers = {}, procConfig = [], resourceTransition = null, riderOutcomes = {} }) {
+function evaluateDeterministicAttackOptions({ attacker, targets, skills, combatants = null, turnBonus = 1, modifiers = {}, procConfig = [], resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   if (!Array.isArray(targets) || targets.length === 0) throw new TypeError('targets must be a nonempty array');
   if (!Array.isArray(skills) || skills.length === 0) throw new TypeError('skills must be a nonempty array');
   const options = [];
@@ -265,8 +439,27 @@ function evaluateDeterministicAttackOptions({ attacker, targets, skills, combata
     for (const skillInput of skills) {
       const skill = typeof skillInput === 'string' ? { name: skillInput } : skillInput;
       const preview = resolveDeterministicAttackPreview({
-        attacker, defender: target, skill, combatants, turnBonus, modifiers, procConfig, resourceTransition, riderOutcomes
+        attacker, defender: target, skill, combatants, turnBonus, modifiers, procConfig, resourceTransition, riderOutcomes,
+        aegisOverkillPolicy
       });
+      if (preview.status === 'unavailable') {
+        options.push({
+          skill: preview.selectedAction.skill,
+          targetId: target.id,
+          targetSide: target.side,
+          status: 'unavailable',
+          reasonCode: preview.reasonCode,
+          unresolvedInputs: preview.unresolvedInputs.slice(),
+          deterministicTargetDamage: null,
+          deterministicRetaliationDamage: null,
+          targetHPAfter: null,
+          attackerHPAfter: null,
+          targetShieldAfter: null,
+          attackerShieldAfter: null,
+          preview
+        });
+        continue;
+      }
       options.push({
         skill: preview.selectedAction.skill,
         targetId: target.id,
@@ -286,6 +479,7 @@ function evaluateDeterministicAttackOptions({ attacker, targets, skills, combata
 
 module.exports = {
   REQUIRED_UNIT_FIELDS,
+  REQUIRED_MECHANIC_STATE_FIELDS,
   resolveDeterministicAttackPreview,
   evaluateDeterministicAttackOptions
 };

@@ -19,13 +19,35 @@ function finiteVector(v, names, label) {
 
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
+  // Older v6 artifacts predate per-candidate terminal-outcome coverage. Keep
+  // their original metadata/digest contract; new trainer outputs bind both
+  // counters. A half-present pair is always malformed.
+  const hasOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) && Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const hasPartialOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
+    model, 'incompleteCandidateOutcomeRowCount'
+  ) !== Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const incompleteCandidateOutcomeRowCount = hasOutcomeCoverageCounts
+    ? model.incompleteCandidateOutcomeRowCount : 0;
+  const excludedCandidateOutcomeCount = hasOutcomeCoverageCounts
+    ? model.excludedCandidateOutcomeCount : 0;
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
       || !model.candidateSetScopeCounts || typeof model.candidateSetScopeCounts !== 'object'
       || !Number.isInteger(model.incompleteCandidateSetRowCount) || model.incompleteCandidateSetRowCount < 0
+      || hasPartialOutcomeCoverageCounts
+      || !Number.isInteger(incompleteCandidateOutcomeRowCount) || incompleteCandidateOutcomeRowCount < 0
+      || !Number.isInteger(excludedCandidateOutcomeCount) || excludedCandidateOutcomeCount < 0
       || typeof model.globalOptimalActionLabels !== 'boolean'
       || typeof model.candidateSetQualificationEligible !== 'boolean'
-      || model.globalOptimalActionLabels !== (model.incompleteCandidateSetRowCount === 0)
-      || model.candidateSetQualificationEligible !== (model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels)) {
+      || model.globalOptimalActionLabels !== (
+        model.incompleteCandidateSetRowCount === 0
+        && incompleteCandidateOutcomeRowCount === 0
+        && excludedCandidateOutcomeCount === 0
+      )
+      || model.candidateSetQualificationEligible !== (
+        model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels
+      )) {
     fail('action-value model candidate-set qualification metadata is invalid','SELFPLAY_MODEL_CANDIDATE_SET_METADATA_INVALID');
   }
   if(typeof model.policyVersion!=='string'||!model.policyVersion||typeof model.continuationPolicyId!=='string'||!model.continuationPolicyId
@@ -47,7 +69,11 @@ function validateActionValueModel(model) {
     coefficients:model.coefficients,rankingCoefficients:model.rankingCoefficients,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     candidateSetMode:model.candidateSetMode,candidateSetScopeCounts:model.candidateSetScopeCounts,incompleteCandidateSetRowCount:model.incompleteCandidateSetRowCount,
-    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible};
+    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible,
+    ...(hasOutcomeCoverageCounts ? {
+      incompleteCandidateOutcomeRowCount,
+      excludedCandidateOutcomeCount
+    } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||sha256Hex(core)!==model.modelSha256)fail('action-value model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }

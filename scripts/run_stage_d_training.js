@@ -49,6 +49,16 @@ function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
 function digest(value) {
   return crypto.createHash('sha256').update(stable(value), 'utf8').digest('hex');
 }
+function sealTrainingReceipt(receiptCore) {
+  // The stored artifact is JSON. Use the same canonical digest as the
+  // R494 consumer so omitted undefined object fields and null array slots
+  // reproduce after JSON.stringify/parse instead of hashing pre-serialization
+  // JavaScript-only values.
+  return {
+    ...receiptCore,
+    receiptSha256: trainingModules().Learning.digest(receiptCore)
+  };
+}
 function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -60,6 +70,76 @@ function stable(value) {
 function safeCode(error, fallback = 'STAGE_D_TRAINING_ERROR') {
   return typeof error?.code === 'string' && /^[A-Z0-9_]{1,100}$/.test(error.code)
     ? error.code : fallback;
+}
+
+function readOwnReceiptDataField(record, key) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { present: false };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { present: false };
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: false };
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function projectTerminalBlockerDiagnostic(value) {
+  const schema = readOwnReceiptDataField(value, 'schema');
+  const disposition = readOwnReceiptDataField(value, 'disposition');
+  const outcomeEntry = readOwnReceiptDataField(value, 'outcome');
+  if (!schema.present || schema.value !== 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1'
+      || !disposition.present || disposition.value !== 'unknown_terminal_outcome_not_scored'
+      || !outcomeEntry.present) return null;
+  const winnerSide = readOwnReceiptDataField(outcomeEntry.value, 'winnerSide');
+  const draw = readOwnReceiptDataField(outcomeEntry.value, 'draw');
+  const outcomeKnown = readOwnReceiptDataField(outcomeEntry.value, 'outcomeKnown');
+  if (!winnerSide.present || winnerSide.value !== null
+      || !draw.present || draw.value !== null
+      || !outcomeKnown.present || outcomeKnown.value !== false) return null;
+
+  const projected = {
+    schema: schema.value,
+    disposition: disposition.value,
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false }
+  };
+  const reason = readOwnReceiptDataField(value, 'terminalReason');
+  if (reason.present && typeof reason.value === 'string'
+      && reason.value.length > 0 && reason.value.length <= 128) {
+    projected.terminalReason = reason.value;
+  }
+  const actionCount = readOwnReceiptDataField(value, 'actionCount');
+  if (actionCount.present && Number.isSafeInteger(actionCount.value) && actionCount.value >= 0) {
+    projected.actionCount = actionCount.value;
+  }
+  const aliveEntry = readOwnReceiptDataField(value, 'aliveBySide');
+  if (aliveEntry.present) {
+    const ally = readOwnReceiptDataField(aliveEntry.value, 'ally');
+    const enemy = readOwnReceiptDataField(aliveEntry.value, 'enemy');
+    if (ally.present && enemy.present
+        && Number.isSafeInteger(ally.value) && ally.value >= 0
+        && Number.isSafeInteger(enemy.value) && enemy.value >= 0) {
+      projected.aliveBySide = { ally: ally.value, enemy: enemy.value };
+    }
+  }
+  return projected;
+}
+
+function projectSelfPlayBlockedMatch(row) {
+  const projected = {
+    scenarioId: row.scenarioId,
+    initialStateCluster: row.initialStateCluster,
+    code: safeCode(row, 'SELFPLAY_BLOCKED'),
+    message: String(row.message || '').slice(0, 400)
+  };
+  const diagnosticEntry = readOwnReceiptDataField(row, 'terminalDiagnostic');
+  if (diagnosticEntry.present) {
+    const diagnostic = projectTerminalBlockerDiagnostic(diagnosticEntry.value);
+    if (diagnostic) projected.terminalDiagnostic = diagnostic;
+  }
+  return projected;
 }
 function policyIdentity(policy) {
   return {
@@ -901,7 +981,7 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
         expected.skillName === 'Aegis Intervention'
           ? { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' }
           : (expected.skillName === 'Heal' || expected.descriptorKind === 'heal')
-            ? { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' }
+            ? { disposition: 'excluded_incomplete', reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN' }
             : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
               ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
               : null;
@@ -2353,12 +2433,7 @@ function runPreparedCell(api, cell, options) {
       completedPairCount: pairResults.length,
       blockedPairCount: tournament.blockedMatches.length,
       pairResults,
-      blockedMatches: tournament.blockedMatches.map(row => ({
-        scenarioId: row.scenarioId,
-        initialStateCluster: row.initialStateCluster,
-        code: safeCode(row, 'SELFPLAY_BLOCKED'),
-        message: String(row.message || '').slice(0, 400)
-      })),
+      blockedMatches: tournament.blockedMatches.map(projectSelfPlayBlockedMatch),
       terminalOutcomeCounts: pairResults.reduce((counts, row) => {
         for (const result of row.results || []) {
           if (result.winner === 'A') counts.policyAWins += 1;
@@ -2535,7 +2610,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     },
     cells
   };
-  const receipt = { ...receiptCore, receiptSha256: digest(receiptCore) };
+  const receipt = sealTrainingReceipt(receiptCore);
   if (rawOptions.output) {
     const output = path.resolve(ROOT, rawOptions.output);
     fs.mkdirSync(path.dirname(output), { recursive: true });
@@ -2611,6 +2686,13 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
+function validatePrimaryActionTerminalTrace(row, trace, actionKey) {
+  return trainingModules().SelfPlay.validatePrimaryActionTerminalTrace(row, trace, actionKey);
+}
+function projectPrimaryActionTerminalOutcome(row, terminalEvent) {
+  return trainingModules().SelfPlay.projectPrimaryActionTerminalOutcome(row, terminalEvent);
+}
+
 module.exports = Object.freeze({
   ACTION_FEATURE_SCHEMA,
   createFeatureSchema,
@@ -2632,6 +2714,11 @@ module.exports = Object.freeze({
   validateCandidateCoverageReceiptR489,
   loadCandidateCoverageForDevelopment,
   digest,
+  sealTrainingReceipt,
+  projectTerminalBlockerDiagnostic,
+  projectSelfPlayBlockedMatch,
+  validatePrimaryActionTerminalTrace,
+  projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runTrainingRun,

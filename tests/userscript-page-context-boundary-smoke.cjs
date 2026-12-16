@@ -10,6 +10,22 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'dist/veyra-shadow-controller-r508.user.js');
+const MATCHMAKING_API_FIXTURE = Object.freeze({
+  createUnattendedMatchmakingController() {
+    return Object.freeze({
+      start() { return false; },
+      stop() { return false; },
+      getStatus() {
+        return Object.freeze({
+          status: 'adapter_unavailable',
+          adapterAvailable: false,
+          enabled: false
+        });
+      }
+    });
+  }
+});
+
 execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')], {
   cwd: ROOT,
   stdio: 'pipe'
@@ -383,11 +399,13 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
-    __VEYRA_STATUS_PANEL_R508: panelApi
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.ok(client, 'the maintained entry mounts the panel client against the host');
+  assert.ok(client, 'the maintained entry mounts the panel client against the host (bootstrap='
+    + (body.children[0]?.attributes?.['data-veyra-bootstrap-status'] || 'no-fallback') + ')');
   const pin = { pageUserId: '4401', myBattleSide: 'ally' };
   const validPayload = () => ({
     me: { user_id: 4401 },
@@ -511,7 +529,8 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
-    __VEYRA_STATUS_PANEL_R508: panelApi
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
@@ -593,6 +612,7 @@ function exercisePagehideStopsShadowSession() {
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener(name, callback, options) {
       listeners.set(name, { callback, once: options?.once === true });
     },
@@ -629,6 +649,117 @@ function exercisePagehideStopsShadowSession() {
 }
 exercisePagehideStopsShadowSession();
 
+// A document visibility transition stops the foreground-only Shadow poller.
+// The event payload is ignored, there is no hidden/visible getter read, and
+// returning to the tab never resumes without a fresh explicit Start.
+function exerciseVisibilityChangeStopsShadowSession() {
+  const body = new Element('body');
+  const documentListeners = new Map();
+  const pageListeners = new Map();
+  const documentRef = {
+    body,
+    createElement: tag => new Element(tag),
+    addEventListener(name, callback) {
+      documentListeners.set(name, callback);
+    },
+    removeEventListener(name, callback) {
+      if (documentListeners.get(name) === callback) documentListeners.delete(name);
+    }
+  };
+  let running = false;
+  let startCalls = 0;
+  let stopCalls = 0;
+  let refreshCalls = 0;
+  let client = null;
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { startCalls += 1; running = true; return true; },
+        stop() { stopCalls += 1; const wasRunning = running; running = false; return wasRunning; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return {
+        refresh() { refreshCalls += 1; return true; },
+        destroy() {}
+      };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('visibility lifecycle fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
+    addEventListener(name, callback, options) {
+      pageListeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = pageListeners.get(name);
+      if (current?.callback === callback) pageListeners.delete(name);
+    }
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the userscript installs normally with document lifecycle events');
+  const visibilityChange = documentListeners.get('visibilitychange');
+  assert.equal(typeof visibilityChange, 'function',
+    'the userscript observes document visibility transitions');
+  assert.equal(startCalls, 0, 'installation never starts Shadow implicitly');
+  assert.ok(client, 'the panel receives the host client after successful initialization');
+  assert.equal(client.startShadow({
+    pageUserId: 'visibility-test-user', myBattleSide: 'ally'
+  }), true, 'the session starts through the explicit client path');
+  assert.equal(running, true, 'the session starts only through explicit Start');
+  assert.equal(startCalls, 1);
+
+  let eventTrapCalls = 0;
+  const hostileEvent = new Proxy(Object.create(null), {
+    get() { eventTrapCalls += 1; throw new Error('event properties must not be inspected'); },
+    ownKeys() { eventTrapCalls += 1; throw new Error('event keys must not be inspected'); },
+    getOwnPropertyDescriptor() {
+      eventTrapCalls += 1;
+      throw new Error('event descriptors must not be inspected');
+    }
+  });
+  visibilityChange(hostileEvent);
+  assert.equal(stopCalls, 1, 'a visibility transition stops the active Shadow session once');
+  assert.equal(running, false, 'the backgrounded session no longer polls');
+  assert.equal(startCalls, 1, 'visibility changes never auto-resume a stopped session');
+  assert.equal(eventTrapCalls, 0, 'the page-controlled visibility event object is never inspected');
+  assert.equal(refreshCalls, 1, 'the status panel refreshes immediately to show the stopped state');
+
+  // A later transition back to the visible tab cannot resume the old session.
+  visibilityChange(Object.freeze({ type: 'visibilitychange' }));
+  assert.equal(running, false);
+  assert.equal(startCalls, 1);
+  assert.equal(stopCalls, 2, 'subsequent transitions remain harmless idempotent Stops');
+
+  installed.destroy();
+  assert.equal(documentListeners.has('visibilitychange'), false,
+    'destroy removes the document visibility listener');
+  assert.equal(pageListeners.has('pagehide'), false,
+    'destroy also removes the pagehide listener');
+  assert.equal(stopCalls, 3, 'destroy still performs its normal final Stop');
+}
+exerciseVisibilityChangeStopsShadowSession();
+
 // A hostile page cannot execute an accessor when the entry looks up its
 // Window lifecycle method. The shadow panel may still initialize, but no
 // page-controlled callback is trusted or invoked during bootstrap.
@@ -653,7 +784,8 @@ function exerciseLifecycleMethodAccessorBoundary() {
     },
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
-    }
+    },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
   };
   Object.defineProperty(sandbox, 'addEventListener', {
     configurable: true,
@@ -703,6 +835,7 @@ function exerciseLifecycleMethodPrototypeWalkBounded() {
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
     },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     __VEYRA_LIFECYCLE_COUNTERS: counters
   };
   const context = vm.createContext(sandbox);
@@ -780,6 +913,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener(name, callback, options) {
       listeners.set(name, { callback, once: options?.once === true });
     },
@@ -849,6 +983,7 @@ function exerciseRemoveLifecycleMethodAccessorBoundary() {
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
     },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
     addEventListener() { addCalls += 1; }
   };
   Object.defineProperty(sandbox, 'removeEventListener', {

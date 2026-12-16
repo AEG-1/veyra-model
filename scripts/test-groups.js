@@ -74,11 +74,17 @@ const TEST_GROUPS = Object.freeze({
     'tests/terminal-state-contract.cjs',
     'tests/game-client-action-transport-r250-contract.cjs',
     'tests/current-viewer-token-cost-evidence.cjs',
+    'tests/current-viewer-judgment-bash-solo-r552.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',
+    'tests/opponent-runtime-state-belief-contract.cjs',
+    'tests/deterministic-forecast-mechanic-state-contract.cjs',
+    'tests/game-client-incomplete-mechanic-state-abstention-contract.cjs',
+    'tests/strategic-observation-source-snapshot-contract.cjs',
     'tests/game-client-log-observation-r246-contract.cjs',
     'tests/plan07-turn-cycle-observer-r439-contract.cjs',
     'tests/live-combat-resolution-r246-contract.cjs',
     'tests/live-hypothesis-decision-contract.cjs',
+    'tests/strategic-hypothesis-policy-consumer-r825.cjs',
     'tests/live-mechanics-hypothesis-provider-contract.cjs',
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
@@ -93,7 +99,9 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-shadow-host-smoke.cjs',
     'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
-    'tests/userscript-page-context-boundary-smoke.cjs'
+    'tests/userscript-page-context-boundary-smoke.cjs',
+    'tests/browser-unattended-matchmaking-controller-contract.cjs',
+    'tests/browser-shadow-host-matchmaking-integration.cjs'
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
@@ -104,6 +112,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/offline-scheduler-bound-root-r511.cjs',
     'tests/offline-synthetic-root-cluster-r512.cjs',
     'tests/offline-candidate-bridge-r550.cjs',
+    'tests/supported-subset-1v1-wpr-integration.cjs',
     'tests/feature-boundary-canaries-r513.cjs',
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
@@ -114,10 +123,15 @@ const TEST_GROUPS = Object.freeze({
     // Run the focused mark-lifecycle regression before broader R824 orchestration and rollout fixtures.
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
+    'tests/strategic-mechanics-r824-continuation-consumer.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
+    'tests/opponent-policy-engine-full-dimension-scale-r824.cjs',
+    'tests/opponent-policy-r377-component-identity-contract.cjs',
     'tests/opponent-policy-engine-revive-response-r824.cjs',
     'tests/opponent-policy-engine-poison-bloom-r824.cjs',
     'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
+    'tests/engine-selfplay-hypothesis-only-guard-r267.cjs',
+    'tests/engine-selfplay-terminal-blocker-diagnostics-contract.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
@@ -126,11 +140,14 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-stage-d-training-runner-contract.cjs',
     'tests/candidate-wpr-budget-contract-r274.cjs',
     'tests/plan07-candidate-coverage-draft-r489.cjs',
-    'tests/plan07-model-selection-readiness-r494.cjs'
+    'tests/plan07-model-selection-readiness-r494.cjs',
+    'tests/plan07-model-selection-runner-r494.cjs',
+    'tests/plan07-stage-d-calibration-runner-r495.cjs'
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
-    'tests/capture-manifest-loadout-evidence-r247-r439.cjs'
+    'tests/capture-manifest-loadout-evidence-r247-r439.cjs',
+    'tests/capture-token-balance-reconciliation-r430.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',

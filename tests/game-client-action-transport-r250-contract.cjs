@@ -1985,6 +1985,47 @@ async function main() {
   assert.equal(normalizedMismatchedMe.decision.canSubmitServerRequest, false);
   assert.equal(normalizedMismatchedMe.decision.requestBlockReason, 'account_identity_mismatch');
   assert.match(normalizedMismatchedMe.decision.requestBlockMessage, /does not match the page account/);
+  // R244 must preserve identity types at both edges of the same-response
+  // viewer binding. The existing string/string fixture above is the textual
+  // positive control; verify the JSON-number pair and mixed-type rejection.
+  const normalizedNumericIdentityPayload = battlePayload();
+  normalizedNumericIdentityPayload.me.user_id = 4401;
+  normalizedNumericIdentityPayload.turn.user_id = 4401;
+  normalizedNumericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+  const normalizeNumericIdentityState = payload =>
+    gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
+  const normalizedNumericIdentity = normalizeNumericIdentityState(normalizedNumericIdentityPayload);
+  assert.equal(normalizedNumericIdentity.decision.meUserIdMatchesPageUserId, true);
+  assert.equal(normalizedNumericIdentity.decision.isViewerTurn, true);
+  assert.equal(normalizedNumericIdentity.decision.canSubmitServerRequest, true);
+
+  const mixedTypeMeIdentityPayload = structuredClone(normalizedNumericIdentityPayload);
+  mixedTypeMeIdentityPayload.me.user_id = '4401';
+  const normalizedMixedTypeMeIdentity = normalizeNumericIdentityState(mixedTypeMeIdentityPayload);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true,
+    'the numeric turn owner still exactly matches the numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.me.userId, '4401',
+    'the normalized string ID remains available for non-authoritative metadata');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'a text-identical string me.user_id must not bind to a numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
+  const reversedMixedTypeMeIdentityPayload = battlePayload();
+  reversedMixedTypeMeIdentityPayload.me.user_id = 4401;
+  reversedMixedTypeMeIdentityPayload.turn.user_id = '4401';
+  reversedMixedTypeMeIdentityPayload.teams.ally.players_by_num['1'].user_id = '4401';
+  const normalizedReversedMixedTypeMeIdentity =
+    gameClientState.normalizeGameClientBattleState(reversedMixedTypeMeIdentityPayload,
+      { ...actorOptions, pageUserId: '4401' });
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.me.userId, '4401',
+    'numeric source IDs continue to normalize for display/metadata');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'the inverse number/string mismatch is rejected by the raw identity binding');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {
@@ -4214,6 +4255,42 @@ async function main() {
     value: undefined, configurable: true, enumerable: false, writable: true
   });
   try {
+    // A valid-looking token inherited from the page-global prototype is not
+    // an own page credential; it must fall through to the bounded page GET.
+    const originalGlobalPrototype = Object.getPrototypeOf(globalThis);
+    const inheritedGlobalPrototype = Object.create(originalGlobalPrototype);
+    Object.defineProperty(inheritedGlobalPrototype, 'PVP_ACTION_CSRF', {
+      value: 'badc0ffee', configurable: true, enumerable: false, writable: true
+    });
+    const priorOwnGlobalToken = Object.getOwnPropertyDescriptor(globalThis, 'PVP_ACTION_CSRF');
+    try {
+      delete globalThis.PVP_ACTION_CSRF;
+      Object.setPrototypeOf(globalThis, inheritedGlobalPrototype);
+      let inheritedFallbackCalls = 0;
+      const inheritedGlobalTransport = actionTransport.createGameClientActionTransport({
+        fetchImpl: async (url, options) => {
+          inheritedFallbackCalls += 1;
+          assert.match(url, /pvp_battle\.php/);
+          assert.equal(options.credentials, 'same-origin');
+          return {
+            ok: true, status: 200,
+            text: async () => 'var PVP_ACTION_CSRF = "f00baa";'
+          };
+        },
+        csrfProvider: async () => null,
+        requestTimeoutSetTimeoutImpl: callback => ({ callback }),
+        requestTimeoutClearTimeoutImpl: () => {},
+        AbortControllerImpl: FakeAbortController
+      });
+      assert.equal(await inheritedGlobalTransport.readCsrf(7001), 'f00baa');
+      assert.equal(inheritedFallbackCalls, 1,
+        'an inherited page-global token must not bypass the same-origin page GET');
+    } finally {
+      Object.setPrototypeOf(globalThis, originalGlobalPrototype);
+      if (priorOwnGlobalToken) Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', priorOwnGlobalToken);
+      else delete globalThis.PVP_ACTION_CSRF;
+    }
+
     const csrfDeadlineTimers = createManualTimerHarness();
     let csrfTimeoutSignal = null;
     const csrfTimeoutTransport = actionTransport.createGameClientActionTransport({
@@ -5459,22 +5536,36 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const strategyRoster = bridge.roster.map(unit => ({
-      ...unit,
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0,
-      critChance: 0,
-      retaliationCritChance: 0,
-      evadeChance: 0
-    }));
+    const strategyRoster = bridge.roster.map(unit => {
+      // Synthetic operands are not source observations. Preserve unrelated
+      // R244 sidecars, but keep these synthetic mechanic fields unobserved.
+      const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+      for (const field of [
+        'chaosMarks', 'stunTurns', 'burnTurns',
+        'burnDamagePenaltyActive', 'burnActionPending'
+      ]) delete sourceFieldStates[field];
+      return {
+        ...unit,
+        sourceFieldStates,
+        shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+        resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+        chaosMarks: 0,
+        stunTurns: 0,
+        burnTurns: 0,
+        burnDamagePenaltyActive: false,
+        burnActionPending: false,
+        attackCore: 100,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 100,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
+        critChance: 0,
+        retaliationCritChance: 0,
+        evadeChance: 0
+      };
+    });
     let unresolvedHealResolverCalls = 0;
     const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
       state: { combatants: strategyRoster },
@@ -5499,9 +5590,34 @@ async function main() {
     assert.equal(rankedHeal.every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
-    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
-      'the test proves abstention even when an independently legal sibling action is scoreable');
-    assert.equal(mixedDecision.selectionBlockers.length, 5);
+    assert.equal(strategyRoster.every(unit =>
+      ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+        .every(field => Object.hasOwn(unit, field))
+        && ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+          .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
+      'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
+    assert.equal(rankedSlash.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+      'legal Slash candidates remain visible but unscored when source-backed mechanic state is absent; '
+      + JSON.stringify({
+        selectionStatus: mixedDecision.selectionStatus,
+        blockers: mixedDecision.selectionBlockers,
+        slashRows: rankedSlash.map(row => ({
+          decisionScore: row.decisionScore,
+          decisionBasis: row.decisionBasis,
+          inputValidation: row.inputValidation,
+          deterministic: row.deterministic
+        })),
+        mechanicState: strategyRoster.map(unit => ({
+          id: unit.id,
+          values: ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+            .map(field => [field, unit[field], unit.sourceFieldStates?.[field]])
+        }))
+      }));
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5,
+      'all five unresolved Heal outcomes remain explicit global-selection blockers');
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1,
+      'the independent missing mechanic-state blocker is retained alongside the Heal outcomes');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,
@@ -5594,9 +5710,14 @@ async function main() {
       row.action.skill.name === 'Heal'
     ).every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
-    assert.equal(evidenceOnlyDecision.rankedActions.filter(row =>
-      row.action.skill.name === 'Slash'
-    ).every(row => Number.isFinite(row.decisionScore)), true);
+    const evidenceOnlySlashRows = evidenceOnlyDecision.rankedActions.filter(row =>
+      row.action.skill.name === 'Slash');
+    assert.equal(evidenceOnlySlashRows.length, 5);
+    assert.equal(evidenceOnlySlashRows.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+    'the complete legal Slash sibling set stays visible but cannot be scored from synthetic values without source-backed mechanic state');
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5);
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1);
     assert.equal(evidenceOnlyResolverCalls, 0);
 
     let evidenceOnlySubmitCalls = 0;
@@ -5840,6 +5961,9 @@ async function main() {
       }
     }];
     const liveCandidateArrays = [];
+    let liveBaselineCandidateArray = null;
+    let liveProviderCallCount = 0;
+    const liveProviderBindings = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5854,9 +5978,16 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        const actions = provider(roster, actorId, context);
-        liveCandidateArrays.push(actions);
-        return actions;
+        liveCandidateArray = provider(roster, actorId, context);
+        if (liveProviderCallCount === 0) liveBaselineCandidateArray = liveCandidateArray;
+        liveProviderCallCount += 1;
+        liveProviderBindings.push({
+          decisionKey: liveCandidateArray._nativeDecisionMetadata.decisionKey,
+          providerId: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerId,
+          providerConfigSha256: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerConfigSha256,
+          skillNames: liveCandidateArray._nativeDecisionMetadata.runtimeInventory.skillNames.slice()
+        });
+        return liveCandidateArray;
       },
       hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
         ...options, decisionModule: LiveHypothesisDecision
@@ -5884,7 +6015,17 @@ async function main() {
         }
       }
     });
-    assert.equal(liveResult.status, 'shadow_only');
+    assert.equal(liveResult.status, 'shadow_only', JSON.stringify({
+      analysisStatus: liveResult.decision.liveHypothesisAnalysisStatus,
+      selectionStatus: liveResult.decision.selectionStatus,
+      blockers: liveResult.decision.selectionBlockers,
+      candidateSetCoverage: liveResult.decision.liveHypothesisAnalysis?.candidateSetCoverage,
+      recommendation: liveResult.decision.liveHypothesisAnalysis?.recommendation,
+      candidateRows: liveResult.decision.liveHypothesisAnalysis?.rankedCandidates?.map(row => ({
+        handle: row.candidateHandle, status: row.status, worlds: row.worldCount,
+        availability: row.availability, contractStable: row.contractStable
+      }))
+    }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveCandidateArrays.length, 4,
@@ -5914,10 +6055,19 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
     assert.equal(liveResult.decision.chosenDecisionBasis,
-      'live_hypothesis_conditional_modeled_world_min_score');
+      'live_hypothesis_conditional_world_union_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
-    assert.strictEqual(liveResult.chosenAction, liveCandidateArrays[0][2],
-      'conditional modeled-world choice maps back to the original verified root candidate array');
+    const expectedNativeProviderCalls = liveResult.decision.liveHypothesisAnalysis.worldCount + 1;
+    assert.equal(liveProviderCallCount, expectedNativeProviderCalls,
+      'the Native provider runs once for the baseline and once for each emitted mechanics scenario');
+    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, expectedNativeProviderCalls,
+      'baseline and per-world enumerations receive distinct decision bindings rather than reusing the baseline echo');
+    assert.ok(liveProviderBindings.every(row => row.providerId === liveProviderBindings[0].providerId
+      && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
+      && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
+    'every mechanics world retains the exact same source-bound owner inventory and provider configuration');
+    assert.strictEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
+      'a robust common candidate maps back to the original verified baseline action');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
@@ -6013,8 +6163,9 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        capturedPoisonLegalActions = provider(roster, actorId, context);
-        return capturedPoisonLegalActions;
+        const generated = provider(roster, actorId, context);
+        if (capturedPoisonLegalActions == null) capturedPoisonLegalActions = generated;
+        return generated;
       },
       hypothesisAnalysisProvider(options) {
         try {
@@ -6147,7 +6298,7 @@ async function main() {
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
-      'caller_verified_root_set_plus_per_world_maintained_engine_supported_subset');
+      'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
@@ -7320,10 +7471,12 @@ async function main() {
     let capturedHypothesisSet = null;
     const hypothesisResolverTables = [];
     let rankedLegalActions = null;
+    let rootRankedLegalActions = null;
     const currentViewerProvider = currentGetRevive.provider;
     const observingLegalActionsProvider = (...args) => {
       providerResolverTable = args[3];
       rankedLegalActions = currentViewerProvider(...args);
+      if (rootRankedLegalActions == null) rootRankedLegalActions = rankedLegalActions;
       return rankedLegalActions;
     };
     Object.defineProperty(observingLegalActionsProvider, 'resolveActionResolvers', {
@@ -7435,9 +7588,10 @@ async function main() {
     assert.equal(rankedLegalActions.length, 5,
       'one independently supported Slash descriptor enumerates all five opposing recipients');
     assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
-    assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact independently supported current-viewer Slash candidate object');
-    assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.chosenAction, rootRankedLegalActions[0],
+      'when a common candidate exists in the root set, hypothesis ranking maps back to the exact independently supported root Native action object');
+    assert.equal(result.decision.chosenAction, rootRankedLegalActions[0],
+      'the decision record and returned result preserve the exact independently supported root Native action object');
     assert.equal(result.submission.requestSent, false);
   }
 
@@ -8763,6 +8917,11 @@ async function main() {
         return {
           selectionStatus: 'abstained_unresolved_proc_outcomes',
           chosenAction: null,
+          selectionBlockers: [{
+            skillName: 'Slash',
+            reasonCode: 'unknown_shield_rate',
+            unresolvedInputs: ['Mana Shield:unknown_shield_rate']
+          }],
           rankedActions: legalActions.map(action => ({
             action,
             rankingEligible: false,
@@ -8779,15 +8938,15 @@ async function main() {
       }
     });
     assert.equal(chooseCalls, 1);
-    assert.equal(result.status, 'decision_abstained');
+    assert.equal(result.status, 'shadow_only',
+      'the closed release lock preserves a read-only Shadow result for unresolved policy outcomes');
     assert.equal(result.chosenAction, null);
     assert.equal(result.decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
-    assert.equal(result.submission.status, 'not_attempted');
-    assert.equal(result.submission.code, 'STRATEGY_UNRESOLVED_MECHANICS');
+    assert.equal(result.submission.status, 'disabled');
     assert.equal(result.submission.requestSent, false);
     assert.equal(submitCalls, 0);
-    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("result.status === 'decision_abstained'"),
-      'the polling shell must block repeated evaluation of an abstained current turn');
+    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("|| result.status === 'shadow_only'"),
+      'the polling shell must block repeated evaluation of a read-only Shadow turn');
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');

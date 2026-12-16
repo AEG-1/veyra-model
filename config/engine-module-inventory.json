@@ -122,6 +122,11 @@
       "type": "js"
     },
     {
+      "id": "runtime/adapters/source_response_identity.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "runtime/safety/production_runtime_controls.js",
       "oldId": "runtime/safety/production_runtime_controls_r459.js",
       "type": "js"
@@ -302,6 +307,11 @@
       "type": "js"
     },
     {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js"
@@ -314,6 +324,16 @@
     {
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_hypothesis_policy_consumer.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/strategic_mechanics_r824_continuation_consumer.js",
+      "oldId": null,
       "type": "js"
     },
     {

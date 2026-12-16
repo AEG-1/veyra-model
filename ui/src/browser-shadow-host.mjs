@@ -526,6 +526,7 @@ export function createVeyraBrowserShadowHost({
   locationRef = globalThis.location,
   fetchImpl = globalThis.fetch,
   AbortControllerImpl = globalThis.AbortController,
+  reflectApplyImpl = null,
   URLCtor = globalThis.URL,
   URLSearchParamsCtor = globalThis.URLSearchParams,
   pollIntervalMs = 650,
@@ -533,7 +534,10 @@ export function createVeyraBrowserShadowHost({
   clearTimeoutImpl = globalThis.clearTimeout,
   nowImpl = () => globalThis.performance?.now?.() ?? Date.now(),
   onResult = () => {},
-  onError = () => {}
+  onError = () => {},
+  matchmakingApi = null,
+  matchmakingAdapter = null,
+  createMatchmakingRequestId = null
 } = {}) {
   if (!engineApi || typeof engineApi.createGameClientActionTransport !== 'function'
       || typeof engineApi.createGameClientAutoPlayer !== 'function'
@@ -568,6 +572,34 @@ export function createVeyraBrowserShadowHost({
     } catch {
       return null;
     }
+  }
+
+  if (matchmakingApi != null
+      && typeof matchmakingApi.createUnattendedMatchmakingController !== 'function') {
+    fail('VEYRA_BROWSER_MATCHMAKING_CONTROLLER_INVALID',
+      'the browser host requires the bundled typed matchmaking coordinator');
+  }
+  const matchmakingController = matchmakingApi
+    ? matchmakingApi.createUnattendedMatchmakingController({
+      adapter: matchmakingAdapter,
+      AbortControllerImpl,
+      reflectApplyImpl,
+      setTimeoutImpl,
+      clearTimeoutImpl,
+      createRequestId: createMatchmakingRequestId
+    })
+    : null;
+
+  function matchmakingStatus() {
+    return matchmakingController ? matchmakingController.getStatus() : Object.freeze({
+      status: 'adapter_unavailable',
+      adapterAvailable: false,
+      enabled: false,
+      queueState: 'not_observed',
+      pendingOperation: null,
+      requestOutcome: 'not_sent',
+      lastErrorCode: null
+    });
   }
 
   function localStateReadAgeMs() {
@@ -736,6 +768,18 @@ export function createVeyraBrowserShadowHost({
     'GAME_CLIENT_ENGINE_NATIVE_CLASS_MISMATCH',
     'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
     'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+    'GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
+    'GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_VERIFIED_WORLD_SET',
+    'GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
+    'LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+    'LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
+    'LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
+    'LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
+    'LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED',
+    'LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE',
+    'LIVE_HYPOTHESIS_SCORE_ROW_MALFORMED',
+    'LIVE_HYPOTHESIS_SCORE_CONTRACT_MISMATCH',
+    'LIVE_HYPOTHESIS_SCORE_VALUE_INVALID',
     'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED',
     'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
     'VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE',
@@ -990,7 +1034,9 @@ export function createVeyraBrowserShadowHost({
       });
     const chosenDecisionBasis = result?.decision?.chosenDecisionBasis;
     const isRecognizedHypothesisSelection = chosenDecisionBasis === 'live_hypothesis_robust_min_score'
-      || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score';
+      || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score'
+      || chosenDecisionBasis === 'live_hypothesis_world_union_robust_min_score'
+      || chosenDecisionBasis === 'live_hypothesis_conditional_world_union_min_score';
     const recommendedCandidateHandle = rawHypothesis?.recommendation?.candidateHandle;
     const selectedCandidateHandle = chosenAction && isRecognizedHypothesisSelection
       && typeof recommendedCandidateHandle === 'string'
@@ -1328,6 +1374,10 @@ export function createVeyraBrowserShadowHost({
 
   function stop() {
     const wasRunning = running;
+    let wasMatchmakingRunning = false;
+    try {
+      wasMatchmakingRunning = matchmakingController?.stop() === true;
+    } catch (_) { /* gameplay Stop remains independent */ }
     // Engage the transport-level R459 interlock before stopping the poller so
     // future action-capable transports inherit the same emergency-stop path.
     // This operation cannot release the switch or authorize submission.
@@ -1340,7 +1390,15 @@ export function createVeyraBrowserShadowHost({
     agent = null;
     pinned = null;
     stateReadNextRetryDelayMs = null;
-    return wasRunning;
+    return wasRunning || wasMatchmakingRunning;
+  }
+
+  function startUnattendedMatchmaking() {
+    return matchmakingController ? matchmakingController.start() === true : false;
+  }
+
+  function stopUnattendedMatchmaking() {
+    return matchmakingController ? matchmakingController.stop() === true : false;
   }
 
   function tickNow() {
@@ -1352,6 +1410,8 @@ export function createVeyraBrowserShadowHost({
 
   return Object.freeze({
     startShadow,
+    startUnattendedMatchmaking,
+    stopUnattendedMatchmaking,
     stop,
     tickNow,
     getStatus() {
@@ -1368,6 +1428,7 @@ export function createVeyraBrowserShadowHost({
         stateReadReconnectAttempts,
         stateReadNextRetryDelayMs,
         localStateReadAgeMs: localStateReadAgeMs(),
+        matchmaking: matchmakingStatus(),
         stateReadAgeBasis: 'local_elapsed_since_successfully_decoded_state_response',
         serverTimestampUsed: false,
         lastStateReadTurnNo,

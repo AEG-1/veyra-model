@@ -8,6 +8,9 @@ const { execFileSync } = require('node:child_process');
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 const REGISTRY_PATH = 'build/module-registry.json';
 const SOURCE_SUMS_PATH = 'SHA256SUMS_SOURCE.txt';
+const R173_SIMULATOR_IDENTITY_PATH = 'data/r173_simulator_identity.json';
+const R173_SIMULATOR_MODULE_ID = 'src/strategy/strategic_counterfactual_runner.js';
+const R173_SIMULATOR_IDENTITY_SCHEMA = 'veyra.r173_simulator_identity_manifest.v1';
 const ALLOWED_ROOTS = Object.freeze(['data', 'research', 'runtime', 'src', 'training']);
 
 function sha256(bytes) {
@@ -69,6 +72,49 @@ function writeAtomic(filePath, content) {
 
 function comparePaths(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function refreshR173SimulatorIdentityManifest(repositoryRoot, registeredModuleIds) {
+  const root = path.resolve(repositoryRoot);
+  const file = path.join(root, R173_SIMULATOR_IDENTITY_PATH);
+  if (!fs.existsSync(file)) return false;
+
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const expectedKeys = [
+    'configurationSchema', 'id', 'schema', 'scope', 'sourceModuleId', 'sourceSha256', 'version'
+  ].sort();
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+      || Object.keys(manifest).sort().join('|') !== expectedKeys.join('|')
+      || manifest.schema !== R173_SIMULATOR_IDENTITY_SCHEMA
+      || manifest.id !== 'veyra-strategic-counterfactual-runner'
+      || manifest.sourceModuleId !== R173_SIMULATOR_MODULE_ID
+      || manifest.configurationSchema !== 'veyra.r173_simulator_engine_configuration.v1'
+      || manifest.scope !== 'implementation_semantics_only'
+      || typeof manifest.version !== 'string' || !manifest.version.trim()
+      || !/^[a-f0-9]{64}$/i.test(manifest.sourceSha256 || '')) {
+    throw new Error(R173_SIMULATOR_IDENTITY_PATH + ' must contain the exact versioned R173 identity contract');
+  }
+  if (!registeredModuleIds.has(R173_SIMULATOR_MODULE_ID)) {
+    throw new Error(R173_SIMULATOR_MODULE_ID + ' must remain a registered source module for the R173 simulator identity');
+  }
+  const source = readRegularModule(root, R173_SIMULATOR_MODULE_ID);
+  if (source.type !== 'js') {
+    throw new Error(R173_SIMULATOR_MODULE_ID + ' must remain a JavaScript source module');
+  }
+  const sourceText = fs.readFileSync(path.join(root, R173_SIMULATOR_MODULE_ID), 'utf8');
+  const versionMatch = sourceText.match(/^\s*const SIMULATION_VERSION = '([^']+)';\s*$/m);
+  const sourceVersion = versionMatch?.[1] ?? null;
+  if (typeof sourceVersion !== 'string'
+      || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(sourceVersion)) {
+    throw new Error(R173_SIMULATOR_MODULE_ID + ' must declare one valid const SIMULATION_VERSION string');
+  }
+  if (manifest.sourceSha256.toLowerCase() !== source.sha256 || manifest.version !== sourceVersion) {
+    manifest.sourceSha256 = source.sha256;
+    manifest.version = sourceVersion;
+    writeAtomic(file, JSON.stringify(manifest, null, 2) + String.fromCharCode(10));
+    return true;
+  }
+  return false;
 }
 
 function isEngineModulePath(value) {
@@ -137,6 +183,8 @@ function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
       .find(([, oldId]) => oldId === registry.modularization.browserDecisionEntry);
     if (browserEntryMove) registry.modularization.browserDecisionEntry = browserEntryMove[0];
   }
+
+  refreshR173SimulatorIdentityManifest(root, new Set(modulesById.keys()));
 
   const refreshedModules = [...modulesById.values()]
     .sort((left, right) => comparePaths(left.id, right.id))
@@ -250,6 +298,8 @@ function refreshSourceManifestsFromInventory(repositoryRoot = DEFAULT_ROOT, inve
   if (!registry || typeof registry !== 'object' || !Array.isArray(registry.modules)) {
     throw new Error(REGISTRY_PATH + ' must contain a modules array');
   }
+  refreshR173SimulatorIdentityManifest(root,
+    new Set(validatedInventory.modules.map(row => row.id)));
   const modules = validatedInventory.modules.map(row => {
     const source = readRegularModule(root, row.id);
     if (source.type !== row.type) {
@@ -391,6 +441,7 @@ module.exports = {
   ALLOWED_ROOTS,
   normalizeModulePath,
   readRegularModule,
+  refreshR173SimulatorIdentityManifest,
   refreshSourceManifests,
   parseArguments,
   readModulePathInventory,

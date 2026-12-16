@@ -61,6 +61,103 @@ function makeTarget(id, overrides = {}) {
   assert.equal(target.hp, 700);
 }
 
+// Side inequality is an enemy relationship only after both identities
+// are valid source values. Malformed owner-side values fail before a target
+// can enter the mark transaction.
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
+  const owner = makeOwner('witch-owner-invalid-side');
+  const target = makeTarget('witch-target-invalid-owner-side', { witchMarks: 4 });
+  owner.side = invalidSide;
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID');
+    assert.equal(error.field, 'side');
+    assert.equal(error.reason, 'invalid_value');
+    return true;
+  });
+  assert.equal(target.witchMarks, 4);
+  assert.equal(target.hp, 1000);
+}
+
+// A malformed later target side must not be treated as an enemy merely
+// because it differs from the valid owner side, or leave an earlier target
+// partially marked.
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
+  const owner = makeOwner('witch-owner-valid-side');
+  const first = makeTarget('witch-valid-enemy-first', { witchMarks: 4 });
+  const invalid = makeTarget('witch-invalid-side-later', { witchMarks: 9 });
+  invalid.side = invalidSide;
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, invalid]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID');
+    assert.equal(error.field, 'side');
+    assert.equal(error.reason, 'invalid_value');
+    return true;
+  });
+  assert.equal(first.witchMarks, 4);
+  assert.equal(first.hp, 1000);
+  assert.equal(invalid.witchMarks, 9);
+  assert.equal(invalid.hp, 1000);
+}
+
+// The native consumer must reject noncanonical participant sides before
+// owner-start Poison or Zeal can mutate the owner. The Effects helper's
+// lower-level check is too late to protect this caller by itself.
+for (const invalidSide of ['spectator', 'neutral', 'unknown-side']) {
+  const owner = makeZealOwner('witch-native-invalid-owner-side');
+  const target = makeTarget('witch-native-valid-target-side', { witchMarks: 3 });
+  owner.side = invalidSide;
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED'
+      && error.field === 'side' && error.reason === 'invalid_value');
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+  assert.equal(target.hp, 1000);
+}
+
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
+  const owner = makeZealOwner('witch-native-valid-owner-side');
+  const target = makeTarget('witch-native-invalid-target-side', { witchMarks: 3 });
+  target.side = invalidSide;
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED'
+      && error.field === 'side' && error.reason === 'invalid_value');
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+  assert.equal(target.hp, 1000);
+}
+
+// Dead rows are excluded before side identity is inspected. An accessor
+// on a dead row must not prevent a valid living enemy from receiving its mark.
+{
+  const owner = makeOwner('witch-dead-side-accessor-owner');
+  const living = makeTarget('witch-live-target-next-to-dead-row', { witchMarks: 4 });
+  const dead = makeTarget('witch-dead-side-accessor', { hp: 0, witchMarks: 7 });
+  assert.equal(dead.alive, false,
+    'makeCombatant derives liveness from HP, so this fixture must have zero HP');
+  let sideGetterCalls = 0;
+  Object.defineProperty(dead, 'side', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      sideGetterCalls += 1;
+      throw new Error('dead target side must not be inspected');
+    }
+  });
+  const result = effects.witchHuntOwnerTurn(owner, [dead, living]);
+  assert.deepEqual(result.marks, [{
+    targetId: living.id, marksBefore: 4, marks: 5, triggered: false
+  }]);
+  assert.deepEqual(result.events, []);
+  assert.equal(sideGetterCalls, 0);
+  assert.equal(dead.witchMarks, 7);
+  assert.equal(dead.hp, 0);
+  assert.equal(living.witchMarks, 5);
+  assert.equal(living.hp, 1000);
+}
+
 // Own accessors are rejected by descriptor without executing the getter.
 {
   const owner = makeOwner();
@@ -230,6 +327,34 @@ function makeTarget(id, overrides = {}) {
     'an invalid target accessor rejects before owner-start Poison is applied');
   assert.equal(owner.resource, 25,
     'an invalid target accessor rejects before the captured Zeal gain is applied');
+  assert.equal(target.witchMarks, 3);
+}
+
+// A dead native target is rejected using only its own alive descriptor;
+// its irrelevant side accessor is never invoked before the target disposition.
+{
+  const owner = makeZealOwner('witch-native-dead-target-side-accessor-owner');
+  const target = makeTarget('witch-native-dead-target-side-accessor', {
+    hp: 0, witchMarks: 3
+  });
+  let sideGetterCalls = 0;
+  Object.defineProperty(target, 'side', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      sideGetterCalls += 1;
+      throw new Error('dead target side must not be inspected');
+    }
+  });
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED'
+      && error.field === 'alive' && error.reason === 'invalid_value');
+  assert.equal(sideGetterCalls, 0);
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.alive, false);
+  assert.equal(target.hp, 0);
   assert.equal(target.witchMarks, 3);
 }
 

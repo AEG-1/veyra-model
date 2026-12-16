@@ -105,8 +105,14 @@ assert.deepEqual(manifest.components, {
     export: 'mountVeyraStatusPanel',
     embedded: true,
     isolation: 'Shadow DOM'
+  },
+  unattendedMatchmakingController: {
+    source: 'ui/src/unattended_matchmaking_controller.mjs',
+    export: 'createUnattendedMatchmakingController',
+    embedded: true,
+    pageAdapter: 'unavailable_without_approved_matchmaking_contract'
   }
-}, 'the installable browser artifact explicitly contains the decision kernel, host and UI panel');
+}, 'the installable browser artifact explicitly contains the decision kernel, host, UI panel and typed matchmaking controller');
 assert.deepEqual(manifest.build, {
   commitSha: process.env.GITHUB_SHA || null,
   sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
@@ -138,7 +144,8 @@ assert.deepEqual(manifest.sources.map(row => row.path), [
   'scripts/build-userscript.js',
   'src/userscript/entry.js',
   'ui/src/browser-shadow-host.mjs',
-  'ui/src/panel.mjs'
+  'ui/src/panel.mjs',
+  'ui/src/unattended_matchmaking_controller.mjs'
 ]);
 for (const source of manifest.sources) {
   const bytes = fs.readFileSync(path.join(root, source.path));
@@ -153,12 +160,16 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'createUnattendedMatchmakingController',
+  '__VEYRA_MATCHMAKING_CONTROLLER_R508',
+  'Enable unattended matchmaking',
   'VEYRA controller status',
   'Start shadow',
   'data-veyra-account-pin',
   'data-veyra-side-pin',
-  'Read-only shadow mode',
-  '__VEYRA_SHADOW_CONTROLLER_R508__'
+  'Shadow mode is read-only for gameplay actions',
+  '__VEYRA_SHADOW_CONTROLLER_R508__',
+  'matchmakingAdapter: null'
 ]) {
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
 }
@@ -279,6 +290,17 @@ function testBootstrapFailureVisibility() {
       ? null : {
         mountVeyraStatusPanel: panelMount || (() => ({ refresh() {}, destroy() {} }))
       };
+    context.__VEYRA_MATCHMAKING_CONTROLLER_R508 =
+      expectedCode === 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
+        ? null : {
+          createUnattendedMatchmakingController: () => ({
+            start() { return false; },
+            stop() { return false; },
+            getStatus() {
+              return { status: 'adapter_unavailable', adapterAvailable: false, enabled: false };
+            }
+          })
+        };
 
     vm.runInContext(entrySource, context, { timeout: 5000 });
     assert.equal(body.children.length, 1, 'a failed userscript bootstrap keeps one visible fallback');
@@ -363,6 +385,9 @@ function testBootstrapFailureVisibility() {
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE',
     panelMount: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE'
   });
   const hostFailure = exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_INITIALIZATION_FAILED',
@@ -633,25 +658,42 @@ async function runScenario({
         engineActorResources.push(actor?.resource ?? null);
         const builtInput = {
           ...input,
-          roster: input.roster.map(unit => ({
-            ...unit,
-            // Explicit synthetic combat-profile inputs for the positive
-            // controlled fixture only; these are not R244 source claims.
-            chaosMarks: 0,
-            // Preserve the controlled actor's same-response R244 resource;
-            // only non-viewer synthetic combatants receive a test default.
-            resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
-            tokensMax: 20,
-            attackCore: 50,
-            attackEquipment: 0,
-            petAttackContribution: 0,
-            defenseCore: 10,
-            defenseEquipment: 0,
-            petDefenseContribution: 0,
-            petDefenseRaw: 0,
-            critMultiplier: 1.5
-          }))
+          roster: input.roster.map(unit => {
+            // Explicit synthetic combat-profile/mechanic inputs for the
+            // positive controlled fixture only; these are not R244 source claims.
+            const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+            for (const field of [
+              'chaosMarks', 'stunTurns', 'burnTurns',
+              'burnDamagePenaltyActive', 'burnActionPending'
+            ]) delete sourceFieldStates[field];
+            return {
+              ...unit,
+              sourceFieldStates,
+              chaosMarks: 0,
+              stunTurns: 0,
+              burnTurns: 0,
+              burnDamagePenaltyActive: false,
+              burnActionPending: false,
+              // Preserve the controlled actor's same-response R244 resource;
+              // only non-viewer synthetic combatants receive a test default.
+              resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
+              tokensMax: 20,
+              attackCore: 50,
+              attackEquipment: 0,
+              petAttackContribution: 0,
+              defenseCore: 10,
+              defenseEquipment: 0,
+              petDefenseContribution: 0,
+              petDefenseRaw: 0,
+              critMultiplier: 1.5
+            };
+          })
         };
+        assert.equal(builtInput.roster.every(unit =>
+          ['chaosMarks', 'stunTurns', 'burnTurns',
+            'burnDamagePenaltyActive', 'burnActionPending']
+            .every(field => !Object.hasOwn(unit.sourceFieldStates || {}, field))), true,
+        'synthetic mechanic values are not admitted as R244 source knownness');
         if (asyncLifecycle === 'stop_restart_engine_input' || asyncLifecycle === 'navigate_during_engine_input') {
           return new Promise(resolve => pendingEngineInputResolutions.push(() => resolve(builtInput)));
         }
@@ -709,6 +751,17 @@ async function runScenario({
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
   assert.equal(installed.getStatus().shadowAvailable, true);
+  assert.deepEqual({ ...installed.getStatus().matchmaking }, {
+    status: 'adapter_unavailable',
+    adapterAvailable: false,
+    enabled: false,
+    queueState: 'not_observed',
+    pendingOperation: null,
+    requestOutcome: 'not_sent',
+    lastErrorCode: null
+  }, 'the shipped userscript keeps matchmaking disabled without an approved page adapter');
+  assert.equal(installed.startUnattendedMatchmaking(), false,
+    'the real page entry cannot start matchmaking without an approved adapter');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   assert.equal(fetchCalls.length, 0, 'no network request occurs before the explicit Start shadow action');
@@ -1162,11 +1215,18 @@ async function runScenario({
       'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   }
   if (expectedStatus === 'missing_profile') {
-    assert.equal(observedStatus.lastResult, null,
-      'profileless state does not produce a shadow decision');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(observedStatus.lastError?.code),
-      'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+    const result = observedStatus.lastResult;
+    assert.equal(observedStatus.lastError, null,
+      'incomplete mechanic state is reported as a shadow abstention, not a runtime error');
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.requestOutcome?.requestSent, false,
+      'an incomplete mechanic state never sends an action request');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
@@ -1232,15 +1292,20 @@ async function runScenario({
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   if (expectedStatus === 'missing_profile') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'missing source-backed profile inputs never produce a selected or candidate result');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(installed.getStatus().lastError?.code));
-    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
-      'the surfaced profileless failure contains only its fixed symbolic code');
-    assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
-      'missing model field names are not surfaced in the installed status');
-    assert.equal(installed.getStatus().requestSent, false);
+    const result = installed.getStatus().lastResult;
+    assert.equal(installed.getStatus().lastError, null);
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.requestOutcome?.requestSent, false);
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false,
+      'the abstention report remains ineligible for real-match qualification, decision authorization and training');
   } else if (expectedStatus === 'shadow_only' || expectedStatus === 'team_shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',
@@ -1258,10 +1323,19 @@ async function runScenario({
     assert.equal(candidateCoverage?.evaluatedTargetEntries,
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
-    assert.equal(result?.selectedAction.status, 'selected',
-      'the maintained R455 decision policy selected a generated candidate');
+    assert.equal(result?.selectedAction?.status, 'not_selected',
+      'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false,
+      'the summarized hypothesis recommendation remains non-authorizing');
+    assert.equal(result?.candidateAvailability, 'available');
+    assert.ok(result?.legalActionCount > 0,
+      'the complete legal inventory remains visible even though mechanic-state abstention withholds selection');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
-      'production submission remains disabled after the successful shadow decision');
+      'mechanic-state abstention remains read-only and never sends an action request');
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false);
   } else if (expectedStatus === 'actor_identity_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unbound current-turn roster actor never reaches decision evaluation');

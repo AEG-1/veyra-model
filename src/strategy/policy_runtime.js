@@ -143,14 +143,156 @@ function assertActorFeatureKnownness(input) {
   }
   throwActorFeatureKnownnessError(unknownInputs);
 }
+function ownDataValue(object, field) {
+  if (object == null || (typeof object !== 'object' && typeof object !== 'function')) return undefined;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(object, field);
+  } catch (_reflectionError) {
+    return undefined;
+  }
+  return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    ? descriptor.value : undefined;
+}
+
+function unresolvedActionOutcomeBlockers(actions) {
+  return actions.flatMap(action => {
+    if (ownDataValue(action, 'outcomeStatus') !== 'unresolved') return [];
+    const skill = ownDataValue(action, 'skill');
+    const skillName = ownDataValue(skill, 'name');
+    const reasonCode = ownDataValue(action, 'outcomeReasonCode');
+    const unresolvedInputs = ownDataValue(action, 'outcomeUnresolvedInputs');
+    return [{
+      skillName: typeof skillName === 'string' ? skillName : 'unknown',
+      reasonCode: typeof reasonCode === 'string' ? reasonCode : 'action_outcome_unresolved',
+      unresolvedInputs: Array.isArray(unresolvedInputs)
+        ? unresolvedInputs.filter(value => typeof value === 'string') : []
+    }];
+  });
+}
+
+function incompleteEngineStateDecision(input, error) {
+  const mechanicStateFailure = error.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
+    || error.code === 'STRATEGY_MECHANIC_STATE_INVALID';
+  const actions = Array.isArray(input.legalActions) ? input.legalActions : [];
+  const unresolvedOutcomes = unresolvedActionOutcomeBlockers(actions);
+  const selectionStatus = unresolvedOutcomes.length > 0
+    ? 'abstain_unresolved_action_outcomes'
+    : mechanicStateFailure ? 'abstain_incomplete_mechanic_state' : 'abstain_incomplete_engine_input';
+  const decisionBasis = unresolvedOutcomes.length > 0
+    ? 'unresolved_action_outcome'
+    : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
+  const fields = Array.isArray(error.missingFields) && error.missingFields.length
+    ? [...new Set(error.missingFields.filter(field => typeof field === 'string'))]
+    : [typeof error.field === 'string' ? error.field : 'unknown'];
+  const mechanicBlockers = fields.map(field => ({
+    field,
+    code: error.code,
+    reason: typeof error.reason === 'string' ? error.reason : 'input_unavailable'
+  }));
+  // Keep the pre-existing action-outcome blockers primary, but never discard
+  // the independent missing/malformed mechanic-state blockers that prevented
+  // the sibling candidate from being scored.
+  const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
+  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+    row.skillName + '::' + row.reasonCode));
+  const rankedActions = actions.map((action, index) => {
+    const skill = ownDataValue(action, 'skill');
+    const skillName = ownDataValue(skill, 'name');
+    const outcomeReasonCode = ownDataValue(action, 'outcomeReasonCode');
+    const isUnresolvedOutcome = ownDataValue(action, 'outcomeStatus') === 'unresolved'
+      && unresolvedOutcomeKeys.has(
+        (typeof skillName === 'string' ? skillName : 'unknown') + '::'
+        + (typeof outcomeReasonCode === 'string' ? outcomeReasonCode : 'action_outcome_unresolved'));
+    const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome'
+      : mechanicStateFailure ? 'incomplete_mechanic_state_abstention'
+        : 'incomplete_engine_input_abstention';
+    const rowCode = isUnresolvedOutcome ? outcomeReasonCode : error.code;
+    const row = {
+      action,
+      deterministic: {
+        status: isUnresolvedOutcome ? 'unresolved_action_outcome' : 'inputs_unavailable',
+        rankingEligible: false,
+        utilityBefore: null,
+        utilityAfter: null,
+        utilityDelta: null,
+        reasonCode: rowCode,
+        unresolvedInputs: isUnresolvedOutcome
+          ? (Array.isArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
+            ? ownDataValue(action, 'outcomeUnresolvedInputs').slice() : [])
+          : mechanicBlockers.map(item => ({ ...item }))
+      },
+      luck: {
+        inputs: null,
+        matchup: null,
+        sampling: {
+          status: 'not_sampled_incomplete_engine_state',
+          samples: 0,
+          rankingEligible: false
+        },
+        separatedFromDeterministicUtility: true
+      },
+      inputValidation: {
+        status: isUnresolvedOutcome ? 'unresolved_action_outcome' : 'rejected',
+        code: rowCode,
+        fields: isUnresolvedOutcome ? [] : fields.slice(),
+        reasons: isUnresolvedOutcome ? [] : mechanicBlockers.map(item => ({ ...item }))
+      },
+      search: null,
+      learnedActionValue: null,
+      rankingEligible: false,
+      decisionScore: null,
+      decisionBasis: rowBasis
+    };
+    Object.defineProperty(row, '_sourceCandidateIndex', {
+      value: index, enumerable: false, configurable: false, writable: false
+    });
+    return row;
+  });
+  return {
+    task: 'strategic_move_selection',
+    modelVersion: 'strategic_move_policy_v4_public_value_boundary',
+    scope: 'one_ply_move_policy',
+    perspective: {
+      actorId: input.actorId == null ? null : String(input.actorId),
+      side: null
+    },
+    initialUtility: null,
+    evaluator: null,
+    evaluatorQualification: null,
+    evaluatorDetails: null,
+    evaluatorModel: null,
+    actionValueModel: null,
+    valueContext: 'not_evaluated_incomplete_engine_state',
+    search: { status: 'not_run_incomplete_engine_state' },
+    rankedActions,
+    selectionStatus,
+    selectionBlockers: blockers,
+    chosenAction: null,
+    chosenScore: null,
+    chosenDecisionBasis: decisionBasis
+  };
+}
+
+function isIncompleteEngineStateError(error) {
+  return error?.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
+    || error?.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    || error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE';
+}
+
 function chooseStrategicMove(input = {}) {
   assertActorFeatureKnownness(input);
-  return strategicPolicy.chooseStrategicMove({
-    ...input,
-    actionValueModel: model,
-    actionFeatureProvider: ({ observation, candidate } = {}) =>
-      buildActionValueFeatures(observation, candidate)
-  });
+  try {
+    return strategicPolicy.chooseStrategicMove({
+      ...input,
+      actionValueModel: model,
+      actionFeatureProvider: ({ observation, candidate } = {}) =>
+        buildActionValueFeatures(observation, candidate)
+    });
+  } catch (error) {
+    if (!isIncompleteEngineStateError(error)) throw error;
+    return incompleteEngineStateDecision(input, error);
+  }
 }
 // Hypothesis worlds need to be ranked by mechanics that actually consume
 // their changed combat state. R455's frozen action-value inputs intentionally
@@ -165,11 +307,17 @@ function chooseMechanicsMove(input = {}) {
   if (!Array.isArray(input.legalActions) || input.legalActions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
-  const result = strategicPolicy.chooseStrategicMove({
-    ...input,
-    actionValueModel: null,
-    actionFeatureProvider: null
-  });
+  let result;
+  try {
+    result = strategicPolicy.chooseStrategicMove({
+      ...input,
+      actionValueModel: null,
+      actionFeatureProvider: null
+    });
+  } catch (error) {
+    if (!isIncompleteEngineStateError(error)) throw error;
+    result = incompleteEngineStateDecision(input, error);
+  }
   if (!Array.isArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }

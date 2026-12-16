@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 global.__nativeRequire = require;
+global.nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const {
   buildHypothesisCompletionSetR267,
@@ -803,6 +804,9 @@ assert.equal(baseline.initialState[0].side, 'ally',
       });
       unit.position = position;
       unit.aegisProtections = [];
+      // Isolate this fixture to one explicit own-data Judgment Seal row;
+      // unrelated constructor effect defaults must not enter the hypothesis.
+      unit.effects = [];
       roster.push(unit);
     }
   }
@@ -1320,6 +1324,583 @@ assert.equal(baseline.initialState[0].side, 'ally',
   console.log('R267 Judgment Seal expiry comparison passed: dead-applier baseline remains R173-quarantined; clearing is a separate visible hypothesis; two hidden clock-owner alternatives share an actor-visible root and remain incomplete, probability-free, synthetic and unqualified');
 }
 
+
+// Same-start Judgment Seal applier-death alternatives exercise the maintained
+// branch transition, not an initial-state patch. The existing source-action-clock
+// behavior remains the baseline; expiry-on-death is a labelled simulator assumption.
+{
+  const api = require('../dist/veyra-headless-runtime-r508.cjs');
+  const R267 = require('../src/strategy/strategic_observable_counterfactual.js');
+  const { createR173LegalActionsProvider } = require('../scripts/candidate_coverage_bridge.js');
+  const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+  const runner = api.strategicCounterfactualRunnerResearch173;
+  const schema = 'veyra.r267.scenario_engine_transition.v1';
+  const roster = [];
+  for (const side of ['ally', 'enemy']) {
+    for (let position = 1; position <= 5; position += 1) {
+      const unit = api.effects.makeCombatant({
+        id: side + '-inquisitor-' + position,
+        side,
+        class: 'Inquisitor',
+        position,
+        hp: 1400,
+        maxHP: 1400,
+        shield: 0,
+        tokens: 40,
+        tokensMax: 40,
+        advancedResourceName: 'Zeal',
+        resource: 0,
+        resourceMax: 100,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore: 100,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 5,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
+        chaosMarks: 0,
+        chaosRecoveryTurns: 0,
+        chaosRecoveryChains: [],
+        chaosRecoveryRate: null
+      });
+      unit.position = position;
+      unit.aegisProtections = [];
+      roster.push(unit);
+    }
+  }
+  const livingIds = new Set([
+    'ally-inquisitor-2',
+    'ally-inquisitor-3',
+    'enemy-inquisitor-1',
+    'enemy-inquisitor-2'
+  ]);
+  for (const unit of roster) {
+    if (!livingIds.has(String(unit.id))) {
+      unit.hp = 0;
+      unit.alive = false;
+    }
+  }
+
+  const recipient = roster.find(unit => unit.id === 'ally-inquisitor-2');
+  const rootActor = roster.find(unit => unit.id === 'ally-inquisitor-3');
+  const applier = roster.find(unit => unit.id === 'enemy-inquisitor-1');
+  const continuationAttacker = roster.find(unit => unit.id === 'enemy-inquisitor-2');
+  recipient.hp = 1400;
+  recipient.alive = true;
+  recipient.attackCore = 800;
+  rootActor.attackCore = 75;
+  applier.hp = 200;
+  applier.alive = true;
+  continuationAttacker.hp = 200;
+  continuationAttacker.alive = true;
+  continuationAttacker.attackCore = 75;
+  recipient.effects = [{
+    key: 'damage_taken',
+    multiplier: 1.32,
+    turns: 1,
+    source: 'Judgment Seal',
+    applierId: applier.id
+  }];
+
+  const initiativeOrder = [
+    rootActor.id,
+    recipient.id,
+    continuationAttacker.id,
+    applier.id,
+    ...roster.map(unit => String(unit.id)).filter(id =>
+      ![String(rootActor.id), String(recipient.id), String(continuationAttacker.id), String(applier.id)].includes(id))
+  ];
+  const baselineScenario = {
+    scenarioId: 'r267-judgment-seal-expiry-on-death-same-root',
+    sourceMatchId: 'r267-synthetic-judgment-seal-expiry-transition',
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 200,
+    scenarioStartedAtMs: 110,
+    randomSeed: 267552,
+    initialStateCluster: 'r267-synthetic-judgment-seal-expiry-transition',
+    initialActorId: rootActor.id,
+    initiativeOrder,
+    syntheticOnly: true,
+    initialState: roster
+  };
+  const evidenceRefs = [
+    'docs/PLAN07_MECHANICS_TO_ENGINE_GAP_MAP.md#judgment-seal-applier-death-lifecycle',
+    'docs/PLAN07_SINGLE_MATCH_BASELINE_MECHANICS_CENSUS.md#worked-lifecycle-trace-judgment-seal-and-applier-death',
+    'tests/judgment-seal-source-action-clock-r551.cjs'
+  ];
+  const built = R267.buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-judgment-seal-applier-death-engine-transition',
+    baselineScenario,
+    hypothesisGroups: [{
+      id: 'judgment-seal-applier-death-expiry',
+      rationale: 'The source-owned action clock is the maintained baseline. A separate simulator-only alternative clears this exact Judgment Seal when its applier transitions from alive to dead; it is not a live source rule or calibrated likelihood.',
+      evidenceRefs,
+      options: [
+        {
+          id: 'preserve-applier-action-clock',
+          assumption: 'Keep the existing Engine rule: the Judgment Seal remains attached to its original applier action clock; the recipient taking an action does not expire it.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineTransitions: [{
+            schema,
+            mechanic: 'Judgment Seal',
+            transition: 'preserve_applier_action_clock_after_death'
+          }]
+        },
+        {
+          id: 'expire-on-applier-death',
+          assumption: 'Alternative hypothesis: immediately after an action defeats the Judgment Seal applier, the matching recipient modifier expires before the next scheduled actor is prepared.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineTransitions: [{
+            schema,
+            mechanic: 'Judgment Seal',
+            transition: 'expire_on_applier_death'
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(built.hiddenStateSet.complete, false);
+  assert.equal(built.coverage.probabilitiesAssigned, false);
+  assert.equal(built.scenarios.length, 2,
+    'both Judgment Seal engine-transition alternatives must be modeled: '
+      + JSON.stringify(built.coverage));
+  const baselineWorld = built.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'preserve-applier-action-clock');
+  const expiryWorld = built.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'expire-on-applier-death');
+  assert.ok(baselineWorld && expiryWorld);
+  assert.equal(runner.hashJson(baselineWorld.initialState), runner.hashJson(expiryWorld.initialState),
+    'both mechanics worlds start from the exact same active effect and living applier');
+  assert.equal(baselineWorld.engineTransitions.length, 1);
+  assert.equal(baselineWorld.engineTransitions[0].transition, 'preserve_applier_action_clock_after_death');
+  assert.deepEqual(baselineWorld.engineTransitions[0].applierIds, [applier.id]);
+  assert.equal(expiryWorld.engineTransitions.length, 1);
+  assert.equal(expiryWorld.engineTransitions[0].transition, 'expire_on_applier_death');
+  assert.equal(expiryWorld.engineTransitions[0].evidenceClass, 'simulator_assumption');
+  assert.deepEqual(expiryWorld.engineTransitions[0].evidenceRefs, evidenceRefs);
+  for (const world of [baselineWorld, expiryWorld]) {
+    assert.throws(
+      () => runner.runEngineSelfPlayMatch({ scenario: world }),
+      error => error?.code === 'R267_SCENARIO_TRANSITIONS_UNSUPPORTED_BY_ENGINE_SELF_PLAY',
+      'R557 self-play must reject transition worlds until it records their typed transition/evidence provenance'
+    );
+  }
+  const unsupportedTransition = R267.buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-unsupported-engine-transition',
+    baselineScenario,
+    hypothesisGroups: [{
+      id: 'unsupported-engine-transition',
+      rationale: 'Negative control for the narrow scenario transition boundary.',
+      evidenceRefs,
+      options: [{
+        id: 'arbitrary-rule',
+        assumption: 'An arbitrary transition must not be executable.',
+        evidenceClass: 'simulator_assumption',
+        patches: [],
+        engineTransitions: [{
+          schema,
+          mechanic: 'Poison',
+          transition: 'clear_everything'
+        }]
+      }]
+    }]
+  });
+  assert.equal(unsupportedTransition.scenarios.length, 0);
+  assert.equal(unsupportedTransition.coverage.unmodeledGroups[0].disposition,
+    'not_modeled_no_valid_options');
+  assert.equal(unsupportedTransition.coverage.unmodeledGroups[0].rejectedOptions[0].disposition,
+    'not_modeled_invalid_engine_transition',
+    'the scenario builder rejects arbitrary transition callbacks or mechanics');
+
+  const scenarioBindings = {};
+  for (const world of built.scenarios) {
+    const identity = {
+      scenarioId: world.scenarioId,
+      initialStateCluster: world.initialStateCluster,
+      seed: world.randomSeed
+    };
+    const manifests = world.initialState.map(unit => offlineProvider.actorLoadoutManifestFactory({
+      actorId: String(unit.id),
+      className: unit.class,
+      side: unit.side,
+      mode: '5v5',
+      ...identity,
+      skillNames: ['Slash'],
+      assumption: 'Tier-1 synthetic Inquisitor Slash entry; not a source-backed current loadout'
+    }));
+    scenarioBindings[world.scenarioId] = {
+      ...identity,
+      mode: '5v5',
+      sideOrder: ['ally', 'enemy'],
+      initialCycleEligibleActorIds: world.initialState.map(unit => String(unit.id)),
+      positionField: 'position',
+      offlineActorLoadoutManifests: manifests
+    };
+  }
+  const legalActionsProvider = createR173LegalActionsProvider({
+    runtimeApi: api,
+    offlineProvider,
+    scenarioBindings
+  });
+  const comparisonOptions = {
+    legalActionsProvider,
+    perspectiveSide: 'ally',
+    opponentPolicy: (actions, context) => context?.actorId === continuationAttacker.id
+      ? actions.find(action => String(action.targetId) === String(recipient.id)) || actions[0]
+      : actions[0],
+    opponentPolicyId: 'r267-synthetic-Judgment-Seal-continuation-target',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: runner.hashJson({ actor: continuationAttacker.id, target: recipient.id }),
+    legalActionProviderId: 'r550-r267-synthetic-Judgment-Seal-same-root',
+    legalActionProviderConfigHash: runner.hashJson({ skillNames: ['Slash'], mode: '5v5' }),
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: input => {
+      const index = input.candidates.findIndex(candidate => candidate.target === 'opponent:1');
+      return 'candidate:' + (index >= 0 ? index : 0);
+    },
+    actorObservablePolicyId: 'r267-synthetic-Judgment-Seal-observable-policy',
+    actorObservablePolicyVersion: '1',
+    actorObservablePolicyConfigHash: runner.hashJson({ target: 'opponent:1' }),
+    searchPlies: 4,
+    nodeBudget: 200,
+    maxPlies: 6,
+    maxCandidates: 64,
+    maxTotalBranches: 128
+  };
+
+  const robustness = R267.runActorObservableCounterfactualRobustness({
+    informationSetId: 'r267-judgment-seal-applier-death-world-transition',
+    hiddenStateSet: built.hiddenStateSet,
+    scenarios: built.scenarios,
+    ...comparisonOptions
+  });
+  assert.equal(robustness.metadata.scenarioCount, 2);
+  assert.equal(robustness.metadata.sameActorVisibleObservationAndActionViewsAcrossCompletions, true,
+    'expiry hypotheses preserve the same visible effect and root candidate set');
+  assert.equal(robustness.metadata.allScenariosSynthetic, true);
+  assert.equal(robustness.metadata.hiddenStateSetCompleteClaim, 'incomplete');
+  assert.equal(robustness.recommendation.status, 'withheld_synthetic_baseline');
+  assert.equal(robustness.recommendation.candidateHandle, null);
+  assert.equal(robustness.researchAssessment.probabilitiesAssigned, false);
+  assert.equal(robustness.recommendation.liveSubmissionAuthorized, false);
+  assert.ok(robustness.rankedActions.length > 0);
+
+  const comparison = runner.runCounterfactualActionComparison({
+    scenarios: built.scenarios,
+    ...comparisonOptions
+  });
+  assert.equal(comparison.metadata.scenarioProvenance.length, 2);
+  const baselineReceipt = comparison.metadata.scenarioProvenance.find(row =>
+    row.scenarioId === baselineWorld.scenarioId);
+  const expiryReceipt = comparison.metadata.scenarioProvenance.find(row =>
+    row.scenarioId === expiryWorld.scenarioId);
+  assert.equal(baselineReceipt.engineTransitions[0].transition,
+    'preserve_applier_action_clock_after_death');
+  assert.deepEqual(baselineReceipt.engineTransitions[0].applierIds, [applier.id]);
+  assert.equal(expiryReceipt.engineTransitions[0].transition, 'expire_on_applier_death');
+  assert.deepEqual(expiryReceipt.engineTransitions[0].applierIds, [applier.id]);
+  assert.equal(expiryReceipt.engineTransitions[0].evidenceClass, 'simulator_assumption');
+  assert.deepEqual(expiryReceipt.engineTransitions[0].evidenceRefs, evidenceRefs);
+  const baselineTraces = comparison.traces.filter(trace =>
+    trace.scenarioId === baselineWorld.scenarioId);
+  const expiryTraces = comparison.traces.filter(trace =>
+    trace.scenarioId === expiryWorld.scenarioId);
+  assert.ok(baselineTraces.length > 0 && expiryTraces.length > 0);
+  const baselineRetentionEvents = baselineTraces.flatMap(trace => trace.events.filter(event =>
+    event.type === 'mechanic_hypothesis_transition'
+      && event.mechanic === 'Judgment Seal'
+      && event.transition === 'preserve_applier_action_clock_after_death'));
+  assert.ok(baselineRetentionEvents.length > 0
+    && baselineRetentionEvents.every(event => event.removedEffectCount === 0
+      && event.applierId === applier.id
+      && event.recipientIds.includes(recipient.id)
+      && event.evidenceClass === 'simulator_assumption'
+      && JSON.stringify(event.evidenceRefs) === JSON.stringify(evidenceRefs)),
+  'the baseline explicitly retains the exact source-owned effect after its applier dies');
+  const expiryEvents = expiryTraces.flatMap(trace => trace.events.filter(event =>
+    event.type === 'mechanic_hypothesis_transition'
+      && event.mechanic === 'Judgment Seal'
+      && event.transition === 'expire_on_applier_death'));
+  assert.ok(expiryEvents.length > 0,
+    'the alternative emits a distinct transition event when the applier dies during play');
+  assert.ok(expiryEvents.every(event => event.evidenceClass === 'simulator_assumption'
+    && JSON.stringify(event.evidenceRefs) === JSON.stringify(evidenceRefs)
+    && event.hypothesisGroupId === 'judgment-seal-applier-death-expiry'
+    && event.hypothesisOptionId === 'expire-on-applier-death'
+    && event.applierId === applier.id
+    && event.removedEffectCount > 0
+    && event.recipientIds.includes(recipient.id)
+    && event.triggerEventId),
+  'transition evidence remains attached to the exact death-triggering action and recipient');
+
+  // The same transition rule must also execute inside deterministic minimax
+  // continuations, while remaining separate from the outer realized branch trace.
+  const searchComparisonOptions = { ...comparisonOptions, continuationPolicy: 'search_policy' };
+  delete searchComparisonOptions.actorObservablePolicy;
+  delete searchComparisonOptions.actorObservablePolicyId;
+  delete searchComparisonOptions.actorObservablePolicyVersion;
+  delete searchComparisonOptions.actorObservablePolicyConfigHash;
+  const searchComparison = runner.runCounterfactualActionComparison({
+    scenarios: built.scenarios,
+    ...searchComparisonOptions
+  });
+  const baselineSearchAudit = searchComparison.traces
+    .filter(trace => trace.scenarioId === baselineWorld.scenarioId)
+    .flatMap(trace => trace.searchTransitionAudit || []);
+  const expirySearchAudit = searchComparison.traces
+    .filter(trace => trace.scenarioId === expiryWorld.scenarioId)
+    .flatMap(trace => trace.searchTransitionAudit || []);
+  assert.ok(baselineSearchAudit.some(event =>
+    event.transition === 'preserve_applier_action_clock_after_death'
+      && event.applierId === applier.id
+      && event.removedEffectCount === 0),
+  'search continuations preserve the source-clock baseline when the declared applier dies');
+  assert.ok(expirySearchAudit.some(event =>
+    event.transition === 'expire_on_applier_death'
+      && event.evidenceClass === 'simulator_assumption'
+      && event.applierId === applier.id
+      && event.removedEffectCount > 0
+      && event.recipientIds.includes(recipient.id)),
+  'search continuations apply the declared death-expiry rule and expose a separate audit event');
+
+  function applierDeathTrace(traces) {
+    return traces.find(trace => trace.events.some(event =>
+      event.type === 'attack_action'
+        && String(event.actorId) === String(recipient.id)
+        && String(event.targetId) === String(applier.id)
+        && Number(event.targetHpAfter) <= 0));
+  }
+  const baselineDeathTrace = applierDeathTrace(baselineTraces);
+  const expiryDeathTrace = applierDeathTrace(expiryTraces);
+  assert.ok(baselineDeathTrace && expiryDeathTrace,
+    'the paired continuations both defeat the same live Judgment Seal applier at the root');
+  function recipientAttack(trace) {
+    return trace.events.find(event => event.type === 'attack_action'
+      && String(event.actorId) === String(continuationAttacker.id)
+      && String(event.targetId) === String(recipient.id));
+  }
+  const baselineRecipientAttack = recipientAttack(baselineDeathTrace);
+  const expiryRecipientAttack = recipientAttack(expiryDeathTrace);
+  assert.ok(baselineRecipientAttack && expiryRecipientAttack,
+    'the same follow-up actor must attack the same recipient in both worlds');
+  function recipientAfter(event) {
+    return event.stateAfterSnapshot.find(unit => String(unit.id) === String(recipient.id));
+  }
+  const baselineRecipientAfter = recipientAfter(baselineRecipientAttack);
+  const expiryRecipientAfter = recipientAfter(expiryRecipientAttack);
+  assert.ok(baselineRecipientAfter && expiryRecipientAfter);
+  const baselineRetainedSeal = baselineRecipientAfter.effects.some(effect =>
+    effect.source === 'Judgment Seal' && String(effect.applierId) === String(applier.id));
+  const expiryRetainedSeal = expiryRecipientAfter.effects.some(effect =>
+    effect.source === 'Judgment Seal' && String(effect.applierId) === String(applier.id));
+  assert.equal(baselineRetainedSeal, true,
+    'the maintained source-action-clock baseline retains the modifier while its dead applier never acts again');
+  assert.equal(expiryRetainedSeal, false,
+    'the hypothesis removes the exact modifier before the next scheduled actor acts');
+  assert.ok(baselineRecipientAfter.hp < expiryRecipientAfter.hp,
+    'the death-expiry alternative must change the recipient damage/health result versus the action-clock baseline');
+  const baselineTriggerIndex = baselineDeathTrace.events.findIndex(event =>
+    event.type === 'attack_action' && String(event.actorId) === String(recipient.id)
+      && String(event.targetId) === String(applier.id));
+  const expiryTriggerIndex = expiryDeathTrace.events.findIndex(event =>
+    event.type === 'attack_action' && String(event.actorId) === String(recipient.id)
+      && String(event.targetId) === String(applier.id));
+  const expiryTransitionIndex = expiryDeathTrace.events.findIndex(event =>
+    event.type === 'mechanic_hypothesis_transition');
+  const expiryContinuationIndex = expiryDeathTrace.events.indexOf(expiryRecipientAttack);
+  assert.ok(baselineTriggerIndex >= 0 && expiryTriggerIndex >= 0
+    && expiryTriggerIndex < expiryTransitionIndex
+    && expiryTransitionIndex < expiryContinuationIndex,
+  'the hypothesis expiry event is ordered after the applier-death action and before the next actor continuation');
+  // The merged R824 multi-policy consumer must execute the exact same
+  // hypothesis-bearing scenarios through its maintained per-world R173 path.
+  // This is deliberately a synthetic consumer contract, not source-world or
+  // WPR qualification evidence.
+  {
+    const R824 = require('../src/strategy/opponent_policy_ensemble.js');
+    const rootDecisionState = structuredClone(baselineWorld.initialState);
+    // Match the R173 preflight boundary: verified candidate identity is taken
+    // after native owner-start preparation, never from the raw pre-turn roster.
+    const rootLifecycle = require('../src/core/native_turn_preparation.js')
+      .createNativeTurnLifecycle();
+    const preparedRoot = rootLifecycle.prepareActorTurn(rootDecisionState, String(rootActor.id), {
+      eventPrefix: baselineWorld.scenarioId + ':counterfactual:root-preflight:schedule',
+      visit: 0
+    });
+    assert.equal(preparedRoot.skip, false,
+      'the declared common root actor must be actionable after the same owner-start preparation used by R173');
+    const rootStateSha256 = runner.hashJson(rootDecisionState);
+    const rootActionSet = legalActionsProvider(
+      structuredClone(rootDecisionState),
+      String(rootActor.id),
+      {
+        scenarioId: baselineWorld.scenarioId,
+        phase: 'counterfactual_root_preflight',
+        ply: 0,
+        branchId: baselineWorld.scenarioId + ':counterfactual:root-preflight',
+        decisionStateSha256: rootStateSha256
+      }
+    );
+    assert.equal(rootActionSet.complete, true);
+    const verifiedRootActions = rootActionSet.actions;
+    assert.ok(verifiedRootActions.length >= 2,
+      'R824 fixture needs the exact Slash target alternatives for the root actor');
+    const candidateSetSha256 = runner.hashJson(verifiedRootActions);
+    const applierCandidateIndex = verifiedRootActions.findIndex(action =>
+      String(action.targetId) === String(applier.id));
+    assert.ok(applierCandidateIndex >= 0,
+      'the fixed R824 root candidate set must include the living Judgment Seal applier');
+    assert.equal(verifiedRootActions.some(action =>
+      Object.keys(action).some(key => key === 'actionId')), true,
+    'the independently verified candidate set binds its preflight action IDs');
+
+    const decisionPointIdentity = {
+      schema: R824.DECISION_POINT_SCHEMA,
+      actorId: String(rootActor.id),
+      side: 'ally',
+      decisionCursor: {
+        turnNo: 1,
+        actionIndex: 0,
+        eventOrder: 0
+      },
+      rootStateSha256,
+      candidateSetSha256,
+      candidateCount: verifiedRootActions.length
+    };
+    const beliefProviderIdentity = {
+      id: 'r267-r824-synthetic-hypothesis-world-provider',
+      version: '1',
+      configSha256: runner.hashJson({ fixture: 'R267 Judgment Seal', belief: 'scenario-only' }),
+      sourceSha256: runner.hashJson({ source: 'synthetic R267 contract fixture' })
+    };
+    const legalActionProviderIdentity = {
+      id: 'r267-r824-synthetic-slash-sibling-provider',
+      version: '1',
+      configSha256: runner.hashJson({ mode: '5v5', skillNames: ['Slash'] })
+    };
+    const selectorDescriptor = (id, target) => {
+      const version = '1';
+      const configSha256 = runner.hashJson({ id, target });
+      return {
+        id,
+        version,
+        configSha256,
+        createPolicy() {
+          return {
+            id,
+            version,
+            configSha256,
+            selectAction(input) {
+              const index = input.candidates.findIndex(candidate => candidate.target === target);
+              return 'candidate:' + (index >= 0 ? index : 0);
+            }
+          };
+        }
+      };
+    };
+    const r824Worlds = [
+      {
+        worldId: 'r267-judgment-seal-preserve-clock',
+        scenario: baselineWorld,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r267/r824/judgment-seal-preserve-clock',
+        evidenceSha256: runner.hashJson({ hypothesis: 'preserve-applier-action-clock' })
+      },
+      {
+        worldId: 'r267-judgment-seal-expire-on-death',
+        scenario: expiryWorld,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r267/r824/judgment-seal-expire-on-death',
+        evidenceSha256: runner.hashJson({ hypothesis: 'expire-on-applier-death' })
+      }
+    ];
+    const r824 = R824.runOpponentPolicyEnsemble({
+      worlds: r824Worlds,
+      opponentPolicies: [
+        selectorDescriptor('r267-r824-opponent-target-recipient', 'opponent:2'),
+        selectorDescriptor('r267-r824-opponent-target-root-actor', 'opponent:3')
+      ],
+      legalActionsProvider,
+      verifiedRootLegalActions: verifiedRootActions,
+      verifiedRootCandidateSetSha256: candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'actor_observable_policy',
+      actorObservableContinuationPolicy: selectorDescriptor(
+        'r267-r824-controlled-continuation-target-applier', 'opponent:1'),
+      perspectiveSide: 'ally',
+      searchPlies: 4,
+      nodeBudget: 200,
+      horizonPlies: 6,
+      maxCandidates: 64,
+      maxCells: 4,
+      // The R824 page budget is aggregate across all four indivisible cells.
+      // Give each fixed root candidate one branch slot per world/policy cell;
+      // the independent nodeBudget above still bounds search expansions.
+      maxTotalBranches: 10000
+    });
+
+    assert.equal(r824.evaluation.coverage.expectedCellCount, 4);
+    assert.equal(r824.evaluation.coverage.completedCellCount, 4,
+      'R824 omitted one or more Judgment Seal world-policy cells: '
+        + JSON.stringify({
+          coverage: r824.evaluation.coverage,
+          cells: r824.diagnostics.cells
+        }));
+    assert.equal(r824.evaluation.coverage.gridComplete, true,
+      'the exact two-world × two-policy R824 grid must complete all root candidates');
+    assert.equal(r824.evaluation.worldCells.length, 4);
+    const provenance = r824.diagnostics.worldProvenance;
+    const baselineProvenance = provenance.find(row =>
+      row.worldId === 'r267-judgment-seal-preserve-clock');
+    const expiryProvenance = provenance.find(row =>
+      row.worldId === 'r267-judgment-seal-expire-on-death');
+    assert.ok(baselineProvenance && expiryProvenance);
+    assert.equal(baselineProvenance.worldStateSha256, expiryProvenance.worldStateSha256,
+      'R824 must preserve same-starting-state identity rather than counting rule labels as different state worlds');
+    assert.notEqual(baselineProvenance.scenarioSha256, expiryProvenance.scenarioSha256,
+      'R824 must bind each alternative Engine transition into the scenario materialization digest');
+
+    for (const policyId of [
+      'r267-r824-opponent-target-recipient',
+      'r267-r824-opponent-target-root-actor'
+    ]) {
+      const baselineCell = r824.evaluation.worldCells.find(cell =>
+        cell.worldId === 'r267-judgment-seal-preserve-clock'
+          && cell.opponentPolicyIdentity.id === policyId);
+      const expiryCell = r824.evaluation.worldCells.find(cell =>
+        cell.worldId === 'r267-judgment-seal-expire-on-death'
+          && cell.opponentPolicyIdentity.id === policyId);
+      assert.ok(baselineCell && expiryCell,
+        'R824 must materialize both hypothesis worlds for each independently identified opponent policy');
+      assert.equal(baselineCell.worldStateSha256, expiryCell.worldStateSha256);
+      assert.equal(baselineCell.candidateOutcomes.length, verifiedRootActions.length);
+      assert.equal(expiryCell.candidateOutcomes.length, verifiedRootActions.length);
+      const baselineOutcome = baselineCell.candidateOutcomes[applierCandidateIndex];
+      const expiryOutcome = expiryCell.candidateOutcomes[applierCandidateIndex];
+      assert.equal(baselineOutcome.complete, true);
+      assert.equal(expiryOutcome.complete, true);
+      assert.notEqual(baselineOutcome.trajectorySha256, expiryOutcome.trajectorySha256,
+        'R824 must consume the distinct transition event path, not collapse both scenarios to the same rollout');
+      assert.notEqual(baselineOutcome.finalStateSha256, expiryOutcome.finalStateSha256,
+        'the per-world terminal state must reflect retained versus expired Judgment Seal state');
+    }
+    console.log('R824 Judgment Seal integration passed: same semantic start state, distinct scenario provenance, complete two-policy grid, and different per-world terminal trajectories; synthetic and unqualified');
+  }
+
+  console.log('R267 Judgment Seal applier-death Engine alternative passed: same-start worlds, source-clock baseline, typed simulator-only death transition, changed continuation damage; incomplete, synthetic and probability-free');
+}
 
 // Heal remains source-unresolved when the current-viewer GET response supplies no
 // same-decision pre-Poison multiplier/provenance or typed recipient Poison state.
@@ -1894,6 +2475,314 @@ assert.equal(baseline.initialState[0].side, 'ally',
     baselineState.find(unit => unit.id === actorId).hp,
     'world candidate enumeration must not mutate the source hypothesis set or root state');
 }
+
+
+
+// Plan 07: every mechanics world may derive its own Native candidate set.
+// Keep the union and per-world availability visible; a candidate absent from a
+// world is not scoreable there and cannot become a robust recommendation.
+{
+  const actorId = 'paladin-1';
+  const makeRoster = () => structuredClone(baseline.initialState);
+  const worldSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'per-world-candidate-union',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'per-world-candidate-union',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://per-world-candidate-union']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      {
+        scenarioId: 'world-a',
+        initialState: makeRoster(),
+        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-a', assumption: 'candidate B is available', evidenceClass: 'simulator_assumption' }]
+      },
+      {
+        scenarioId: 'world-b',
+        initialState: makeRoster(),
+        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-b', assumption: 'candidate C is available instead of B', evidenceClass: 'simulator_assumption' }]
+      }
+    ]
+  };
+  const candidateA = { actorId, skill: { name: 'Slash', cost: 1 }, targetId: 'enemy-1', actionId: 'world-a-slash' };
+  const candidateB = { actorId, skill: { name: 'Venom Rend', cost: 2 }, targetId: 'enemy-1', actionId: 'world-a-venom' };
+  const candidateC = { actorId, skill: { name: 'Poison Bloom', cost: 2 }, targetId: 'enemy-2', actionId: 'world-b-poison' };
+  const scoredCandidateWorlds = [];
+  const union = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateA, candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 0
+          ? [candidateA, candidateB]
+          : [candidateA, candidateC],
+        complete: true
+      };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      scoredCandidateWorlds.push(legalActions.map(LiveHypothesisDecision.candidateExecutionIdentity));
+      const scores = worldIndex === 0
+        ? new Map([[LiveHypothesisDecision.candidateExecutionIdentity(candidateA), 10],
+          [LiveHypothesisDecision.candidateExecutionIdentity(candidateB), 8]])
+        : new Map([[LiveHypothesisDecision.candidateExecutionIdentity(candidateA), 7],
+          [LiveHypothesisDecision.candidateExecutionIdentity(candidateC), 6]]);
+      return {
+        rankedActions: legalActions.map(action => ({
+          action,
+          decisionScore: scores.get(LiveHypothesisDecision.candidateExecutionIdentity(action))
+        }))
+      };
+    }
+  });
+  assert.equal(union.candidateSetSource, 'source_bound_native_provider_per_mechanics_world');
+  assert.equal(union.candidateSetUnchangedAcrossWorlds, false);
+  assert.equal(union.candidateSetCoverage.complete, true);
+  assert.equal(union.candidateSetCoverage.variesAcrossWorlds, true);
+  assert.equal(scoredCandidateWorlds.length, 2);
+  assert.deepEqual(scoredCandidateWorlds[0], [
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateA),
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateB)
+  ]);
+  assert.deepEqual(scoredCandidateWorlds[1], [
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateA),
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateC)
+  ]);
+  assert.equal(union.rankedCandidates.length, 3,
+    'the union contains candidates contributed by either mechanics world');
+  const candidateARow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateA));
+  const candidateBRow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateB));
+  const candidateCRow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateC));
+  assert.equal(candidateARow.status, 'ranked');
+  assert.equal(candidateARow.availability.presentWorldCount, 2);
+  assert.equal(candidateARow.worstCaseScore, 7);
+  assert.equal(candidateBRow.status, 'conditionally_available_or_unscored');
+  assert.deepEqual(candidateBRow.availability.absentWorldIndexes, [1]);
+  assert.equal(candidateBRow.worstCaseScore, null);
+  assert.equal(candidateCRow.status, 'conditionally_available_or_unscored');
+  assert.deepEqual(candidateCRow.availability.absentWorldIndexes, [0]);
+  assert.equal(candidateCRow.worstCaseScore, null);
+  assert.equal(union.recommendation.candidateHandle, 'candidate:0',
+    'the unique common candidate is robustly best even though alternative candidates differ by world');
+  assert.equal(union.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(union.probabilitiesAssigned, false);
+
+  const incompleteUnion = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateA, candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 0 ? [candidateA, candidateB] : [candidateA, candidateC],
+        complete: worldIndex === 0
+      };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      const scores = worldIndex === 0 ? [10, 8] : [7, 6];
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: scores[index]
+      })) };
+    }
+  });
+  assert.equal(incompleteUnion.candidateSetCoverage.complete, false);
+  assert.equal(incompleteUnion.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
+  assert.equal(incompleteUnion.recommendation.candidateHandle, null,
+    'an incomplete per-world enumeration must never produce a robust choice');
+
+  const noCommonCandidateUnion = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return { legalActions: worldIndex === 0 ? [candidateB] : [candidateC], complete: true };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      return { rankedActions: legalActions.map(action => ({
+        action, decisionScore: worldIndex === 0 ? 10 : 9
+      })) };
+    }
+  });
+  assert.equal(noCommonCandidateUnion.recommendation.status, 'withheld_world_specific_candidate_availability');
+  assert.equal(noCommonCandidateUnion.recommendation.candidateHandle, null,
+    'no candidate may be selected when the union has no candidate present in every plausible world');
+}
+
+
+// Per-world Native receipts keep actionable eligibility and excluded-target
+// reasons attached to the candidate union rather than reducing absence to false.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'venom', skill: { name: 'Venom Rend' }, targetId: 'enemy-1' }
+  ];
+  const dispositionSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'per-world-disposition',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'per-world-disposition',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://per-world-disposition']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'eligible-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'excluded-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const nativeMetadata = worldIndex => ({
+    skillDispositionReport: [
+      {
+        skillName: 'Slash',
+        status: 'legal_candidates',
+        reasonCode: null,
+        targetCoverage: {
+          eligibleUnitIds: ['enemy-1'],
+          excludedUnits: []
+        }
+      },
+      {
+        skillName: 'Venom Rend',
+        status: worldIndex === 0 ? 'legal_candidates' : 'excluded',
+        reasonCode: worldIndex === 0 ? null : 'TARGET_EXCLUDED_BY_MECHANICS',
+        reason: worldIndex === 0 ? null : 'world-specific target restriction',
+        unresolvedGates: [],
+        targetCoverage: {
+          eligibleUnitIds: worldIndex === 0 ? ['enemy-1'] : [],
+          excludedUnits: worldIndex === 0 ? [] : [{
+            unitId: 'enemy-1',
+            reasonCode: 'TARGET_EXCLUDED_BY_MECHANICS',
+            reason: 'world-specific target restriction'
+          }]
+        }
+      }
+    ]
+  });
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: dispositionSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider({ worldIndex }) {
+      const legalActions = worldIndex === 0 ? actions : [actions[0]];
+      return { legalActions, complete: true, metadata: nativeMetadata(worldIndex) };
+    },
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.9 : 0.5
+      })) };
+    }
+  });
+  const venom = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[1]));
+  assert.ok(venom);
+  assert.equal(venom.availabilityByWorld[0].status, 'available');
+  assert.equal(venom.availabilityByWorld[0].candidateDisposition.legalityStatus,
+    'verified_current_viewer_provider');
+  assert.equal(venom.availabilityByWorld[1].status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+    'TARGET_EXCLUDED_BY_MECHANICS');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.skillStatus, 'excluded');
+}
+
+// A candidate can be enumerated and legal in a world while the Engine outcome
+// is not rankable because a required mechanic input is unknown. Keep its
+// availability and diagnostic row; never turn a null score into a numeric rank.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'shield', skill: { name: 'Shield Ward' }, targetId: 'ally-2' }
+  ];
+  const unscorableSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'engine-unscorable',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'engine-unscorable',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://engine-unscorable']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'world-0', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'world-1', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: unscorableSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider: () => ({ legalActions: actions, complete: true }),
+    scoreScenario({ legalActions, worldIndex }) {
+      return {
+        rankedActions: legalActions.map((action, index) => {
+          const unscorable = worldIndex === 1 && index === 0;
+          return {
+            action,
+            rankingEligible: !unscorable,
+            decisionScore: unscorable ? null : (index === 0 ? 0.8 : 0.4),
+            ...(unscorable ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['target.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const slash = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[0]));
+  assert.equal(slash.status, 'outcome_unresolved');
+  assert.equal(slash.availability.presentWorldCount, 2);
+  assert.equal(slash.availabilityByWorld[0].status, 'available');
+  assert.equal(slash.availabilityByWorld[1].status, 'outcome_unresolved');
+  assert.equal(slash.availabilityByWorld[1].reasonCode, 'incomplete_mechanic_state_abstention');
+  assert.deepEqual(slash.availabilityByWorld[1].unresolvedInputs, ['target.poisonTurns']);
+  assert.equal(slash.worldCount, 1,
+    'the Engine-unscorable world is not counted as a finite score');
+  assert.equal(slash.worstCaseScore, null);
+  assert.equal(result.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.liveSubmissionAuthorized, false);
+}
+
 
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
 

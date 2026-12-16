@@ -13,6 +13,34 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
+
+// Training receipts are persisted as JSON and then re-read by R494. The
+// producer digest must therefore match the shared learner digest over the
+// serialized object, including omitted undefined object fields and null array
+// slots. Hashing the pre-serialization object would create an unverifiable
+// immutable artifact.
+{
+  const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+  const receiptCore = {
+    nested: { retained: true, omitted: undefined },
+    outcomes: [undefined, { value: 1, omitted: undefined }]
+  };
+  const sealed = Runner.sealTrainingReceipt(receiptCore);
+  const serialized = JSON.stringify(sealed);
+  const artifact = JSON.parse(serialized);
+  const artifactCore = { ...artifact };
+  delete artifactCore.receiptSha256;
+  assert.deepEqual(artifact, {
+    nested: { retained: true },
+    outcomes: [null, { value: 1 }],
+    receiptSha256: sealed.receiptSha256
+  });
+  assert.equal(sealed.receiptSha256, Learning.digest(artifactCore),
+    'R494 must reproduce the digest from the exact JSON artifact');
+  assert.notEqual(Runner.digest(receiptCore), sealed.receiptSha256,
+    'the legacy pre-serialization digest must not be used for persisted JSON receipts');
+}
+
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not bypass exact preregistration or known-subset qualification dispositions');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
@@ -216,8 +244,8 @@ function coverageEvidence(domain) {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
-    sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
-    testPath = 'tests/game-client-action-transport-r250-contract.cjs';
+    sourcePath = 'scripts/candidate_coverage_bridge.js';
+    testPath = 'tests/offline-candidate-bridge-r550.cjs';
   } else if (domain.descriptorKind === 'support') {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
@@ -336,7 +364,7 @@ function mandatoryExclusion(domain) {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' };
   }
   if (domain.descriptorKind === 'heal') {
-    return { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' };
+    return { disposition: 'excluded_incomplete', reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN' };
   }
   if (domain.descriptorKind === 'support') {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' };
@@ -1127,6 +1155,76 @@ assert.equal(unknownFeatures.candidate_resource_cost_known, 0, 'missing resource
 assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain unknown');
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
+
+// Unknown terminal diagnostics must survive the runner-to-receipt boundary
+// without acquiring an outcome or invoking caller-controlled accessors.
+{
+  const diagnostic = {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false },
+    terminalReason: 'simultaneous_elimination',
+    actionCount: 17,
+    aliveBySide: { ally: 0, enemy: 0 }
+  };
+  const projected = Runner.projectSelfPlayBlockedMatch({
+    scenarioId: 'root-003',
+    initialStateCluster: 'cluster-003',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown terminal outcome',
+    terminalDiagnostic: diagnostic
+  });
+  assert.deepEqual(projected, {
+    scenarioId: 'root-003',
+    initialStateCluster: 'cluster-003',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown terminal outcome',
+    terminalDiagnostic: diagnostic
+  });
+  assert.equal(projected.terminalDiagnostic.outcome.winnerSide, null);
+  assert.equal(projected.terminalDiagnostic.outcome.draw, null);
+  assert.equal(projected.terminalDiagnostic.outcome.outcomeKnown, false);
+
+  const ordinary = Runner.projectSelfPlayBlockedMatch({
+    scenarioId: 'root-other',
+    initialStateCluster: 'cluster-other',
+    code: 'ENGINE_SELF_PLAY_BLOCKED',
+    message: 'unrelated mechanics blocker'
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(ordinary, 'terminalDiagnostic'), false,
+    'ordinary blockers do not acquire a terminal attribution record');
+}
+
+{
+  let diagnosticReads = 0;
+  const row = {
+    scenarioId: 'root-accessor',
+    initialStateCluster: 'cluster-accessor',
+    code: 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+    message: 'unknown'
+  };
+  Object.defineProperty(row, 'terminalDiagnostic', {
+    enumerable: true,
+    get() {
+      diagnosticReads += 1;
+      throw new Error('diagnostic accessor should remain unobserved');
+    }
+  });
+  const projected = Runner.projectSelfPlayBlockedMatch(row);
+  assert.equal(Object.prototype.hasOwnProperty.call(projected, 'terminalDiagnostic'), false);
+  assert.equal(diagnosticReads, 0, 'receipt projection does not execute a diagnostic accessor');
+}
+
+{
+  const invalid = {
+    schema: 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1',
+    disposition: 'unknown_terminal_outcome_not_scored',
+    outcome: { winnerSide: 'ally', draw: false, outcomeKnown: true },
+    terminalReason: 'incorrectly-promoted-winner'
+  };
+  assert.equal(Runner.projectTerminalBlockerDiagnostic(invalid), null,
+    'a diagnostic with a known winner tuple is not accepted as an unknown blocker');
+}
 
 assert.ok(fs.existsSync(path.join(ROOT, 'package-lock.json')),
   'npm ci needs the committed deterministic dependency lockfile');

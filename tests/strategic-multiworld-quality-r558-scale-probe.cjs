@@ -433,6 +433,12 @@ runProbe('synthetic-stress-grid', {
   candidateCount: 25, worldCount: 32, policyCount: 8, horizonPlies: 6
 }, 12);
 
+// Exercise the maximum schema candidate width with enough independent cells
+// to validate the O(C log C) pairwise aggregation at a realistic larger grid.
+runProbe('synthetic-max-candidate-grid', {
+  candidateCount: 512, worldCount: 8, policyCount: 4, horizonPlies: 6
+}, 3);
+
 process.stdout.write('R558 evaluator-only scale probe passed; all timing is synthetic CI-host diagnostic evidence only.\n');
 
  

@@ -81,7 +81,21 @@ function unitStatusLoad(unit) {
     burnTurns: num(unit.burnTurns),
     burnTicksRemaining: Math.max(0, num(unit.burnTurns) - ownerStartConsumed),
     dotOwnerStartTicksApplied,
-    stunTurns: num(unit.stunTurns),
+    stunTurns: (() => {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      } catch (_reflectionError) {
+        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0
+        ? descriptor.value : null;
+    })(),
     debuffCount: Number.isFinite(unit.debuffCount)
       ? Math.max(0, unit.debuffCount)
       : (Array.isArray(unit.debuffs) ? unit.debuffs.length : 0)
@@ -132,19 +146,59 @@ function validateWeightedStatusInputs(unit, weights) {
   const missingFields = [];
   const invalidFields = [];
   for (const field of required) {
-    if (!Object.hasOwn(unit, field)) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      invalidFields.push(field + '.reflection_failure');
+      continue;
+    }
+    if (!descriptor) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state requires an own data counter');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'missing_own_data';
+        throw error;
+      }
       missingFields.push(field);
       continue;
     }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state requires an own data counter');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'accessor';
+        throw error;
+      }
+      invalidFields.push(field);
+      continue;
+    }
+    const value = descriptor.value;
+    if (field === 'stunTurns' && (!Number.isSafeInteger(value) || value < 0)) {
+      const error = new TypeError('Stun status state requires a nonnegative safe-integer counter');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = 'invalid_value';
+      throw error;
+    }
     if (field === 'frostfireEffects') {
-      if (!Array.isArray(unit[field])) invalidFields.push(field);
-      else unit[field].forEach((effect, index) => {
+      if (!Array.isArray(value)) invalidFields.push(field);
+      else value.forEach((effect, index) => {
         if (!effect || typeof effect !== 'object' || !Number.isFinite(effect.remainingDamage)
-            || effect.remainingDamage < 0) invalidFields.push(`${field}[${index}].remainingDamage`);
+            || effect.remainingDamage < 0) invalidFields.push(field + '[' + index + '].remainingDamage');
       });
     } else if (field === 'dotOwnerStartTicksApplied') {
-      if (typeof unit[field] !== 'boolean') invalidFields.push(field);
-    } else if (!Number.isFinite(unit[field]) || unit[field] < 0) {
+      if (typeof value !== 'boolean') invalidFields.push(field);
+    } else if (!Number.isFinite(value) || value < 0) {
       invalidFields.push(field);
     }
   }
@@ -516,18 +570,50 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     const defender = findUnit(executionRoster, action.targetId, 'target');
     if (!defender.alive || defender.hp <= 0) throw new RangeError(`target ${action.targetId} is not alive`);
     if (String(attacker.side) === String(defender.side)) throw new TypeError('attack target must be on the opposing side');
-    const preview = resolveDeterministicAttackPreview({
-      attacker,
-      defender,
-      skill: action.skill,
-      turnBonus: action.turnBonus,
-      modifiers: action.modifiers,
-      procConfig: action.procConfig,
-      combatants: executionRoster,
-      resourceTransition: action.resourceTransition,
-      riderOutcomes: action.riderOutcomes || {},
-      eventKey: action.eventKey
-    });
+    let preview;
+    try {
+      preview = resolveDeterministicAttackPreview({
+        attacker,
+        defender,
+        skill: action.skill,
+        turnBonus: action.turnBonus,
+        modifiers: action.modifiers,
+        procConfig: action.procConfig,
+        combatants: executionRoster,
+        resourceTransition: action.resourceTransition,
+        riderOutcomes: action.riderOutcomes || {},
+        eventKey: action.eventKey
+      });
+    } catch (error) {
+      // Keep the public deterministic-forecast validator strict. Strategic
+      // Move may preserve a missing/accessor Stun counter as a typed candidate
+      // blocker instead of leaking the validator error through the decision UI.
+      if (error?.code !== 'STRATEGY_MECHANIC_STATE_INVALID'
+          || error.field !== 'stunTurns') throw error;
+      const unitRole = String(error.unitId) === String(action.actorId) ? 'attacker'
+        : String(error.unitId) === String(action.targetId) ? 'defender' : 'combatant';
+      const unavailable = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
+      unavailable.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      unavailable.reasonCode = 'stun_status_state_unknown';
+      unavailable.unresolvedInputs = [unitRole + '.stunTurns'];
+      unavailable.inputValidation = {
+        status: 'unavailable',
+        code: error.code,
+        field: error.field,
+        reason: error.reason || 'unknown',
+        unitRole,
+        unitId: error.unitId ?? null
+      };
+      throw unavailable;
+    }
+    if (preview.status === 'unavailable') {
+      const error = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
+      error.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      error.reasonCode = preview.reasonCode;
+      error.unresolvedInputs = preview.unresolvedInputs.slice();
+      error.inputValidation = preview.inputValidation;
+      throw error;
+    }
     const afterState = preview.afterState.combatants;
     const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
     const procResolutionUncertainty = collectProcResolutionUncertainty(preview.result?.procs);
@@ -4416,9 +4502,17 @@ function chooseStrategicMove({
       stage: 'root_before_action', ply: 0, activeActorId: actorId,
       legalActionCount: scoreableActions.length, legalActions: scoreableActions, perspectiveSide
     }) : null;
-  const initial = hasScoreableActions
-    ? scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext)
-    : null;
+  let initial = null;
+  if (hasScoreableActions) {
+    try {
+      initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
+    } catch (error) {
+      // An unavailable Stun status must not abort the whole move decision.
+      // Individual deterministic previews will preserve the affected actions
+      // as unresolved and unranked below.
+      if (error?.code !== 'STRATEGY_STUN_STATUS_STATE_INVALID') throw error;
+    }
+  }
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   // Supplied world cells already contain candidate-conditioned continuation
   // utilities. Do not resolve the root action again against a single local
@@ -4486,6 +4580,64 @@ function chooseStrategicMove({
       try {
         resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
       } catch (error) {
+        if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
+          const reasonCode = typeof error.reasonCode === 'string'
+            ? error.reasonCode : 'deterministic_mechanics_input_unavailable';
+          const unresolvedInputs = Array.isArray(error.unresolvedInputs)
+            ? error.unresolvedInputs.slice() : ['unknown_current_mechanics_input'];
+          unresolvedOutcomeActions.push({
+            ...action,
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: reasonCode,
+            outcomeUnresolvedInputs: unresolvedInputs,
+            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable'
+          });
+          const unavailable = {
+            action: actionLineItem(action),
+            deterministic: {
+              status: 'outcome_unresolved',
+              rankingEligible: false,
+              utilityBefore: initial ? initial.score : null,
+              utilityAfter: null,
+              utilityDelta: null,
+              evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+              reasonCode,
+              unresolvedInputs
+            },
+            luck: {
+              inputs: null,
+              matchup: null,
+              sampling: {
+                status: 'not_evaluated_unresolved_action_outcome',
+                samples: 0,
+                rankingEligible: false
+              },
+              separatedFromDeterministicUtility: true
+            },
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: reasonCode,
+            outcomeUnresolvedInputs: unresolvedInputs,
+            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable',
+            inputValidation: {
+              status: 'unavailable',
+              code: error.code,
+              details: error.inputValidation || null
+            },
+            search: null,
+            learnedActionValue: null,
+            rankingEligible: false,
+            procResolutionUncertainty: [],
+            decisionScore: null,
+            decisionBasis: 'unresolved_action_outcome'
+          };
+          Object.defineProperty(unavailable, '_sourceCandidateIndex', {
+            value: candidateIndex,
+            enumerable: false,
+            configurable: false,
+            writable: false
+          });
+          return unavailable;
+        }
       // Invalid caller-supplied proc records are rejected by the shared
       // descriptor-safe Engine snapshot. At the public decision boundary that
       // rejection must become an explicit no-score abstention, not escape as
