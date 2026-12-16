@@ -586,6 +586,16 @@ function buildCalibrationEvaluatorIdentity(Stack=loadModules()) {
     learnerCalibrationDependencyIdentity:Stack.Learning.getWprCalibrationDependencyImplementationIdentity()};
   return Object.freeze({...core,identitySha256:Stack.Learning.digest(core)});
 }
+
+function validateRegisteredFeatureProvider(Stack,providerIdentity) {
+  if(!isRecord(providerIdentity))fail('locked R273 feature-provider identity is required','R495_V4_PROVIDER_IDENTITY_MISSING');
+  const featureProvider=Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(PROVIDER_ID);
+  if(!featureProvider||featureProvider.id!==providerIdentity.id||featureProvider.version!==providerIdentity.version
+    ||featureProvider.configSha256!==providerIdentity.configSha256||featureProvider.sourceSha256!==providerIdentity.sourceSha256)
+    fail('registered R273 WPR provider differs from the immutable training-lock identity',
+      'R495_V4_FEATURE_PROVIDER_MISMATCH');
+  return featureProvider;
+}
 function buildCalibrationPlan(training,lock,selectionPlan,selectionReceipt,Stack=loadModules()) {
   Stack.Selector.validatePrerequisites(training,lock,Stack);
   Stack.Selector.validateCurrentMainSourceAgainstTrainingLock(lock,ROOT);
@@ -608,6 +618,7 @@ function buildCalibrationPlan(training,lock,selectionPlan,selectionReceipt,Stack
   const selection=selectedGroupRecords(training,lock,frozen,selectionReceipt,Stack);
   if(!selection.records.length)fail('no selected development models; do not reserve calibration roots','R495_V4_NO_SELECTED_DEVELOPMENT_MODELS');
   const providerIdentity=providerIdentityFromLock(lock);
+  validateRegisteredFeatureProvider(Stack,providerIdentity);
   const trainingPolicyCoverage=validateSelectedTrainingCoverage(selection,training,lock,selectionReceipt,providerIdentity,Stack);
   const evaluatorIdentity=buildCalibrationEvaluatorIdentity(Stack);
   const cells=selection.cells.map(cell=>{const upstream=frozen.cells.find(row=>row.cellKey===cell.cellKey);return {
@@ -1312,16 +1323,9 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
       || !same(calibrationSeeds.map(row => row.seedId), frozenPlan.calibrationSeedIds, Stack)) {
     fail('R495 calibration seed IDs changed after immutable plan freeze', 'R495_V4_SEED_SET_CHANGED');
   }
+  const featureProvider = validateRegisteredFeatureProvider(Stack,providerIdentity);
   const rootBundle = makeCalibrationRootBundle(calibrationSeeds, activeCells, training,
     selectionReceipt, Stack);
-  const featureProvider = Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(PROVIDER_ID);
-  if (!featureProvider || featureProvider.id !== providerIdentity.id
-      || featureProvider.version !== providerIdentity.version
-      || featureProvider.configSha256 !== providerIdentity.configSha256
-      || featureProvider.sourceSha256 !== providerIdentity.sourceSha256) {
-    fail('R273 runtime WPR provider differs from the immutable training preregistration',
-      'R495_V4_FEATURE_PROVIDER_MISMATCH');
-  }
   const trainingCellsByKey = new Map(training.cells.map(cell => [
     normalizeCellKey(cell.populationId, cell.matchMode), cell
   ]));
@@ -1606,6 +1610,7 @@ function main(argv = process.argv.slice(2)) {
 module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
   TRAINING_ROOT_COUNT, MODEL_SELECTION_ROOT_COUNT, CALIBRATION_ROOT_COUNT, FINAL_TEST_ROOT_COUNT,
+  validateRegisteredFeatureProvider, providerIdentityFromLock,
   MIN_TRAINING_ROOT_CLUSTERS, CROSSFIT_FOLD_PROTOCOL, buildCalibrationEvaluatorIdentity,
   loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
