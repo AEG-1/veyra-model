@@ -1842,6 +1842,10 @@ assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceip
 ), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVIDENCE_INELIGIBLE',
 'authentic same-process receipts reach the evaluator receipt validator, then stop at the explicit synthetic-evidence boundary');
 assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceipt(
+  authenticSyntheticContinuationReceipt, { candidateHandle: 'candidate:forged' }
+), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'the WPR runtime wrapper must pass expected candidate bindings to the exact R824 producer before the synthetic-evidence gate');
+assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceipt(
   structuredClone(authenticSyntheticContinuationReceipt), {}
 ), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'structured clones are rejected by the producer-owned same-process brand before any feature extraction');
