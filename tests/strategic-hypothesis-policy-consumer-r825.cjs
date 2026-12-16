@@ -212,11 +212,13 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   });
   assert.equal(unresolvedResult.probabilitiesAssigned, false);
   assert.equal(unresolvedResult.liveSubmissionAuthorized, false);
-  assert.equal(unresolvedResult.policy.qualifiedWorldCount, 3);
+  assert.equal(unresolvedResult.policy.qualifiedWorldCount, 0);
   assert.equal(unresolvedResult.policy.abstainedWorldCount, 3);
+  assert.equal(unresolvedResult.policy.evaluatorQualification, null);
   assert.ok(unresolvedResult.worldPolicyEvaluations.every(row =>
-    row.status === 'abstained_unresolved_proc_outcome'
-      && row.evaluatorQualification === 'heuristic_reference_only_not_win_probability'
+    row.status === 'abstained_unresolved_action_outcome'
+      && row.selectionStatus === 'abstain_unresolved_action_outcomes'
+      && row.evaluatorQualification == null
       && row.candidateScores.length === 1
       && row.candidateScores[0].rankingEligible === false
       && row.candidateScores[0].decisionScore == null
