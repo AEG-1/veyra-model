@@ -326,10 +326,9 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       decisionBasis: row.decisionBasis,
       rank: row.rank
     }));
-    // LiveHypothesis deliberately does not invoke PolicyRuntime when an
-    // action's outcome is unresolved. Preserve a consumer-level disposition
-    // row from the trusted per-world availability result, without presenting
-    // it as a policy score or a PolicyRuntime invocation.
+    // LiveHypothesis does not call PolicyRuntime for an unresolved candidate.
+    // Preserve that exact candidate as an unscored row from its world-bound
+    // availability receipt; do not submit it to the scorer or synthesize a score.
     const unresolvedCandidateScores = ranking.rankedCandidates.flatMap(candidate => {
       const availability = candidate.availabilityByWorld?.[worldIndex];
       if (!availability || availability.status !== 'outcome_unresolved') return [];
@@ -344,14 +343,12 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
           ? availability.unresolvedInputs.slice() : []
       }];
     });
-    const allCandidatesOutcomeUnresolved = (coverage?.candidateCount || 0) > 0
-      && coverage?.scoreableCandidateCount === 0
-      && (coverage?.outcomeUnresolvedCandidateCount || 0) > 0;
+    const hasUnresolvedOutcomes = (coverage?.outcomeUnresolvedCandidateCount || 0) > 0;
     return {
       ...diagnostic,
-      status: allCandidatesOutcomeUnresolved
+      status: hasUnresolvedOutcomes
         ? 'abstained_unresolved_action_outcome' : diagnostic.status,
-      selectionStatus: allCandidatesOutcomeUnresolved
+      selectionStatus: hasUnresolvedOutcomes
         ? 'abstain_unresolved_action_outcomes' : diagnostic.selectionStatus,
       candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
       scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
