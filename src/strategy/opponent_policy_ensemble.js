@@ -2414,16 +2414,6 @@ function runOpponentPolicyEnsemble({
       throw new RangeError('cellResultCacheMaxBytes must be in [65536,67108864]');
     }
   }
-  const requiredCellCandidateCount = perWorldCandidateSetMode
-    ? Math.max(...perWorldCandidateSets.worlds.map(row => row.candidateCount))
-    : point.candidateCount;
-  if (maxTotalBranches < requiredCellCandidateCount) {
-    const error = new RangeError('maxTotalBranches must cover the largest complete world/policy cell and its own-candidate set');
-    error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
-    error.requiredBranches = requiredCellCandidateCount;
-    error.maxTotalBranches = maxTotalBranches;
-    throw error;
-  }
   if (!['material_baseline',
   'search_policy',
   'actor_observable_policy'].includes(continuationPolicy)) {
@@ -2451,6 +2441,16 @@ function runOpponentPolicyEnsemble({
       baselineWorldId
     })
     : null;
+  const requiredCellCandidateCount = perWorldCandidateSetMode
+    ? Math.max(...perWorldCandidateSets.worlds.map(row => row.candidateCount))
+    : point.candidateCount;
+  if (maxTotalBranches < requiredCellCandidateCount) {
+    const error = new RangeError('maxTotalBranches must cover the largest complete world/policy cell and its own-candidate set');
+    error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
+    error.requiredBranches = requiredCellCandidateCount;
+    error.maxTotalBranches = maxTotalBranches;
+    throw error;
+  }
   const normalizedPolicies = opponentPolicies.map(policyDescriptor);
   const worldIds = normalizedWorlds.map(world => world.worldId);
   if (new Set(worldIds).size !== worldIds.length)throw new TypeError('worldIds must be unique');
