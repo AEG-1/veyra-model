@@ -29,6 +29,11 @@ assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
 assert.equal(report.candidateWprBudgetFormulaBound, true);
 assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
+assert.equal(report.wprModelSelectionRunnerImplemented, true,
+  'finite policy-matched WPR lambda selection is implemented without cross-policy ranking');
+assert.equal(report.wprSelectionPlanFrozenBeforeRootGeneration, true);
+assert.equal(report.wprSelectionUsesPolicyMatchedRollouts, true);
+assert.equal(report.wprSelectionPreservesCalibrationAndFinalTestPartitions, true);
 assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: true,
   wprTrainerOptionsPersisted: true

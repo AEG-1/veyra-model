@@ -59,7 +59,7 @@ function sourceMarkersAppearInOrder(source, markers) {
   return true;
 }
 
-function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
+function auditSources({ trainingRunner, learningModule, candidateWprModule, modelSelectionRunner }) {
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
   const run = section(trainingRunner, 'async function runTrainingRun(', 'function LearningDigest(', 'Stage 1 runner');
   const lock = section(trainingRunner, 'function createTrainingRunLock(', 'async function validateTrainingRunLock(', 'Stage D preregistration lock');
@@ -141,6 +141,39 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
   const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
+  const selectionPlan = section(modelSelectionRunner,
+    'function buildSelectionPlan(', 'function validateSelectionPlan(', 'R494 frozen selection plan');
+  const selectionExecution = section(modelSelectionRunner,
+    'function executeSelection(', 'function prepareAndWritePlan(', 'R494 one-shot selection execution');
+  const selectionAttempt = section(modelSelectionRunner,
+    'function reserveSelectionAttempt(', 'function validateAttemptMarker(', 'R494 one-shot attempt reservation');
+  const wprModelSelectionRunnerImplemented = [
+    modelSelectionRunner.includes("const CANDIDATE_LAMBDAS = Object.freeze([0.003, 0.01, 0.03]);"),
+    modelSelectionRunner.includes('function buildCandidateShortlist('),
+    modelSelectionRunner.includes('R494_MODEL_SELECTION_BASELINE_RETRAIN_MISMATCH'),
+    modelSelectionRunner.includes('function validateSelectionSeedInventory('),
+    modelSelectionRunner.includes('training.length !== 12'),
+    modelSelectionRunner.includes('selection.length !== 12'),
+    modelSelectionRunner.includes("splitPartitionScope: 'model_selection'"),
+    selectionPlan.includes("status: 'frozen_pre_read'"),
+    selectionPlan.includes('noCrossPolicyRanking: true'),
+    selectionPlan.includes('noCrossPopulationOrModeRanking: true'),
+    selectionPlan.includes('modelSelection: true'),
+    selectionPlan.includes('calibration: false'),
+    selectionPlan.includes('finalTest: false'),
+    modelSelectionRunner.includes("fs.openSync(resolved, 'wx'"),
+    selectionAttempt.includes('writeJsonExclusive(markerPath, marker'),
+    selectionExecution.includes('validateSelectionPlan(plan, training, lock, runtime)'),
+    selectionExecution.includes('validateAttemptMarker(marker, frozenPlan, runtime)'),
+    selectionExecution.includes('buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime)'),
+    selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
+    modelSelectionRunner.includes('Stack.Learning.evaluateWpr({'),
+    modelSelectionRunner.includes('MINIMUM_DECISIVE_ROOT_CLUSTERS_NOT_MET'),
+    selectionExecution.includes("'NOT_RUN_NO_TRAINED_WPR_MODELS'"),
+    selectionExecution.includes('trainingPartitionReusedForScoring: false'),
+    !selectionExecution.includes('bindWprModelToPopulation('),
+    !selectionExecution.includes('fitWprPopulationCalibration(')
+  ].every(Boolean);
   const review = {
     actionValueLambdaPersisted: hasTrainerOptions(actionModelCore, ['lambda']),
     wprTrainerOptionsPersisted: hasTrainerOptions(wprModelCore, ['epochs', 'learningRate', 'lambda'])
@@ -183,6 +216,14 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     candidateWprTrainingOnlyMetricsBound: candidateWprModule.includes("status: 'NOT_RUN_TRAINING_ONLY'")
       && candidateWprModule.includes('no held-out evaluator was run on the same roots'),
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
+    wprModelSelectionRunnerImplemented,
+    wprSelectionPlanFrozenBeforeRootGeneration: selectionPlan.includes("status: 'frozen_pre_read'")
+      && selectionExecution.indexOf('validateSelectionPlan(') < selectionExecution.indexOf('buildModelSelectionRootBundle('),
+    wprSelectionUsesPolicyMatchedRollouts: selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
+    wprSelectionPreservesCalibrationAndFinalTestPartitions: selectionPlan.includes('calibration: false')
+      && selectionPlan.includes('finalTest: false')
+      && selectionExecution.includes('calibrationPartitionAccessed: false')
+      && selectionExecution.includes('finalTestPartitionAccessed: false'),
     trainerOptionsPersisted: review,
     blockers,
     nextRequiredChange: 'The diagnostic candidate/candidate-keyed WPR composition exists, but the separate candidateWpr tournament has no preregistered per-cell budget and must remain NOT_RUN. A versioned protocol amendment must freeze the exact pair/match/rollout ceilings before that tournament can execute. One-fit-per-cell, known-subset action coverage, no comparable shortlist and no accepted full-domain #489 receipt remain qualification blockers; these do not block mechanics discovery, WPR, Engine work or conditional simulation.'
@@ -197,7 +238,8 @@ function auditRepository(repoRoot = ROOT) {
   return auditSources({
     trainingRunner: read('scripts/run_stage_d_training.js'),
     learningModule: read('training/pipeline/engine_selfplay_learning.js'),
-    candidateWprModule: read('training/pipeline/engine_stage1_candidate_wpr.js')
+    candidateWprModule: read('training/pipeline/engine_stage1_candidate_wpr.js'),
+    modelSelectionRunner: read('scripts/run_stage_d_model_selection.js')
   });
 }
 function main() {
