@@ -935,5 +935,6 @@ function scoreLiveCandidatesAcrossHypotheses({
 module.exports = {
   buildLiveHypothesisSet,
   scoreLiveCandidatesAcrossHypotheses,
+  candidateContractIdentity,
   candidateExecutionIdentity
 };
