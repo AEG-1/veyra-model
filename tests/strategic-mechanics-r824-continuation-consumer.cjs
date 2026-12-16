@@ -295,7 +295,7 @@ function createRolloutContextProvider({
       const rootActor = worldState.find(unit => String(unit.id) === actorId);
       const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
       if (!rootActor || !durableTarget) throw new Error('R824 scale fixture is missing its root actor or durable target');
-      rootActor.attackCore = 100000;
+      rootActor.attackCore = 260000;
       for (const unit of worldState) {
         if (String(unit.id) !== actorId) unit.attackCore = 1000;
       }
@@ -728,7 +728,7 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
         unitId: 'enemy-paladin-1',
         hp: 380000,
         maxHP: 380000,
-        controlledActorAttackCore: 100000,
+        controlledActorAttackCore: 260000,
         nonRootAttackCore: 1000
       }
     },
