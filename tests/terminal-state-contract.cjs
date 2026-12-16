@@ -7,7 +7,28 @@ global.nativeRequire = require;
 global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
-const { evaluateTerminalState } = require('../src/core/terminal_state.js');
+const TerminalState = require('../src/core/terminal_state.js');
+const { evaluateTerminalState } = TerminalState;
+const terminalEvaluatorSource = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE;
+assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
+  'the maintained terminal evaluator exports an immutable implementation-source descriptor');
+assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
+  'evaluateTerminalState', 'readTerminalOwnData', 'schema',
+  'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
+].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
+assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
+assert.equal(terminalEvaluatorSource.terminalInputErrorRegistry, 'WeakSet',
+  'the descriptor binds the private branded-error registry semantics');
+for (const field of ['terminalInputError', 'readTerminalOwnData',
+  'snapshotTerminalCombatants', 'evaluateTerminalState']) {
+  assert.equal(typeof terminalEvaluatorSource[field], 'string');
+  assert.ok(terminalEvaluatorSource[field].length > 0);
+}
+assert.ok(terminalEvaluatorSource.terminalInputError.includes('TERMINAL_INPUT_ERRORS.add(error)'));
+assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('Object.getOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
+assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
+  'changes in own-data helpers must be represented in the source identity');
 const { createVacantSlot } = require('../src/core/roster_slots.js');
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 
@@ -184,17 +205,16 @@ assertUnknownOutcome({ ...capturedWinner, winnerSide: 'draw' });
 assertUnknownOutcome({ ...capturedWinner, draw: null });
 assertUnknownOutcome({ ...capturedWinner, outcomeKnown: false });
 
-// The explicit captured-end flag is an exact boolean, not truthiness. When it
-// is not literal true, validated combatant elimination remains authoritative.
-const truthyFlagOnly = evaluateTerminalState({
+// A non-boolean captured-end flag is malformed input, not a false value.
+assert.throws(() => evaluateTerminalState({
   combatants: [
     { side: 'ally', alive: false, hp: 0 },
     { side: 'enemy', alive: true, hp: 1 }
   ],
   matchEnded: 1,
   winnerSide: 'ally'
-});
-assert.equal(truthyFlagOnly.winnerSide, 'enemy');
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'matchEnded');
 
 // A side absent from the roster is missing input, not an eliminated side.
 // Preserve a terminal winner only when both side partitions are represented,
@@ -268,7 +288,9 @@ assert.throws(
 
 // A supplied vacancy marker is a typed contract, not a truthy flag. Reject
 // string, numeric and null marker values even when the remaining row looks inert.
-for (const slotVacant of ['true', 1, null]) {
+// An omitted vacancy marker is allowed; an explicitly present undefined
+// value is malformed and must not collapse into the omitted case.
+for (const slotVacant of ['true', 1, null, undefined]) {
   const malformedMarker = { ...createVacantSlot('ally', 1), slotVacant };
   assert.throws(
     () => evaluateTerminalState({ combatants: [
@@ -279,18 +301,224 @@ for (const slotVacant of ['true', 1, null]) {
   );
 }
 
+// Terminal adjudication is a read-only own-data boundary. Accessors must
+// never execute, inherited values are not observations, and a sparse roster
+// cannot silently omit an initiative row.
+{
+  let getterReads = 0;
+  const row = { alive: true, hp: 10 };
+  Object.defineProperty(row, 'side', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal side getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    row, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'side');
+  assert.equal(getterReads, 0);
+}
+{
+  const inherited = Object.assign(Object.create({ side: 'ally' }), {
+    alive: true, hp: 10
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    inherited, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+}
+{
+  let getterReads = 0;
+  const input = { combatants: activeRoster };
+  Object.defineProperty(input, 'matchEnded', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal flag getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState(input),
+    error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+      && error.field === 'matchEnded');
+  assert.equal(getterReads, 0);
+}
+{
+  let getterReads = 0;
+  const rows = [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'enemy', alive: true, hp: 10 }
+  ];
+  Object.defineProperty(rows, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('terminal roster slot getter must remain unobserved');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: rows }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+  assert.equal(getterReads, 0);
+}
+{
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    { side: 'ally', alive: true, hp: 10 },
+    ,
+    { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+}
+{
+  let reflectionCalls = 0;
+  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+    getPrototypeOf() {
+      reflectionCalls += 1;
+      throw new Error('terminal reflection trap');
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    proxy, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+  assert.equal(reflectionCalls, 1,
+    'Proxy reflection cannot be generically suppressed, but failure is normalized');
+}
+{
+  let codeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    enumerable: true,
+    get() {
+      codeReads += 1;
+      throw new Error('terminal boundary must not inspect thrown error fields');
+    }
+  });
+  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+    getPrototypeOf() {
+      throw hostileThrown;
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    proxy, { side: 'enemy', alive: true, hp: 10 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+  assert.equal(codeReads, 0,
+    'reflection failures are normalized without reading a thrown object code getter');
+}
+{
+  let codeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    enumerable: false,
+    get() {
+      codeReads += 1;
+      throw new Error('terminal boundary must not inspect thrown error fields');
+    }
+  });
+  const sourceRows = [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'enemy', alive: true, hp: 10 }
+  ];
+  const rows = new Proxy(sourceRows, {
+    getPrototypeOf() {
+      throw hostileThrown;
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: rows }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+  assert.equal(codeReads, 0,
+    'roster reflection failures are normalized without reading a thrown object code getter');
+}
+{
+  const revokedRecord = Proxy.revocable({ combatants: activeRoster }, {});
+  revokedRecord.revoke();
+  assert.throws(() => evaluateTerminalState(revokedRecord.proxy),
+    error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID');
+}
+{
+  const revokedRoster = Proxy.revocable([], {});
+  revokedRoster.revoke();
+  assert.throws(() => evaluateTerminalState({ combatants: revokedRoster.proxy }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+}
+
+// Terminal flags are typed observations, never truthy/falsy coercions.
+for (const value of ['false', 0, 1, null, undefined, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: true,
+    winnerSide: 'enemy',
+    explicitDraw: value,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'explicitDraw',
+  'non-boolean explicitDraw values must not create contradictory terminal labels');
+}
+for (const value of ['true', 0, 1, null, undefined, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: value,
+    winnerSide: 'enemy',
+    explicitDraw: false,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'matchEnded',
+  'non-boolean matchEnded values must not be coerced');
+}
+for (const value of [false, true, 0, 1, undefined, {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    matchEnded: true,
+    winnerSide: value,
+    explicitDraw: false,
+    combatants: activeRoster
+  }), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+    && error.field === 'winnerSide',
+  'winnerSide must be a captured primitive string or null');
+}
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: 'enemy', explicitDraw: false
+}).reason, 'captured_match_terminal');
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: null, explicitDraw: true
+}).reason, 'captured_match_draw');
+
 // Captured terminal outcomes remain independently authoritative.
 assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
 
-assert.throws(() => evaluateTerminalState({ combatants: [] }), /nonempty array/);
-assert.throws(() => evaluateTerminalState({ combatants: null }), /nonempty array/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'spectator', alive: true, hp: 1 }] }), /side ally\|enemy/);
-assert.throws(() => evaluateTerminalState({ combatants: [null] }), /side ally\|enemy/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: 1, hp: 1 }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: Number.NaN }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: -1 }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: 0 }] }), /alive flag conflicts with HP/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: 1 }] }), /alive flag conflicts with HP/);
+assert.throws(() => evaluateTerminalState({ combatants: [] }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({ combatants: null }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({ combatants: {} }),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({}),
+  error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
+// A confirmed captured match remains authoritative and does not require a roster.
+assert.equal(evaluateTerminalState({
+  matchEnded: true, winnerSide: 'enemy', explicitDraw: false
+}).winnerSide, 'enemy');
+for (const malformedRow of [null, 'combatant', 7, () => {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    combatants: [malformedRow]
+  }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+  'every roster entry must be a plain own-data combatant record');
+}
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'spectator', alive: true, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'side');
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: 1, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'alive');
+for (const hp of [Number.NaN, -1, Infinity, '1']) {
+  assert.throws(() => evaluateTerminalState({
+    combatants: [{ side: 'ally', alive: true, hp }]
+  }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'hp');
+}
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: true, hp: 0 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: false, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
 
 assert.throws(() => evaluateTerminalState({
   matchEnded: true,
@@ -300,6 +528,24 @@ assert.throws(() => evaluateTerminalState({
   matchEnded: true,
   winnerSide: 'ally',
   explicitDraw: true
-}), /cannot also have a winning side/);
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'winnerSide');
+
+assert.throws(() => evaluateTerminalState({
+  combatants: activeRoster,
+  explicitDraw: true
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'explicitDraw');
+assert.throws(() => evaluateTerminalState({
+  combatants: activeRoster,
+  matchEnded: false,
+  explicitDraw: true
+}), error => error.code === 'ENGINE_TERMINAL_INPUT_INVALID'
+  && error.field === 'explicitDraw');
+assert.equal(evaluateTerminalState({
+  combatants: activeRoster,
+  matchEnded: false,
+  explicitDraw: false
+}).terminal, false);
 
 process.stdout.write('Plan 07 terminal predicate and terminal outcome resolver contract passed\\n');
