@@ -163,8 +163,8 @@ function indexR267PrecloneRosterByOwnEnumerableId(baselineScenario, groupId, opt
   const length = lengthDescriptor?.value;
   if (!lengthDescriptor
       || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(length) || length < 1) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} requires a bounded own-data roster length before cloning`);
+      || !Number.isSafeInteger(length) || length < 1 || length > 10) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an own-data roster length from 1 through 10 before cloning`);
   }
 
   const unitsById = new Map();
