@@ -984,10 +984,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (!Number.isSafeInteger(turns) || turns < 0) {
       return { turns: 0, valid: false, reason: 'invalid_value' };
     }
-    if (descriptor.writable !== true) {
-      return { turns, valid: false, reason: 'not_writable' };
-    }
-    return { turns, valid: true, reason: null };
+    return {
+      turns,
+      valid: true,
+      writable: descriptor.writable === true,
+      reason: descriptor.writable === true ? null : 'not_writable'
+    };
   };
   const attackerStunCounter = inspectStunCounter(attacker);
   const defenderStunCounter = inspectStunCounter(defender);
@@ -2119,7 +2121,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
     if (!procTargetAlive) continue;
     const stunCounter = targetsAttacker ? attackerStunCounter : defenderStunCounter;
-    if (!stunCounter.valid) {
+    if (!stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
       error.field = 'stunTurns';
