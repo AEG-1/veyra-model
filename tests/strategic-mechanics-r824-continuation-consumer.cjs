@@ -80,6 +80,15 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+// Keep the controlled actor available for a later own turn in every candidate
+// branch. The response policies vary target choice; this fixture is testing
+// continuation receipt production, not whether three synthetic opponents can
+// kill the controlled actor before its next scheduled action.
+const controlledRootActor = baseScenario.initialState.find(unit => String(unit.id) === actorId);
+assert.ok(controlledRootActor);
+controlledRootActor.hp = 1000000;
+controlledRootActor.maxHP = 1000000;
+controlledRootActor.defenseCore = 10000;
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
