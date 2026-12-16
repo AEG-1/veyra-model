@@ -469,6 +469,8 @@ console.log(
 
   const defeatedTargetTrace = structuredClone(syntheticTargetTrace);
   defeatedTargetTrace[0].targetObservation.candidates[1].hp = 0;
+  defeatedTargetTrace[0].targetObservation.candidateSetSha256 =
+    runner.hashJson(defeatedTargetTrace[0].targetObservation.candidates);
   assert.throws(() => createTargetPolicySet(defeatedTargetTrace, 'defeated-target'),
     error => error.code === 'R378_OBSERVED_TARGET_CANDIDATES_INVALID',
     'R378 target evidence must not include a defeated zero-HP target in the decision-time legal candidate set');
