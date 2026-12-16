@@ -802,3 +802,603 @@ function validateAttemptMarker(marker, plan, runtime = loadModules()) {
   }
   return true;
 }
+
+function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
+  if (!Array.isArray(selectionSeeds) || selectionSeeds.length !== 12
+      || selectionSeeds.some(row => row.splitPartition !== 'model_selection')) {
+    fail('selection root generation is restricted to the twelve model_selection seed rows',
+      'R494_MODEL_SELECTION_PARTITION_INVALID');
+  }
+  const config = Stack.RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
+  const configSha256 = Stack.RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION);
+  const sourceRoots = selectionSeeds.map(row =>
+    Stack.RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: ROOT_GENERATOR_VERSION }));
+  if (sourceRoots.length !== 12
+      || sourceRoots.some(root => root.seedEntry.splitPartition !== 'model_selection')) {
+    fail('R557 generated source roots crossed the frozen model_selection partition',
+      'R494_MODEL_SELECTION_PARTITION_INVALID');
+  }
+  const scenariosByCell = new Map();
+  const cells = [];
+  for (const cell of activeCells) {
+    const scenarios = sourceRoots.map(root => Stack.RootSource.generatePopulationRoot({
+      seedId: root.seedEntry.seedId,
+      populationContract: cell.populationContract,
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION
+    }));
+    if (scenarios.length !== 12 || scenarios.some(row =>
+      row.splitPartition !== 'model_selection'
+      || row.populationContractSha256 !== cell.populationContract.sha256)) {
+      fail('population roots differ from the exact selection partition or R419 cell contract',
+        'R494_MODEL_SELECTION_POPULATION_ROOT_INVALID');
+    }
+    scenariosByCell.set(cell.key, scenarios);
+    const roots = scenarios.map(scenario => ({
+      sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+      clusterId: scenario.initialStateCluster,
+      initialStateSha256: scenario.initialStateSha256,
+      sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+      populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+      sourceRootReceipt: scenario.sourceRootReceipt,
+      populationRootReceipt: scenario.populationRootReceipt
+    })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+    cells.push({
+      populationId: cell.populationId,
+      matchMode: cell.matchMode,
+      populationContractSha256: cell.populationContract.sha256,
+      roots
+    });
+  }
+  const modelSelectionClusters = sourceRoots.map(root => root.clusterId).sort();
+  const splitCore = {
+    trainingClusters: [],
+    modelSelectionClusters,
+    calibrationClusters: [],
+    finalTestClusters: []
+  };
+  const splitManifest = Object.freeze(Object.assign({}, splitCore, {
+    sha256: Stack.Learning.digest(splitCore)
+  }));
+  const sourceRootRegistry = sourceRoots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId,
+    sourceRootReceiptSha256: root.sourceRootReceipt.sha256
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  const sourceRootReceiptRegistrySha256 = Stack.Learning.digest(sourceRootRegistry);
+  const populationRootReceiptRegistry = cells.flatMap(cell => cell.roots.map(root => ({
+    cellKey: normalizeCellKey(cell.populationId, cell.matchMode),
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    populationRootReceiptSha256: root.populationRootReceiptSha256,
+    initialStateSha256: root.initialStateSha256
+  }))).sort((a, b) =>
+    (a.cellKey + '::' + a.sourceRootIdentitySha256)
+      .localeCompare(b.cellKey + '::' + b.sourceRootIdentitySha256));
+  const populationRootReceiptRegistrySha256 = Stack.Learning.digest(populationRootReceiptRegistry);
+  const sortedCells = cells.slice().sort((a, b) =>
+    normalizeCellKey(a.populationId, a.matchMode)
+      .localeCompare(normalizeCellKey(b.populationId, b.matchMode)));
+  const populationMatrixSha256 = Stack.Learning.digest(sortedCells.map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContractSha256: cell.populationContractSha256
+  })));
+  const source = {
+    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    rootGeneratorId: config.rootGeneratorId,
+    rootGeneratorVersion: config.rootGeneratorVersion,
+    rootGeneratorConfigSha256: configSha256,
+    seedManifestSha256: Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION),
+    sourceRootRegistrySha256: sourceRootReceiptRegistrySha256,
+    splitPartitionScope: 'model_selection'
+  };
+  const manifestCore = {
+    schema: Stack.RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA,
+    source,
+    populationMatrixSha256,
+    cells: sortedCells,
+    splitManifest
+  };
+  const rootClusterManifest = Object.freeze(Object.assign({}, manifestCore, {
+    sha256: Stack.Learning.digest(manifestCore)
+  }));
+  for (const [key, scenarios] of scenariosByCell.entries()) {
+    scenariosByCell.set(key, scenarios.map(scenario =>
+      Object.freeze(Object.assign({}, scenario, {
+        rootClusterManifestSha256: rootClusterManifest.sha256
+      }))));
+  }
+  return Object.freeze({
+    sourceRoots: Object.freeze(sourceRoots),
+    scenariosByCell,
+    rootClusterManifest,
+    sourceRootRegistry,
+    sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistry,
+    populationRootReceiptRegistrySha256
+  });
+}
+function buildCellRuntime(api, cell, scenarios, Stack) {
+  const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
+    unresolvedAvailabilityPolicy: 'exclude_skill'
+  });
+  const manifestsByScenarioId = new Map();
+  const scenarioBindingsByScenarioId = new Map();
+  for (const scenario of scenarios) {
+    if (scenario.splitPartition !== 'model_selection') {
+      fail('only model-selection population roots may enter the selection tournament',
+        'R494_MODEL_SELECTION_PARTITION_INVALID');
+    }
+    const manifests = buildDiagnosticLoadoutManifests(api, offlineProvider, scenario);
+    manifestsByScenarioId.set(scenario.scenarioId, manifests);
+    scenarioBindingsByScenarioId.set(
+      scenario.scenarioId, makeScenarioBinding(Stack, scenario, manifests)
+    );
+  }
+  const legalActionsProvider = createCellLegalActionsProvider(
+    Stack, api, offlineProvider, scenarioBindingsByScenarioId
+  );
+  return Object.freeze({ offlineProvider, legalActionsProvider });
+}
+function countOutcomes(rows) {
+  const counts = {
+    totalRollouts: rows.length,
+    decisiveRollouts: 0,
+    drawRollouts: 0,
+    policySideWins: 0,
+    opponentSideWins: 0
+  };
+  for (const row of rows) {
+    if (row.outcome === 'draw') counts.drawRollouts += 1;
+    else if (row.outcome === 'ally') counts.policySideWins += 1;
+    else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+  }
+  counts.decisiveRollouts = counts.policySideWins + counts.opponentSideWins;
+  return counts;
+}
+function selectCandidateWinner(rows) {
+  return rows.slice().sort((a, b) =>
+    a.metrics.logLoss - b.metrics.logLoss
+    || a.metrics.brier - b.metrics.brier
+    || a.candidateId.localeCompare(b.candidateId))[0] || null;
+}
+function evaluateCandidateGroup(group, rows, Stack) {
+  const counts = countOutcomes(rows);
+  const allClusters = [...new Set(rows.map(row => row.initialStateCluster))].sort();
+  const decisiveClusters = [...new Set(rows.filter(row => row.outcome !== 'draw')
+    .map(row => row.initialStateCluster))].sort();
+  const floorFailures = [];
+  if (counts.decisiveRollouts < MIN_DECISIVE_ROLLOUTS) {
+    floorFailures.push('MINIMUM_DECISIVE_ROLLOUTS_NOT_MET');
+  }
+  if (decisiveClusters.length < MIN_DECISIVE_CLUSTERS) {
+    floorFailures.push('MINIMUM_DECISIVE_ROOT_CLUSTERS_NOT_MET');
+  }
+  if (counts.policySideWins < 1) floorFailures.push('POLICY_SIDE_OUTCOME_ABSENT');
+  if (counts.opponentSideWins < 1) floorFailures.push('OPPONENT_SIDE_OUTCOME_ABSENT');
+  const evaluation = {
+    policyKey: group.descriptor.policyKey,
+    policyIdentity: group.descriptor.policyIdentity,
+    rolloutCount: rows.length,
+    rolloutSha256: Stack.Learning.digest(rows),
+    outcomeCounts: counts,
+    evaluationClusters: allClusters,
+    decisiveEvaluationClusters: decisiveClusters,
+    decisiveEvaluationClusterCount: decisiveClusters.length,
+    floorFailures
+  };
+  if (floorFailures.length > 0) {
+    return {
+      disposition: 'NOT_QUALIFIED_NO_WINNER',
+      blocker: floorFailures,
+      evaluation,
+      candidates: group.candidates.map(candidate => ({
+        candidateId: candidate.descriptor.candidateId,
+        candidateSha256: candidate.descriptor.candidateSha256,
+        modelSha256: candidate.descriptor.modelSha256,
+        baselineCandidate: candidate.descriptor.baselineCandidate,
+        disposition: 'NOT_RUN_SAMPLE_FLOOR'
+      })),
+      selectedCandidate: null
+    };
+  }
+  const candidates = [];
+  for (const candidate of group.candidates) {
+    const metrics = Stack.Learning.evaluateWpr({
+      model: candidate.model,
+      rollouts: rows
+    });
+    candidates.push({
+      candidateId: candidate.descriptor.candidateId,
+      candidateSha256: candidate.descriptor.candidateSha256,
+      modelSha256: candidate.descriptor.modelSha256,
+      trainerOptions: candidate.descriptor.trainerOptions,
+      baselineCandidate: candidate.descriptor.baselineCandidate,
+      metrics: {
+        logLoss: metrics.logLoss,
+        brier: metrics.brier,
+        accuracy: metrics.accuracy,
+        auc: metrics.auc,
+        expectedCalibrationError: metrics.expectedCalibrationError,
+        rolloutCount: metrics.rolloutStateCount,
+        decisiveRolloutCount: metrics.decisiveOutcomeCount,
+        drawCount: metrics.drawCount,
+        rootClusterCount: metrics.initialStateClusterCount,
+        decisiveRootClusterCount: metrics.decisiveInitialStateClusterCount,
+        outcomeCounts: metrics.evaluationOutcomeCounts
+      }
+    });
+  }
+  const winner = selectCandidateWinner(candidates);
+  if (!winner) {
+    fail('eligible candidate group produced no metric rows', 'R494_MODEL_SELECTION_SCORE_MISSING');
+  }
+  const selected = group.candidates.find(candidate =>
+    candidate.descriptor.candidateId === winner.candidateId);
+  return {
+    disposition: 'SELECTED_DEVELOPMENT_CANDIDATE',
+    blocker: [],
+    evaluation,
+    candidates,
+    selectedCandidate: {
+      candidateId: selected.descriptor.candidateId,
+      candidateSha256: selected.descriptor.candidateSha256,
+      modelSha256: selected.descriptor.modelSha256,
+      trainerOptions: selected.descriptor.trainerOptions,
+      boundModel: selected.boundModel,
+      selectionMetrics: winner.metrics,
+      qualification: 'development_selection_only_not_qualified'
+    }
+  };
+}
+function validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, Stack) {
+  if (!Array.isArray(rows)) {
+    fail('selection WPR rollouts must be an array', 'R494_MODEL_SELECTION_ROLLOUTS_INVALID');
+  }
+  for (const row of rows) {
+    Stack.Learning.validateRollout(row);
+    const root = rootsByCluster.get(row.initialStateCluster);
+    if (!root || root.splitPartition !== 'model_selection'
+        || trainingClusters.has(row.initialStateCluster)
+        || row.populationId !== cell.populationId
+        || row.matchMode !== cell.matchMode
+        || row.populationContractSha256 !== cell.populationContract.sha256
+        || row.initialStateSha256 !== root.initialStateSha256
+        || row.sourceRootIdentitySha256 !== root.sourceRootIdentitySha256
+        || row.sourceRootReceiptSha256 !== root.sourceRootReceiptSha256
+        || row.populationRootReceiptSha256 !== root.populationRootReceiptSha256) {
+      fail('selection rollout escaped the exact model-selection source/population root set',
+        'R494_MODEL_SELECTION_ROLLOUT_PROVENANCE_MISMATCH');
+    }
+  }
+  return true;
+}
+function executeSelection(training, lock, plan, marker, outputPath, api,
+  runtime = loadModules()) {
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime);
+  validateAttemptMarker(marker, frozenPlan, runtime);
+  const output = path.resolve(outputPath);
+  if (fs.existsSync(output)) {
+    fail('selection receipt path already exists; the one-shot stage cannot be overwritten',
+      'R494_MODEL_SELECTION_ALREADY_EXECUTED');
+  }
+  const shortlist = buildCandidateShortlist(training, lock, runtime);
+  const activeKeys = new Set(frozenPlan.cells.filter(cell =>
+    cell.disposition === 'CANDIDATE_SET_FROZEN').map(cell => cell.cellKey));
+  const trainingClusters = new Set(
+    training.source.rootClusterManifest.splitManifest.trainingClusters
+  );
+  const selectionSeeds = runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION).seeds
+    .filter(row => frozenPlan.modelSelectionSeeds.some(seed => seed.seedId === row.seedId));
+  if (selectionSeeds.length !== 12
+      || selectionSeeds.some(row => row.splitPartition !== 'model_selection')
+      || selectionSeeds.some(row => !frozenPlan.modelSelectionSeeds.some(seed =>
+        seed.seedId === row.seedId && seed.seed === row.seed))) {
+    fail('exact twelve model-selection seed set changed after shortlist freeze',
+      'R494_MODEL_SELECTION_SEED_SET_CHANGED');
+  }
+  const activeCells = [];
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const key = normalizeCellKey(populationId, matchMode);
+      if (!activeKeys.has(key)) continue;
+      const policies = makeCellPolicies(runtime, populationId, matchMode);
+      const populationContract = makePopulationContract(runtime, populationId, matchMode, policies);
+      const lockCell = lock.cells.find(row => row.cellKey === key);
+      if (!lockCell || !same(populationContract.contract, lockCell.populationContract)
+          || populationContract.sha256 !== lockCell.populationContractSha256) {
+        fail('current policy factory no longer reproduces the frozen R419 cell contract: ' + key,
+          'R494_MODEL_SELECTION_POLICY_CONTRACT_CHANGED');
+      }
+      activeCells.push({ key, populationId, matchMode, policies, populationContract });
+    }
+  }
+  const rootBundle = buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime);
+  if (rootBundle.rootClusterManifest.splitManifest.modelSelectionClusters.length !== 12
+      || rootBundle.rootClusterManifest.splitManifest.trainingClusters.length !== 0
+      || rootBundle.rootClusterManifest.splitManifest.calibrationClusters.length !== 0
+      || rootBundle.rootClusterManifest.splitManifest.finalTestClusters.length !== 0) {
+    fail('selection root manifest is not restricted to the twelve model-selection roots',
+      'R494_MODEL_SELECTION_PARTITION_INVALID');
+  }
+  const cells = [];
+  for (const cell of activeCells) {
+    const scenarios = rootBundle.scenariosByCell.get(cell.key) || [];
+    if (scenarios.length !== 12) {
+      fail('each active population/mode cell must consume exactly twelve model-selection roots',
+        'R494_MODEL_SELECTION_CELL_ROOT_COUNT_INVALID');
+    }
+    const cellRuntime = buildCellRuntime(api, cell, scenarios, runtime);
+    const featureProvider = runtime.SelfPlay.resolveRegisteredRolloutFeatureProvider(PROVIDER_ID);
+    if (!featureProvider) {
+      fail('registered R273 rollout feature provider is unavailable',
+        'R494_MODEL_SELECTION_FEATURE_PROVIDER_MISSING');
+    }
+    const featureIdentity = {
+      schema: featureProvider.schema,
+      id: featureProvider.id,
+      version: featureProvider.version,
+      configSha256: featureProvider.configSha256,
+      sourceSha256: featureProvider.sourceSha256
+    };
+    if (!same(featureIdentity, frozenPlan.providerIdentity)) {
+      fail('runtime rollout feature provider differs from the frozen candidate shortlist',
+        'R494_MODEL_SELECTION_FEATURE_PROVIDER_MISMATCH');
+    }
+    const tournament = runtime.SelfPlay.runSelfPlayTournament({
+      scenarios,
+      policies: { A: cell.policies.policyA, B: cell.policies.policyB },
+      legalActionsProvider: cellRuntime.legalActionsProvider,
+      legalActionProviderId: cellRuntime.offlineProvider.providerId,
+      legalActionProviderConfigHash: cellRuntime.offlineProvider.providerConfigSha256,
+      rolloutFeatureProvider: featureProvider.provider,
+      rolloutFeatureProviderIdentity: featureIdentity,
+      maxPlies: SELF_PLAY_MAX_PLIES,
+      maxPairs: SELF_PLAY_MAX_PAIRS
+    });
+    const rootsByCluster = new Map(scenarios.map(scenario => [
+      scenario.initialStateCluster,
+      {
+        splitPartition: scenario.splitPartition,
+        initialStateSha256: scenario.initialStateSha256,
+        sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+        sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+        populationRootReceiptSha256: scenario.populationRootReceiptSha256
+      }
+    ]));
+    const policyGroups = [];
+    for (const [policyKey, rows] of Object.entries(tournament.rolloutsByPolicy || {}).sort((a, b) =>
+      a[0].localeCompare(b[0]))) {
+      validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters, runtime);
+    }
+    for (const group of shortlist.candidateGroups.filter(row =>
+      row.descriptor.cellKey === cell.key)) {
+      const policyRows = tournament.rolloutsByPolicy[group.descriptor.policyKey] || [];
+      validateEvaluationRollouts(policyRows, rootsByCluster, cell, trainingClusters, runtime);
+      const evaluation = evaluateCandidateGroup(group, policyRows, runtime);
+      policyGroups.push(Object.assign({}, group.descriptor, evaluation));
+    }
+    const rootRows = [...rootsByCluster.entries()].map(([clusterId, root]) =>
+      Object.assign({ clusterId }, root)).sort((a, b) => a.clusterId.localeCompare(b.clusterId));
+    cells.push({
+      cellKey: cell.key,
+      populationId: cell.populationId,
+      matchMode: cell.matchMode,
+      populationContractSha256: cell.populationContract.sha256,
+      disposition: policyGroups.every(group =>
+        group.disposition === 'SELECTED_DEVELOPMENT_CANDIDATE')
+        ? 'SELECTION_COMPLETED_WITH_DEVELOPMENT_CANDIDATES'
+        : 'SELECTION_COMPLETED_WITH_NOT_QUALIFIED_POLICY_GROUPS',
+      selectionRoots: rootRows,
+      tournament: {
+        scheduledPairCount: tournament.pairs.length + tournament.blockedMatches.length,
+        completedPairCount: tournament.pairs.length,
+        blockedPairCount: tournament.blockedMatches.length,
+        completedGameCount: tournament.pairs.reduce((sum, pair) => sum + pair.games.length, 0),
+        blockedMatches: tournament.blockedMatches
+      },
+      policyGroups
+    });
+  }
+  const notRunCells = frozenPlan.cells.filter(cell =>
+    cell.disposition === 'NOT_RUN_NO_TRAINED_WPR_MODELS').map(cell => ({
+      cellKey: cell.cellKey,
+      populationId: cell.populationId,
+      matchMode: cell.matchMode,
+      disposition: 'NOT_RUN_NO_TRAINED_WPR_MODELS',
+      selectionRoots: [],
+      tournament: { scheduledPairCount: 0, completedPairCount: 0, blockedPairCount: 0, completedGameCount: 0, blockedMatches: [] },
+      policyGroups: []
+    }));
+  const combinedCells = frozenPlan.cells.map(planCell => {
+    const result = cells.find(cell => cell.cellKey === planCell.cellKey)
+      || notRunCells.find(cell => cell.cellKey === planCell.cellKey);
+    if (!result) {
+      fail('selection receipt omits a preregistered population/mode cell',
+        'R494_MODEL_SELECTION_CELL_MATRIX_INCOMPLETE');
+    }
+    return result;
+  });
+  const receiptCore = {
+    schema: RECEIPT_SCHEMA,
+    planSha256: frozenPlan.planSha256,
+    candidateManifestSha256: frozenPlan.candidateManifestSha256,
+    trainingReceiptSha256: frozenPlan.trainingReceiptSha256,
+    trainingLockSha256: frozenPlan.trainingLockSha256,
+    trainingLockIdentitySha256: frozenPlan.trainingLockIdentitySha256,
+    trainingSourceCommit: frozenPlan.trainingSourceCommit,
+    selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
+    evidenceClassification: 'engine_self_play_model_selection_development',
+    qualificationEligible: false,
+    actionSelectionQualified: false,
+    actionSubmissionEnabled: false,
+    modelSelectionPartitionAccessed: true,
+    calibrationPartitionAccessed: false,
+    finalTestPartitionAccessed: false,
+    trainingPartitionReusedForScoring: false,
+    modelSelectionSeedCount: 12,
+    generatedSourceRootCount: rootBundle.sourceRoots.length,
+    generatedPopulationRootCount: rootBundle.sourceRoots.length * activeCells.length,
+    rootClusterManifest: rootBundle.rootClusterManifest,
+    sourceRootReceiptRegistrySha256: rootBundle.sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistrySha256: rootBundle.populationRootReceiptRegistrySha256,
+    candidateSet: {
+      modelVariant: 'R273 public-state WPR logistic model',
+      hyperparameterAxis: 'L2 lambda only',
+      candidatesPerPolicy: CANDIDATE_LAMBDAS.length,
+      lambdas: CANDIDATE_LAMBDAS.slice(),
+      policyGroups: shortlist.policyGroupCount,
+      candidateCount: shortlist.candidateCount,
+      manifestSha256: shortlist.candidateManifestSha256
+    },
+    scoring: frozenPlan.scoring,
+    floors: frozenPlan.floors,
+    budget: frozenPlan.budget,
+    candidateCoverage: {
+      disposition: training.candidateCoverage.disposition,
+      scope: training.candidateCoverage.scope,
+      receiptSha256: null,
+      actionSelectionQualification: 'NOT_QUALIFIED_COVERAGE_NOT_ESTABLISHED'
+    },
+    cells: combinedCells
+  };
+  const receipt = Object.freeze(Object.assign({}, receiptCore, {
+    receiptSha256: runtime.Learning.digest(receiptCore)
+  }));
+  writeJsonExclusive(output, receipt, 'R494_MODEL_SELECTION_ALREADY_EXECUTED');
+  return receipt;
+}
+function prepareAndWritePlan(args) {
+  const runtime = loadModules();
+  const training = readJson(args.training, 'training receipt');
+  const lock = readJson(args.preregistration, 'training preregistration');
+  const plan = buildSelectionPlan(training, lock, runtime);
+  writeJsonExclusive(args.planOutput, plan, 'R494_MODEL_SELECTION_PLAN_ALREADY_EXISTS');
+  return plan;
+}
+function reserveAndWriteMarker(args) {
+  const runtime = loadModules();
+  const training = readJson(args.training, 'training receipt');
+  const lock = readJson(args.preregistration, 'training preregistration');
+  const plan = readJson(args.plan, 'frozen model-selection plan');
+  validateSelectionPlan(plan, training, lock, runtime);
+  return reserveSelectionAttempt(plan, args.attemptMarker, runtime);
+}
+function reserveAndExecute(args) {
+  const runtime = loadModules();
+  const training = readJson(args.training, 'training receipt');
+  const lock = readJson(args.preregistration, 'training preregistration');
+  const plan = readJson(args.plan, 'frozen model-selection plan');
+  const marker = readJson(args.attemptMarker, 'model-selection attempt marker');
+  validateSelectionPlan(plan, training, lock, runtime);
+  validateAttemptMarker(marker, plan, runtime);
+  const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
+  return executeSelection(training, lock, plan, marker, args.output, api, runtime);
+}
+function parseArgs(argv) {
+  const options = { preparePlan: false, reserve: false, execute: false };
+  const keys = new Map([
+    ['--training', 'training'],
+    ['--preregistration', 'preregistration'],
+    ['--plan', 'plan'],
+    ['--plan-output', 'planOutput'],
+    ['--attempt-marker', 'attemptMarker'],
+    ['--output', 'output']
+  ]);
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--prepare-plan') options.preparePlan = true;
+    else if (arg === '--reserve') options.reserve = true;
+    else if (arg === '--execute') options.execute = true;
+    else if (keys.has(arg)) {
+      const name = keys.get(arg);
+      options[name] = argv[++index];
+      if (!options[name]) fail(arg + ' requires a path', 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+    } else {
+      fail('unsupported command-line option: ' + arg, 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+    }
+  }
+  if ([options.preparePlan, options.reserve, options.execute].filter(Boolean).length !== 1) {
+    fail('select exactly one of --prepare-plan, --reserve or --execute',
+      'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+  }
+  if (!options.training || !options.preregistration) {
+    fail('training and preregistration artifact paths are required', 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+  }
+  if (options.preparePlan && !options.planOutput) {
+    fail('--prepare-plan requires --plan-output', 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+  }
+  if (options.reserve && (!options.plan || !options.attemptMarker)) {
+    fail('--reserve requires --plan and --attempt-marker', 'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+  }
+  if (options.execute && (!options.plan || !options.attemptMarker || !options.output)) {
+    fail('--execute requires --plan, --attempt-marker and --output',
+      'R494_MODEL_SELECTION_ARGUMENT_INVALID');
+  }
+  return options;
+}
+function main(argv) {
+  const options = parseArgs(argv || process.argv.slice(2));
+  let result;
+  if (options.preparePlan) result = prepareAndWritePlan(options);
+  else if (options.reserve) result = reserveAndWriteMarker(options);
+  else result = reserveAndExecute(options);
+  const summary = options.preparePlan ? {
+    status: result.status,
+    planSha256: result.planSha256,
+    candidateManifestSha256: result.candidateManifestSha256,
+    modelSelectionSeedCount: result.modelSelectionSeedCount,
+    candidateCount: result.candidateCount,
+    policyGroupCount: result.policyGroupCount,
+    output: options.planOutput
+  } : options.reserve ? {
+    status: result.disposition,
+    markerSha256: result.markerSha256,
+    planSha256: result.planSha256,
+    output: options.attemptMarker
+  } : {
+    status: 'selection_receipt_written',
+    receiptSha256: result.receiptSha256,
+    modelSelectionPartitionAccessed: true,
+    calibrationPartitionAccessed: false,
+    finalTestPartitionAccessed: false,
+    output: options.output
+  };
+  process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+  return 0;
+}
+if (require.main === module) {
+  try { process.exitCode = main(process.argv.slice(2)); }
+  catch (error) {
+    process.stderr.write(JSON.stringify({
+      code: error.code || 'R494_MODEL_SELECTION_FAILED',
+      message: String(error.message || error).slice(0, 700)
+    }) + '\n');
+    process.exitCode = 1;
+  }
+}
+module.exports = Object.freeze({
+  PLAN_SCHEMA,
+  ATTEMPT_SCHEMA,
+  RECEIPT_SCHEMA,
+  CANDIDATE_LAMBDAS,
+  MIN_DECISIVE_ROLLOUTS,
+  MIN_DECISIVE_CLUSTERS,
+  providerIdentityFromLock,
+  validatePrerequisites,
+  validateTrainingReceipt,
+  validateSelectionSeedInventory,
+  buildCandidateShortlist,
+  buildSelectionPlan,
+  validateSelectionPlan,
+  reserveSelectionAttempt,
+  validateAttemptMarker,
+  buildModelSelectionRootBundle,
+  buildCellRuntime,
+  countOutcomes,
+  selectCandidateWinner,
+  evaluateCandidateGroup,
+  validateEvaluationRollouts,
+  executeSelection,
+  parseArgs,
+  main
+});
