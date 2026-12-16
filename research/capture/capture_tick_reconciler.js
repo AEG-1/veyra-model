@@ -587,6 +587,8 @@ function buildTokenBalanceReconciliation(bundle) {
   }
   const transitions = [];
   const pairGaps = [];
+  let sourceSnapshotPairCount = 0;
+  let reconciledSnapshotPairCount = 0;
   for (const [sourceFamily, rows] of byFamily.entries()) {
     rows.sort((left, right) => {
       const leftTime = Number.isFinite(left.capturedAtMs) ? left.capturedAtMs : Infinity;
@@ -596,6 +598,7 @@ function buildTokenBalanceReconciliation(bundle) {
     for (let index = 1; index < rows.length; index += 1) {
       const before = rows[index - 1];
       const after = rows[index];
+      sourceSnapshotPairCount += 1;
       const pairId = String(bundle.matchId) + ':' + sourceFamily + ':'
         + String(before.snapshotIndex) + '->' + String(after.snapshotIndex);
       if (!Number.isFinite(before.capturedAtMs) || !Number.isFinite(after.capturedAtMs)
@@ -608,6 +611,7 @@ function buildTokenBalanceReconciliation(bundle) {
         });
         continue;
       }
+      reconciledSnapshotPairCount += 1;
       const beforeByKey = new Map();
       const afterByKey = new Map();
       for (const unit of before.units) {
@@ -679,14 +683,17 @@ function buildTokenBalanceReconciliation(bundle) {
     pairGaps,
     counts: {
       sourceSnapshots: snapshots.length,
-      reconciledSnapshotPairs: transitions.length,
+      sourceSnapshotPairs: sourceSnapshotPairCount,
+      reconciledSnapshotPairs: reconciledSnapshotPairCount,
       rejectedSnapshotPairs: pairGaps.length,
+      actorTransitions: transitions.length,
       observedBalanceDeltas: transitions.filter(row => row.observedBalanceDelta != null).length,
       costTotalsEstablished: transitions.filter(row => row.costEvidence.reportedSkillCostTotal != null).length,
       residualsEstablished: transitions.filter(row => row.netResidualAfterObservedCosts != null).length
     },
     semantics: {
       snapshotBalances: 'actor_bound_time_indexed_observations_only',
+      snapshotPairCounts: 'adjacent_time_valid_source_snapshot_pairs; actorTransitions_is_a_separate_unit_level_count',
       balanceDelta: 'after_balance_minus_before_balance',
       reportedSkillCostTotal: 'sum_of_observed_skill_cost_fields_over_a_complete_cursor_certified_event_interval_not_proven_token_debit',
       residual: 'balance_delta_plus_observed_skill_cost_total; unattributed_only_not_refund_proc_gain_regeneration_or_other_mechanic',

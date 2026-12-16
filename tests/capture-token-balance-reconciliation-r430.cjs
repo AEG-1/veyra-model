@@ -143,6 +143,12 @@ function build(records) {
     row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
   const bravo = reconciliation.transitions.find(row =>
     row.sourceFamily === 'raw' && row.unitKey === 'ally:2');
+  assert.equal(reconciliation.counts.sourceSnapshotPairs, 1);
+  assert.equal(reconciliation.counts.reconciledSnapshotPairs, 1,
+    'one adjacent raw before/after pair is counted once, not once per actor');
+  assert.equal(reconciliation.counts.actorTransitions, 3,
+    'actor-level balance rows remain a separate count');
+  assert.equal(ledger.counts.tokenSnapshotPairs, 1);
   assert.equal(alpha.beforeBalance.normalizedValue, 40);
   assert.equal(alpha.afterBalance.normalizedValue, 37);
   assert.equal(alpha.observedBalanceDelta, -3);
@@ -316,6 +322,10 @@ function build(records) {
     rawSnapshot('final', 100, 0, { alpha: 39, bravo: 40 })
   ]);
   assert.equal(ledger.tokenBalanceReconciliation.transitions.length, 0);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.sourceSnapshotPairs, 1);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.reconciledSnapshotPairs, 0);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.rejectedSnapshotPairs, 1);
+  assert.equal(ledger.tokenBalanceReconciliation.counts.actorTransitions, 0);
   assert.equal(ledger.tokenBalanceReconciliation.pairGaps.length, 1);
   assert.equal(ledger.tokenBalanceReconciliation.pairGaps[0].status,
     'snapshot_chronology_not_established');
