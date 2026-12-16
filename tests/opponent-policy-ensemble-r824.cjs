@@ -15,6 +15,136 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
+
+// Preserve strict R376 posterior input validation and restore semantics while
+// the R380-R383 policy families build on the same maintained selector.
+const R376_TARGET_TYPES = [
+  'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
+];
+function makeR376TargetPosteriorPolicy(targetPosterior) {
+  return GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r376-target-posterior-validation',
+    version: 'r376-target-posterior-validation-v1',
+    seed: 82401,
+    profiles: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  });
+}
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy({ st_low: 0.7, st_high: 0.3 }),
+  'a finite sparse weight override remains supported and unspecified target types retain the documented legacy prior');
+const inferredR376Posterior = GameAI.inferTargetBehavior([{
+  candidates: [
+    { key: 'r376-target-front', hp: 750, slot: 1, role: 'Warrior' },
+    { key: 'r376-target-back', hp: 1000, slot: 5, role: 'Mage' }
+  ],
+  targetKey: 'r376-target-front'
+}]).posterior;
+assert.deepEqual(Object.keys(inferredR376Posterior).sort(), R376_TARGET_TYPES.slice().sort());
+assert.ok(Object.values(inferredR376Posterior).every(weight => Number.isFinite(weight) && weight > 0));
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy(inferredR376Posterior),
+  'the maintained R376 inference producer must continue to feed a valid plain targetPosterior into policy creation');
+for (const [label, invalidPosterior] of [
+  ['NaN', { st_low: Number.NaN }],
+  ['positive infinity', { st_low: Number.POSITIVE_INFINITY }],
+  ['negative weight', { st_low: -0.1 }],
+  ['non-numeric weight', { st_low: '0.5' }],
+  ['null weight', { st_low: null }],
+  ['unknown target key', { st_typo: 1 }],
+  ['array input', [0.5]],
+  ['Date input', new Date(0)],
+  ['Map input', new Map([['st_low', 1]])],
+  ['zero effective mass', Object.fromEntries(R376_TARGET_TYPES.map(type => [type, 0]))],
+  ['overflow effective mass', { st_low: Number.MAX_VALUE, st_high: Number.MAX_VALUE }],
+  ['symbol key', Object.defineProperty({ st_low: 1 }, Symbol('unsupported'), { value: 1, enumerable: true })]
+]) {
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(invalidPosterior),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'R376 must reject invalid targetPosterior configuration: ' + label
+  );
+}
+
+function makeR376RestoreSnapshot(policy, targetPosterior) {
+  const snapshot = policy.snapshotState();
+  return {
+    ...snapshot,
+    actors: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  };
+}
+// A revoked Proxy throws from Array.isArray() itself. The record/array
+// classification is part of the typed boundary and must normalize this before
+// policy creation, rather than leaking the host's raw TypeError.
+{
+  const revoked = Proxy.revocable({ st_low: 1 }, {});
+  revoked.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(revoked.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'a revoked Proxy must fail through the typed target-posterior configuration contract'
+  );
+}
+
+// A revoked Proxy fails even before getPrototypeOf/ownKeys: Array.isArray()
+// itself throws. Normalize this entry classification error with the same
+// typed contract before policy construction or target sampling.
+{
+  const restorePolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+  const revokedPosterior = Proxy.revocable({ st_low: 1 }, {});
+  revokedPosterior.revoke();
+  assert.throws(
+    () => restorePolicy.restoreState(makeR376RestoreSnapshot(restorePolicy, revokedPosterior.proxy)),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'revoked targetPosterior proxies must be normalized before restored actor state is committed'
+  );
+}
+
+const descriptorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+let descriptorTrapValueReads = 0;
+const descriptorTrapPosterior = new Proxy({ st_low: 1 }, {
+  get(target, key) {
+    descriptorTrapValueReads += 1;
+    return Reflect.get(target, key);
+  },
+  getPrototypeOf(target) { return Reflect.getPrototypeOf(target); },
+  ownKeys(target) { return Reflect.ownKeys(target); },
+  getOwnPropertyDescriptor(target, key) {
+    if (key === 'st_low') throw new Error('synthetic descriptor trap');
+    return Reflect.getOwnPropertyDescriptor(target, key);
+  }
+});
+assert.throws(
+  () => descriptorTrapPolicy.restoreState(makeR376RestoreSnapshot(descriptorTrapPolicy, descriptorTrapPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must translate a throwing per-key descriptor Proxy trap into its typed fail-closed configuration error'
+);
+assert.equal(descriptorTrapValueReads, 0,
+  'R376 must inspect property descriptors without reading values through Proxy get traps');
+const accessorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+const accessorPosterior = {};
+let accessorGetterCalls = 0;
+Object.defineProperty(accessorPosterior, 'st_low', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    accessorGetterCalls += 1;
+    throw new Error('synthetic targetPosterior getter must not execute');
+  }
+});
+assert.throws(
+  () => accessorTrapPolicy.restoreState(makeR376RestoreSnapshot(accessorTrapPolicy, accessorPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must reject accessor-backed target weights without invoking the getter'
+);
 
 // R380 support triage is a distinct, explicitly configured policy family. It
 // consumes only the same-side, public-health observations and Heal candidates

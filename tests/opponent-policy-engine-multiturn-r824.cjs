@@ -3319,10 +3319,13 @@ if (r381StrategicDecision.chosenAction) {
   'any R381 conditional robust recommendation must remain one of the verified own root candidates');
 }
 
- // R382 focus and R383 avoidance are compared with the same R376 target rule
- // over two cloned worlds and three unchanged own root candidates. A low-HP
- // known-stunned target is selected by R376/R382 but avoided by R383, without
- // expanding the current legal target set.
+// R382/R383 are also exercised through the full multi-turn producer. The
+// current source capture exposes team effect summaries but no source-bound
+// numeric stunTurns counter, so this Engine-only synthetic status must not be
+// promoted into the actor-observable input. Keep status unknown in this stack
+// integration; direct selector contracts separately exercise explicit typed,
+// absent, malformed, accessor-backed and inherited-only input fixtures.
+// All cells still use the same verified own root candidates.
 const r382Worlds = r381Worlds.map(world => ({
   ...world,
   scenario: {
@@ -3334,12 +3337,9 @@ for (const world of r382Worlds) {
   const rootActor = world.scenario.initialState.find(unit => String(unit.id) === actorId);
   rootActor.hp = 900000;
   rootActor.maxHP = 1000000;
-  const stunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
-  // Make the known-stunned target the lowest-HP legal target: R376 st_low
-  // selects it, R382 focuses it, and R383 must avoid it for another legal ally.
-  stunnedAlly.hp = 100;
-  stunnedAlly.maxHP = 1000000;
-  stunnedAlly.stunTurns = 3;
+  const lowHealthAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
+  lowHealthAlly.hp = 100;
+  lowHealthAlly.maxHP = 1000000;
 }
 const r382ProviderIdentity = r381ProviderIdentity;
 const r382RootPreflight = runner.runCounterfactualActionComparison({
@@ -3457,10 +3457,8 @@ for (const cell of r382EngineComparison.evaluation.worldCells) {
       event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
         && event.targetId != null);
     assert.ok(firstEnemyAttack, 'the designated first enemy responder must execute its configured legal attack');
-    const expectedTarget = cell.opponentPolicyIdentity.id === r383StatusAvoidance.id
-      ? 'ally-paladin-1' : 'ally-paladin-2';
-    assert.equal(firstEnemyAttack.targetId, expectedTarget,
-      'R383 must avoid the low-HP known-stunned target while R376 and R382 select it');
+    assert.equal(firstEnemyAttack.targetId, 'ally-paladin-2',
+      'without a source-bound stun counter, R383 must preserve the established R376 target preference rather than infer status from Engine state');
   }
 }
 const r382StrategicDecision = StrategicPolicy.chooseStrategicMove({
