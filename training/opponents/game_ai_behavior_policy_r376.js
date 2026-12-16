@@ -931,7 +931,57 @@ function snapshotGameAiConfiguration(configuration) {
   return Object.freeze(snapshot);
 }
 
-function createGameAiBehaviorPolicy({
+function snapshotGameAiPolicyOptions(options) {
+  const invalid = message => {
+    const error = new TypeError(message);
+    error.code = 'R376_POLICY_OPTIONS_INVALID';
+    throw error;
+  };
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(options);
+    prototype = Object.getPrototypeOf(options);
+    keys = Reflect.ownKeys(options);
+  } catch (_error) {
+    invalid('R376 policy options could not be safely inspected');
+  }
+  if (!options || typeof options !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    invalid('R376 policy options must be a plain object');
+  }
+  const allowed = new Set([
+    'id', 'version', 'seed', 'profiles', 'defaultProfile', 'configuration'
+  ]);
+  const snapshot = {};
+  for (const key of keys) {
+    // Unknown option names are ignored as they were by the former destructured
+    // signature; their values are never accessed.
+    if (typeof key !== 'string' || !allowed.has(key)) continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch (_error) {
+      invalid('R376 policy option ' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      invalid('R376 policy option ' + key + ' must be an enumerable own-data property');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  return snapshot;
+}
+
+function createGameAiBehaviorPolicy(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  const id = safeOptions.id === undefined ? 'veyra-game-ai-user-rotation-proxy-r376' : safeOptions.id;
+  const version = safeOptions.version === undefined ? 'r376-user-rotation-sticky-target-v3' : safeOptions.version;
+  const seed = safeOptions.seed === undefined ? 37601 : safeOptions.seed;
+  const profiles = safeOptions.profiles === undefined ? {} : safeOptions.profiles;
+  const defaultProfile = safeOptions.defaultProfile === undefined ? {} : safeOptions.defaultProfile;
+  const configuration = safeOptions.configuration === undefined ? {} : safeOptions.configuration;
   id = 'veyra-game-ai-user-rotation-proxy-r376',
   version = 'r376-user-rotation-sticky-target-v3',
   seed = 37601,

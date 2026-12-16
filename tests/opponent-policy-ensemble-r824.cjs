@@ -395,6 +395,43 @@ for (const invalidLastUsed of [Infinity, -Infinity, NaN]) {
   'R376 must reject non-finite lastUsed values rather than hash them as JSON null');
 }
 
+let topLevelOptionsGetterCalls = 0;
+const accessorPolicyOptions = {};
+Object.defineProperty(accessorPolicyOptions, 'profiles', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    topLevelOptionsGetterCalls += 1;
+    return { 'self:1': { rotationSlots: ['Slash'] } };
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy(accessorPolicyOptions),
+  error => error?.code === 'R376_POLICY_OPTIONS_INVALID',
+  'R376 must reject accessor-backed top-level options before destructuring');
+assert.equal(topLevelOptionsGetterCalls, 0,
+  'R376 top-level option snapshotting must not execute caller getters');
+
+let topLevelOptionsGetTrapCalls = 0;
+const proxiedPolicyOptions = new Proxy({
+  id: 'r824-r376-proxy-options',
+  defaultProfile: { rotationSlots: ['Slash'] }
+}, {
+  get(target, key, receiver) {
+    topLevelOptionsGetTrapCalls += 1;
+    return Reflect.get(target, key, receiver);
+  }
+});
+assert.doesNotThrow(() => GameAI.createGameAiBehaviorPolicy(proxiedPolicyOptions),
+  'R376 must snapshot supported top-level option descriptors without property reads');
+assert.equal(topLevelOptionsGetTrapCalls, 0,
+  'R376 top-level option processing must not invoke a Proxy get trap');
+
+const revokedPolicyOptions = Proxy.revocable({}, {});
+revokedPolicyOptions.revoke();
+assert.throws(() => GameAI.createGameAiBehaviorPolicy(revokedPolicyOptions.proxy),
+  error => error?.code === 'R376_POLICY_OPTIONS_INVALID',
+  'R376 must normalize revoked top-level option Proxies into a typed fail-closed error');
+
 assert.equal(directFactoryProxyGetCalls, 0,
   'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
 
