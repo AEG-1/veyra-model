@@ -511,12 +511,12 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     sourceSha256
   };
   const identitySha256 = Stack.Learning.digest(lockIdentityCore);
-  const draftCore = {
+  const preregisteredCore = {
     ...lockIdentityCore,
     identitySha256,
     status: 'preregistered'
   };
-  return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
+  return Object.freeze({ ...preregisteredCore, lockSha256: Stack.Learning.digest(preregisteredCore) });
 }
 const PROJECT_REVIEWER_LOGINS = new Set([
   'aeg-1',
@@ -2404,9 +2404,9 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
     actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    // The current Gate 0 lock deliberately omits this additional tournament
-    // budget. A future explicitly locked tuple is preflighted above, before any
-    // training roots are prepared; null keeps the tournament disabled.
+    // The current training preregistration deliberately omits this additional
+    // tournament budget. A future versioned tuple is preflighted before roots;
+    // null keeps the tournament disabled.
     candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
