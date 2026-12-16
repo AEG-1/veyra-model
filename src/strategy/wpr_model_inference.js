@@ -1019,6 +1019,9 @@ function createPopulationBoundWprEvaluator({
       populationId: verified.domain.contract.populationId,
       matchMode: verified.domain.contract.matchMode,
       simulatorIdentity: input.normalizedContext.simulatorIdentity,
+      ...(verified.modelIdentity.identityBound ? {
+        simulatorIdentitySha256: verified.modelIdentity.simulatorIdentitySha256
+      } : {}),
       simulatorVersion: verified.modelIdentity.simulatorVersion,
       featureProviderIdentity: runtimeProvider.identity,
       featureProviderIdentitySha256: runtimeProvider.identitySha256,
