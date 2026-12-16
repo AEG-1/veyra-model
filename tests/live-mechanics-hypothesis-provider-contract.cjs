@@ -1433,9 +1433,29 @@ for (const configure of [
     ...input,
     eventEvidence: combinedEvidence
   });
-  assert.equal(combined.coverage.hypothesisGroupCount, 1,
-    'the verified Aegis group remains available independently of unbounded status refreshes');
-  assert.equal(combined.coverage.generatedScenarioCount, 3);
+  assert.equal(combined.coverage.hypothesisGroupCount, 3,
+    'Aegis, Poison and Bleed remain independent source-linked hypothesis groups');
+  assert.equal(combined.coverage.generatedScenarioCount, 24,
+    'three Aegis worlds cross with two Poison and four atomic Bleed alternatives');
+  assert.equal(combined.coverage.optionCoverageComplete, true);
+  assert.equal(combined.coverage.mechanicCoverageComplete, false);
+  const combinedOptionCoverage = combined.coverage.optionCoverageByGroup;
+  assert.equal(Object.keys(combinedOptionCoverage).length, 3);
+  const combinedPoisonGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId.startsWith('poison-recipient-warrior-2-log-42'));
+  const combinedBleedGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId.startsWith('bleed-recipient-warrior-2-log-43'));
+  assert.ok(combinedPoisonGroup, 'the combined response must retain the independent Poison alternatives');
+  assert.ok(combinedBleedGroup, 'the combined response must retain the independent Bleed alternatives');
+  assert.deepEqual(combinedPoisonGroup[1], [
+    'expired-before-decision-cursor', 'active-at-applied-duration'
+  ]);
+  assert.deepEqual(combinedBleedGroup[1], [
+    'expired-before-decision-cursor',
+    'active-1-stack-at-applied-duration',
+    'active-2-stack-at-applied-duration',
+    'active-3-stack-at-applied-duration'
+  ]);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   assert.deepEqual(combined.coverage.unmodeledMechanics.map(row => [
     row.mechanic, row.recipientId, row.disposition, row.eventLogIds
@@ -1467,7 +1487,7 @@ for (const configure of [
     }
   });
   assert.equal(ranking.hypothesisSet.scenarioCoverage.complete, true,
-    'all emitted Aegis scenarios remain fully enumerated');
+    'all emitted Aegis, Poison and Bleed cross-product worlds remain fully enumerated');
   assert.equal(ranking.hypothesisSet.mechanicCoverage.complete, false);
   assert.equal(ranking.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
   assert.equal(ranking.recommendation.candidateHandle, 'candidate:0');
@@ -1480,7 +1500,7 @@ for (const configure of [
   assert.equal(ranking.rankedCandidates.every(row => row.worstCaseScore === null), true,
     'an incomplete mechanic inventory cannot be reported as a worst-case score');
   assert.equal(ranking.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true,
-    'scores from the independently modeled Aegis worlds remain available as scoped evidence');
+    'scores from the independently modeled Aegis, Poison and Bleed worlds remain available as scoped evidence');
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
