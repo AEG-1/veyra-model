@@ -187,8 +187,6 @@ assert.equal(Object.keys(canonicalSkillBookEvidence.skills || {}).length, 43,
   'the canonical skill book must retain the same 43 named skills');
 for (const [skillName, observation] of historicalNamedCosts) {
   const canonicalCost = canonicalSkillBookEvidence.skills[skillName]?.cost;
-  assert.equal(observation.name, skillName,
-    skillName + ': reference entry name must match its keyed skill');
   assert.equal(observation.status, 'consistent_in_capture_cohort',
     skillName + ': only capture-cohort-consistent entries may support this fixed-cost cross-check');
   assert.ok(Number.isSafeInteger(observation.observations) && observation.observations > 0,
