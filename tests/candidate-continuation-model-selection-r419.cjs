@@ -29,9 +29,6 @@ const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
 const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
-const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
-const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
-const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 
 // Training-row admission relies on a statically registered, exact-source
 // feature provider. Exercise the production resolver (not a test-injected
