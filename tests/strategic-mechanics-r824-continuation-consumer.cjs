@@ -62,7 +62,7 @@ function makeBaseScenario() {
     // Teammates and enemies use a bounded HP pool; the controlled actor gets
     // extra survival margin so the root decision recurs after the first cycle.
     const allyHp = position === 1 ? 1000000 : 300000;
-    const enemyHp = 50000;
+    const enemyHp = 75000;
     const defenseCore = 25000;
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp, defenseCore));
     initialState.push(fighter(enemyId, 'enemy', position, 0, enemyHp, defenseCore));
@@ -89,7 +89,7 @@ assert.equal(baseScenario.initialState.length, 10,
 assert.ok(baseScenario.initialState.every(unit =>
   unit.alive === true && unit.hp > 0 && unit.defenseCore === 25000
     && unit.maxHP === (unit.id === actorId ? 1000000
-      : unit.side === 'ally' ? 300000 : 50000)),
+      : unit.side === 'ally' ? 300000 : 75000)),
   'all ten combatants must start alive with bounded HP and durable test-only defense');
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
