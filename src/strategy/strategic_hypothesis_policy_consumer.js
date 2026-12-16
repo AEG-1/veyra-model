@@ -354,9 +354,13 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     const allCandidatesActionUnresolved = (coverage?.candidateCount || 0) > 0
       && coverage?.scoreableCandidateCount === 0
       && unresolvedCandidateScores.length === coverage.candidateCount;
+    const hasActionOutcomeUnresolved = unresolvedCandidateScores.length > 0;
     const unresolvedWorldStatus = allCandidatesActionUnresolved
-      ? 'abstained_unresolved_action_outcome' : diagnostic.status;
-    const unresolvedSelectionStatus = allCandidatesActionUnresolved
+      ? 'abstained_unresolved_action_outcome'
+      : hasActionOutcomeUnresolved
+        ? 'abstained_unresolved_action_outcome_with_partial_scores'
+        : diagnostic.status;
+    const unresolvedSelectionStatus = hasActionOutcomeUnresolved
       ? 'abstain_unresolved_action_outcomes' : diagnostic.selectionStatus;
     return {
       ...diagnostic,
