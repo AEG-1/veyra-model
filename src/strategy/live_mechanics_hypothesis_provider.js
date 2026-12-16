@@ -581,7 +581,6 @@ const seenAegisLogIds = new Set();
       options
     });
   }
-  }
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
   // not prove a connected outcome, full Runic Energy consumption, shield
