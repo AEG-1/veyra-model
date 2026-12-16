@@ -40,6 +40,7 @@ const SELF_PLAY_MAX_PAIRS = 12;
 const SELF_PLAY_MAX_PLIES = 160;
 const MIN_DECISIVE_ROLLOUTS = 20;
 const MIN_DECISIVE_CLUSTERS = 5;
+const MIN_V4_TRAINING_SOURCE_CLUSTERS = 12;
 
 function fail(message, code) {
   const error = new Error(message);
@@ -756,7 +757,7 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
       .map(([cluster, initialStateSha256]) => ({ initialStateSha256, cluster }))
       .sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
     const decisiveClusterList = [...decisiveClusters].sort();
-    if (observedClusters.size < 12) {
+    if (observedClusters.size < MIN_V4_TRAINING_SOURCE_CLUSTERS) {
       fail('R557.4 model-selection preflight requires at least 12 distinct valid independent training clusters for every policy',
         'R494_MODEL_SELECTION_INDEPENDENT_TRAINING_CLUSTER_FLOOR');
     }
@@ -1872,6 +1873,7 @@ module.exports = Object.freeze({
   CANDIDATE_LAMBDAS,
   MIN_DECISIVE_ROLLOUTS,
   MIN_DECISIVE_CLUSTERS,
+  MIN_V4_TRAINING_SOURCE_CLUSTERS,
   providerIdentityFromLock,
   validatePrerequisites,
   verifyTrainingReceipt,
