@@ -559,6 +559,188 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
 
 
 
+// A failed scheduled cell must remain pending in the digest-bound resume
+// cursor. Retrying the exact cursor is deterministic, returns the same
+// candidate-specific receipts, and cannot be replayed against another schedule.
+{
+  const resumeWorlds = worlds.slice(0, 2);
+  const resumeCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 2);
+  const resumePolicies = policies.slice(0, 2);
+  const resumeSettings = {
+    worlds: resumeWorlds,
+    opponentPolicies: resumePolicies,
+    legalActionsProvider: null,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: resumeCandidateSets,
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 1,
+    maxTotalBranches: 6,
+    enableCellResultCache: false
+  };
+  let failureInjected = false;
+  let providerCalls = 0;
+  const retryableProvider = (roster, currentActorId, context = {}) => {
+    providerCalls += 1;
+    if (!failureInjected && context.scenarioId === resumeWorlds[0].scenario.scenarioId) {
+      failureInjected = true;
+      throw new Error('R824 synthetic transient schedule-cell failure');
+    }
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const settings = { ...resumeSettings, legalActionsProvider: retryableProvider };
+  const failedPage = Ensemble.runOpponentPolicyEnsemble(settings);
+  assert.equal(failureInjected, true,
+    'the first selected world-policy cell must encounter the one-shot transient provider failure');
+  assert.equal(failedPage.evaluation.worldCells.length, 0);
+  assert.equal(failedPage.diagnostics.cells.length, 1);
+  assert.equal(failedPage.diagnostics.cells[0].status, 'omitted');
+  assert.equal(failedPage.evaluation.continuationReceiptCoverage.issuedReceiptCount, 0);
+  assert.equal(failedPage.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
+    resumeCandidateSets[0].legalActions.length);
+  const failedCursor = failedPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(failedCursor, 'a transiently failed cell must produce a resumable cursor');
+  assert.equal(failedCursor.nextIndex, 1);
+  assert.deepEqual(failedCursor.pendingCellKeys, [failedPage.diagnostics.cells[0].cellKey]);
+  assert.equal(failedPage.diagnostics.performance.schedule.retryCellCount, 0);
+
+  const badCheckpoint = { ...failedCursor, checkpointSha256: DIGEST('f') };
+  const callsBeforeRejectedCursors = providerCalls;
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    resumeCursor: badCheckpoint
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'a cursor with a modified checkpoint digest must fail before any retry work');
+
+  const duplicatePending = {
+    ...failedCursor,
+    pendingCellKeys: [...failedCursor.pendingCellKeys, ...failedCursor.pendingCellKeys]
+  };
+  duplicatePending.checkpointSha256 = Runner.hashJson({
+    schema: duplicatePending.schema,
+    scheduleSha256: duplicatePending.scheduleSha256,
+    nextIndex: duplicatePending.nextIndex,
+    pendingCellKeys: duplicatePending.pendingCellKeys
+  });
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    resumeCursor: duplicatePending
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'a recomputed checkpoint must still reject duplicate pending cell identities');
+
+  const alteredPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-resume-cursor-altered-policy',
+    version: 'r376-resume-cursor-altered-policy-v1',
+    seed: 82991,
+    defaultProfile: { rotationSlots: [RESPONSE_SKILL], targetType: 'st_low' }
+  });
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    opponentPolicies: [alteredPolicy, resumePolicies[1]],
+    resumeCursor: failedCursor
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a cursor must not resume against a different policy/candidate/world schedule');
+  assert.equal(providerCalls, callsBeforeRejectedCursors,
+    'invalid or foreign resume cursors must be rejected before invoking the response provider');
+
+  function resumePage() {
+    return Ensemble.runOpponentPolicyEnsemble({
+      ...settings,
+      resumeCursor: failedCursor
+    });
+  }
+  const retryPageA = resumePage();
+  const retryPageB = resumePage();
+  for (const page of [retryPageA, retryPageB]) {
+    assert.equal(page.diagnostics.performance.schedule.retryCellCount, 1);
+    assert.equal(page.evaluation.worldCells.length, 1);
+    assert.equal(page.diagnostics.cells[0].status, 'complete');
+    assert.equal(page.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
+      resumeCandidateSets[0].legalActions.length);
+    assert.equal(page.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+      resumeCandidateSets[0].legalActions.length);
+    assert.equal(page.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+    const cell = page.evaluation.worldCells[0];
+    assert.equal(cell.candidateOutcomes.length,
+      resumeCandidateSets.find(row => row.worldId === cell.worldId).legalActions.length);
+    for (const row of cell.candidateOutcomes) {
+      const receipt = row.continuationReceipt;
+      assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt),
+        'every retried candidate must receive a fresh branded continuation receipt');
+      assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+        rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
+        sourceWorldIdentity: receipt.sourceWorldIdentity,
+        opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+        simulatorIdentity: receipt.simulatorIdentity,
+        rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+        trajectorySha256: receipt.trajectorySha256,
+        terminalStateSha256: receipt.terminalStateSha256,
+        continuationStateSha256: receipt.continuation.stateSha256,
+        continuationObservationSha256: receipt.continuation.observationSha256,
+        continuationCursor: receipt.continuation.cursor,
+        featureCutoff: 'pre_action_exclusive',
+        postDecisionOutcomeIncluded: false
+      }), receipt);
+    }
+  }
+  assert.deepEqual(retryPageA.evaluation.worldCells, retryPageB.evaluation.worldCells,
+    'replaying the same valid cursor with the same immutable inputs must reproduce identical cell and receipt identities');
+  assert.deepEqual(retryPageA.diagnostics.performance.schedule.nextCursor,
+    retryPageB.diagnostics.performance.schedule.nextCursor,
+    'deterministic cursor replay must yield the same next checkpoint');
+
+  const resumedCells = [...retryPageA.evaluation.worldCells];
+  let nextCursor = retryPageA.diagnostics.performance.schedule.nextCursor;
+  let resumedPageCount = 1;
+  while (nextCursor) {
+    const page = Ensemble.runOpponentPolicyEnsemble({
+      ...settings,
+      resumeCursor: nextCursor
+    });
+    assert.equal(page.diagnostics.cells.every(cell => cell.status === 'complete'), true);
+    resumedCells.push(...page.evaluation.worldCells);
+    nextCursor = page.diagnostics.performance.schedule.nextCursor;
+    resumedPageCount += 1;
+    assert.ok(resumedPageCount < 6, 'pending-cell retries must not starve later world-policy cells');
+  }
+  assert.equal(resumedPageCount, 4,
+    'the transiently failed cell plus the three remaining scheduled cells must finish in four cursor pages');
+  assert.equal(resumedCells.length, 4);
+  assert.equal(new Set(resumedCells.map(cell => cell.worldId + '|' + cell.opponentPolicyIdentity.id)).size, 4,
+    'resuming after the failed page must produce every world-policy cell exactly once');
+  const resumedReceiptRows = resumedCells.flatMap(cell => cell.candidateOutcomes);
+  assert.equal(resumedReceiptRows.length, 18);
+  assert.ok(resumedReceiptRows.every(row => row.complete && row.terminal
+    && row.continuationReceiptStatus === 'issued'
+    && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)),
+  'the complete resumed schedule must preserve every candidate-specific continuation receipt');
+  for (const row of resumedReceiptRows) {
+    const receipt = row.continuationReceipt;
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+      rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      trajectorySha256: receipt.trajectorySha256,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationCursor: receipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), receipt,
+    'every candidate across all resumed pages must pass the producer-owned receipt validator');
+  }
+}
+
 // R824 prepared-root reuse remains explicit and default-off in v4 per-world
 // candidate mode. Each world-policy cell still performs its own exact root
 // preflight; only repeated branch-local enumeration for the first forced
