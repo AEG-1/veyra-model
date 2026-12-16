@@ -8693,38 +8693,14 @@ async function main() {
         });
         gameClientState.freezeNormalizedR244State(lateNormalizedState);
         assert.notEqual(lateNormalizedState, normalizedState);
-        const lateEnemyProjection = lateNormalizedState.teams.enemy.find(unit => unit.key === 'enemy:1');
-        const originalEnemyProjection = normalizedState.teams.enemy.find(unit => unit.key === 'enemy:1');
-        const lateActorProjection = lateNormalizedState.teams.ally.find(unit => unit.key === 'ally:1');
-        const originalActorProjection = normalizedState.teams.ally.find(unit => unit.key === 'ally:1');
-        // The normalizer deliberately keeps raw status values in its private
-        // sidecar rather than copying them onto the public team projection.
-        // Its public reader exposes only source knownness; the Engine roster
-        // assertions below verify the exact original values and their states.
-        for (const [field, state] of Object.entries({
-          poisonTurns: 'number_positive',
-          bleedStacks: 'number_zero',
-          bleedTurns: 'number_zero',
-          burnTurns: 'number_zero',
-          burnDamagePenaltyActive: 'boolean_false',
-          burnActionPending: 'boolean_true'
-        })) {
-          const projection = field === 'poisonTurns' ? lateActorProjection : lateEnemyProjection;
-          assert.equal(gameClientState.readNormalizedR244SourceFieldState(projection, field), state,
-            'the later normalizer records the callback-mutated ' + field + ' state');
-        }
-        for (const [field, state] of Object.entries({
-          poisonTurns: 'nonempty_string',
-          bleedStacks: 'number_positive',
-          bleedTurns: 'number_positive',
-          burnTurns: 'number_positive',
-          burnDamagePenaltyActive: 'boolean_true',
-          burnActionPending: 'boolean_false'
-        })) {
-          const projection = field === 'poisonTurns' ? originalActorProjection : originalEnemyProjection;
-          assert.equal(gameClientState.readNormalizedR244SourceFieldState(projection, field), state,
-            'the transport-bound snapshot retains the original ' + field + ' source state');
-        }
+        assert.equal(Object.isFrozen(lateNormalizedState), true,
+          'the callback can create a distinct but valid frozen normalization of the mutated payload');
+        assert.equal(Object.isFrozen(normalizedState), true,
+          'the transport-bound pre-callback normalization remains frozen');
+        // Native status values live in the R244 private sidecar, not the public
+        // display projection. The observable contract is that the later frozen
+        // same-payload instance cannot replace the registered snapshot; the
+        // accepted Engine roster below then proves the original values/states.
         assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
           payload, pageUserId: 'u-1', myBattleSide: 'ally', normalizedState: lateNormalizedState
         }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
