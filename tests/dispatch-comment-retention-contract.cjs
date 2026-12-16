@@ -200,8 +200,8 @@ assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'2'/);
 assert.doesNotMatch(workflow, /push:|pull_request:/,
   'ordinary source pushes and PR events never launch destructive retention directly');
 
-assert.ok(source.includes("'/issues?state=open&per_page='"),
-  'the full open issue and pull-request set is discovered dynamically');
+assert.ok(source.includes("'/issues?state=open&sort=created&direction=asc&per_page='"),
+  'the full open issue and pull-request set is discovered dynamically in stable order');
 assert.ok(!source.includes('RETENTION_ISSUE_NUMBERS'));
 assert.ok(source.includes("'/comments?per_page=' + PAGE_SIZE + '&page=' + page;"));
 assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/comments/' + comment.id"));
