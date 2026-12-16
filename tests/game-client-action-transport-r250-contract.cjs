@@ -8711,23 +8711,14 @@ async function main() {
           throw new Error('shadow release lock must prevent submission');
         }
       }
-      });
-    } catch (error) {
-      transportRejection = error;
-    }
-    incompleteLegalSetError = transportRejection;
-    assert.ok(transportRejection, 'same-response Revive case must reject before selecting or submitting');
-    assert.equal(transportRejection.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
-      'unexpected earlier transport failure: ' + JSON.stringify({
-        code: transportRejection.code,
-        message: transportRejection.message,
-        details: transportRejection.details
-      }));
-    assert.equal(transportRejection.runtimeSkillCount, 1);
-    assert.ok(Array.isArray(transportRejection.unresolvedSkillNames));
-    assert.ok(transportRejection.unresolvedSkillNames.includes('Revive'));
-    assert.equal(transportRejection.emptySetHasExplicitExclusions, false,
-      'an unresolved Revive must not be rewritten as an explicit exclusion');
+    }), error => {
+      incompleteLegalSetError = error;
+      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+        && error.runtimeSkillCount === 1
+        && Array.isArray(error.unresolvedSkillNames)
+        && error.unresolvedSkillNames.includes('Revive')
+        && error.emptySetHasExplicitExclusions === false;
+    }, 'same-response Revive remains fail-closed while Engine roster and providers share pre-callback state');
 
     assert.equal(Object.isFrozen(observedNormalizedState), true,
       'transport passes its recursively frozen normalizer-issued state');
