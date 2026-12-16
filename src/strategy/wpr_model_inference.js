@@ -31,8 +31,18 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
-const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
-const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.9.0';
+const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v2';
+// v1.6/v1.9 are retained R558 projections; v1.10 adds actor-scoped
+// private-domain unknowns and v1.11 adds same-response actor status rows.
+// Every schema remains subject to the same exclusive decision-cursor,
+// readiness, world identity and privacy validation.
+const R558_BELIEF_FEATURE_PROJECTION_SCHEMAS = Object.freeze([
+  'veyra.opponent_runtime_state_features.v1.6.0',
+  'veyra.opponent_runtime_state_features.v1.9.0',
+  'veyra.opponent_runtime_state_features.v1.10.0',
+  'veyra.opponent_runtime_state_features.v1.11.0',
+  'veyra.opponent_runtime_state_features.v1.12.0'
+]);
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;

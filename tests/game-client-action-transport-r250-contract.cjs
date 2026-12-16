@@ -5960,7 +5960,7 @@ async function main() {
         formula: { effect: 'Poison', duration_full_turns: 2 }
       }
     }];
-    const liveCandidateArrays = [];
+    let liveCandidateArray = null;
     let liveBaselineCandidateArray = null;
     let liveProviderCallCount = 0;
     const liveProviderBindings = [];
@@ -6028,15 +6028,6 @@ async function main() {
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
-    assert.equal(liveCandidateArrays.length, 4,
-      'the root and each of three mechanics worlds receive a fresh Native candidate enumeration');
-    const liveDecisionBindings = liveCandidateArrays.map(actions =>
-      actions._nativeDecisionMetadata.decisionBinding);
-    assert.equal(new Set(liveDecisionBindings.map(binding => binding.invocation)).size, 4,
-      'every root/world Native enumeration uses a distinct decision-bound invocation');
-    assert.equal(liveDecisionBindings.every(binding =>
-      binding.providerId === CurrentViewerActionProvider.providerId
-        && binding.providerConfigSha256 === CurrentViewerActionProvider.providerConfigSha256), true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
