@@ -696,6 +696,19 @@ function selectR376TauntTarget(targetOnePublic) {
   assert.equal(getterCalls, 0,
     'the R376 selector must inspect the Taunt counter without invoking a getter');
 
+  const throwingDescriptorPublic = new Proxy({
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tauntTurnsRemaining') {
+        throw new Error('synthetic Taunt descriptor reflection failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.equal(selectR376TauntTarget(throwingDescriptorPublic), 'r376-taunt:candidate-1',
+    'a throwing Taunt descriptor trap must fail closed to the existing legal target policy');
+
   const inheritedPublic = Object.create({ tauntTurnsRemaining: 2 });
   Object.assign(inheritedPublic, {
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
