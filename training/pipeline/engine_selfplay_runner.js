@@ -1150,11 +1150,13 @@ function generateActionValueRows({
               throw error;
             }
             trace = comparison.traces[row.traceIndex];
-            const fullBranchRow = comparison.rows?.[row.traceIndex];
+            const fullBranchRows = Array.isArray(comparison.rows)
+              ? comparison.rows.filter(branchRow => branchRow?.branchId === row.branchId) : [];
+            const fullBranchRow = fullBranchRows.length === 1 ? fullBranchRows[0] : null;
             const expectedTerminalEventId = `${row.branchId}:terminal`;
             if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
                 || !Array.isArray(trace.events) || trace.events.length === 0
-                || !fullBranchRow || fullBranchRow.branchId !== row.branchId
+                || !fullBranchRow
                 || fullBranchRow.terminalEventId !== expectedTerminalEventId
                 || fullBranchRow.finalStateHash !== row.finalStateHash) {
               const error = new Error(`terminal trace/full branch receipt identity missing or mismatched for action ${ranked.actionKey}`);
