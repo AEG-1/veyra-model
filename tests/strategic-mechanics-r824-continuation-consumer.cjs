@@ -480,3 +480,420 @@ assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOppone
 }), /worlds must be an ordinary dense array with at least 2 entries|worlds.*at least 2 entries/);
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer passed');
+
+
+// The focused contract above proves semantics at a small grid. This bounded
+// capacity profile measures the same maintained R824 consumer at a wider
+// mechanics × actor-state × response-policy cardinality. Every measurement
+// still requires every root candidate in every cell to receive a terminal
+// continuation receipt; this is synthetic simulator capacity evidence only.
+const r824ScaleCrypto = require('node:crypto');
+
+function r824ScaleDigest(value) {
+  return r824ScaleCrypto.createHash('sha256')
+    .update(String(value))
+    .digest('hex');
+}
+
+function r824NearestRank(values, percentile) {
+  const sorted = values.slice().sort((left, right) => left - right);
+  const index = Math.max(0, Math.ceil(percentile * sorted.length) - 1);
+  return sorted[index];
+}
+
+const r824CapacityHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82416,
+  turnNo: 5,
+  actorId,
+  baselineState: baseScenario.initialState,
+  sourceCursor: {
+    sinceLogId: 200,
+    lastLogId: 203,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [
+    {
+      id: 'r824-capacity-root-skill-availability',
+      rationale: 'The synthetic mechanics dimension changes the controlled root skill candidate set while preserving the full opponent roster.',
+      evidenceRefs: ['fixture://r824/capacity/root-skill-availability'],
+      options: [
+        {
+          id: 'power-slash-available',
+          assumption: 'The controlled root has an additional Power Slash candidate against each eligible opposing target.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'power-slash-unavailable',
+          assumption: 'The alternate mechanics world withholds Power Slash while retaining the Slash candidate family.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    },
+    {
+      id: 'r824-capacity-root-candidate-order',
+      rationale: 'The second mechanics dimension varies the ordered candidate payload without changing the eligible target domain.',
+      evidenceRefs: ['fixture://r824/capacity/root-candidate-order'],
+      options: [
+        {
+          id: 'canonical-target-order',
+          assumption: 'The provider returns the controlled root candidate payload in canonical target order.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'reverse-target-order',
+          assumption: 'The provider returns the same controlled root candidate payload in reverse order.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }
+  ],
+  maxScenarioCount: 4
+});
+
+assert.equal(r824CapacityHypothesisSet.scenarios.length, 4);
+assert.equal(r824CapacityHypothesisSet.coverage.truncated, false);
+assert.equal(r824CapacityHypothesisSet.coverage.optionCoverageComplete, true);
+assert.equal(r824CapacityHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+function createR824CapacityContextProvider(dimensions) {
+  return function r824CapacityRolloutContextProvider({ initialState, scenario, worldIndex }) {
+    // Reuse the exact fixture's source-context contract, then scale only the
+    // independent state-world and response-policy dimensions.
+    const originalContext = rolloutContextProvider({ initialState, scenario, worldIndex });
+    const availabilityOption = scenario.hypothesisTrace.find(row =>
+      row.groupId === 'r824-capacity-root-skill-availability')?.optionId;
+    const orderOption = scenario.hypothesisTrace.find(row =>
+      row.groupId === 'r824-capacity-root-candidate-order')?.optionId;
+    const enableRootPowerSlash = availabilityOption === 'power-slash-available';
+    const reverseRootCandidateOrder = orderOption === 'reverse-target-order';
+    const rootProvider = createLegalActionsProvider({ enableRootPowerSlash });
+    const legalActionsProvider = (roster, currentActorId) => {
+      const provided = rootProvider(roster, currentActorId);
+      if (!reverseRootCandidateOrder || String(currentActorId) !== actorId) {
+        return provided;
+      }
+      return {
+        ...provided,
+        actions: provided.actions.slice().reverse()
+      };
+    };
+
+    const template = originalContext.worlds[0];
+    const worlds = Array.from({ length: dimensions.actorStateWorldCount }, (_, stateIndex) => {
+      const state = structuredClone(initialState);
+      for (const enemy of state.filter(unit => unit.side === 'enemy')) {
+        enemy.attackEquipment = stateIndex * 350;
+      }
+      const mechanicsWorldId = String(worldIndex);
+      const stateWorldId = 'r824-capacity-mechanics-' + mechanicsWorldId
+        + '-state-' + String(stateIndex);
+      const stateScenario = {
+        ...template.scenario,
+        scenarioId: stateWorldId + '-scenario',
+        sourceMatchId: stateWorldId + '-source-match',
+        randomSeed: 825000 + worldIndex * 100 + stateIndex,
+        initialActorId: actorId,
+        initiativeOrder: baseScenario.initiativeOrder.slice(),
+        initialStateCluster: 'r824-capacity-synthetic-state-cluster',
+        syntheticOnly: true,
+        initialState: state
+      };
+      return {
+        ...template,
+        worldId: stateWorldId,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824/capacity/' + stateWorldId,
+        evidenceSha256: r824ScaleDigest(stateWorldId + ':synthetic-state-evidence'),
+        scenario: stateScenario
+      };
+    });
+
+    const opponentPolicies = Array.from(
+      { length: dimensions.responsePolicyCount },
+      (_, policyIndex) => Ensemble.createR376OpponentPolicyDescriptor({
+        id: 'r824-capacity-response-policy-' + String(policyIndex + 1),
+        version: 'r376-r824-capacity-v1',
+        seed: 825100 + policyIndex,
+        defaultProfile: {
+          rotationSlots: [responseSkill],
+          targetType: policyIndex % 2 === 0 ? 'st_low' : 'st_high'
+        }
+      })
+    );
+
+    return {
+      ...originalContext,
+      worlds,
+      opponentPolicies,
+      legalActionsProvider,
+      legalActionProviderIdentity: {
+        id: 'r824-capacity-world-legal-actions',
+        version: '1',
+        configSha256: r824ScaleDigest(JSON.stringify({
+          enableRootPowerSlash,
+          reverseRootCandidateOrder
+        }))
+      },
+      beliefProviderIdentity: {
+        id: 'r824-capacity-actor-state-worlds',
+        version: '1',
+        configSha256: r824ScaleDigest(JSON.stringify({
+          actorStateWorldCount: dimensions.actorStateWorldCount
+        })),
+        sourceSha256: r824ScaleDigest('synthetic-r824-capacity-state-source')
+      },
+      decisionCursor: { turnNo: 5, actionIndex: 0, eventOrder: 0 },
+      rolloutOptions: {
+        ...originalContext.rolloutOptions,
+        continuationPolicy: 'material_baseline',
+        horizonPlies: dimensions.horizonPlies,
+        maxCandidates: 16,
+        maxCells: dimensions.actorStateWorldCount * dimensions.responsePolicyCount,
+        maxTotalBranches: 10000
+      }
+    };
+  };
+}
+
+function summarizeR824CapacityResult(result, dimensions) {
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.liveSubmissionAuthorized, false);
+  assert.equal(result.ranking.probabilitiesAssigned, false);
+  assert.equal(result.ranking.candidateSetCoverage.complete, true);
+  assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
+  assert.equal(result.worldPolicyEvaluations.length, 4);
+
+  const worldSummaries = [];
+  let expectedCellCount = 0;
+  let completedCellCount = 0;
+  let expectedReceiptCount = 0;
+  let issuedReceiptCount = 0;
+  let completedContinuationPlies = 0;
+  let candidateRowsWithKnownPlies = 0;
+
+  for (const [worldIndex, mechanicsWorld] of result.worldPolicyEvaluations.entries()) {
+    const trace = r824CapacityHypothesisSet.scenarios[worldIndex].hypothesisTrace;
+    const skillOption = trace.find(row =>
+      row.groupId === 'r824-capacity-root-skill-availability')?.optionId;
+    const expectedCandidateCount = skillOption === 'power-slash-available' ? 10 : 5;
+    const matrix = mechanicsWorld.matrix;
+    const expectedCellsForWorld = dimensions.actorStateWorldCount
+      * dimensions.responsePolicyCount;
+    const expectedReceiptsForWorld = expectedCandidateCount * expectedCellsForWorld;
+    const receiptCoverage = matrix.continuationReceiptCoverage;
+
+    assert.equal(mechanicsWorld.status, 'complete');
+    assert.equal(matrix.candidates.length, expectedCandidateCount);
+    assert.equal(matrix.gridComplete, true);
+    assert.equal(matrix.receiptGridComplete, true);
+    assert.equal(matrix.expectedCellCount, expectedCellsForWorld);
+    assert.equal(matrix.completedCellCount, expectedCellsForWorld);
+    assert.equal(matrix.cells.length, expectedCellsForWorld);
+    assert.equal(receiptCoverage.complete, true);
+    assert.equal(receiptCoverage.expectedReceiptCount, expectedReceiptsForWorld);
+    assert.equal(receiptCoverage.issuedReceiptCount, expectedReceiptsForWorld);
+    assert.equal(receiptCoverage.unavailableReceiptCount, 0);
+    assert.equal(receiptCoverage.omittedCellReceiptCount, 0);
+    assert.equal(receiptCoverage.notScheduledReceiptCount, 0);
+    assert.ok(matrix.candidates.every(candidate =>
+      candidate.complete === true
+        && candidate.issuedReceiptCount === expectedCellsForWorld));
+
+    let worldReceiptRows = 0;
+    let worldContinuationPlies = 0;
+    let worldKnownPlyRows = 0;
+    for (const cell of matrix.cells) {
+      assert.equal(cell.status, 'complete');
+      assert.equal(cell.candidateOutcomes.length, expectedCandidateCount);
+      for (const outcome of cell.candidateOutcomes) {
+        assert.equal(outcome.receiptAvailable, true);
+        assert.equal(outcome.continuationReceiptStatus, 'issued');
+        assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt(
+          outcome.continuationReceipt
+        ), true);
+        worldReceiptRows += 1;
+        if (Number.isSafeInteger(outcome.completedPlies)) {
+          worldContinuationPlies += outcome.completedPlies;
+          worldKnownPlyRows += 1;
+          assert.ok(outcome.completedPlies >= 0
+            && outcome.completedPlies <= dimensions.horizonPlies);
+        }
+      }
+    }
+
+    assert.equal(worldReceiptRows, expectedReceiptsForWorld);
+    expectedCellCount += expectedCellsForWorld;
+    completedCellCount += matrix.completedCellCount;
+    expectedReceiptCount += expectedReceiptsForWorld;
+    issuedReceiptCount += worldReceiptRows;
+    completedContinuationPlies += worldContinuationPlies;
+    candidateRowsWithKnownPlies += worldKnownPlyRows;
+    worldSummaries.push({
+      worldIndex,
+      candidateCount: expectedCandidateCount,
+      expectedCells: expectedCellsForWorld,
+      completedCells: matrix.completedCellCount,
+      expectedReceipts: expectedReceiptsForWorld,
+      issuedReceipts: worldReceiptRows,
+      completedContinuationPlies: worldContinuationPlies,
+      candidateRowsWithKnownPlies: worldKnownPlyRows
+    });
+  }
+
+  assert.equal(completedCellCount, expectedCellCount);
+  assert.equal(issuedReceiptCount, expectedReceiptCount);
+  return {
+    mechanicsWorldCount: result.worldPolicyEvaluations.length,
+    expectedCellCount,
+    completedCellCount,
+    expectedReceiptCount,
+    issuedReceiptCount,
+    unavailableReceiptCount: 0,
+    omittedCellReceiptCount: 0,
+    notScheduledReceiptCount: 0,
+    completedContinuationPlies,
+    candidateRowsWithKnownPlies,
+    worldSummaries
+  };
+}
+
+function runR824ConsumerCapacityProbe(profile, dimensions, measurementRepetitions = 5) {
+  const contextProvider = createR824CapacityContextProvider(dimensions);
+  const evaluate = () => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: r824CapacityHypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider: contextProvider
+  });
+  const validate = result => summarizeR824CapacityResult(result, dimensions);
+
+  validate(evaluate()); // warmup: excluded from latency and CPU samples
+
+  const rssBeforeBytes = process.memoryUsage().rss;
+  let peakRssBytes = rssBeforeBytes;
+  let peakHeapUsedBytes = process.memoryUsage().heapUsed;
+  const latencySamplesMs = [];
+  let cpuUserMicros = 0;
+  let cpuSystemMicros = 0;
+  let measuredSummary = null;
+
+  for (let sampleIndex = 0; sampleIndex < measurementRepetitions; sampleIndex += 1) {
+    const memoryBefore = process.memoryUsage();
+    const cpuBefore = process.cpuUsage();
+    const startedAt = process.hrtime.bigint();
+    const result = evaluate();
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1000000;
+    const cpuDelta = process.cpuUsage(cpuBefore);
+    const memoryAfter = process.memoryUsage();
+    const summary = validate(result);
+
+    if (measuredSummary == null) measuredSummary = summary;
+    else {
+      assert.equal(summary.expectedCellCount, measuredSummary.expectedCellCount);
+      assert.equal(summary.completedCellCount, measuredSummary.completedCellCount);
+      assert.equal(summary.expectedReceiptCount, measuredSummary.expectedReceiptCount);
+      assert.equal(summary.issuedReceiptCount, measuredSummary.issuedReceiptCount);
+    }
+
+    latencySamplesMs.push(elapsedMs);
+    cpuUserMicros += cpuDelta.user;
+    cpuSystemMicros += cpuDelta.system;
+    peakRssBytes = Math.max(peakRssBytes, memoryBefore.rss, memoryAfter.rss);
+    peakHeapUsedBytes = Math.max(
+      peakHeapUsedBytes,
+      memoryBefore.heapUsed,
+      memoryAfter.heapUsed
+    );
+  }
+
+  const p50Ms = r824NearestRank(latencySamplesMs, 0.50);
+  const p95Ms = r824NearestRank(latencySamplesMs, 0.95);
+  const p99Ms = r824NearestRank(latencySamplesMs, 0.99);
+  const meanMs = latencySamplesMs.reduce((sum, value) => sum + value, 0)
+    / latencySamplesMs.length;
+  const cpuTotalMs = (cpuUserMicros + cpuSystemMicros) / 1000;
+  const secondsAtP50 = p50Ms / 1000;
+  const report = {
+    schema: 'veyra.r824.actual_consumer_capacity_probe.v1',
+    measurementPath: 'MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies',
+    evidenceClass: 'synthetic_simulator_capacity_diagnostic_only',
+    environment: {
+      node: process.version,
+      platform: process.platform,
+      architecture: process.arch
+    },
+    workload: {
+      mechanicsWorlds: measuredSummary.mechanicsWorldCount,
+      actorStateWorldsPerMechanicsWorld: dimensions.actorStateWorldCount,
+      responsePoliciesPerMechanicsWorld: dimensions.responsePolicyCount,
+      horizonPlies: dimensions.horizonPlies,
+      cellsPerMechanicsWorld: dimensions.actorStateWorldCount
+        * dimensions.responsePolicyCount,
+      expectedWorldPolicyCells: measuredSummary.expectedCellCount,
+      completedWorldPolicyCells: measuredSummary.completedCellCount,
+      expectedCandidateContinuationReceipts: measuredSummary.expectedReceiptCount,
+      issuedCandidateContinuationReceipts: measuredSummary.issuedReceiptCount,
+      unavailableReceipts: measuredSummary.unavailableReceiptCount,
+      omittedCellReceipts: measuredSummary.omittedCellReceiptCount,
+      notScheduledReceipts: measuredSummary.notScheduledReceiptCount,
+      completedContinuationPlies: measuredSummary.completedContinuationPlies,
+      candidateRowsWithKnownPlies: measuredSummary.candidateRowsWithKnownPlies,
+      perMechanicsWorld: measuredSummary.worldSummaries
+    },
+    samples: {
+      warmupRepetitions: 1,
+      measurementRepetitions,
+      percentileMethod: 'nearest-rank',
+      percentileNote: 'With five samples, nearest-rank p95 and p99 equal the maximum observed sample.',
+      latencyMs: {
+        p50: p50Ms,
+        p95: p95Ms,
+        p99: p99Ms,
+        mean: meanMs,
+        maximum: Math.max(...latencySamplesMs),
+        observations: latencySamplesMs
+      },
+      cpuMs: {
+        user: cpuUserMicros / 1000,
+        system: cpuSystemMicros / 1000,
+        total: cpuTotalMs,
+        perEvaluation: cpuTotalMs / measurementRepetitions
+      }
+    },
+    resources: {
+      rssBeforeBytes: rssBeforeBytes,
+      rssAfterBytes: process.memoryUsage().rss,
+      peakObservedRssBytes: peakRssBytes,
+      peakObservedHeapUsedBytes: peakHeapUsedBytes
+    },
+    throughputAtP50: {
+      worldPolicyCellsPerSecond: measuredSummary.completedCellCount / secondsAtP50,
+      candidateReceiptsPerSecond: measuredSummary.issuedReceiptCount / secondsAtP50,
+      completedContinuationPliesPerSecond: measuredSummary.completedContinuationPlies
+        / secondsAtP50
+    },
+    qualification: {
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false,
+      trainingEligible: false,
+      productionSloEvidence: false
+    }
+  };
+  process.stdout.write('[R824-ACTUAL-CONSUMER-CAPACITY] '
+    + JSON.stringify({ profile, ...report }) + '\n');
+}
+
+runR824ConsumerCapacityProbe('representative', {
+  actorStateWorldCount: 2,
+  responsePolicyCount: 2,
+  horizonPlies: 16
+});
+runR824ConsumerCapacityProbe('stress', {
+  actorStateWorldCount: 6,
+  responsePolicyCount: 4,
+  horizonPlies: 32
+});
