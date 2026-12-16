@@ -2718,6 +2718,26 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   };
 }
 
+function mapKnownTerminalOutcomeToUtility(row, perspectiveSide) {
+  if (!row || typeof row !== 'object' || typeof row.outcomeKnown !== 'boolean') {
+    throw new TypeError('terminal utility requires an explicit known/unknown outcome tuple');
+  }
+  if (row.outcomeKnown === false) return null;
+  if (row.draw === true && row.winnerSide === 'draw') return 0.5;
+  if (row.draw === false && ['ally', 'enemy'].includes(row.winnerSide)
+      && ['ally', 'enemy'].includes(perspectiveSide)) {
+    return row.winnerSide === perspectiveSide ? 1 : 0;
+  }
+  throw new TypeError('terminal utility requires a consistent known win/loss/draw tuple');
+}
+
+const TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256 = hashJson({
+  schema: 'veyra.r173.terminal_utility_source.v1',
+  terminalPredicateEvaluatorSource: evaluateTerminalState.toString(),
+  knownOutcomeResolverSource: resolveKnownTerminalOutcome.toString(),
+  outcomeToUtilityMapperSource: mapKnownTerminalOutcomeToUtility.toString()
+});
+
 function resolveActionComparisonTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   if (terminal && terminal.terminal === true && terminal.outcomeKnown === false
       && Object.prototype.hasOwnProperty.call(terminal, 'winnerSide') && terminal.winnerSide === null
@@ -3651,9 +3671,7 @@ function runCounterfactualActionComparison({
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
-      const terminalUtility = branch.row.outcomeKnown === false ? null
-        : branch.row.winnerSide === 'draw' ? 0.5
-          : (branch.row.winnerSide === perspectiveSide ? 1 : 0);
+      const terminalUtility = mapKnownTerminalOutcomeToUtility(branch.row, perspectiveSide);
       const candidateRow = {
         candidateIndex,
         ...actionSummary,
@@ -3988,6 +4006,8 @@ module.exports = {
   runEngineSelfPlayMatch,
   validateScenario,
   resolveKnownTerminalOutcome,
+  mapKnownTerminalOutcomeToUtility,
+  terminalUtilityEvaluatorSourceSha256: TERMINAL_UTILITY_EVALUATOR_SOURCE_SHA256,
   resolveActionComparisonTerminalOutcome,
   rankActionComparisonCandidates,
   buildActorObservableSelectorInput
