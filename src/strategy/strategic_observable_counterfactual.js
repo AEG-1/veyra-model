@@ -281,6 +281,63 @@ function assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId) {
   }
 }
 
+function ownDescriptorForFrostfireProvenance(target, field, groupId, optionId) {
+  try {
+    return ownDescriptorForBurnProvenance(target, field, groupId, optionId);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Frostfire provenance descriptors for ${field}`);
+  }
+}
+
+function inheritedDescriptorForFrostfireProvenance(target, field, groupId, optionId) {
+  try {
+    return inheritedDescriptorForBurnProvenance(target, field, groupId, optionId);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable or unbounded inherited Frostfire provenance for ${field}`);
+  }
+}
+
+function assertFrostfireProvenanceDescriptorsSafe(unit, groupId, optionId) {
+  const ownEffect = ownDescriptorForFrostfireProvenance(unit, 'frostfireEffects', groupId, optionId);
+  if (ownEffect) {
+    if (!Object.prototype.hasOwnProperty.call(ownEffect, 'value') || !ownEffect.enumerable) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire state`);
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Frostfire state`);
+  }
+  if (inheritedDescriptorForFrostfireProvenance(unit, 'frostfireEffects', groupId, optionId)) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Frostfire state`);
+  }
+
+  const ledgerDescriptor = ownDescriptorForFrostfireProvenance(unit, 'sourceFieldStates', groupId, optionId);
+  if (!ledgerDescriptor) {
+    if (inheritedDescriptorForFrostfireProvenance(unit, 'sourceFieldStates', groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Frostfire sourceFieldStates provenance`);
+    }
+    return; // A synthetic baseline with no source ledger may explore a conditional hypothesis.
+  }
+  if (!Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value') || !ledgerDescriptor.enumerable) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire sourceFieldStates`);
+  }
+  const ledger = ledgerDescriptor.value;
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed Frostfire sourceFieldStates provenance`);
+  }
+  const effectDescriptor = ownDescriptorForFrostfireProvenance(ledger, 'frostfireEffects', groupId, optionId);
+  if (!effectDescriptor) {
+    if (inheritedDescriptorForFrostfireProvenance(ledger, 'frostfireEffects', groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Frostfire provenance for frostfireEffects`);
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires own-data absent Frostfire provenance for frostfireEffects`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(effectDescriptor, 'value') || !effectDescriptor.enumerable) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Frostfire provenance for frostfireEffects`);
+  }
+  if (effectDescriptor.value !== 'absent') {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires explicit absent Frostfire provenance`);
+  }
+}
+
 function validateBurnSourceProvenance(unit, groupId, optionId) {
   assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId);
   const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
@@ -362,6 +419,26 @@ function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
   });
 }
 
+function applyFrostfireStatePatch(unit, patch, groupId, optionId) {
+  if (patch.op !== 'set' || patch.path.length !== 1 || patch.path[0] !== 'frostfireEffects' || !Object.hasOwn(patch, 'value')) {
+    throw new TypeError('Frostfire hypothesis must set the complete effect record');
+  }
+  assertFrostfireProvenanceDescriptorsSafe(unit, groupId, optionId);
+  let isArray, length, slot;
+  try { isArray = Array.isArray(patch.value); if (isArray) { length = Object.getOwnPropertyDescriptor(patch.value, 'length'); slot = Object.getOwnPropertyDescriptor(patch.value, '0'); } }
+  catch (_error) { throw new TypeError('Frostfire effect array descriptors are unreadable'); }
+  if (!isArray || !length || length.value !== 1 || !slot || !Object.hasOwn(slot, 'value')) throw new TypeError('Frostfire patch requires exactly one own-data record');
+  const row = slot.value;
+  if (!row || typeof row !== 'object' || Array.isArray(row)) throw new TypeError('Frostfire record is malformed');
+  const descriptors = Object.getOwnPropertyDescriptors(row);
+  const expected = ['remainingDamage','totalDamage','turns','turnsRemaining'];
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 4 || keys.some(key => typeof key !== 'string' || !expected.includes(key)) || expected.some(key => !Object.hasOwn(descriptors[key], 'value'))) throw new TypeError('Frostfire record must contain exactly four own-data fields');
+  const v = Object.fromEntries(expected.map(key => [key, descriptors[key].value]));
+  if (!Number.isSafeInteger(v.remainingDamage) || v.remainingDamage <= 0 || v.totalDamage !== v.remainingDamage || v.turns !== 2 || v.turnsRemaining !== 2) throw new TypeError('Frostfire hypothesis must represent a fresh positive two-turn application');
+  Object.defineProperty(unit, 'frostfireEffects', {configurable:true,enumerable:true,writable:true,value:[{remainingDamage:v.remainingDamage,totalDamage:v.totalDamage,turns:2,turnsRemaining:2}]});
+}
+
 function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || typeof patch.unitId !== 'string' || !patch.unitId.trim()
@@ -384,6 +461,13 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
       return;
     }
     throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the Burn clock and both penalty latches together`);
+  }
+  if (patch.path.includes('frostfireEffects')) {
+    if (patch.path.length === 1 && patch.path[0] === 'frostfireEffects' && patch.op === 'set') {
+      applyFrostfireStatePatch(units[0], patch, groupId, optionId);
+      return;
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the complete top-level Frostfire effect record`);
   }
   if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
     if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
@@ -527,24 +611,31 @@ function buildHypothesisCompletionSetR267({
   // cloning an enumerable getter would execute it and erase the accessor
   // provenance that the Burn patch guard must reject.
   const burnPatchTargets = new Map();
+  const frostfirePatchTargets = new Map();
   for (const group of groupRows) {
     for (const option of group.options) {
       for (const patch of option.patches) {
-        if (!Array.isArray(patch?.path)
-            || !patch.path.some(field => ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field))) {
-          continue;
-        }
+        const path = Array.isArray(patch?.path) ? patch.path : null;
+        const touchesBurnState = path
+          && path.some(field => ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'].includes(field));
+        const touchesFrostfireState = path && path.includes('frostfireEffects');
+        if (!touchesBurnState && !touchesFrostfireState) continue;
         if (typeof patch.unitId !== 'string' || !patch.unitId.trim()) {
-          throw new TypeError(`hypothesis ${group.id}/${option.id} requires a nonempty primitive Burn target unitId before cloning`);
+          throw new TypeError(`hypothesis ${group.id}/${option.id} requires a nonempty primitive target unitId before cloning`);
         }
-        if (!burnPatchTargets.has(patch.unitId)) {
+        if (touchesBurnState && !burnPatchTargets.has(patch.unitId)) {
           burnPatchTargets.set(patch.unitId, { groupId: group.id, optionId: option.id });
+        }
+        if (touchesFrostfireState && !frostfirePatchTargets.has(patch.unitId)) {
+          frostfirePatchTargets.set(patch.unitId, { groupId: group.id, optionId: option.id });
         }
       }
     }
   }
-  if (burnPatchTargets.size > 0) {
-    const provenanceContext = burnPatchTargets.values().next().value;
+
+  const precloneTargets = new Map([...burnPatchTargets, ...frostfirePatchTargets]);
+  if (precloneTargets.size > 0) {
+    const provenanceContext = precloneTargets.values().next().value;
     const unitsById = indexR267PrecloneRosterByOwnEnumerableId(
       baselineScenario, provenanceContext.groupId, provenanceContext.optionId);
     for (const [unitId, targetContext] of burnPatchTargets) {
@@ -553,6 +644,14 @@ function buildHypothesisCompletionSetR267({
         throw new TypeError(`hypothesis ${targetContext.groupId}/${targetContext.optionId} references a missing Burn target with an own enumerable data id`);
       }
       assertBurnProvenanceDescriptorsSafe(
+        target, targetContext.groupId, targetContext.optionId);
+    }
+    for (const [unitId, targetContext] of frostfirePatchTargets) {
+      const target = unitsById.get(unitId);
+      if (!target) {
+        throw new TypeError(`hypothesis ${targetContext.groupId}/${targetContext.optionId} references a missing Frostfire target with an own enumerable data id`);
+      }
+      assertFrostfireProvenanceDescriptorsSafe(
         target, targetContext.groupId, targetContext.optionId);
     }
   }
