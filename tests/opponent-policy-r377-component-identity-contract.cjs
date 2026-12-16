@@ -793,45 +793,25 @@ function compose(enginePolicy, gameManagedPolicy) {
   // minimal R376 rotation hypotheses. This fixture is intentionally synthetic
   // and remains a simulator assumption, never a historical observation.
   const syntheticTimeoutTrace = [
-    {
-      explicitTimeoutMessage: true,
-      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
-      matchId: 'r824-r378-synthetic-match',
-      actorId: 'r824-r378-synthetic-timeout-actor',
-      timeoutActorId: 'r824-r378-synthetic-timeout-actor',
-      turnNo: 1,
-      timeoutTurnNo: 1,
-      timeoutLogId: 100,
-      logId: 101,
-      timestamp: 1000,
-      actorClass: 'Paladin',
-      mode: 'team',
-      skillName: 'Power Slash',
-      tokensBefore: 100,
-      resourceBefore: 100,
-      resourceMax: 100,
-      kind: 'atk'
-    },
-    {
-      explicitTimeoutMessage: true,
-      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
-      matchId: 'r824-r378-synthetic-match',
-      actorId: 'r824-r378-synthetic-timeout-actor',
-      timeoutActorId: 'r824-r378-synthetic-timeout-actor',
-      turnNo: 1,
-      timeoutTurnNo: 1,
-      timeoutLogId: 102,
-      logId: 103,
-      timestamp: 1100,
-      actorClass: 'Paladin',
-      mode: 'team',
-      skillName: 'Power Slash',
-      tokensBefore: 88,
-      resourceBefore: 100,
-      resourceMax: 100,
-      kind: 'atk'
-    }
-  ];
+    { skillName: 'Slash', tokensBefore: 100, timeoutLogId: 100, logId: 101, timestamp: 1000 },
+    { skillName: 'Power Slash', tokensBefore: 100, timeoutLogId: 102, logId: 103, timestamp: 1100 },
+    { skillName: 'Slash', tokensBefore: 88, timeoutLogId: 104, logId: 105, timestamp: 1200 },
+    { skillName: 'Power Slash', tokensBefore: 88, timeoutLogId: 106, logId: 107, timestamp: 1300 }
+  ].map(row => ({
+    explicitTimeoutMessage: true,
+    controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+    matchId: 'r824-r378-synthetic-match',
+    actorId: 'r824-r378-synthetic-timeout-actor',
+    timeoutActorId: 'r824-r378-synthetic-timeout-actor',
+    turnNo: 1,
+    timeoutTurnNo: 1,
+    ...row,
+    actorClass: 'Paladin',
+    mode: 'team',
+    resourceBefore: 100,
+    resourceMax: 100,
+    kind: 'atk'
+  }));
   const inferredPolicySet = r824Ensemble.createR378ObservedGameAiPolicyDescriptors({
     idPrefix: 'r824-r378-synthetic-timeout',
     actorRef: 'self:1',
@@ -839,14 +819,14 @@ function compose(enginePolicy, gameManagedPolicy) {
     sourceEvidenceRef: 'fixture://r824/r378/synthetic-timeout-rotation',
     sourceEvidenceSha256: r824Runner.hashJson(syntheticTimeoutTrace),
     sourceEvidenceClass: 'simulator_assumption',
-    sourceTraceCutoff: { exclusiveLogId: 104, timestamp: 1200, turnNo: 1 },
+    sourceTraceCutoff: { exclusiveLogId: 108, timestamp: 1400, turnNo: 1 },
     side: 'foe',
     defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
   });
   assert.equal(inferredPolicySet.qualification, 'hypothesis_only_observed_behavior_proxy');
   assert.equal(inferredPolicySet.sourceEvidence.evidenceClass, 'simulator_assumption');
   assert.equal(inferredPolicySet.hypotheses.length, 1);
-  assert.deepEqual(inferredPolicySet.hypotheses[0].rotationSlots, ['Power Slash']);
+  assert.deepEqual(inferredPolicySet.hypotheses[0].rotationSlots, ['Slash', 'Power Slash']);
   assert.equal(inferredPolicySet.hypotheses[0].targetType, null);
   const evidenceInformedPolicy = inferredPolicySet.policies[0];
   assert.equal(evidenceInformedPolicy.id, inferredPolicySet.hypotheses[0].policyId);
@@ -928,8 +908,11 @@ function compose(enginePolicy, gameManagedPolicy) {
         assert.equal(managedResponses[0].skill, 'Slash',
           'the all-game-managed control must use its declared Slash rotation for self:2');
       } else if (cell.opponentPolicyIdentity.id === evidenceInformedPolicy.id) {
-        assert.equal(engineResponses[0].skill, 'Power Slash',
-          'R378 must replay the synthetic timeout-derived Power Slash rotation through the current legal candidate set');
+        assert.ok(engineResponses.length >= 2,
+          'the R378 actor must receive at least two natural decision turns in the bounded rollout');
+        assert.deepEqual(engineResponses.slice(0, 2).map(event => event.skill),
+          ['Slash', 'Power Slash'],
+          'R378 must replay the synthetic evidence-informed rotation in its actual Engine response sequence');
         assert.equal(managedResponses[0].skill, 'Slash',
           'R378 must keep other actors on the explicit default R376 profile');
       } else {
