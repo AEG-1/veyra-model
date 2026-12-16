@@ -196,8 +196,10 @@ function assertR550SingleTargetCandidates(skillName, skillActions, eligibleUnitI
     }
     return action.targetId;
   }).sort();
+  const sameTargetIdentities = (left, right) => left.length === right.length
+    && left.every((identity, index) => identity === right[index]);
   if (new Set(targetIds).size !== targetIds.length
-      || targetIds.join('|') !== eligibleUnitIds.join('|')) {
+      || !sameTargetIdentities(targetIds, eligibleUnitIds)) {
     fail(skillName + ' candidate target IDs do not exactly match the eligible target partition',
       'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE');
   }
