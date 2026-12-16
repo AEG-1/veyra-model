@@ -366,7 +366,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/candidate-continuation-model-selection-r419.cjs',
   'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
   'tests/strategic-multiworld-quality-r558.cjs',
-  'tests/strategic-multiworld-quality-r558-scale-probe.cjs'
+  'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
   'training/wpr/policy_win_features.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',
