@@ -559,6 +559,10 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     ]));
   }
 
+  // Diversity describes the scope of the conditional comparison; it is not
+  // an admission floor. A complete known-subset matrix remains scoreable with
+  // one semantic state or one opponent policy, without implying broader-world
+  // robustness or assigning likelihoods to duplicated scenario labels.
   const stateWorldDiversitySufficient = stateWorldIdentityKeys.size >= 2;
   const opponentPolicyDiversitySufficient = opponentPolicyIdentityKeys.size >= 2;
   let recommendationWithheldReasonCode = null;
@@ -566,13 +570,13 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     recommendationWithheldReasonCode = 'INCOMPLETE_WORLD_POLICY_GRID';
   } else if (!receiptGridComplete) {
     recommendationWithheldReasonCode = 'INCOMPLETE_CONTINUATION_RECEIPT_COVERAGE';
-  } else if (!stateWorldDiversitySufficient && !opponentPolicyDiversitySufficient) {
-    recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY';
-  } else if (!stateWorldDiversitySufficient) {
-    recommendationWithheldReasonCode = 'INSUFFICIENT_STATE_WORLD_DIVERSITY';
-  } else if (!opponentPolicyDiversitySufficient) {
-    recommendationWithheldReasonCode = 'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY';
   }
+  const conditionalScope = {
+    stateWorld: stateWorldDiversitySufficient
+      ? 'multiple_semantic_state_worlds' : 'single_semantic_state_world_conditional',
+    opponentPolicy: opponentPolicyDiversitySufficient
+      ? 'multiple_opponent_policies' : 'single_opponent_policy_conditional'
+  };
 
   const perCandidate = Array.from({ length: candidateCount }, () => []);
   const cellSummaries = [];
@@ -621,7 +625,6 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
   }
   const candidates = perCandidate.map((rows, candidateIndex) => {
     const complete = gridComplete && receiptGridComplete
-      && stateWorldDiversitySufficient && opponentPolicyDiversitySufficient
       && rows.length === expectedCellCount;
     const utilities = rows.map(row => row.utility);
     return {
@@ -645,13 +648,12 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     completedCellCount: cells.length,
     continuationReceiptCoverage: receiptCoverage ?? null,
     worldPolicyDiversity: {
-      minimumStateWorldCount: 2,
       stateWorldCount: stateWorldIdentityKeys.size,
       worldIdCount: worldIdentityById.size,
       stateWorldDiversitySufficient,
-      minimumOpponentPolicyCount: 2,
       opponentPolicyCount: opponentPolicyIdentityKeys.size,
       opponentPolicyDiversitySufficient,
+      conditionalScope,
       recommendationWithheldReasonCode,
       worldKnownness: [...worldIdentityById.entries()].map(([worldId, identity]) => ({
         worldId,

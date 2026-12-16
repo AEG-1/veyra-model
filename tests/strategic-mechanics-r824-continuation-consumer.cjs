@@ -508,7 +508,7 @@ assert.ok(commonCandidate.worldCount >= 2);
  // Distinct world IDs cannot manufacture semantic diversity. Reuse the first
  // actor-state payload under the second ID while preserving the complete
  // producer-issued world × policy receipts; the consumer must retain the
- // diagnostics but withhold candidate scores and a recommendation.
+ // diagnostics and retain conditional known-subset scores.
 const aliasedWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
   actorId,
@@ -521,9 +521,7 @@ const aliasedWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAn
   }
 });
 assert.equal(aliasedWorldResult.ranking.candidateSetCoverage.complete, true,
-  'candidate-set enumeration remains complete even when state-world diversity is insufficient');
-assert.equal(aliasedWorldResult.ranking.recommendation.candidateHandle, null,
-  'semantic actor-state aliases must not produce a robust candidate recommendation');
+  'candidate-set enumeration remains complete for the explicitly enumerated conditional subset');
 for (const mechanicsWorld of aliasedWorldResult.worldPolicyEvaluations) {
   assert.equal(mechanicsWorld.matrix.gridComplete, true);
   assert.equal(mechanicsWorld.matrix.receiptGridComplete, true);
@@ -531,14 +529,18 @@ for (const mechanicsWorld of aliasedWorldResult.worldPolicyEvaluations) {
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.stateWorldCount, 1);
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.stateWorldDiversitySufficient, false);
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
-  assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.recommendationWithheldReasonCode,
-    'INSUFFICIENT_STATE_WORLD_DIVERSITY');
-  assert.equal(mechanicsWorld.status, 'withheld_insufficient_state_world_diversity');
+  assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.conditionalScope.stateWorld,
+    'single_semantic_state_world_conditional');
+  assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.recommendationWithheldReasonCode, null);
+  assert.equal(mechanicsWorld.status, 'complete');
   assert.ok(mechanicsWorld.matrix.candidates.every(candidate =>
-    candidate.complete === false && candidate.worstCaseUtility === null));
+    candidate.complete === true && Number.isFinite(candidate.worstCaseUtility)));
 }
-assert.ok(aliasedWorldResult.ranking.rankedCandidates.every(candidate =>
-  candidate.worstCaseScore === null));
+const aliasedCommonCandidate = aliasedWorldResult.ranking.rankedCandidates.find(row =>
+  candidateIdentityParts(row)[1] === 'Slash' && candidateTargetId(row) === 'enemy-paladin-1');
+assert.ok(aliasedCommonCandidate);
+assert.ok(Number.isFinite(aliasedCommonCandidate.worstCaseScore),
+  'semantic alias diagnostics must not block a fully scored known-subset candidate');
 
 assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
