@@ -551,6 +551,7 @@ function main() {
           assert.equal(scenario.splitPartition, rootScenarioForBranching.splitPartition);
         }
         const traces = [];
+        const rows = [];
         const decisions = scenarios.map(scenario => {
           const rankedActions = fixtureLegalActions.map((action, candidateIndex) => {
             const winnerSide = candidateIndex === 0 ? 'ally' : 'enemy';
@@ -572,6 +573,11 @@ function main() {
                 outcomeKnown: true,
                 finalStateHash
               }]
+            });
+            rows.push({
+              branchId,
+              terminalEventId: branchId + ':terminal',
+              finalStateHash
             });
             return {
               actionKey: action.actionId,
@@ -617,7 +623,8 @@ function main() {
             }
           },
           decisions,
-          traces
+          traces,
+          rows
         };
       }
     };
