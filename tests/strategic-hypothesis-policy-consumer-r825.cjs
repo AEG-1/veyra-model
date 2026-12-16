@@ -225,6 +225,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       && row.candidateScores.length === 1
       && row.candidateScores[0].rankingEligible === false
       && row.candidateScores[0].decisionScore == null
+      && row.candidateScores[0].disposition === 'action_outcome_unresolved'
       && row.candidateScores[0].decisionBasis === 'unresolved_action_outcome'
       && row.candidateScores[0].rank == null
       && row.candidateScores[0].reasonCode === 'FIXTURE_MECHANICS_UNAVAILABLE'
@@ -304,7 +305,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       && row.evaluatorQualification == null
       && row.candidateScores.length === 1
       && row.candidateScores[0].rankingEligible === false
-      && row.candidateScores[0].decisionScore == null));
+      && row.candidateScores[0].decisionScore == null
+      && row.candidateScores[0].decisionBasis === 'incomplete_mechanic_state_abstention'));
   const withheldSlash = incompleteResult.ranking.rankedCandidates[0];
   assert.equal(withheldSlash.availability.presentWorldCount, 2);
   assert.equal(withheldSlash.status, 'outcome_unresolved');
