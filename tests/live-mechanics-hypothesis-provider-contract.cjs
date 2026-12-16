@@ -1043,6 +1043,79 @@ assert.equal(roster[1].bleedStacks, undefined,
   }
 }
 
+  // The 2×4 provider cross-product exercises simultaneous recipient-owned
+  // Poison and Bleed in the Engine's declared order, not as isolated counters.
+  const combinedStatusSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...eventEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+      logRows: [41, 42].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      supportObservations: [],
+      effectObservations: [poisonObservation, bleedObservation]
+    }
+  });
+  assert.equal(combinedStatusSet.coverage.hypothesisGroupCount, 2);
+  assert.equal(combinedStatusSet.coverage.generatedScenarioCount, 8);
+  assert.equal(combinedStatusSet.coverage.optionCoverageComplete, true);
+  assert.equal(combinedStatusSet.coverage.mechanicCoverageComplete, false);
+  assert.equal(combinedStatusSet.hiddenStateSet.probabilitiesAssigned, false);
+  for (const scenario of combinedStatusSet.scenarios) {
+    const sourceTarget = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    const target = effects.makeCombatant({
+      id: sourceTarget.id,
+      side: sourceTarget.side,
+      maxHP: 1000,
+      hp: 1000,
+      poisonTurns: sourceTarget.poisonTurns,
+      bleedStacks: sourceTarget.bleedStacks,
+      bleedTurns: sourceTarget.bleedTurns
+    });
+    const poisonTurns = sourceTarget.poisonTurns;
+    const bleedStacks = sourceTarget.bleedStacks;
+    const bleedTurns = sourceTarget.bleedTurns;
+    assert.equal(scenario.hypothesisTrace.some(row =>
+      row.evidenceRefs.includes('live-response:7001:log:41')), true);
+    assert.equal(scenario.hypothesisTrace.some(row =>
+      row.evidenceRefs.includes('live-response:7001:log:42')), true);
+    for (let cycle = 0; cycle < Math.max(poisonTurns, bleedTurns); cycle += 1) {
+      const hpBefore = target.hp;
+      const events = effects.tickStartOfOwnerTurn(target);
+      const dotEvents = events.filter(event =>
+        event.tag === 'poison_tick' || event.tag === 'bleed_tick');
+      const expectedTags = [
+        ...(poisonTurns > cycle ? ['poison_tick'] : []),
+        ...(bleedTurns > cycle && bleedStacks > 0 ? ['bleed_tick'] : [])
+      ];
+      assert.deepEqual(dotEvents.map(event => event.tag), expectedTags,
+        'coexisting recipient DOTs preserve the maintained Poison-before-Bleed owner-start order');
+      const expectedDamage = (poisonTurns > cycle ? 10 : 0)
+        + (bleedTurns > cycle ? bleedStacks * 10 : 0);
+      assert.equal(dotEvents.reduce((sum, event) => sum + event.dealt, 0), expectedDamage,
+        'coexisting DOT damage is the sum of the maintained independent status ticks');
+      assert.equal(target.hp, hpBefore - expectedDamage,
+        'the real Engine target HP receives exactly the emitted Poison and Bleed tick damage');
+      assert.equal(target.poisonTurns, Math.max(0, poisonTurns - cycle),
+        'Poison remains live throughout its owner-start/action phase');
+      assert.equal(target.bleedTurns, Math.max(0, bleedTurns - cycle),
+        'Bleed remains live throughout its owner-start/action phase');
+      const ownerEnd = effects.advanceOwnerTurn(target);
+      assert.equal(ownerEnd.dotDurationClock, 'recipient_owner_turn_end');
+      assert.equal(target.poisonTurns, Math.max(0, poisonTurns - cycle - 1));
+      assert.equal(target.bleedTurns, Math.max(0, bleedTurns - cycle - 1));
+      assert.equal(target.bleedStacks,
+        bleedTurns > 0 && cycle + 1 < bleedTurns ? bleedStacks : 0,
+        'Bleed stack count clears at its own recipient-clock expiry');
+    }
+    const afterExpiry = effects.tickStartOfOwnerTurn(target);
+    assert.equal(afterExpiry.some(event =>
+      event.tag === 'poison_tick' || event.tag === 'bleed_tick'), false,
+      'no provider-emitted DOT remains active after both Engine clocks expire');
+  }
+}
+
 
 const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
 assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
