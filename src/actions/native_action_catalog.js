@@ -872,10 +872,14 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
 
 function snapshotTargetProviderResult(value, skillName) {
   const code = 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID';
-  const failResult = (path, detail) => fail(
-    code,
-    skillName + ' target provider result ' + path + ' ' + detail
-  );
+  const failResult = (path, detail) => {
+    // The provider-result snapshot is the first trust boundary for metadata.
+    // Preserve metadata's typed contract even when its nested accessor or
+    // malformed graph is rejected before validateTargetSpec() is reached.
+    const metadataCode = path.includes('.metadata')
+      ? 'STRATEGY_TARGET_METADATA_INVALID' : code;
+    fail(metadataCode, skillName + ' target provider result ' + path + ' ' + detail);
+  };
   if (!value || typeof value !== 'object') {
     fail('STRATEGY_TARGET_SET_INCOMPLETE',
       skillName + ' targetProvider must return an own-data result record');
