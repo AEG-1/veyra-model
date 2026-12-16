@@ -2374,7 +2374,7 @@ function prepareNextScheduledActor(roster, order, lastActorId, initialActorId, l
     }
     validateInitialRoster(roster);
     if (prepared.skip) continue;
-    return { actorId: id, prepared };
+    return { actorId: id, prepared, preparedStateSha256: afterHash };
   }
   return null;
 }
@@ -2896,7 +2896,8 @@ function applyR267ScenarioEngineTransitions({
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
-  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null }) {
+  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null,
+  prevalidatedRootActionSet = null, prevalidatedRootDecisionStateSha256 = null }) {
   let roster = clone(scenario.initialState);
   const branchId = branchIdOverride || `${scenario.scenarioId}:${arm}`;
   const traceEvents = [];
@@ -2915,6 +2916,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   let next = prepareNextScheduledActor(roster, initiativeOrder, null, String(scenario.initialActorId), lifecycle,
     traceEvents, `${branchId}:schedule`);
   let currentActorId = next?.actorId || null;
+  const preparedRootDecisionStateSha256 = next?.preparedStateSha256 ?? null;
 
   while (actionCount < maxPlies && currentActorId) {
     terminal = evaluateTerminalState({ combatants: roster });
@@ -2926,13 +2928,24 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
         scenario, beforeRoster, afterRoster, triggerEventId
       })
       : null;
-    const actions = validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
-      scenarioId: scenario.scenarioId,
-      arm,
-      ply: actionCount,
-      phase: 'simulation',
-      branchId: `${branchId}:simulation:ply:${actionCount}`
-    }), { afterActionScenarioTransition });
+    const canReusePreparedRootActionSet = actionCount === 0
+      && actor.side === perspectiveSide
+      && firstPolicyActionId == null
+      && forcedRootActionKey != null
+      && String(actorId) === String(forcedRootActorId)
+      && Array.isArray(prevalidatedRootActionSet)
+      && prevalidatedRootActionSet.length > 0
+      && typeof prevalidatedRootDecisionStateSha256 === 'string'
+      && preparedRootDecisionStateSha256 === prevalidatedRootDecisionStateSha256;
+    const actions = canReusePreparedRootActionSet
+      ? clone(prevalidatedRootActionSet)
+      : validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
+        scenarioId: scenario.scenarioId,
+        arm,
+        ply: actionCount,
+        phase: 'simulation',
+        branchId: `${branchId}:simulation:ply:`${actionCount}
+      }), { afterActionScenarioTransition });
     let action;
     if (actor.side === perspectiveSide && firstPolicyActionId == null && forcedRootActionKey != null) {
       if (String(actorId) !== String(forcedRootActorId)) {
@@ -3357,7 +3370,7 @@ function prepareCounterfactualRootDecision({
     throw error;
   }
   validateInitialRoster(rootDecisionState);
-  const decisionStateSha256 = hashJson(rootDecisionState);
+  const decisionStateSha256 = preparedRoot.preparedStateSha256;
   const provided = legalActionsProvider(clone(rootDecisionState), rootActorId, {
     scenarioId: scenario.scenarioId,
     phase: 'counterfactual_root_preflight',
@@ -3365,7 +3378,14 @@ function prepareCounterfactualRootDecision({
     branchId: resolvedBranchId,
     decisionStateSha256
   });
-  const legalActions = validateActionSet(rootDecisionState, rootActorId, provided);
+  const afterActionScenarioTransition = scenario.engineTransitions?.length
+    ? (beforeRoster, afterRoster, triggerEventId) => applyR267ScenarioEngineTransitions({
+      scenario, beforeRoster, afterRoster, triggerEventId
+    })
+    : null;
+  const legalActions = validateActionSet(rootDecisionState, rootActorId, provided, {
+    afterActionScenarioTransition
+  });
   if (legalActions.length > maxCandidates) {
     const error = new RangeError(
       `scenario ${scenario.scenarioId} has ${legalActions.length} legal candidates; limit is ${maxCandidates}`
@@ -3422,8 +3442,12 @@ function runCounterfactualActionComparison({
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
-  chaosOwnerStartProviderConfigHash = null
+  chaosOwnerStartProviderConfigHash = null,
+  reusePrevalidatedRootActionSet = false
 } = {}) {
+  if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
+  }
   if (!Array.isArray(scenarios) || scenarios.length === 0) throw new TypeError('scenarios must be a nonempty array');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required and must be caller-certified');
   if (typeof opponentPolicy !== 'function') throw new TypeError('opponentPolicy is required; no hidden default continuation is selected');
@@ -3507,6 +3531,7 @@ function runCounterfactualActionComparison({
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
+    reusePrevalidatedRootActionSet,
     simulationVersion: SIMULATION_VERSION,
     terminalOutcomeReceiptVersion: ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION
   };
@@ -3586,7 +3611,10 @@ function runCounterfactualActionComparison({
           actorObservablePolicy,
           forcedRootActionKey: candidate.actionKey,
           forcedRootActorId: rootActorId,
-          branchIdOverride: branchId
+          branchIdOverride: branchId,
+          prevalidatedRootActionSet: reusePrevalidatedRootActionSet ? rootActions : null,
+          prevalidatedRootDecisionStateSha256: reusePrevalidatedRootActionSet
+            ? rootDecisionStateHash : null
         });
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
