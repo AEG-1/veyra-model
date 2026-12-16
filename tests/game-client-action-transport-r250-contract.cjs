@@ -7564,19 +7564,23 @@ async function main() {
     );
     assert.deepEqual(completeMetadata.runtimeInventory.skillNames, ['Slash'],
       'only the exact same-response runtime inventory is authoritative');
+    // This is a second synthetic GET poll. Model Response.json() with a
+    // distinct parsed object rather than reusing the first poll's registered
+    // pre-callback snapshot.
+    const completePayload = structuredClone(partialPayload);
     let completeChooserCalls = 0;
     let completeSubmitCalls = 0;
     const completeTurn = await actionTransport.runGameClientEngineTurn({
-      payload: partialPayload,
+      payload: completePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
       lastLogId: 12,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+      engineInputProvider: ({ payload, pageUserId, myBattleSide, normalizedState }) =>
         gameClientState.buildGameClientNativeEngineInput({
-          payload, pageUserId, myBattleSide
+          payload, pageUserId, myBattleSide, normalizedState
         }),
       legalActionsProvider: () => completeActions,
       chooseMove({ legalActions }) {
