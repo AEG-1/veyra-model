@@ -34,7 +34,7 @@ concurrency:
 jobs:
   pull-request-validation:
     name: Read-only R495 calibration contracts
-    if: \${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -43,7 +43,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -64,7 +63,7 @@ jobs:
 
   execute-calibration:
     name: Trusted main-only R495 cross-fitted WPR calibration
-    if: \${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -91,10 +90,10 @@ jobs:
       - name: Resolve latest successful main R494 selection and exact upstream training run
         id: upstream
         env:
-          GH_TOKEN: \${{ github.token }}
-          EVENT_NAME: \${{ github.event_name }}
-          INPUT_SELECTION_RUN_ID: \${{ inputs.selection_run_id }}
-          WORKFLOW_RUN_ID: \${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SELECTION_RUN_ID: ${{ inputs.selection_run_id }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           SELECTION_WORKFLOWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100")"
@@ -207,7 +206,7 @@ jobs:
 
       - name: Reject an existing R495 tag or global attempt artifact (tri-state)
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="veyra-plan07-r557-v3-model-calibration-r495-once"
@@ -247,11 +246,11 @@ jobs:
 
       - name: Freeze exact R495 candidate and calibration seed plan without generating roots
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
-          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
-          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
-          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
-          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: ${{ steps.upstream.outputs.selection_receipt }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_calibration_r495.js \
@@ -265,18 +264,18 @@ jobs:
       - name: Retain immutable pre-read R495 calibration plan
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-calibration-plan-\${{ steps.upstream.outputs.training_sha }}
-          path: \${{ runner.temp }}/r495-calibration-plan.json
+          name: veyra-plan07-r557-v3-calibration-plan-${{ steps.upstream.outputs.training_sha }}
+          path: ${{ runner.temp }}/r495-calibration-plan.json
           if-no-files-found: error
           retention-days: 30
 
       - name: Reserve the global one-shot calibration attempt before root generation
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
-          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
-          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
-          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
-          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: ${{ steps.upstream.outputs.selection_receipt }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_calibration_r495.js \
@@ -292,26 +291,26 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veyra-plan07-r557-v3-calibration-attempt-r495
-          path: \${{ runner.temp }}/r495-calibration-attempt.json
+          path: ${{ runner.temp }}/r495-calibration-attempt.json
           if-no-files-found: error
           retention-days: 90
 
       - name: Create permanent one-shot R495 reservation tag
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/veyra-plan07-r557-v3-model-calibration-r495-once" \
-            -f sha="\${{ steps.upstream.outputs.training_sha }}"
+            -f sha="${{ steps.upstream.outputs.training_sha }}"
 
       - name: Execute only the frozen calibration partition
         env:
-          VEYRA_CALIBRATION_SOURCE_ROOT: \${{ github.workspace }}
-          TRAINING_FILE: \${{ steps.upstream.outputs.training_file }}
-          PREREG_FILE: \${{ steps.upstream.outputs.prereg_file }}
-          SELECTION_PLAN: \${{ steps.upstream.outputs.selection_plan }}
-          SELECTION_RECEIPT: \${{ steps.upstream.outputs.selection_receipt }}
+          VEYRA_CALIBRATION_SOURCE_ROOT: ${{ github.workspace }}
+          TRAINING_FILE: ${{ steps.upstream.outputs.training_file }}
+          PREREG_FILE: ${{ steps.upstream.outputs.prereg_file }}
+          SELECTION_PLAN: ${{ steps.upstream.outputs.selection_plan }}
+          SELECTION_RECEIPT: ${{ steps.upstream.outputs.selection_receipt }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_calibration_r495.js \
@@ -326,19 +325,19 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/r495-calibration.log"
 
       - name: Retain immutable R495 cross-fitted calibration receipt
-        if: \${{ success() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-calibration-r495-\${{ steps.upstream.outputs.training_sha }}
-          path: \${{ runner.temp }}/r495-calibration-receipt.json
+          name: veyra-plan07-r557-v3-calibration-r495-${{ steps.upstream.outputs.training_sha }}
+          path: ${{ runner.temp }}/r495-calibration-receipt.json
           if-no-files-found: error
           retention-days: 90
 
       - name: Retain one-shot R495 execution log
-        if: \${{ always() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-calibration-log-\${{ github.run_id }}
-          path: \${{ runner.temp }}/r495-calibration.log
+          name: veyra-plan07-r557-v3-calibration-log-${{ github.run_id }}
+          path: ${{ runner.temp }}/r495-calibration.log
           if-no-files-found: ignore
           retention-days: 30
