@@ -872,6 +872,11 @@ function validateWitchHuntResolutionInput(actor, roster) {
         field: error.field || null, reason: error.reason || 'invalid_value'
       });
   }
+  if (!['ally', 'enemy'].includes(actorState.side)) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt owner side must be exactly ally or enemy before owner-start work',
+      { actorId: String(actorState.id), field: 'side', reason: 'invalid_value' });
+  }
   if (actorState.combatClass !== 'Inquisitor') {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       `Witch Hunt is only integrated for an explicitly identified Inquisitor owner; received ${actorState.combatClass || 'unknown class'}`,
