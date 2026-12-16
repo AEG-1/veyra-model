@@ -432,7 +432,10 @@ function main() {
           },
           decisions,
           traces,
-          rows
+          // Deliberately return full branch receipts in a different order from
+          // the trace array. The consumer must join by unique branch identity,
+          // never assume two independent provider arrays share positional order.
+          rows: rows.slice().reverse()
         };
       }
     };
