@@ -3102,28 +3102,7 @@ assert.ok(r382ActiveStunWorlds.every(world => {
     && alternate?.alive === true && alternate.hp === 250000 && alternate.stunTurns === 0;
 }), 'each paired active-stun mechanics world must preserve the same explicit status and target ordering');
 
-const r382ActiveStunCaptures = [];
-const r382ActiveStunOriginalComparison = runner.runCounterfactualActionComparison;
-let r382ActiveStunConsumerResult;
-try {
-  runner.runCounterfactualActionComparison = function captureR382ActiveStunComparison(args) {
-    const comparison = r382ActiveStunOriginalComparison(args);
-    r382ActiveStunCaptures.push({
-      scenarioId: args.scenarios[0].scenarioId,
-      policyId: args.opponentPolicyId,
-      comparison
-    });
-    return comparison;
-  };
-  r382ActiveStunConsumerResult = evaluateR824ResponsePolicyConsumer({
-    hypothesisSet: makeR824ResponsePolicyHypothesisSet(
-      'r382-r383-active-stun-policy-consumer',
-      824383,
-      r382ActiveStunWorlds[0].scenario.initialState
-    ),
-    baselineLegalActions: r382ActiveStunPreparedRoot.legalActions,
-    stateWorlds: r382ActiveStunWorlds,
-    const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
+const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-dynamic-low-active-stun-control',
   version: 'r376-dyn-low-active-stun-control-v1',
   seed: 38201,
@@ -3149,7 +3128,28 @@ const r383ActiveStunAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor
   defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
 });
 
-opponentPolicies: [r382ActiveStunControl, r382ActiveStunFocus, r383ActiveStunAvoidance],
+const r382ActiveStunCaptures = [];
+const r382ActiveStunOriginalComparison = runner.runCounterfactualActionComparison;
+let r382ActiveStunConsumerResult;
+try {
+  runner.runCounterfactualActionComparison = function captureR382ActiveStunComparison(args) {
+    const comparison = r382ActiveStunOriginalComparison(args);
+    r382ActiveStunCaptures.push({
+      scenarioId: args.scenarios[0].scenarioId,
+      policyId: args.opponentPolicyId,
+      comparison
+    });
+    return comparison;
+  };
+  r382ActiveStunConsumerResult = evaluateR824ResponsePolicyConsumer({
+    hypothesisSet: makeR824ResponsePolicyHypothesisSet(
+      'r382-r383-active-stun-policy-consumer',
+      824383,
+      r382ActiveStunWorlds[0].scenario.initialState
+    ),
+    baselineLegalActions: r382ActiveStunPreparedRoot.legalActions,
+    stateWorlds: r382ActiveStunWorlds,
+    opponentPolicies: [r382ActiveStunControl, r382ActiveStunFocus, r383ActiveStunAvoidance],
     legalActionsProvider: r381ResponseLegalActionsProvider,
     legalActionProviderIdentity: r382ProviderIdentity,
     maxCells: 6
