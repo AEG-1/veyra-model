@@ -393,10 +393,13 @@ function roleForUnit(unit) {
 function observedStunTurns(unit) {
   try {
     const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
-    if (!publicDescriptor || !Object.hasOwn(publicDescriptor, 'value')
-        || !isRecord(publicDescriptor.value)) return { stunTurnsKnown: false };
+    if (!publicDescriptor || publicDescriptor.enumerable !== true
+        || !Object.hasOwn(publicDescriptor, 'value') || !isRecord(publicDescriptor.value)) {
+      return { stunTurnsKnown: false };
+    }
     const stunDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'stunTurns');
-    if (!stunDescriptor || !Object.hasOwn(stunDescriptor, 'value')
+    if (!stunDescriptor || stunDescriptor.enumerable !== true
+        || !Object.hasOwn(stunDescriptor, 'value')
         || !Number.isSafeInteger(stunDescriptor.value) || stunDescriptor.value < 0) {
       return { stunTurnsKnown: false };
     }

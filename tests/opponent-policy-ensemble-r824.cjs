@@ -515,6 +515,30 @@ const r383UnknownAlternativeInput = makeR382Input({
 });
 assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383UnknownAlternativeInput), 'candidate:1',
   'R383 must retain an unknown-status alternative rather than treating missing status as zero or active');
+
+// The maintained actor-observation projector admits only enumerable own data
+// fields. A hand-built/non-projected value must not become a known status just
+// because it has an own descriptor on an object passed directly to the policy.
+const r383NonEnumerableStatusInput = structuredClone(r383KnownAlternativesInput);
+const r383NonEnumerableStatusTarget = r383NonEnumerableStatusInput.observation.units
+  .find(unit => unit.ref === 'opponent:1');
+Object.defineProperty(r383NonEnumerableStatusTarget.public, 'stunTurns', {
+  value: 3, enumerable: false, configurable: true, writable: true
+});
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383NonEnumerableStatusInput), 'candidate:0',
+  'R383 must treat a non-enumerable status as unresolved rather than excluding its candidate');
+
+// The public wrapper itself is also part of the enumerable projection boundary.
+const r383NonEnumerablePublicInput = structuredClone(r383KnownAlternativesInput);
+const r383NonEnumerablePublicTarget = r383NonEnumerablePublicInput.observation.units
+  .find(unit => unit.ref === 'opponent:1');
+const r383PublicProjection = r383NonEnumerablePublicTarget.public;
+delete r383NonEnumerablePublicTarget.public;
+Object.defineProperty(r383NonEnumerablePublicTarget, 'public', {
+  value: r383PublicProjection, enumerable: false, configurable: true, writable: true
+});
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383NonEnumerablePublicInput), 'candidate:0',
+  'R383 must not treat a hidden non-enumerable public wrapper as source-observed status');
 const r383AllStunnedInput = makeR382Input({
   targetRows: [
     { id: 'r383-stunned-a', position: 1, hp: 100, maxHP: 100, stunTurns: 3 },
