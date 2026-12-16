@@ -1683,7 +1683,7 @@ module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
   loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
-  selectedGroupRecords, buildCalibrationPlan, validateCalibrationPlan,
+  selectedGroupRecords, validateFrozenSelectionPlan, buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
   fitLogitCalibrationRegression, clusterBootstrapIntervals, applyCalibration,
