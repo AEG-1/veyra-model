@@ -272,7 +272,8 @@ function createRolloutContextProvider({
   stateWorldCount = 2,
   opponentPolicies = [lowTargetPolicy, highTargetPolicy],
   horizonPlies = 32,
-  maxTotalBranches = 1024
+  maxTotalBranches = 1024,
+  scaleFixture = false
 } = {}) {
   return function rolloutContextProvider({ initialState, scenario, worldIndex }) {
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
@@ -287,20 +288,24 @@ function createRolloutContextProvider({
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
       const worldState = structuredClone(initialState);
-      // The controlled actor must get another real owner turn in every root
-      // candidate branch. Keep one reachable opponent durable, while making
-      // non-root combatants too weak to erase all four reachable targets in
-      // the opening initiative cycle. Root actions remain full-strength and
-      // can eliminate the durable opponent within the unchanged 32-ply horizon.
-      const rootActor = worldState.find(unit => String(unit.id) === actorId);
-      const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
-      if (!rootActor || !durableTarget) throw new Error('R824 scale fixture is missing its root actor or durable target');
-      rootActor.attackCore = 260000;
-      for (const unit of worldState) {
-        if (String(unit.id) !== actorId) unit.attackCore = 1000;
+      if (scaleFixture) {
+        // The controlled actor must get another real owner turn in every root
+        // candidate branch. Keep one reachable opponent durable, while making
+        // non-root combatants too weak to erase all four reachable targets in
+        // the opening initiative cycle. Root actions remain full-strength and
+        // can eliminate the durable opponent within the unchanged 32-ply horizon.
+        const rootActor = worldState.find(unit => String(unit.id) === actorId);
+        const durableTarget = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
+        if (!rootActor || !durableTarget) {
+          throw new Error('R824 scale fixture is missing its root actor or durable target');
+        }
+        rootActor.attackCore = 260000;
+        for (const unit of worldState) {
+          if (String(unit.id) !== actorId) unit.attackCore = 1000;
+        }
+        durableTarget.hp = 380000;
+        durableTarget.maxHP = 380000;
       }
-      durableTarget.hp = 380000;
-      durableTarget.maxHP = 380000;
       for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
         enemy.attackEquipment = stateWorldCount > 1
           ? Math.round(stateIndex * 350 / (stateWorldCount - 1)) : 0;
@@ -593,7 +598,8 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       stateWorldCount,
       opponentPolicies: policies,
       horizonPlies: 32,
-      maxTotalBranches: 2048
+      maxTotalBranches: 2048,
+      scaleFixture: true
     })
   });
   const wallClockMs = performance.now() - startedAt;
