@@ -541,7 +541,21 @@ function makeActorProfile(profile = {}) {
   }
   const targetType = profile.targetType == null ? null : String(profile.targetType);
   if (targetType && !TARGET_TYPES.includes(targetType)) throw new TypeError(`invalid targetType: ${targetType}`);
-  const targetPosterior = normalizeTargetPosterior(profile.targetPosterior);
+  let targetPosteriorInput = null;
+  let targetPosteriorDescriptor;
+  try {
+    targetPosteriorDescriptor = Object.getOwnPropertyDescriptor(profile, 'targetPosterior');
+  } catch (_error) {
+    throw targetPosteriorError('profile.targetPosterior could not be safely inspected');
+  }
+  if (targetPosteriorDescriptor) {
+    if (!Object.hasOwn(targetPosteriorDescriptor, 'value')
+        || targetPosteriorDescriptor.enumerable !== true) {
+      throw targetPosteriorError('profile.targetPosterior must be an enumerable own-data property');
+    }
+    targetPosteriorInput = targetPosteriorDescriptor.value;
+  }
+  const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
   if (!['first_legal', 'lowest_hp_fraction'].includes(supportTargetRule)) {
@@ -965,6 +979,7 @@ module.exports = {
   createInferredActorProfile,
   inferTargetBehavior,
   chooseTargetFromCandidates,
+  normalizeTargetPosterior,
   createGameAiBehaviorPolicy,
   assessRotationTraceSource,
   stableJson,

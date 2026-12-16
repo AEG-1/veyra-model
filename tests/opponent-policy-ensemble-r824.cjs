@@ -35,6 +35,19 @@ function makeR376TargetPosteriorPolicy(targetPosterior) {
     }
   });
 }
+function makeR376TargetPosteriorDescriptor(targetPosterior) {
+  return Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-target-posterior-descriptor-validation',
+    version: 'r376-target-posterior-descriptor-validation-v1',
+    seed: 82402,
+    profiles: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  });
+}
 assert.doesNotThrow(() => makeR376TargetPosteriorPolicy({ st_low: 0.7, st_high: 0.3 }),
   'a finite sparse weight override remains supported and unspecified target types retain the documented legacy prior');
 const inferredR376Posterior = GameAI.inferTargetBehavior([{
@@ -67,6 +80,11 @@ for (const [label, invalidPosterior] of [
     error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
     'R376 must reject invalid targetPosterior configuration: ' + label
   );
+  assert.throws(
+    () => makeR376TargetPosteriorDescriptor(invalidPosterior),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'the maintained R376 descriptor wrapper must reject invalid targetPosterior configuration before cloning: ' + label
+  );
 }
 
 function makeR376RestoreSnapshot(policy, targetPosterior) {
@@ -91,6 +109,13 @@ function makeR376RestoreSnapshot(policy, targetPosterior) {
     () => makeR376TargetPosteriorPolicy(revoked.proxy),
     error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
     'a revoked Proxy must fail through the typed target-posterior configuration contract'
+  );
+  const revokedDescriptor = Proxy.revocable({ st_low: 1 }, {});
+  revokedDescriptor.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorDescriptor(revokedDescriptor.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'the R376 descriptor wrapper must normalize a revoked targetPosterior Proxy before any structured clone'
   );
 }
 
@@ -147,6 +172,83 @@ assert.throws(
 );
 assert.equal(accessorGetterCalls, 0,
   'R376 policy restore must not execute an accessor-backed targetPosterior getter');
+
+const descriptorAccessorPosterior = {};
+let descriptorAccessorGetterCalls = 0;
+Object.defineProperty(descriptorAccessorPosterior, 'st_low', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    descriptorAccessorGetterCalls += 1;
+    return 1;
+  }
+});
+assert.throws(
+  () => makeR376TargetPosteriorDescriptor(descriptorAccessorPosterior),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'the R376 descriptor wrapper must reject accessor-backed target weights before cloning'
+);
+assert.equal(descriptorAccessorGetterCalls, 0,
+  'the R376 descriptor wrapper must never invoke targetPosterior accessors');
+
+const accessorProfile = { rotationSlots: ['Slash'] };
+let accessorProfileGetterCalls = 0;
+Object.defineProperty(accessorProfile, 'targetPosterior', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    accessorProfileGetterCalls += 1;
+    return { st_low: 1 };
+  }
+});
+assert.throws(
+  () => GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r376-accessor-profile-validation',
+    profiles: { 'self:1': accessorProfile }
+  }),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must reject an accessor-backed profile.targetPosterior without reading it'
+);
+assert.equal(accessorProfileGetterCalls, 0,
+  'R376 must not execute a profile.targetPosterior accessor');
+
+// Every maintained R380/R382/R383 descriptor also snapshots R376 profiles.
+// The wrapper layer must not execute or untype targetPosterior accessors before
+// the shared R376 normalizer receives them.
+for (const [label, createDescriptor] of [
+  ['R380', () => Ensemble.createR380SupportTriagePolicyDescriptor({
+    id: 'r824-r380-target-posterior-boundary',
+    defaultProfile: { rotationSlots: ['Heal'], targetPosterior: descriptorAccessorPosterior }
+  })],
+  ['R382', () => Ensemble.createR382StunFocusPolicyDescriptor({
+    id: 'r824-r382-target-posterior-boundary',
+    defaultProfile: { rotationSlots: ['Slash'], targetPosterior: descriptorAccessorPosterior }
+  })],
+  ['R383', () => Ensemble.createR383StunAvoidancePolicyDescriptor({
+    id: 'r824-r383-target-posterior-boundary',
+    defaultProfile: { rotationSlots: ['Slash'], targetPosterior: descriptorAccessorPosterior }
+  })]
+]) {
+  const beforeCalls = descriptorAccessorGetterCalls;
+  assert.throws(
+    createDescriptor,
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    label + ' must route targetPosterior validation through the strict R376 descriptor boundary'
+  );
+  assert.equal(descriptorAccessorGetterCalls, beforeCalls,
+    label + ' descriptor creation must not execute targetPosterior accessors');
+}
+
+const wrapperProxy = new Proxy({ st_low: 1 }, {
+  get(target, key) {
+    descriptorTrapValueReads += 1;
+    return Reflect.get(target, key);
+  }
+});
+assert.doesNotThrow(() => makeR376TargetPosteriorDescriptor(wrapperProxy),
+  'the R376 wrapper must normalize valid own-data Proxy weights into a plain stored posterior');
+assert.equal(descriptorTrapValueReads, 0,
+  'R376 descriptor normalization must not read a Proxy targetPosterior through its get trap');
 
 // R380 support triage is a distinct, explicitly configured policy family. It
 // consumes only the same-side, public-health observations and Heal candidates

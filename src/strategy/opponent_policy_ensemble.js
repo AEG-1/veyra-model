@@ -452,9 +452,105 @@ function createActorObservableContinuationSelector(policy, label) {
   policy,
   label);
 }
-function createR376OpponentPolicyDescriptor(options = {
-}) {
-  const frozenOptions = clone(options);
+function snapshotR376ActorProfile(profile, label) {
+  if (!isRecord(profile)) throw new TypeError(label + ' must be an actor behavior profile');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(profile);
+  } catch (_error) {
+    throw new TypeError(label + ' could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') {
+      throw new TypeError(label + ' contains an unsupported symbol property');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profile, key);
+    } catch (_error) {
+      if (key === 'targetPosterior') {
+        const error = new TypeError(label + '.targetPosterior could not be safely inspected');
+        error.code = 'R376_TARGET_POSTERIOR_INVALID';
+        throw error;
+      }
+      throw new TypeError(label + '.' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      if (key === 'targetPosterior') {
+        const error = new TypeError(label + '.targetPosterior must be an enumerable own-data property');
+        error.code = 'R376_TARGET_POSTERIOR_INVALID';
+        throw error;
+      }
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    snapshot[key] = key === 'targetPosterior'
+      ? GameAI.normalizeTargetPosterior(descriptor.value)
+      : clone(descriptor.value);
+  }
+  return snapshot;
+}
+
+function snapshotR376ActorProfiles(profiles, label) {
+  if (!isRecord(profiles)) throw new TypeError(label + ' must be an actor profile map');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(profiles);
+  } catch (_error) {
+    throw new TypeError(label + ' could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const actorRef of keys) {
+    if (typeof actorRef !== 'string') throw new TypeError(label + ' contains an unsupported symbol key');
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profiles, actorRef);
+    } catch (_error) {
+      throw new TypeError(label + '.' + actorRef + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError(label + '.' + actorRef + ' must be an enumerable own-data profile');
+    }
+    snapshot[actorRef] = snapshotR376ActorProfile(descriptor.value, label + '.' + actorRef);
+  }
+  return snapshot;
+}
+
+function snapshotR376DescriptorOptions(options) {
+  if (!isRecord(options)) throw new TypeError('R376 descriptor options must be an object');
+  let keys;
+  try {
+    keys = Reflect.ownKeys(options);
+  } catch (_error) {
+    throw new TypeError('R376 descriptor options could not be safely inspected');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') throw new TypeError('R376 descriptor options contain an unsupported symbol key');
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch (_error) {
+      throw new TypeError('R376 descriptor option ' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError('R376 descriptor option ' + key + ' must be an enumerable own-data property');
+    }
+    if (key === 'profiles') {
+      snapshot.profiles = descriptor.value === undefined
+        ? undefined : snapshotR376ActorProfiles(descriptor.value, 'profiles');
+    } else if (key === 'defaultProfile') {
+      snapshot.defaultProfile = descriptor.value === undefined
+        ? undefined : snapshotR376ActorProfile(descriptor.value, 'defaultProfile');
+    } else {
+      snapshot[key] = clone(descriptor.value);
+    }
+  }
+  return snapshot;
+}
+
+function createR376OpponentPolicyDescriptor(options = {}) {
+  const frozenOptions = snapshotR376DescriptorOptions(options);
   const first = GameAI.createGameAiBehaviorPolicy(frozenOptions);
   return Object.freeze({
     id: first.id,
@@ -468,10 +564,7 @@ const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1
 const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
 
 function normalizeR380SupportProfile(profile, label) {
-  if (!isRecord(profile)) {
-    throw new TypeError(label + ' must be an actor behavior profile');
-  }
-  const normalized = clone(profile);
+  const normalized = snapshotR376ActorProfile(profile, label);
   if (normalized.supportTargetRule != null
       && normalized.supportTargetRule !== R380_SUPPORT_TRIAGE_RULE) {
     const error = new TypeError(label + '.supportTargetRule is fixed by the R380 support-triage policy');
@@ -494,7 +587,8 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
     throw new TypeError('R380 profiles, defaultProfile and configuration must be objects');
   }
   const normalizedProfiles = {};
-  for (const [actorRef, profile] of Object.entries(profiles)) {
+  const profileSnapshot = snapshotR376ActorProfiles(profiles, 'R380 profiles');
+  for (const [actorRef, profile] of Object.entries(profileSnapshot)) {
     normalizedProfiles[actorRef] = normalizeR380SupportProfile(
       profile, 'profiles.' + actorRef);
   }
@@ -711,8 +805,8 @@ function createR382StunFocusPolicyDescriptor(options = {}) {
     id,
     version: R382_STUN_FOCUS_POLICY_VERSION,
     seed: options.seed ?? 38201,
-    profiles: clone(profiles),
-    defaultProfile: clone(defaultProfile),
+    profiles: snapshotR376ActorProfiles(profiles, 'R382 profiles'),
+    defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R382 defaultProfile'),
     configuration: {
       ...clone(configuration),
       stunAwareTargetPreference: true
@@ -787,8 +881,8 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
     id,
     version: R383_STUN_AVOIDANCE_POLICY_VERSION,
     seed: options.seed ?? 38301,
-    profiles: clone(profiles),
-    defaultProfile: clone(defaultProfile),
+    profiles: snapshotR376ActorProfiles(profiles, 'R383 profiles'),
+    defaultProfile: snapshotR376ActorProfile(defaultProfile, 'R383 defaultProfile'),
     configuration: {
       ...clone(configuration),
       stunAvoidanceTargetPreference: true
