@@ -332,4 +332,66 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(fixture.owner.oathShieldCooldown, 0);
   assert.equal(fixture.owner.oathShieldLayer, null);
 }
-console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
+// Hostile reflection and clone behavior must stay inside the typed
+// unavailable candidate path. These cases cover the material-evaluator
+// descriptor preflight, the Engine snapshot ownKeys walk, and structuredClone
+// rejecting a Proxy even when its Stun property is a valid own data value.
+function assertProxyStunCandidateUnavailable(targetProxy, label) {
+  const owner = fighter(label + '-owner', 'ally');
+  const target = fighter(label + '-target', 'enemy');
+  const before = structuredClone([owner, target]);
+  const decision = api.chooseStrategicMove({
+    state: { combatants: [owner, targetProxy] },
+    actorId: owner.id,
+    legalActions: [{
+      actorId: owner.id,
+      targetId: target.id,
+      skill: { name: 'Slash' }
+    }],
+    weights: { stunTurnPenalty: 1 },
+    luckSamples: 0
+  });
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes',
+    label + ': hostile Stun snapshot must abstain instead of throwing or ranking');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].outcomeStatus, 'unresolved');
+  assert.equal(decision.rankedActions[0].outcomeReasonCode, 'stun_status_state_unknown');
+  assert.equal(decision.rankedActions[0].rankingEligible, false);
+  assert.deepEqual([owner, target], before, label + ': failed preflight must not mutate combatants');
+}
+{
+  const fixture = makeStunPreflightFixture('stun-proxy-descriptor-trap');
+  const targetProxy = new Proxy(fixture.target, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'stunTurns') throw new Error('synthetic descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertProxyStunCandidateUnavailable(targetProxy, 'throwing Stun descriptor trap');
+}
+{
+  const fixture = makeStunPreflightFixture('stun-proxy-ownkeys-trap');
+  const targetProxy = new Proxy(fixture.target, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'stunTurns') {
+        return {
+          configurable: true,
+          enumerable: true,
+          get() { return 0; }
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys() { throw new Error('synthetic ownKeys trap'); }
+  });
+  assertProxyStunCandidateUnavailable(targetProxy, 'throwing Stun ownKeys trap');
+}
+{
+  const fixture = makeStunPreflightFixture('stun-proxy-uncloneable');
+  const targetProxy = new Proxy(fixture.target, {});
+  assertProxyStunCandidateUnavailable(targetProxy, 'uncloneable Proxy with valid Stun data');
+}
+
+console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
