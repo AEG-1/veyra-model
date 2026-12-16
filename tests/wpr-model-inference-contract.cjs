@@ -8,7 +8,7 @@ global.__nativeRequire = require;
 const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
-const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+const PublicStateWinFeatures = require('../src/strategy/public_state_win_feature_provider.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
