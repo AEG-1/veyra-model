@@ -743,8 +743,16 @@ function createGameAiBehaviorPolicy({
   for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfile);
   const normalizedSeed = Number(seed) >>> 0;
+  // Policy identity must be derived from the same normalized state the
+  // simulator will actually use. Hashing caller-owned profiles here would
+  // traverse an already validated targetPosterior Proxy again and invoke its
+  // get trap (or execute getters on unrelated profile fields).
   const configForHash = {
-    seed: normalizedSeed, profiles, defaultProfile, configuration, modelVersion: version,
+    seed: normalizedSeed,
+    profiles: normalizedProfiles,
+    defaultProfile: normalizedDefault,
+    configuration,
+    modelVersion: version,
     targetRandomizationProtocol: TARGET_RANDOMIZATION_PROTOCOL
   };
   const configSha256 = hashConfig(configForHash);

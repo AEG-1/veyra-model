@@ -250,6 +250,26 @@ assert.doesNotThrow(() => makeR376TargetPosteriorDescriptor(wrapperProxy),
 assert.equal(descriptorTrapValueReads, 0,
   'R376 descriptor normalization must not read a Proxy targetPosterior through its get trap');
 
+let directFactoryProxyGetCalls = 0;
+const directFactoryProxyPosterior = new Proxy({ st_low: 1 }, {
+  get(target, key) {
+    directFactoryProxyGetCalls += 1;
+    return Reflect.get(target, key);
+  }
+});
+assert.doesNotThrow(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-direct-proxy-posterior',
+  version: 'r376-direct-proxy-posterior-v1',
+  profiles: {
+    'self:1': {
+      rotationSlots: ['Slash'],
+      targetPosterior: directFactoryProxyPosterior
+    }
+  }
+}), 'the direct R376 factory must accept safely normalized own-data Proxy posterior weights');
+assert.equal(directFactoryProxyGetCalls, 0,
+  'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
+
 // R380 support triage is a distinct, explicitly configured policy family. It
 // consumes only the same-side, public-health observations and Heal candidates
 // already present at the actor-observable boundary. The legacy R376 default
