@@ -12,38 +12,6 @@ function fail(message, code) { const error = new Error(message); error.code = co
 function isRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function same(left, right) { return sha256Hex(stable(left)) === sha256Hex(stable(right)); }
 
-// R824's same-process validator authenticates the frozen receipt and returns
-// that exact object. Keep the normalized training-row view local to this Node
-// intake module; the browser WPR inference façade intentionally does not own
-// the simulator's receipt-validation capability.
-function projectVerifiedR824ContinuationReceipt(receipt) {
-  const terminalOutcome = receipt.terminalOutcome;
-  const continuation = receipt.continuation;
-  return Object.freeze({
-    receiptSchema: receipt.schema,
-    terminalOutcome: terminalOutcome.outcome,
-    terminalOutcomeSide: terminalOutcome.rootActorSide,
-    terminalOutcomeIdentity: terminalOutcome,
-    terminalStateSha256: receipt.terminalStateSha256,
-    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
-    continuationPolicyIdentity: receipt.rolloutConfiguration?.continuationPolicyIdentity,
-    syntheticOnly: receipt.syntheticOnly === true,
-    simulatorIdentity: receipt.simulatorIdentity,
-    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
-    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-    sourceWorldIdentity: receipt.sourceWorldIdentity,
-    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
-    candidateHandle: receipt.rootCandidate?.candidateHandle,
-    rootActionSha256: receipt.rootCandidate?.actionSha256,
-    verifiedRootActionSha256: receipt.rootCandidate?.verifiedRootActionSha256,
-    receiptSha256: receipt.receiptSha256,
-    continuationDecisionPointIdentity: continuation?.decisionPointIdentity,
-    continuationCursor: continuation?.cursor,
-    continuationObservationSha256: continuation?.observationSha256,
-    continuationObservation: continuation?.observation
-  });
-}
-
 function validateCandidateContinuationTrainingContract({
   populationContract,
   featureProvider,
@@ -157,12 +125,13 @@ function createCandidateContinuationTrainingRow({
     fail('candidate-continuation training rows require the canonical same-process R824 receipt validator',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID');
   }
-  const authenticReceipt = receiptValidator(receipt, expectedBindings);
-  if (authenticReceipt !== receipt) {
-    fail('R824 validator did not preserve original same-process receipt identity',
+  const validated = WprInference.validateCandidateContinuationReceipt({
+    receipt, expectedBindings
+  });
+  if (validated.receipt !== receipt) {
+    fail('R824 verifier did not preserve original same-process receipt identity',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
   }
-  const validated = projectVerifiedR824ContinuationReceipt(authenticReceipt);
   if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
       || validated.terminalOutcomeSide !== validated.rootDecisionPointIdentity.side) {

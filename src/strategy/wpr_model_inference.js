@@ -210,6 +210,54 @@ function validateFeatureProviderIdentity(identity, identitySha256, label = 'feat
   }
   return { identity: Object.freeze(normalized), identitySha256: expected };
 }
+
+// Verify a continuation receipt through the R824 same-process capability and
+// return a stable WPR-facing projection. Only the verifier is consumed here;
+// the producer/issuer is never returned or exposed by the WPR API.
+function validateCandidateContinuationReceipt({ receipt, expectedBindings } = {}) {
+  const R824Verifier = __require('src/strategy/opponent_policy_ensemble.js');
+  if (!R824Verifier || typeof R824Verifier.validateSimulatorCreatedContinuationReceipt !== 'function') {
+    fail('same-process R824 continuation receipt verifier is unavailable',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VERIFIER_UNAVAILABLE');
+  }
+  const verifiedReceipt = R824Verifier.validateSimulatorCreatedContinuationReceipt(
+    receipt, expectedBindings
+  );
+  if (verifiedReceipt !== receipt) {
+    fail('R824 verifier did not preserve the original same-process receipt identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
+  }
+  const terminalOutcome = verifiedReceipt.terminalOutcome;
+  const continuation = verifiedReceipt.continuation;
+  if (!isRecord(terminalOutcome) || !isRecord(continuation)) {
+    fail('verified R824 continuation receipt has an incomplete terminal/continuation envelope',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_INVALID');
+  }
+  return Object.freeze({
+    receipt: verifiedReceipt,
+    receiptSchema: verifiedReceipt.schema,
+    terminalOutcome: terminalOutcome.outcome,
+    terminalOutcomeSide: terminalOutcome.rootActorSide,
+    terminalOutcomeIdentity: terminalOutcome,
+    terminalStateSha256: verifiedReceipt.terminalStateSha256,
+    rootDecisionPointIdentity: verifiedReceipt.rootDecisionPointIdentity,
+    continuationPolicyIdentity: verifiedReceipt.rolloutConfiguration?.continuationPolicyIdentity,
+    syntheticOnly: verifiedReceipt.syntheticOnly === true,
+    simulatorIdentity: verifiedReceipt.simulatorIdentity,
+    opponentPolicyIdentity: verifiedReceipt.opponentPolicyIdentity,
+    rolloutConfigurationSha256: verifiedReceipt.rolloutConfigurationSha256,
+    sourceWorldIdentity: verifiedReceipt.sourceWorldIdentity,
+    rootCandidateSetIdentity: verifiedReceipt.rootCandidateSetIdentity,
+    candidateHandle: verifiedReceipt.rootCandidate?.candidateHandle,
+    rootActionSha256: verifiedReceipt.rootCandidate?.actionSha256,
+    verifiedRootActionSha256: verifiedReceipt.rootCandidate?.verifiedRootActionSha256,
+    receiptSha256: verifiedReceipt.receiptSha256,
+    continuationDecisionPointIdentity: continuation.decisionPointIdentity,
+    continuationCursor: continuation.cursor,
+    continuationObservationSha256: continuation.observationSha256,
+    continuationObservation: continuation.observation
+  });
+}
 function validateOwnPolicyIdentity(value, label = 'policyIdentity') {
   exactKeys(value, ['id', 'version', 'configSha256'], label);
   return Object.freeze({
@@ -1458,6 +1506,7 @@ module.exports = Object.freeze({
   validateWprModel,
   validatePopulationContract,
   verifyBoundWprModel,
+  validateCandidateContinuationReceipt,
   immutableSnapshot,
   finiteVector,
   predictWprRaw,
