@@ -206,6 +206,76 @@ async function main() {
   assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
     'R244 carries the raw alive flag representation into the native target contract');
 
+  const bridgeTauntState = fields => {
+    const payload = battlePayload();
+    Object.assign(payload.teams.ally.players_by_num['1'], fields);
+    return gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }).roster.find(unit => unit.id === 'game-client:ally:1');
+  };
+  const activeTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
+  });
+  assert.deepEqual([
+    activeTaunt.tauntTurnsRemaining, activeTaunt.tauntSkipNextOwnerEnd, activeTaunt.tauntSource
+  ], [1, false, 'Taunt'],
+  'R244 must preserve a complete caster-owned Taunt tuple without rewriting its clock or latch');
+  assert.deepEqual([
+    activeTaunt.sourceFieldStates.tauntTurnsRemaining,
+    activeTaunt.sourceFieldStates.tauntSkipNextOwnerEnd,
+    activeTaunt.sourceFieldStates.tauntSource
+  ], ['number_positive', 'boolean_false', 'nonempty_string']);
+  const empoweredTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: true, tauntSource: 'Rampage Howl'
+  });
+  assert.deepEqual([
+    empoweredTaunt.tauntTurnsRemaining, empoweredTaunt.tauntSkipNextOwnerEnd,
+    empoweredTaunt.tauntSource
+  ], [2, true, 'Rampage Howl'],
+  'R244 must preserve the supported two-owner-action Rampage Howl Taunt state');
+  const expiredTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+  });
+  assert.deepEqual([
+    expiredTaunt.tauntTurnsRemaining, expiredTaunt.tauntSkipNextOwnerEnd, expiredTaunt.tauntSource
+  ], [0, false, null],
+  'R244 must preserve the explicit expired Taunt tuple, including its null source');
+  const partialTaunt = bridgeTauntState({ tauntTurnsRemaining: 1 });
+  assert.deepEqual([
+    Object.hasOwn(partialTaunt, 'tauntTurnsRemaining'),
+    Object.hasOwn(partialTaunt, 'tauntSkipNextOwnerEnd'),
+    Object.hasOwn(partialTaunt, 'tauntSource')
+  ], [false, false, false],
+  'R244 must not complete a partial Taunt tuple from per-field Engine defaults');
+  assert.deepEqual([
+    partialTaunt.sourceFieldStates.tauntTurnsRemaining,
+    partialTaunt.sourceFieldStates.tauntSkipNextOwnerEnd,
+    partialTaunt.sourceFieldStates.tauntSource
+  ], ['number_positive', 'absent', 'absent'],
+  'R244 must retain exact partial source-field knowledge while withholding the atomic tuple');
+  const malformedTaunt = bridgeTauntState({
+    tauntTurnsRemaining: 3, tauntSkipNextOwnerEnd: 'false', tauntSource: 'Taunt'
+  });
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntTurnsRemaining'), false);
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntSkipNextOwnerEnd'), false);
+  assert.equal(Object.hasOwn(malformedTaunt, 'tauntSource'), false,
+    'out-of-range clocks and malformed latch values must not enter the Engine tuple');
+  const accessorTauntPayload = battlePayload();
+  let tauntGetterCalls = 0;
+  Object.defineProperty(accessorTauntPayload.teams.ally.players_by_num['1'], 'tauntSource', {
+    enumerable: true, configurable: true,
+    get() { tauntGetterCalls += 1; return 'Taunt'; }
+  });
+  const accessorTaunt = gameClientState.buildGameClientNativeEngineInput({
+    payload: accessorTauntPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }).roster.find(unit => unit.id === 'game-client:ally:1');
+  assert.equal(tauntGetterCalls, 0,
+    'R244 must never execute an accessor while inspecting the Taunt tuple');
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntTurnsRemaining'), false);
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntSkipNextOwnerEnd'), false);
+  assert.equal(Object.hasOwn(accessorTaunt, 'tauntSource'), false);
+  assert.equal(accessorTaunt.sourceFieldStates.tauntSource, 'accessor');
+
   // Party-wide permissions are separate from the owner's personal turn.
   // The approved GET-only current-client receipt does not establish a JSON
   // viewer object or values for these flags; only exact boolean fields in a
@@ -5935,9 +6005,11 @@ async function main() {
       'the complete 5v5 shadow decision must never call the transport submit seam');
 
     // Use the same 5v5 current-viewer frame with an Aegis support log and
-    // an ambiguous Poison application/refresh in one response. Aegis worlds
-    // remain comparable; Poison stays explicitly unmodeled. The ranker may
-    // select only a clearly conditional candidate from the same legal set.
+    // one Poison application/refresh in the same response. The explicit source
+    // absence permits expired/active-at-event-duration sensitivity alternatives,
+    // crossed with the three Aegis clock worlds. Neither group closes the
+    // unresolved refresh/owner-turn mechanics, so ranking remains conditional
+    // and no live submission is authorized.
     payload.last_log_id = 14;
     payload.new_logs = [{
       id: 13,
@@ -6027,7 +6099,19 @@ async function main() {
       }))
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 6,
+      'three Aegis clock alternatives cross with the two bounded Poison duration sensitivities');
+    const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
+      .scenarioCoverage.optionCoverageByGroup;
+    assert.equal(Object.keys(liveScenarioGroups).length, 2,
+      'the complete response hypothesis set must retain both the Aegis and Poison groups');
+    const poisonGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
+      groupId.startsWith('poison-recipient-game-client:ally:2-log-14'));
+    assert.ok(poisonGroup, 'the Poison event must produce its own source-linked sensitivity group');
+    assert.deepEqual(poisonGroup[1], [
+      'expired-before-decision-cursor',
+      'active-at-applied-duration'
+    ], 'the full Cartesian world set must cover both Poison alternatives');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
@@ -6102,7 +6186,7 @@ async function main() {
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
-    payload.last_log_id = 15;
+    payload.last_log_id = 16;
     payload.new_logs = [{
       id: 14,
       datetime: 'private-event-datetime',
@@ -6133,6 +6217,20 @@ async function main() {
           privateFormulaField: 'PRIVATE_UNKNOWN_FORMULA'
         }
       }
+    }, {
+      id: 16,
+      datetime: 'private-taunt-event-datetime',
+      content: 'private-taunt-event-content',
+      details: {
+        kind: 'passive',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_TAUNT_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_TAUNT_LOGGED_TARGET' },
+        skill: { name: 'PRIVATE_TAUNT_SKILL' },
+        formula: {
+          effect: 'Taunt',
+          privateFormulaField: 'PRIVATE_TAUNT_FORMULA'
+        }
+      }
     }];
     let capturedPoisonEventEvidence = null;
     let capturedPoisonOptions = null;
@@ -6146,7 +6244,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 15,
+      lastLogId: 16,
       sinceLogId: 13,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
@@ -6268,26 +6366,26 @@ async function main() {
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
-    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 0);
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 1,
-      'a status-only application/refresh retains only the unchanged baseline diagnostic');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2);
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
-      row.mechanic, row.recipientId, row.disposition, row.eventLogIds
-    ]), [[
-      'Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]
-    ]]);
-    assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
-      unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
-      'the unchanged baseline world must not synthesize a remaining Poison counter');
+      row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
+    ]), [
+      ['Poison', 'game-client:enemy:1', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
+      ['Taunt', 'game-client:enemy:1', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]]
+    ]);
+    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'game-client:ally:2')?.poisonTurns), [0, 3],
+    'the same-response event creates explicit expired and active-at-event-duration sensitivity worlds');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -6297,23 +6395,24 @@ async function main() {
     assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+      'conditional_candidate_with_unmodeled_mechanics');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, 'candidate:1');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.conditionalModeledScore, 0.2);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null],
-      'a status-only refresh reaches the scorer only as the unchanged baseline diagnostic');
+    assert.deepEqual(poisonHypothesisWorldTurns, [0, 3],
+      'the real scorer must see both the expired and active-at-event-duration Poison sensitivity worlds');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
-      'a status-only unmodeled refresh cannot override the ordinary baseline candidate');
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[1],
+      'the displayed Shadow choice may reflect the conditional modeled winner while live submission stays disabled');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
-    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 2);
+    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 3);
     const poisonEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 14);
     assert.deepEqual({
       source: poisonEvent.source,
@@ -6354,6 +6453,26 @@ async function main() {
     assert.equal(Object.hasOwn(poisonEvent.effectSource, 'value'), false);
     assert.equal(Object.hasOwn(poisonEvent.durationFullTurnsSource, 'value'), false);
     assert.deepEqual(poisonEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    const tauntEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 16);
+    assert.ok(tauntEvent, 'same-response Taunt passive evidence must reach the R245 hypothesis callback');
+    assert.equal(tauntEvent.kind, 'passive');
+    assert.equal(tauntEvent.effect, 'Taunt');
+    assert.deepEqual(tauntEvent.effectSource, {
+      status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.deepEqual(tauntEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(tauntEvent.target, { key: 'ally:2', side: 'ally' });
+    assert.equal(Object.hasOwn(tauntEvent, 'formula'), false);
+    assert.equal(Object.hasOwn(tauntEvent, 'rawDetails'), false);
+    const tauntProjectionText = JSON.stringify(tauntEvent);
+    for (const secret of [
+      'PRIVATE_TAUNT_ACTOR', 'PRIVATE_TAUNT_LOGGED_TARGET', 'PRIVATE_TAUNT_SKILL',
+      'PRIVATE_TAUNT_FORMULA', 'private-taunt-event-content', 'private-taunt-event-datetime'
+    ]) {
+      assert.equal(tauntProjectionText.includes(secret), false,
+        'the Taunt event projection must not retain ' + secret);
+    }
     assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
     assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
     assert.equal(Object.hasOwn(poisonEvent, 'rawDetails'), false);
@@ -6393,6 +6512,21 @@ async function main() {
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
 
+    // Isolate the source-present Poison negative controls from the independent
+    // Taunt event above; otherwise Taunt would correctly keep the overall
+    // mechanics set non-null even when Poison itself is already source-present.
+    const sourcePresentPoisonEvidence = {
+      ...capturedPoisonOptions.eventEvidence,
+      cursor: {
+        assessed: true, status: 'contiguous_response_batch_only',
+        sinceLogId: 13, lastLogId: 14, expectedLogCount: 1,
+        observedLogCount: 1, missingLogIds: []
+      },
+      logRows: capturedPoisonOptions.eventEvidence.logRows.filter(row => row.logId === 14),
+      effectObservations: capturedPoisonOptions.eventEvidence.effectObservations
+        .filter(row => row.logId === 14)
+    };
+
     // Source-present Poison fields, including malformed/null/accessor metadata,
     // suppress event-time duration hypotheses rather than allowing a patch to
     // overwrite observed state. The positive baseline above is genuinely absent.
@@ -6423,6 +6557,7 @@ async function main() {
       const sourcePresentHypotheses = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
         ...capturedPoisonOptions,
         currentRoster: sourcePresentRoster,
+        eventEvidence: sourcePresentPoisonEvidence,
         decisionModule: LiveHypothesisDecision
       });
       assert.equal(sourcePresentHypotheses, null,

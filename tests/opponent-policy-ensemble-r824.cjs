@@ -1037,6 +1037,40 @@ const r383TauntPriorityInput = makeR382Input({
 });
 assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383TauntPriorityInput), 'candidate:0',
   'R383 must preserve the configured taunt-target preference when its preferred target subset is entirely known stunned');
+
+const r376TauntRangeRows = [
+  { id: 'r376-taunt-range-priority', position: 1, hp: 100, maxHP: 100, tauntTurnsRemaining: 2 },
+  { id: 'r376-taunt-range-low-hp', position: 2, hp: 20, maxHP: 100 }
+];
+function makeR376TauntRangeInput(priorityTauntClock) {
+  // The actor-observation selector returns a deeply frozen snapshot. Build a
+  // fresh source fixture per case instead of mutating that trusted projection.
+  const targetRows = r376TauntRangeRows.map((row, index) => index === 0
+    ? { ...row, tauntTurnsRemaining: priorityTauntClock }
+    : { ...row });
+  return makeR382Input({ targetRows });
+}
+function makeR376TauntRangePolicy(id) {
+  return GameAI.createGameAiBehaviorPolicy({
+    id,
+    version: 'r376-taunt-clock-range-v1',
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+  });
+}
+const r376ValidTauntRangeInput = makeR376TauntRangeInput(2);
+assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-valid')
+  .selectAction(r376ValidTauntRangeInput), 'candidate:0',
+'R376 may prefer a same-response own-data Taunt counter of one or two turns');
+const r376ExpiredTauntRangeInput = makeR376TauntRangeInput(0);
+assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-expired')
+  .selectAction(r376ExpiredTauntRangeInput), 'candidate:1',
+  'an explicit expired Taunt counter must not activate the preference');
+for (const invalidTauntClock of [3, -1, 1.5, '1']) {
+  const malformedTauntRangeInput = makeR376TauntRangeInput(invalidTauntClock);
+  assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-invalid-' + String(invalidTauntClock))
+    .selectAction(malformedTauntRangeInput), 'candidate:1',
+    'out-of-range, negative, fractional or coercible Taunt clocks must not trigger a target preference');
+}
 assert.throws(() => Ensemble.createR383StunAvoidancePolicyDescriptor({
   id: 'r824-r383-disabled',
   configuration: { stunAvoidanceTargetPreference: false }

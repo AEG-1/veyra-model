@@ -96,7 +96,8 @@ const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
   stunTurns: 'nonnegative_safe_integer',
   burnTurns: 'nonnegative_safe_integer',
   burnDamagePenaltyActive: 'boolean',
-  burnActionPending: 'boolean'
+  burnActionPending: 'boolean',
+  tauntTurnsRemaining: 'taunt_turns'
 });
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
 
@@ -189,7 +190,9 @@ function actorObservableMechanicKnownness(field, value) {
   } else if (typeof value === 'number') {
     if (!Number.isFinite(value)) return 'non_finite_number';
     if (!Number.isSafeInteger(value)) return value < 0 ? 'number_negative' : 'malformed_type';
-    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+    if (value < 0) return 'number_negative';
+    if (valueType === 'taunt_turns' && value > 2) return 'number_out_of_range';
+    return value === 0 ? 'number_zero' : 'number_positive';
   }
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
