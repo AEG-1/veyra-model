@@ -360,26 +360,26 @@ assert.ok(authenticSyntheticContinuationReceipt,
 assert.equal(authenticSyntheticContinuationReceipt.syntheticOnly, true);
 assert.equal(authenticSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(R824Ensemble.isSimulatorCreatedContinuationReceipt(authenticSyntheticContinuationReceipt), true);
-assert.equal(typeof WprInference.validateCandidateContinuationReceipt, 'function');
-const verifiedSyntheticContinuationReceipt = WprInference.validateCandidateContinuationReceipt({
-  receipt: authenticSyntheticContinuationReceipt,
-  expectedBindings: {}
-});
-assert.equal(verifiedSyntheticContinuationReceipt.receipt, authenticSyntheticContinuationReceipt);
-assert.equal(verifiedSyntheticContinuationReceipt.receiptSchema,
+assert.equal(typeof R824Ensemble.validateSimulatorCreatedContinuationReceipt, 'function');
+const verifiedSyntheticContinuationReceipt =
+  R824Ensemble.validateSimulatorCreatedContinuationReceipt(authenticSyntheticContinuationReceipt, {});
+assert.equal(verifiedSyntheticContinuationReceipt, authenticSyntheticContinuationReceipt,
+  'the Node-only R824 validator must preserve the original same-process receipt identity');
+assert.equal(verifiedSyntheticContinuationReceipt.schema,
   authenticSyntheticContinuationReceipt.schema);
-assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome,
+assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.outcome,
   authenticSyntheticContinuationReceipt.terminalOutcome.outcome);
-assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcomeSide,
+assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.rootActorSide,
   authenticSyntheticContinuationReceipt.rootDecisionPointIdentity.side);
 assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
+assert.equal(typeof WprInference.validateCandidateContinuationReceipt, 'undefined',
+  'the browser/shared WPR inference façade must not own simulator receipt validation');
 assert.equal(typeof WprInference.runOpponentPolicyEnsembleWithCandidateSetBinding, 'undefined',
-  'the WPR façade exposes only receipt verification, not the R824 producer');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
-  receipt: structuredClone(authenticSyntheticContinuationReceipt),
-  expectedBindings: {}
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
-'the verify-only façade rejects a cloned receipt without the same-process capability');
+  'the WPR façade exposes no R824 producer');
+assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
+  structuredClone(authenticSyntheticContinuationReceipt), {}
+), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'the Node-only validator rejects a cloned receipt without the same-process capability');
 
 // Candidate-action type fractions must follow the Engine's compact skill kinds.
 // R173 preserves `atk`; treating only the display alias `attack` as attack
