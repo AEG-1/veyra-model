@@ -723,8 +723,13 @@ function snapshotGameAiProfileValue(value, label, state = { nodes: 0 }, depth = 
     gameAiProfileInputError(label, 'exceeds the bounded profile snapshot size');
   }
   if (value === null || value === undefined
-      || typeof value === 'string' || typeof value === 'boolean'
-      || typeof value === 'number') return value;
+      || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      gameAiProfileInputError(label, 'contains a non-finite numeric value');
+    }
+    return value;
+  }
   if (typeof value !== 'object') {
     gameAiProfileInputError(label, 'contains an unsupported non-data value');
   }

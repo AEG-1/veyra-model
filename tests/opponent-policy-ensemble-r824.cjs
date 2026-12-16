@@ -382,6 +382,19 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 }), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
 'R376 direct factory must normalize revoked actor profile Proxies into a typed error');
 
+for (const invalidLastUsed of [Infinity, -Infinity, NaN]) {
+  assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r376-nonfinite-last-used-' + String(invalidLastUsed),
+    defaultProfile: {
+      rotationSlots: ['Taunt', 'Slash'],
+      skipIfEffectActive: { Taunt: true },
+      lastUsed: { Taunt: invalidLastUsed },
+      ownActionIndex: 1
+    }
+  }), error => error?.code === 'R376_POLICY_PROFILE_INVALID',
+  'R376 must reject non-finite lastUsed values rather than hash them as JSON null');
+}
+
 assert.equal(directFactoryProxyGetCalls, 0,
   'R376 policy identity hashing must use normalized profiles rather than re-reading caller Proxy values');
 
