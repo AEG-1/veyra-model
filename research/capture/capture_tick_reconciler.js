@@ -262,6 +262,386 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   return profiles.get(unitKey);
 }
 
+const TOKEN_ACTION_KINDS = new Set([
+  'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
+]);
+const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
+  'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
+]);
+
+function ownDataValue(record, key) {
+  if (!isRecord(record)) return { status: 'missing_container', value: undefined };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: undefined };
+  }
+  if (!descriptor) return { status: 'absent', value: undefined };
+  if (!own(descriptor, 'value')) return { status: 'accessor', value: undefined };
+  return { status: 'present', value: descriptor.value };
+}
+
+function normalizeObservedNonnegativeInteger(read) {
+  if (read.status !== 'present') {
+    return { status: read.status, rawValue: null, normalizedValue: null };
+  }
+  const value = read.value;
+  if (value === null) {
+    return { status: 'explicit_null', rawValue: null, normalizedValue: null };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return { status: 'malformed', rawValue: Number.isFinite(value) ? value : null, normalizedValue: null };
+    }
+    return {
+      status: value === 0 ? 'numeric_zero' : 'numeric_positive',
+      rawValue: value,
+      normalizedValue: value
+    };
+  }
+  if (typeof value === 'string') {
+    if (/^\d+$/.test(value.trim())) {
+      const normalizedValue = Number(value.trim());
+      if (Number.isSafeInteger(normalizedValue) && normalizedValue >= 0) {
+        return {
+          status: normalizedValue === 0 ? 'numeric_string_zero' : 'numeric_string_positive',
+          rawValue: value,
+          normalizedValue
+        };
+      }
+    }
+    return { status: 'malformed', rawValue: value, normalizedValue: null };
+  }
+  return {
+    status: 'malformed',
+    rawValue: typeof value === 'boolean' ? value : null,
+    normalizedValue: null
+  };
+}
+
+function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
+  const sourcePath = sourceFamily === 'turns'
+    ? 'turns.d.units[unitKey=' + String(unit?.unitKey ?? '') + '].tok'
+    : 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens';
+  const observationRead = ownDataValue(unit, 'tokenBalanceObservation');
+  if (observationRead.status === 'present' && isRecord(observationRead.value)) {
+    const source = observationRead.value;
+    const statusRead = ownDataValue(source, 'status');
+    const rawRead = ownDataValue(source, 'rawValue');
+    const normalizedRead = ownDataValue(source, 'normalizedValue');
+    const pathRead = ownDataValue(source, 'sourcePath');
+    const status = statusRead.status === 'present' && typeof statusRead.value === 'string'
+      ? statusRead.value : 'malformed_observation_metadata';
+    const normalizedValue = normalizedRead.status === 'present'
+      && Number.isSafeInteger(normalizedRead.value) && normalizedRead.value >= 0
+      ? normalizedRead.value : null;
+    return {
+      status,
+      rawValue: rawRead.status === 'present' ? clone(rawRead.value) : null,
+      normalizedValue: TOKEN_VALID_OBSERVATION_STATUSES.has(status) ? normalizedValue : null,
+      sourcePath: pathRead.status === 'present' && typeof pathRead.value === 'string'
+        ? pathRead.value : sourcePath,
+      sourceFamily,
+      snapshotIndex
+    };
+  }
+  const raw = ownDataValue(unit, 'tokens');
+  const normalized = normalizeObservedNonnegativeInteger(raw);
+  return {
+    ...normalized,
+    sourcePath,
+    sourceFamily,
+    snapshotIndex,
+    status: raw.status === 'present' ? normalized.status : raw.status
+  };
+}
+
+function tokenSnapshotRows(bundle) {
+  return [
+    ...(bundle.turnSnapshots || []).map((snapshot, index) => ({
+      sourceFamily: 'turns',
+      snapshotIndex: index,
+      observationId: snapshot.observationId ?? null,
+      matchId: snapshot.matchId,
+      turnNo: snapshot.turnNo ?? null,
+      capturedAtMs: snapshot.capturedAtMs ?? null,
+      lastLogId: null,
+      units: snapshot.units || [],
+      provenance: clone(snapshot.provenance || null)
+    })),
+    ...(bundle.rawSnapshots || []).map((snapshot, index) => ({
+      sourceFamily: 'raw',
+      snapshotIndex: index,
+      observationId: snapshot.kind ?? null,
+      matchId: snapshot.matchId,
+      turnNo: snapshot.turnNo ?? null,
+      capturedAtMs: snapshot.capturedAtMs ?? null,
+      lastLogId: snapshot.lastLogId ?? null,
+      units: snapshot.units || [],
+      provenance: clone(snapshot.provenance || null)
+    }))
+  ];
+}
+
+function actionLikeTokenLog(row) {
+  const details = isRecord(row?.details) ? row.details : null;
+  const detailKind = details?.kind == null ? null : String(details.kind);
+  const kind = String(detailKind || row?.kind || '');
+  const content = typeof row?.content === 'string' ? row.content
+    : typeof row?.text === 'string' ? row.text : '';
+  return TOKEN_ACTION_KINDS.has(kind)
+    || isRecord(details?.skill)
+    || /\b(?:used|cast)\b/i.test(content);
+}
+
+function observedActionTokenCost(row) {
+  const details = isRecord(row?.details) ? row.details : null;
+  const skillRead = ownDataValue(details, 'skill');
+  const skill = skillRead.status === 'present' && isRecord(skillRead.value)
+    ? skillRead.value : null;
+  const actorRead = ownDataValue(details, 'actor');
+  const actor = actorRead.status === 'present' && isRecord(actorRead.value)
+    ? actorRead.value : null;
+  const actorKeyRead = ownDataValue(actor, 'key');
+  const actorKey = actorKeyRead.status === 'present'
+    && (typeof actorKeyRead.value === 'string' || typeof actorKeyRead.value === 'number')
+    && String(actorKeyRead.value).trim() !== ''
+      ? String(actorKeyRead.value) : null;
+  const skillNameRead = ownDataValue(skill, 'name');
+  const skillName = skillNameRead.status === 'present'
+    && typeof skillNameRead.value === 'string' && skillNameRead.value.trim()
+      ? skillNameRead.value : null;
+  const costRead = ownDataValue(skill, 'cost');
+  const cost = normalizeObservedNonnegativeInteger(costRead);
+  return {
+    logId: Number(row.logId),
+    kind: row.kind ?? details?.kind ?? null,
+    actorKey,
+    actorBinding: actorKey == null ? 'actor_unresolved' : 'structured_event_actor_key',
+    skillName,
+    skillIdentityStatus: skillName == null ? 'missing_or_malformed' : 'observed_structured_skill_name',
+    observedTokenCost: cost.normalizedValue,
+    observedTokenCostStatus: cost.status,
+    rawObservedTokenCost: clone(cost.rawValue),
+    costSemantics: 'observed_skill_cost_field_not_proven_token_debit',
+    provenance: clone(row.provenance || [])
+  };
+}
+
+function actionIntervalForTokenTransition(bundle, before, after, actorKey) {
+  const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
+  const conflicts = new Set((bundle.conflicts || []).map(item => Number(item.logId))
+    .filter(Number.isSafeInteger));
+  const beforeCursor = before.sourceFamily === 'raw' ? before.lastLogId : null;
+  const afterCursor = after.sourceFamily === 'raw' ? after.lastLogId : null;
+  let intervalRows = [];
+  let intervalStatus = 'timestamp_window_only_not_complete';
+  let intervalReason = 'raw_snapshot_cursor_pair_unavailable';
+  if (Number.isSafeInteger(beforeCursor) && beforeCursor >= 0
+      && Number.isSafeInteger(afterCursor) && afterCursor >= beforeCursor) {
+    const audit = bundle.cursorAudit || {};
+    const rangeSize = afterCursor - beforeCursor;
+    if (rangeSize > 250000) {
+      intervalReason = 'cursor_interval_exceeds_reconciliation_limit';
+    } else {
+      intervalRows = allRows.filter(row => Number.isSafeInteger(Number(row.logId))
+        && Number(row.logId) > beforeCursor && Number(row.logId) <= afterCursor)
+        .sort((left, right) => Number(left.logId) - Number(right.logId));
+      const expectedIds = Array.from({ length: rangeSize }, (_, index) => beforeCursor + index + 1);
+      const actualIds = intervalRows.map(row => Number(row.logId));
+      const exactIds = actualIds.length === expectedIds.length
+        && actualIds.every((id, index) => id === expectedIds[index]);
+      const intervalHasConflict = [...conflicts].some(id => id > beforeCursor && id <= afterCursor);
+      const strictHistory = audit.strictEventHistoryCertified === true
+        && audit.snapshotCursorsMonotonic === true
+        && audit.exactTerminalLogRange === true
+        && audit.contiguousLogRangeFromOne === true
+        && conflicts.size === 0;
+      if (exactIds && !intervalHasConflict && strictHistory) {
+        intervalStatus = 'cursor_interval_contiguous_and_source_certified';
+        intervalReason = null;
+      } else {
+        intervalStatus = 'cursor_interval_not_certified_complete';
+        intervalReason = intervalHasConflict ? 'conflicted_log_id_in_cursor_interval'
+          : !exactIds ? 'resolved_log_ids_do_not_cover_cursor_interval'
+            : 'strict_event_history_certificate_unavailable';
+      }
+    }
+  } else {
+    const beforeTime = before.capturedAtMs;
+    const afterTime = after.capturedAtMs;
+    if (Number.isFinite(beforeTime) && Number.isFinite(afterTime) && afterTime > beforeTime) {
+      intervalRows = allRows.filter(row => Number.isFinite(row.capturedAtMs)
+        && row.capturedAtMs > beforeTime && row.capturedAtMs <= afterTime)
+        .sort((left, right) => Number(left.logId) - Number(right.logId));
+    } else {
+      intervalReason = 'strict_capture_timestamp_window_unavailable';
+    }
+  }
+  const actionRows = intervalRows.filter(actionLikeTokenLog).map(observedActionTokenCost);
+  const unresolvedActorRows = actionRows.filter(row => row.actorKey == null);
+  const actorRows = actionRows.filter(row => row.actorKey === actorKey);
+  const allActionActorsResolved = unresolvedActorRows.length === 0;
+  const allActionCostsObserved = actionRows.every(row =>
+    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+  const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
+  const reportedSkillCostTotal = intervalComplete && allActionActorsResolved && allActionCostsObserved
+    ? actorRows.reduce((sum, row) => sum + row.observedTokenCost, 0)
+    : null;
+  const actorCostObserved = actorRows.every(row =>
+    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+  return {
+    status: intervalComplete ? 'cursor_interval_observed' : intervalRows.length
+      ? 'timestamp_window_actions_observed_not_complete' : intervalStatus,
+    coverage: {
+      status: intervalStatus,
+      reasonCode: intervalReason,
+      beforeLogId: beforeCursor,
+      afterLogId: afterCursor,
+      observedRowCount: intervalRows.length,
+      observedActionCount: actionRows.length,
+      unresolvedActorActionCount: unresolvedActorRows.length,
+      allActionActorsResolved,
+      allActionCostsObserved
+    },
+    actionRows,
+    actorActionRows: actorRows,
+    reportedSkillCostTotal,
+    reportedSkillCostTotalStatus: reportedSkillCostTotal == null
+      ? 'not_established_from_complete_actor_action_interval'
+      : 'sum_of_observed_skill_cost_fields_not_proven_token_debit',
+    actorActionCostsObserved: actorCostObserved
+  };
+}
+
+function buildTokenBalanceReconciliation(bundle) {
+  const snapshots = tokenSnapshotRows(bundle);
+  const byFamily = new Map();
+  for (const snapshot of snapshots) {
+    const list = byFamily.get(snapshot.sourceFamily) || [];
+    list.push(snapshot);
+    byFamily.set(snapshot.sourceFamily, list);
+  }
+  const transitions = [];
+  const pairGaps = [];
+  for (const [sourceFamily, rows] of byFamily.entries()) {
+    rows.sort((left, right) => {
+      const leftTime = Number.isFinite(left.capturedAtMs) ? left.capturedAtMs : Infinity;
+      const rightTime = Number.isFinite(right.capturedAtMs) ? right.capturedAtMs : Infinity;
+      return leftTime - rightTime || left.snapshotIndex - right.snapshotIndex;
+    });
+    for (let index = 1; index < rows.length; index += 1) {
+      const before = rows[index - 1];
+      const after = rows[index];
+      const pairId = String(bundle.matchId) + ':' + sourceFamily + ':'
+        + String(before.snapshotIndex) + '->' + String(after.snapshotIndex);
+      if (!Number.isFinite(before.capturedAtMs) || !Number.isFinite(after.capturedAtMs)
+          || after.capturedAtMs <= before.capturedAtMs) {
+        pairGaps.push({
+          pairId, sourceFamily,
+          status: 'snapshot_chronology_not_established',
+          beforeCapturedAtMs: before.capturedAtMs,
+          afterCapturedAtMs: after.capturedAtMs
+        });
+        continue;
+      }
+      const beforeByKey = new Map();
+      const afterByKey = new Map();
+      for (const unit of before.units) {
+        const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
+        if (key && !beforeByKey.has(key)) beforeByKey.set(key, unit);
+      }
+      for (const unit of after.units) {
+        const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
+        if (key && !afterByKey.has(key)) afterByKey.set(key, unit);
+      }
+      for (const [unitKey, beforeUnit] of beforeByKey.entries()) {
+        const afterUnit = afterByKey.get(unitKey);
+        if (!afterUnit) continue;
+        const beforeBalance = tokenObservationForUnit(beforeUnit, sourceFamily, before.snapshotIndex);
+        const afterBalance = tokenObservationForUnit(afterUnit, sourceFamily, after.snapshotIndex);
+        const beforeValid = TOKEN_VALID_OBSERVATION_STATUSES.has(beforeBalance.status)
+          && Number.isSafeInteger(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
+        const afterValid = TOKEN_VALID_OBSERVATION_STATUSES.has(afterBalance.status)
+          && Number.isSafeInteger(afterBalance.normalizedValue) && afterBalance.normalizedValue >= 0;
+        const sideMatches = beforeUnit.side == null || afterUnit.side == null
+          || String(beforeUnit.side) === String(afterUnit.side);
+        const observedBalanceDelta = beforeValid && afterValid && sideMatches
+          ? afterBalance.normalizedValue - beforeBalance.normalizedValue : null;
+        const costEvidence = actionIntervalForTokenTransition(bundle, before, after, unitKey);
+        const netResidual = observedBalanceDelta != null && costEvidence.reportedSkillCostTotal != null
+          ? observedBalanceDelta + costEvidence.reportedSkillCostTotal : null;
+        transitions.push({
+          transitionId: pairId + ':' + unitKey,
+          matchId: String(bundle.matchId),
+          unitKey,
+          side: afterUnit.side ?? beforeUnit.side ?? null,
+          sourceFamily,
+          beforeSnapshot: {
+            observationId: before.observationId,
+            turnNo: before.turnNo,
+            capturedAtMs: before.capturedAtMs,
+            lastLogId: before.lastLogId,
+            provenance: clone(before.provenance)
+          },
+          afterSnapshot: {
+            observationId: after.observationId,
+            turnNo: after.turnNo,
+            capturedAtMs: after.capturedAtMs,
+            lastLogId: after.lastLogId,
+            provenance: clone(after.provenance)
+          },
+          beforeBalance,
+          afterBalance,
+          balanceStatus: !sideMatches ? 'actor_side_identity_mismatch'
+            : beforeValid && afterValid ? 'observed_balance_delta'
+              : !beforeValid ? 'before_balance_not_numeric_known'
+                : 'after_balance_not_numeric_known',
+          observedBalanceDelta,
+          costEvidence,
+          netResidualAfterObservedCosts: netResidual,
+          netResidualInterpretation: netResidual == null ? 'not_established'
+            : 'unattributed_residual_not_yet_refund_proc_or_gain',
+          sourceScope: 'historical_capture_snapshot_and_action_reconciliation_only_not_live_state',
+          decisionEligible: false
+        });
+      }
+    }
+  }
+  return {
+    schema: 'veyra.capture_token_balance_reconciliation.r430.v1',
+    status: 'observation_only',
+    transitions,
+    pairGaps,
+    counts: {
+      sourceSnapshots: snapshots.length,
+      reconciledSnapshotPairs: transitions.length,
+      rejectedSnapshotPairs: pairGaps.length,
+      observedBalanceDeltas: transitions.filter(row => row.observedBalanceDelta != null).length,
+      costTotalsEstablished: transitions.filter(row => row.costEvidence.reportedSkillCostTotal != null).length,
+      residualsEstablished: transitions.filter(row => row.netResidualAfterObservedCosts != null).length
+    },
+    semantics: {
+      snapshotBalances: 'actor_bound_time_indexed_observations_only',
+      balanceDelta: 'after_balance_minus_before_balance',
+      reportedSkillCostTotal: 'sum_of_observed_skill_cost_fields_over_a_complete_cursor_certified_event_interval_not_proven_token_debit',
+      residual: 'balance_delta_plus_observed_skill_cost_total; unattributed_only_not_refund_proc_gain_regeneration_or_other_mechanic',
+      missingAndNull: 'absent_explicit_null_accessor_and_malformed_remain_distinct_not_zero',
+      timeScope: 'historical_capture_reconciliation_only_not_current_root_authority',
+      policyUse: 'not_decision_eligible_and_not_a_wpr_feature'
+    },
+    qualification: {
+      observationReconciliationOnly: true,
+      currentCombatantStateEstablished: false,
+      decisionEligible: false,
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      sourceAuthenticated: false
+    }
+  };
+}
+
 function projectSnapshotTicks(bundle) {
   const turnTicks = (bundle.turnSnapshots || []).map(snapshot => ({
     sourceFamily: 'turns',
@@ -405,6 +785,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
   }
 
   const snapshots = projectSnapshotTicks(bundle);
+  const tokenBalanceReconciliation = buildTokenBalanceReconciliation(bundle);
   return {
     schema: 'veyra.capture_tick_ledger.r430.v1',
     matchId,
@@ -412,6 +793,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
     sourceAdapter: 'R247_resolved_capture_observation_bundle',
     eventTicks,
     ...snapshots,
+    tokenBalanceReconciliation,
     unitProfiles,
     cursorGaps: clone(bundle.cursorAudit?.gapRanges ?? null),
     conflictedLogIds: [...conflictedLogIds].sort((a, b) => a - b),
@@ -422,6 +804,10 @@ function buildCaptureTickLedgerResearch430(bundle) {
         Object.values(profile.fields).some(field => field.validObservationCount > 0)).length,
       turnSnapshotTicks: snapshots.turnTicks.length,
       rawSnapshotTicks: snapshots.rawSnapshotTicks.length,
+      tokenSnapshotPairs: tokenBalanceReconciliation.counts.reconciledSnapshotPairs,
+      observedTokenBalanceDeltas: tokenBalanceReconciliation.counts.observedBalanceDeltas,
+      tokenCostTotalsEstablished: tokenBalanceReconciliation.counts.costTotalsEstablished,
+      unattributedTokenResiduals: tokenBalanceReconciliation.counts.residualsEstablished,
       conflictedLogIds: conflictedLogIds.size
     },
     semantics: {
@@ -432,6 +818,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
       malformedValues: 'preserved as anomalies; do not overwrite a confirmed regime',
       changedValues: 'a new regime becomes confirmed only after two consecutive identical valid observations; prior regimes remain in history',
       snapshots: 'turn and raw snapshots remain separate from event ticks and are never used to infer base combat stats',
+      tokenBalances: 'actor-bound before/after snapshot deltas remain historical observations; only strict cursor-certified intervals may report observed skill-cost totals, and residuals remain unattributed',
       manifestLoadout: 'historical reference only; formula tick regimes may confirm or contradict it; never promoted to live root',
       training: 'historical player actions and match outcomes are not policy labels or engine counterfactual outcomes'
     },
@@ -503,7 +890,11 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
       inputRecordCount,
       eventTicks: ledgers.reduce((sum, ledger) => sum + ledger.counts.resolvedEventTicks, 0),
       unitProfiles: ledgers.reduce((sum, ledger) => sum + ledger.counts.unitProfiles, 0),
-      matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length
+      matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length,
+      tokenSnapshotPairs: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenSnapshotPairs || 0), 0),
+      observedTokenBalanceDeltas: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.observedTokenBalanceDeltas || 0), 0),
+      tokenCostTotalsEstablished: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenCostTotalsEstablished || 0), 0),
+      unattributedTokenResiduals: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.unattributedTokenResiduals || 0), 0)
     },
     qualification: {
       observationReconciliationOnly: true,

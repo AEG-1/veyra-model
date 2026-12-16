@@ -126,6 +126,71 @@ function optionalNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function normalizeTokenBalanceObservation(source, field, sourcePath) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_reflectionError) {
+    return {
+      status: 'reflection_failure',
+      rawValue: null,
+      rawType: 'unreadable',
+      normalizedValue: null,
+      sourcePath
+    };
+  }
+  if (!descriptor) {
+    return { status: 'absent', rawValue: null, rawType: 'absent',
+      normalizedValue: null, sourcePath };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { status: 'accessor', rawValue: null, rawType: 'accessor',
+      normalizedValue: null, sourcePath };
+  }
+  const value = descriptor.value;
+  if (value === null) {
+    return { status: 'explicit_null', rawValue: null, rawType: 'null',
+      normalizedValue: null, sourcePath };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return { status: 'malformed', rawValue: Number.isFinite(value) ? value : null,
+        rawType: 'number', normalizedValue: null, sourcePath };
+    }
+    return {
+      status: value === 0 ? 'numeric_zero' : 'numeric_positive',
+      rawValue: value,
+      rawType: 'number',
+      normalizedValue: value,
+      sourcePath
+    };
+  }
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^\d+$/.test(text)) {
+      const normalizedValue = Number(text);
+      if (Number.isSafeInteger(normalizedValue) && normalizedValue >= 0) {
+        return {
+          status: normalizedValue === 0 ? 'numeric_string_zero' : 'numeric_string_positive',
+          rawValue: value,
+          rawType: 'string',
+          normalizedValue,
+          sourcePath
+        };
+      }
+    }
+    return { status: 'malformed', rawValue: value, rawType: 'string',
+      normalizedValue: null, sourcePath };
+  }
+  return {
+    status: 'malformed',
+    rawValue: typeof value === 'boolean' ? value : null,
+    rawType: Array.isArray(value) ? 'array' : typeof value,
+    normalizedValue: null,
+    sourcePath
+  };
+}
+
 function present(source, keys) {
   const out = {};
   for (const key of keys) {
@@ -314,6 +379,8 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
 function normalizeTurnUnit(unit, index, matchId) {
   requireRecord(unit, `turns.d.units[${index}]`);
   const key = requireId(unit.key, `turns.d.units[${index}].key`);
+  const tokenBalanceObservation = normalizeTokenBalanceObservation(
+    unit, 'tok', `turns.d.units[${index}].tok`);
   return {
     matchId,
     unitKey: key,
@@ -324,7 +391,8 @@ function normalizeTurnUnit(unit, index, matchId) {
     level: unit.lvl ?? null,
     hp: unit.hp ?? null,
     hpMax: unit.hpMax ?? null,
-    tokens: unit.tok ?? null,
+    tokens: tokenBalanceObservation.rawValue,
+    tokenBalanceObservation,
     alive: unit.alive ?? null,
     advancedResource: unit.res ?? null,
     advancedResourceMax: unit.resMax ?? null,
@@ -403,6 +471,8 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
     const players = isRecord(sideData.players_by_num) ? sideData.players_by_num : {};
     for (const [slot, unitValue] of Object.entries(players)) {
       const unit = requireRecord(unitValue, `raw.d.state.teams.${side}.players_by_num.${slot}`);
+      const tokenBalanceObservation = normalizeTokenBalanceObservation(
+        unit, 'tokens', `raw.d.state.teams.${side}.players_by_num.${slot}.tokens`);
       units.push({
         unitKey: unit.key == null ? null : String(unit.key),
         side,
@@ -411,7 +481,8 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
         role: unit.role ?? null,
         hp: unit.hp ?? null,
         hpMax: unit.hp_max ?? null,
-        tokens: unit.tokens ?? null,
+        tokens: tokenBalanceObservation.rawValue,
+        tokenBalanceObservation,
         alive: unit.alive ?? null,
         shield: unit.shield ?? null,
         advancedClassName: unit.advanced_class_name ?? null,
