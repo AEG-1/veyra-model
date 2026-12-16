@@ -8619,6 +8619,129 @@ async function main() {
     }, 'callback-side inventory removal must not bypass complete-set abstention or reach submission');
   }
 
+  // The Engine roster builder must consume the exact pre-callback R244
+  // normalized state passed by transport, not normalize the now-mutable raw
+  // payload a second time. This checks valid and malformed mechanic members
+  // across the complete Native roster, including both value and knownness.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const actorRow = payload.teams.ally.players_by_num['1'];
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    actorRow.poisonTurns = '2'; // malformed source type at the original GET
+    enemyRow.poisonTurns = 2;
+    enemyRow.poisoned = true;
+    enemyRow.bleedStacks = 3;
+    enemyRow.bleedTurns = 4;
+    enemyRow.burnTurns = 2;
+    enemyRow.burnDamagePenaltyActive = true;
+    enemyRow.burnActionPending = false;
+
+    // A foreign-but-valid normalizer result must not be accepted for this
+    // response, even if its match/turn/log values happen to be identical.
+    const foreignPayload = structuredClone(payload);
+    const foreignNormalizedState = gameClientState.normalizeGameClientBattleState(foreignPayload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    gameClientState.freezeNormalizedR244State(foreignNormalizedState);
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally',
+      normalizedState: foreignNormalizedState
+    }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
+    'Engine roster builder rejects a different R244 response with coincident cursor values');
+
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    let capturedEngineInput = null;
+    let observedNormalizedState = null;
+    let incompleteLegalSetError = null;
+    await assert.rejects(actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ normalizedState }) {
+        counters.engineInputProvider += 1;
+        observedNormalizedState = normalizedState;
+        // Mutate the raw source after transport has captured/frozen R244 but
+        // before the Engine roster is built. The builder must use normalizedState.
+        actorRow.poisonTurns = 2;
+        enemyRow.poisonTurns = 9;
+        enemyRow.poisoned = false;
+        enemyRow.bleedStacks = 1;
+        enemyRow.bleedTurns = 1;
+        enemyRow.burnTurns = 1;
+        enemyRow.burnDamagePenaltyActive = false;
+        enemyRow.burnActionPending = true;
+        capturedEngineInput = gameClientState.buildGameClientNativeEngineInput({
+          payload, pageUserId, myBattleSide, normalizedState
+        });
+        return capturedEngineInput;
+      },
+      legalActionsProvider(...args) {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.provider(...args);
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('shadow release lock must prevent submission');
+        }
+      }
+    }), error => {
+      incompleteLegalSetError = error;
+      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+        && error.runtimeSkillCount === 1
+        && Array.isArray(error.unresolvedSkillNames)
+        && error.unresolvedSkillNames.includes('Revive')
+        && error.emptySetHasExplicitExclusions === false;
+    }, 'same-response Revive remains fail-closed while Engine roster and providers share pre-callback state');
+
+    assert.equal(Object.isFrozen(observedNormalizedState), true,
+      'transport passes its recursively frozen normalizer-issued state');
+    assert.equal(capturedEngineInput.roster.length, 10);
+    const actor = capturedEngineInput.roster.find(unit => unit.id === capturedEngineInput.actorId);
+    const enemyId = Object.keys(capturedEngineInput.nativeIdToBattleKey)
+      .find(id => capturedEngineInput.nativeIdToBattleKey[id] === 'enemy:1');
+    const enemy = capturedEngineInput.roster.find(unit => unit.id === enemyId);
+    assert.equal(actor.poisonTurns, '2',
+      'the malformed pre-callback actor Poison value remains malformed after the raw payload is repaired');
+    assert.equal(actor.sourceFieldStates.poisonTurns, 'nonempty_string',
+      'source knownness is bound to the same original malformed descriptor');
+    assert.equal(enemy.poisonTurns, 2);
+    assert.equal(enemy.poisoned, true);
+    assert.equal(enemy.bleedStacks, 3);
+    assert.equal(enemy.bleedTurns, 4);
+    assert.equal(enemy.burnTurns, 2);
+    assert.equal(enemy.burnDamagePenaltyActive, true);
+    assert.equal(enemy.burnActionPending, false);
+    for (const [field, expected] of Object.entries({
+      poisonTurns: 'number_positive',
+      poisoned: 'boolean_true',
+      bleedStacks: 'number_positive',
+      bleedTurns: 'number_positive',
+      burnTurns: 'number_positive',
+      burnDamagePenaltyActive: 'boolean_true',
+      burnActionPending: 'boolean_false'
+    })) {
+      assert.equal(enemy.sourceFieldStates[field], expected,
+        field + ' value and source-state proof must both come from the pre-callback response');
+    }
+    assert.equal(enemy.poisonTurns === 9 || enemy.bleedStacks === 1
+      || enemy.burnActionPending === true, false,
+    'post-callback mechanic mutations cannot leak into the Engine roster');
+    assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive']);
+    assert.equal(incompleteLegalSetError.emptySetHasExplicitExclusions, false);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'the combined snapshot path does not weaken legal-set abstention or reach submission');
+  }
+
   // Event-only R246 extraction must not re-read the display roster after
   // R244/R245 have already consumed their own conditional own-data snapshot.
   // In particular, role is an R246 display field but an unused R245 fallback
