@@ -51,9 +51,15 @@ function snapshotTerminalCombatants(combatants) {
     const lengthDescriptor = Object.getOwnPropertyDescriptor(combatants, 'length');
     length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
       ? lengthDescriptor.value : null;
-    if (prototype !== Array.prototype || !Number.isSafeInteger(length) || length < 1 || length > 100) {
+    if (prototype !== Array.prototype || !Number.isSafeInteger(length) || length > 100) {
       throw terminalInputError(
-        'combatants must be a dense ordinary array of 1..100 rows',
+        'combatants must be a dense ordinary array of at most 100 rows',
+        'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+      );
+    }
+    if (length < 1) {
+      throw terminalInputError(
+        'combatants must be a nonempty array when matchEnded is false',
         'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
       );
     }
