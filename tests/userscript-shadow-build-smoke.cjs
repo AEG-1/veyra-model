@@ -163,8 +163,8 @@ for (const marker of [
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
 }
 assert.match(bundle, /productionSubmissionEnabled:\s*false/);
-assert.match(bundle, /activationAuthorized:\s*false/);
-assert.match(bundle, /@description\\s+Bundled browser decision kernel \\+ embedded status\\/control panel/);
+assert.match(bundle, /modelAccepted:\s*false/);
+assert.match(bundle, /@description\s+Bundled browser decision kernel \+ embedded status\/control panel/);
 assert.ok(!bundle.includes('GM_xmlhttpRequest'));
 assert.ok(!bundle.includes('unsafeWindow'));
 assert.ok(!bundle.includes('root.prompt'), 'the installable shadow UI does not invoke native browser prompts');
@@ -299,7 +299,7 @@ function testBootstrapFailureVisibility() {
     assert.equal(installed.getStatus().status, 'bootstrap_error');
     assert.equal(installed.getStatus().bootstrapErrorCode, expectedCode);
     assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-    assert.equal(installed.getStatus().activationAuthorized, false);
+    assert.equal(installed.getStatus().modelAccepted, false);
     assert.equal(installed.getStatus().requestSent, false);
     assert.equal(installed.refresh(), false);
     assert.equal(requests, 0, 'bootstrap failure cannot initiate network activity');
@@ -710,7 +710,7 @@ async function runScenario({
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
   assert.equal(installed.getStatus().shadowAvailable, true);
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.getStatus().modelAccepted, false);
   assert.equal(fetchCalls.length, 0, 'no network request occurs before the explicit Start shadow action');
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
@@ -1230,7 +1230,7 @@ async function runScenario({
   assert.equal(fetchCalls.some(call => String(call.options.method || 'GET').toUpperCase() !== 'GET'), false,
     'the installed host issues no non-GET requests');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.getStatus().modelAccepted, false);
   if (expectedStatus === 'missing_profile') {
     assert.equal(installed.getStatus().lastResult, null,
       'missing source-backed profile inputs never produce a selected or candidate result');
