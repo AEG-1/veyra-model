@@ -342,7 +342,7 @@ for (const cell of first.cells) {
       assert.equal(row.evidence.completenessClaim, 'none');
       assert.ok(row.evidence.providerRefs.some(ref =>
         ref.contractId === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'
-          && ref.evidenceClass === 'offline_R550_candidate_target_partition_unresolved'));
+          && ref.evidenceClass === 'offline_R550_candidate_partition_requires_a_hashed_target_type_manifest'));
       assert.ok(row.evidence.providerRefs.some(ref =>
         ref.contractId === 'R423_HEAL_DESCRIPTOR_BOUND_TARGET_ENUMERATION'
           && ref.evidenceClass === 'current_viewer_only_target_domain_not_R550_candidate_proof'));
