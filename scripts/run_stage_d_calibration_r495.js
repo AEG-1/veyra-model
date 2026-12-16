@@ -1433,6 +1433,62 @@ function calibratePolicyGroup(record, selectedGroupReceipt, trainingRows, calibr
     qualification: 'development_cross_fitted_calibration_only_not_qualified'
   };
 }
+function readOwnTerminalDiagnosticField(record, key) {
+  if (!isRecord(record)) return { valid: false, present: false };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { valid: false, present: false };
+  }
+  if (!descriptor) return { valid: true, present: false };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { valid: false, present: true };
+  }
+  return { valid: true, present: true, value: descriptor.value };
+}
+
+function projectTerminalBlockerDiagnostic(value) {
+  const schema = readOwnTerminalDiagnosticField(value, 'schema');
+  const disposition = readOwnTerminalDiagnosticField(value, 'disposition');
+  const outcomeEntry = readOwnTerminalDiagnosticField(value, 'outcome');
+  if (![schema, disposition, outcomeEntry].every(row => row.valid && row.present)) return null;
+  if (schema.value !== 'veyra.engine_selfplay.terminal_blocker_diagnostic.v1'
+      || disposition.value !== 'unknown_terminal_outcome_not_scored') return null;
+  const winnerSide = readOwnTerminalDiagnosticField(outcomeEntry.value, 'winnerSide');
+  const draw = readOwnTerminalDiagnosticField(outcomeEntry.value, 'draw');
+  const outcomeKnown = readOwnTerminalDiagnosticField(outcomeEntry.value, 'outcomeKnown');
+  if (![winnerSide, draw, outcomeKnown].every(row => row.valid && row.present)
+      || winnerSide.value !== null || draw.value !== null || outcomeKnown.value !== false) return null;
+
+  const projected = {
+    schema: schema.value,
+    disposition: disposition.value,
+    outcome: { winnerSide: null, draw: null, outcomeKnown: false }
+  };
+  const reason = readOwnTerminalDiagnosticField(value, 'terminalReason');
+  if (reason.valid && reason.present && typeof reason.value === 'string'
+      && reason.value.length > 0 && reason.value.length <= 128) {
+    projected.terminalReason = reason.value;
+  }
+  const actionCount = readOwnTerminalDiagnosticField(value, 'actionCount');
+  if (actionCount.valid && actionCount.present
+      && Number.isSafeInteger(actionCount.value) && actionCount.value >= 0) {
+    projected.actionCount = actionCount.value;
+  }
+  const aliveEntry = readOwnTerminalDiagnosticField(value, 'aliveBySide');
+  if (aliveEntry.valid && aliveEntry.present && isRecord(aliveEntry.value)) {
+    const ally = readOwnTerminalDiagnosticField(aliveEntry.value, 'ally');
+    const enemy = readOwnTerminalDiagnosticField(aliveEntry.value, 'enemy');
+    if ([ally, enemy].every(row => row.valid && row.present)
+        && Number.isSafeInteger(ally.value) && ally.value >= 0
+        && Number.isSafeInteger(enemy.value) && enemy.value >= 0) {
+      projected.aliveBySide = { ally: ally.value, enemy: enemy.value };
+    }
+  }
+  return projected;
+}
+
 function summarizeBlockedMatches(blockedMatches) {
   if (!Array.isArray(blockedMatches)) {
     fail('self-play blocked-match diagnostics must be an array', 'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
@@ -1447,12 +1503,26 @@ function summarizeBlockedMatches(blockedMatches) {
       fail('self-play blocked-match diagnostic is missing a required identity or reason field',
         'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
     }
-    return {
+    const entry = {
       scenarioId: row.scenarioId,
       initialStateCluster: row.initialStateCluster,
       code: row.code,
       message: row.message
     };
+    const terminalEntry = readOwnTerminalDiagnosticField(row, 'terminalDiagnostic');
+    if (!terminalEntry.valid) {
+      fail('self-play terminal blocker diagnostic must use own data properties',
+        'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+    }
+    if (terminalEntry.present) {
+      const terminalDiagnostic = projectTerminalBlockerDiagnostic(terminalEntry.value);
+      if (!terminalDiagnostic) {
+        fail('self-play terminal blocker diagnostic has an invalid unknown-outcome tuple',
+          'R495_BLOCKED_MATCH_DIAGNOSTICS_INVALID');
+      }
+      entry.terminalDiagnostic = terminalDiagnostic;
+    }
+    return entry;
   }).sort((left, right) =>
     left.code.localeCompare(right.code)
       || left.initialStateCluster.localeCompare(right.initialStateCluster)
