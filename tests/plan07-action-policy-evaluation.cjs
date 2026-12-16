@@ -588,8 +588,17 @@ function trainModel(
     row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
     row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
     const terminalAudit = row.terminalUtilityEvaluatorAgreement;
-    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample =>
-      matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
+    const branchAudits = row.actions.flatMap(action => action.scenarioUtilities.map(sample => {
+      const winnerSide = sample.utility === 1 ? 'ally' : (sample.utility === 0 ? 'enemy' : 'draw');
+      return {
+        ...matchedTerminalBranchAudit(action.actionId, sample.scenarioId),
+        primaryWinnerSide: winnerSide,
+        primaryDraw: winnerSide === 'draw',
+        primaryUtility: sample.utility,
+        independentWinnerSide: winnerSide,
+        independentUtility: sample.utility
+      };
+    }));
     terminalAudit.expectedComparisonCount = branchAudits.length;
     terminalAudit.comparisonsAttempted = branchAudits.length;
     terminalAudit.matchedCount = branchAudits.length;
