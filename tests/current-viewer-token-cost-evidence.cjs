@@ -989,8 +989,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload,
     pageUserId: 'u-1',
-    myBattleSide: 'ally',
-    normalizedState: normalized
+    myBattleSide: 'ally'
   });
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   assert.ok(actor);
