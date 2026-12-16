@@ -5921,6 +5921,7 @@ async function main() {
       }
     }];
     let liveCandidateArray = null;
+    const liveCandidateArrays = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5935,8 +5936,10 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        liveCandidateArray = provider(roster, actorId, context);
-        return liveCandidateArray;
+        const worldActions = provider(roster, actorId, context);
+        liveCandidateArrays.push(worldActions);
+        if (liveCandidateArray == null) liveCandidateArray = worldActions;
+        return worldActions;
       },
       hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
         ...options, decisionModule: LiveHypothesisDecision
@@ -5968,6 +5971,11 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetSource,
+      'current_viewer_provider_per_world_candidate_union');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCandidateCoverage.length, 3);
+    assert.equal(liveCandidateArrays.length, 4,
+      'the baseline and each of the three mechanics worlds must independently enumerate with the current-viewer provider');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.deepEqual(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics
@@ -6069,6 +6077,7 @@ async function main() {
     let capturedPoisonHypothesisSet = null;
     let capturedPoisonProviderError = null;
     let capturedPoisonLegalActions = null;
+    const capturedPoisonLegalActionSets = [];
     const poisonHypothesisWorldTurns = [];
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
@@ -6084,8 +6093,10 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        capturedPoisonLegalActions = provider(roster, actorId, context);
-        return capturedPoisonLegalActions;
+        const worldActions = provider(roster, actorId, context);
+        capturedPoisonLegalActionSets.push(worldActions);
+        if (capturedPoisonLegalActions == null) capturedPoisonLegalActions = worldActions;
+        return worldActions;
       },
       hypothesisAnalysisProvider(options) {
         try {
@@ -6218,7 +6229,10 @@ async function main() {
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
-      'caller_verified_current_viewer_legal_action_set');
+      'current_viewer_provider_per_world_candidate_union');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCandidateCoverage.length, 1);
+    assert.equal(capturedPoisonLegalActionSets.length, 2,
+      'the baseline and unchanged single mechanics world must both use the current-viewer provider');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,

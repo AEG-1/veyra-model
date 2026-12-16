@@ -1919,6 +1919,7 @@ async function runGameClientEngineTurn({
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
+  const hypothesisWorldCandidateSets = [];
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
       throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
@@ -2037,11 +2038,51 @@ async function runGameClientEngineTurn({
         && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
         && hypothesisSet.coverage.unmodeledMechanics.length > 0;
       if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
+        const baselineInventory = nativeDecisionMetadata.runtimeInventory;
+        const baselineDecisionBinding = nativeDecisionMetadata.decisionBinding || null;
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
             actorId,
             legalActions,
+            legalActionsForScenario: ({ initialState, scenario }) => {
+              assertGameClientActionLifecycleActive(shouldContinue);
+              // Re-enumerate through the same current-viewer provider and the
+              // same immutable response/descriptor context for each mechanics
+              // world. The world roster changes; authenticated inventory and
+              // operational identity do not.
+              const worldLegalActions = legalActionsProvider(
+                initialState, actorId, context, effectiveActionResolvers);
+              const worldMetadata = assertCompleteNativeDecisionSet(
+                worldLegalActions, actorId, { requireDecisionBindingEcho });
+              const worldCoverage = summarizeCompleteCandidateSetCoverage(
+                worldLegalActions, worldMetadata);
+              if (!worldCoverage) {
+                fail('GAME_CLIENT_HYPOTHESIS_WORLD_CANDIDATE_COVERAGE_INCOMPLETE',
+                  'each mechanics world must retain a complete current-viewer inventory and target-partition receipt');
+              }
+              const worldInventory = worldMetadata.runtimeInventory;
+              const worldDecisionBinding = worldMetadata.decisionBinding || null;
+              const sameInventory = worldInventory.mode === baselineInventory.mode
+                && JSON.stringify(worldInventory.skillNames) === JSON.stringify(baselineInventory.skillNames)
+                && worldInventory.evidence?.complete === baselineInventory.evidence?.complete
+                && worldInventory.evidence?.source === baselineInventory.evidence?.source
+                && worldInventory.evidence?.actorId === baselineInventory.evidence?.actorId;
+              const sameProvider = (baselineDecisionBinding == null && worldDecisionBinding == null)
+                || Boolean(baselineDecisionBinding && worldDecisionBinding
+                  && worldDecisionBinding.providerId === baselineDecisionBinding.providerId
+                  && worldDecisionBinding.providerConfigSha256 === baselineDecisionBinding.providerConfigSha256);
+              if (!sameInventory || !sameProvider) {
+                fail('GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
+                  'mechanics hypotheses cannot change the source-bound current-viewer skill inventory or provider identity');
+              }
+              hypothesisWorldCandidateSets.push({
+                scenarioId: String(scenario.scenarioId),
+                legalActions: worldLegalActions,
+                coverage: worldCoverage
+              });
+              return worldLegalActions;
+            },
             scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => hypothesisChooseMove({
               ...strategyOptions,
               state: { combatants: initialState },
@@ -2051,7 +2092,11 @@ async function runGameClientEngineTurn({
               hypothesisScenario: scenario
             })
           }),
-          scenarioScoreBasis: hypothesisScoreBasis
+          scenarioScoreBasis: hypothesisScoreBasis,
+          worldCandidateCoverage: hypothesisWorldCandidateSets.map(world => ({
+            scenarioId: world.scenarioId,
+            coverage: world.coverage
+          }))
         };
         liveHypothesisAnalysisStatus = {
           status: 'evaluated',
@@ -2064,12 +2109,55 @@ async function runGameClientEngineTurn({
         if (typeof recommendation.candidateHandle === 'string') {
           const match = /^candidate:(0|[1-9][0-9]*)$/.exec(recommendation.candidateHandle);
           const selectedIndex = match ? Number(match[1]) : -1;
-          if (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= legalActions.length) {
-            throw new TypeError('live hypothesis analysis returned a candidate handle outside the current legal set');
+          const candidateActions = [];
+          const candidateKeys = new Set();
+          const retainCandidate = action => {
+            const key = LiveHypothesisDecision.candidateIdentity(action);
+            if (!candidateKeys.has(key)) {
+              candidateKeys.add(key);
+              candidateActions.push(action);
+            }
+          };
+          legalActions.forEach(retainCandidate);
+          hypothesisWorldCandidateSets.forEach(world =>
+            world.legalActions.forEach(retainCandidate));
+          if (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= candidateActions.length) {
+            throw new TypeError('live hypothesis analysis returned a candidate handle outside the per-world candidate union');
           }
-          // Selection maps directly back to the already verified live array;
-          // hypothesis worlds never create or mutate a transport candidate.
-          chosen = legalActions[selectedIndex];
+          const proposedAction = candidateActions[selectedIndex];
+          const proposedKey = LiveHypothesisDecision.candidateIdentity(proposedAction);
+          const baselineAction = legalActions.find(action =>
+            LiveHypothesisDecision.candidateIdentity(action) === proposedKey);
+          if (baselineAction) {
+            chosen = baselineAction;
+          } else {
+            const candidateRow = rankedAnalysis.rankedCandidates.find(row =>
+              row.candidateHandle === recommendation.candidateHandle);
+            if (!candidateRow || candidateRow.candidateOrigin !== 'hypothesis_derived_candidate'
+                || candidateRow.availabilityStatus !== 'always_available'
+                || candidateRow.worldCount !== rankedAnalysis.worldCount
+                || candidateRow.outcomeUnresolvedWorldCount !== 0
+                || hypothesisWorldCandidateSets.length !== rankedAnalysis.worldCount
+                || !hypothesisWorldCandidateSets.every(world =>
+                  world.legalActions.some(action =>
+                    LiveHypothesisDecision.candidateIdentity(action) === proposedKey))) {
+              fail('GAME_CLIENT_HYPOTHESIS_CANDIDATE_PROOF_INCOMPLETE',
+                'a hypothesis-derived recommendation must be independently enumerated and outcome-resolvable in every mechanics world');
+            }
+            chosen = {
+              ...proposedAction,
+              hypothesisCandidateEvidence: {
+                schema: 'veyra.live_hypothesis_candidate_evidence.v1',
+                status: 'inferred',
+                candidateHandle: recommendation.candidateHandle,
+                availabilityStatus: candidateRow.availabilityStatus,
+                scenarioIds: candidateRow.availabilityByWorld.map(row => row.scenarioId),
+                assumptionTrace: candidateRow.availabilityByWorld.flatMap(row => row.hypothesisTrace || []),
+                sourceCursorStatus: liveEventSummary.cursor.status,
+                liveSubmissionAuthorized: false
+              }
+            };
+          }
           decision = {
             ...decision,
             chosenAction: chosen,
@@ -2134,11 +2222,32 @@ async function runGameClientEngineTurn({
     };
   }
   const fingerprint = actionFingerprint(chosen);
-  const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
+  let candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
+  if (!candidateAction && chosen?.hypothesisCandidateEvidence?.schema
+      === 'veyra.live_hypothesis_candidate_evidence.v1') {
+    const evidence = chosen.hypothesisCandidateEvidence;
+    const candidateKey = LiveHypothesisDecision.candidateIdentity(chosen);
+    const candidateRow = decision.liveHypothesisAnalysis?.rankedCandidates?.find(row =>
+      row.candidateHandle === evidence.candidateHandle);
+    const presentInEveryWorld = hypothesisWorldCandidateSets.length > 0
+      && hypothesisWorldCandidateSets.length === decision.liveHypothesisAnalysis?.worldCount
+      && hypothesisWorldCandidateSets.every(world => world.legalActions.some(action =>
+        LiveHypothesisDecision.candidateIdentity(action) === candidateKey));
+    if (evidence.status !== 'inferred' || evidence.liveSubmissionAuthorized !== false
+        || !candidateRow || candidateRow.candidateOrigin !== 'hypothesis_derived_candidate'
+        || candidateRow.availabilityStatus !== 'always_available'
+        || candidateRow.worldCount !== decision.liveHypothesisAnalysis?.worldCount
+        || candidateRow.outcomeUnresolvedWorldCount !== 0 || !presentInEveryWorld) {
+      fail('GAME_CLIENT_HYPOTHESIS_CANDIDATE_PROOF_INCOMPLETE',
+        'a hypothesis-derived own action must remain inferred and complete across every enumerated mechanics world');
+    }
+    candidateAction = chosen;
+  }
   if (!candidateAction) {
-    fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_LEGAL_SET', 'Strategic Move policy output did not map exactly to one candidate from the current native legal-action set', {
-      chosenAction: chosen
-    });
+    fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_LEGAL_SET',
+      'Strategic Move policy output did not map to a baseline or all-world current-viewer candidate', {
+        chosenAction: chosen
+      });
   }
   // Continue producing a read-only shadow decision while the release lock is
   // closed.  Do not call even a caller-supplied transport.submit(): wrappers

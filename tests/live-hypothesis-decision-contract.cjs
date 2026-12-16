@@ -90,6 +90,13 @@ const legalActions = [
   { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
   { actionId: 'power-slash', actorId: 'actor', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy' }
 ];
+assert.equal(LiveHypothesis.candidateIdentity({
+  ...legalActions[0], outcomeStatus: 'unresolved',
+  outcomeReasonCode: 'world_specific_unknown',
+  outcomeUnresolvedInputs: ['fixtureInput'],
+  outcomeEvidence: { worldOnly: true }
+}), LiveHypothesis.candidateIdentity(legalActions[0]),
+'outcome knownness/evidence changes do not fork one execution identity across worlds');
 let scoredWorlds = 0;
 const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: set,
@@ -107,6 +114,7 @@ const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   }
 });
 assert.equal(scoredWorlds, 3);
+assert.equal(ranking.schema, 'veyra.live_hypothesis_candidate_ranking.v2');
 assert.equal(ranking.status, 'conditional_live_analysis');
 assert.equal(ranking.candidateSetUnchangedAcrossWorlds, true);
 assert.equal(ranking.worldCount, 3);
@@ -694,6 +702,210 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 
 // The stochastic mechanics entry point must reject unresolved legal outcomes
 // before invoking value-context, action-transition, or cooperative-yield code.
+async // Per-world candidate enumeration compares the union without pretending that
+// a conditional candidate exists in worlds whose mechanics exclude it.
+{
+  const [baselineA, baselineB] = legalActions;
+  const worldC = {
+    actionId: 'world-c-only', actorId: 'actor',
+    skill: { name: 'Battle Cry' }, kind: 'support', targetId: 'actor'
+  };
+  const worldD = {
+    actionId: 'world-d-only', actorId: 'actor',
+    skill: { name: 'Shield Ward' }, kind: 'support', targetId: 'recipient'
+  };
+  const perWorld = [
+    [baselineA, baselineB, worldD],
+    [baselineB, worldC, worldD],
+    [baselineA, worldC, worldD]
+  ];
+  let generatedWorlds = 0;
+  const unionRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario({ worldIndex, initialState }) {
+      generatedWorlds += 1;
+      assert.equal(initialState.find(unit => unit.id === 'actor').side, 'ally');
+      return perWorld[worldIndex];
+    },
+    scoreScenario({ worldIndex, legalActions: candidates }) {
+      const scores = new Map([
+        [0, { Slash: 8, 'Power Slash': 2, 'Shield Ward': 4 }],
+        [1, { 'Power Slash': 7, 'Battle Cry': 3, 'Shield Ward': 4 }],
+        [2, { Slash: 6, 'Battle Cry': 5, 'Shield Ward': 4 }]
+      ]);
+      return {
+        rankedActions: candidates.map(action => ({
+          action,
+          decisionScore: scores.get(worldIndex)[action.skill.name]
+        }))
+      };
+    }
+  });
+  assert.equal(generatedWorlds, 3);
+  assert.equal(unionRanking.worldCount, 3);
+  assert.equal(unionRanking.candidateSetSource,
+    'current_viewer_provider_per_world_candidate_union');
+  assert.equal(unionRanking.candidateSetUnchangedAcrossWorlds, false);
+  assert.equal(unionRanking.candidateSetUnionCount, 4);
+  assert.deepEqual(unionRanking.worldCandidateCounts.map(row => row.candidateCount), [3, 3, 3]);
+  const byHandle = new Map(unionRanking.rankedCandidates.map(row => [row.candidateHandle, row]));
+  const conditionalSlash = unionRanking.rankedCandidates.find(row =>
+    row.candidateOrigin === 'baseline_current_viewer_candidate' && row.candidateHandle === 'candidate:0');
+  assert.equal(conditionalSlash.availabilityStatus, 'conditionally_available');
+  assert.equal(conditionalSlash.availableWorldCount, 2);
+  assert.equal(conditionalSlash.worstCaseScore, null,
+    'a score over only worlds where an action exists is not a worst-case across the declared set');
+  const conditionalPowerSlash = byHandle.get('candidate:1');
+  assert.equal(conditionalPowerSlash.availabilityStatus, 'conditionally_available');
+  assert.equal(conditionalPowerSlash.availableWorldCount, 2);
+  const worldOnlyBattleCry = byHandle.get('candidate:3');
+  assert.equal(worldOnlyBattleCry.candidateOrigin, 'hypothesis_derived_candidate');
+  assert.equal(worldOnlyBattleCry.availabilityStatus, 'conditionally_available');
+  assert.equal(worldOnlyBattleCry.availableWorldCount, 2);
+  const worldOnlyShield = byHandle.get('candidate:2');
+  assert.equal(worldOnlyShield.candidateOrigin, 'hypothesis_derived_candidate');
+  assert.equal(worldOnlyShield.availabilityStatus, 'always_available');
+  assert.equal(worldOnlyShield.worldCount, 3);
+  assert.equal(worldOnlyShield.worstCaseScore, 4);
+  assert.equal(unionRanking.recommendation.candidateHandle, 'candidate:2',
+    'only a candidate present and scoreable in every world can receive a robust recommendation');
+  assert.equal(unionRanking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(unionRanking.liveSubmissionAuthorized, false);
+}
+
+// Missing candidates retain the current-viewer provider's target exclusion
+// reason, rather than collapsing every absence to an unexplained boolean.
+{
+  const [baselineA, baselineB] = legalActions;
+  const worldCandidates = [[baselineA, baselineB], [baselineB], [baselineA, baselineB]];
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario({ worldIndex }) {
+      const actions = worldCandidates[worldIndex].slice();
+      const excluded = worldIndex === 1
+        ? [{ unitId: 'enemy', reasonCode: 'target_excluded_by_world_mechanics' }]
+        : [];
+      Object.defineProperty(actions, '_nativeDecisionMetadata', {
+        enumerable: false,
+        configurable: false,
+        writable: false,
+        value: {
+          skillDispositionReport: [
+            {
+              skillName: 'Slash',
+              status: 'legal_candidates',
+              reasonCode: null,
+              targetCoverage: {
+                eligibleUnitIds: worldIndex === 1 ? ['recipient'] : ['enemy'],
+                excludedUnits: excluded
+              }
+            },
+            {
+              skillName: 'Power Slash',
+              status: 'legal_candidates',
+              reasonCode: null,
+              targetCoverage: { eligibleUnitIds: ['enemy'], excludedUnits: [] }
+            }
+          ]
+        }
+      });
+      return actions;
+    },
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.6 : 0.4
+      })) };
+    }
+  });
+  const slash = ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:0');
+  assert.equal(slash.availabilityByWorld[1].status, 'not_available');
+  assert.equal(slash.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+  assert.equal(slash.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+  assert.equal(slash.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+    'target_excluded_by_world_mechanics');
+  assert.equal(slash.availabilityByWorld[0].candidateDisposition.legalityStatus,
+    'verified_current_viewer_provider');
+}
+
+// No candidate common to every world is reported as a global recommendation.
+// The conditional rows remain available for diagnostics and future evidence.
+{
+  const [baselineA, baselineB] = legalActions;
+  const worldC = {
+    actionId: 'world-only-c', actorId: 'actor',
+    skill: { name: 'Battle Cry' }, kind: 'support', targetId: 'actor'
+  };
+  const perWorld = [[baselineA], [baselineB], [worldC]];
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario({ worldIndex }) { return perWorld[worldIndex]; },
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.equal(ranking.recommendation.status,
+    'withheld_no_candidate_available_in_every_world');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.ok(ranking.rankedCandidates.every(row =>
+    row.availabilityStatus === 'conditionally_available'
+      || row.availabilityStatus === 'not_available_in_enumerated_worlds'));
+}
+
+// An unresolved outcome in even one candidate world is preserved and blocks
+// a global recommendation; it is not silently scored in another world.
+{
+  const [baselineA, baselineB] = legalActions;
+  const unresolved = {
+    ...baselineA,
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'world_specific_unknown_outcome',
+    outcomeUnresolvedInputs: ['worldSpecificMultiplier']
+  };
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario({ worldIndex }) {
+      return worldIndex === 1 ? [unresolved, baselineB] : [baselineA, baselineB];
+    },
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  const row = ranking.rankedCandidates.find(candidate => candidate.candidateHandle === 'candidate:0');
+  assert.equal(row.status, 'ranked');
+  assert.equal(row.outcomeUnresolvedWorldCount, 1);
+  assert.equal(row.worldCount, 2);
+  assert.equal(ranking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+}
+
+// A per-world action source is synchronous and cannot substitute another actor.
+{
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario() { return Promise.resolve(legalActions); },
+    scoreScenario() { throw new Error('async candidate provider must fail before scoring'); }
+  }), /must be synchronous/);
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario() {
+      return [{ ...legalActions[0], actorId: 'another-actor' }];
+    },
+    scoreScenario() { throw new Error('wrong-actor candidate must fail before scoring'); }
+  }), /belongs to another actor/);
+}
+
 async function verifyStochasticUnresolvedOutcomeBoundary() {
   const stochasticState = {
     combatants: [
