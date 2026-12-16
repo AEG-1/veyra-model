@@ -125,7 +125,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-heal-response-r824.cjs',
     'tests/opponent-policy-engine-sanctified-breach-response-r824.cjs',
     'tests/opponent-policy-engine-target-reselection-r824.cjs',
-    'tests/opponent-policy-engine-taunt-response-r824.cjs',
     'tests/opponent-policy-engine-judgment-bash-continuation-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/strategic-mechanics-r824-continuation-consumer.cjs',

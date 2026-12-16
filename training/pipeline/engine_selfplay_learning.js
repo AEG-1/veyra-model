@@ -71,31 +71,6 @@ function validateRolloutFeatureProviderIdentity(identity, identitySha256, label 
   }
   return { identity: normalized, identitySha256: actualDigest };
 }
-function validateRolloutSimulatorIdentity(identity, identitySha256, label = 'rollout simulator') {
-  const keys = ['configSha256', 'id', 'sourceSha256', 'version'];
-  if (!identity || typeof identity !== 'object' || Array.isArray(identity)
-      || Object.keys(identity).sort().join('|') !== keys.join('|')
-      || typeof identity.id !== 'string' || !identity.id.trim()
-      || typeof identity.version !== 'string' || !identity.version.trim()
-      || !/^[a-f0-9]{64}$/i.test(identity.configSha256 || '')
-      || !/^[a-f0-9]{64}$/i.test(identity.sourceSha256 || '')) {
-    fail(label + ' identity must be the exact four-field R173 simulator descriptor',
-      'SELFPLAY_SIMULATOR_IDENTITY_INVALID');
-  }
-  const normalized = {
-    id: identity.id.trim(),
-    version: identity.version.trim(),
-    configSha256: identity.configSha256.toLowerCase(),
-    sourceSha256: identity.sourceSha256.toLowerCase()
-  };
-  const actualDigest = digest(normalized);
-  if (!/^[a-f0-9]{64}$/i.test(identitySha256 || '')
-      || actualDigest !== identitySha256.toLowerCase()) {
-    fail(label + ' identity digest does not match the canonical simulator descriptor',
-      'SELFPLAY_SIMULATOR_IDENTITY_DIGEST_MISMATCH');
-  }
-  return { identity: normalized, identitySha256: actualDigest };
-}
 function finiteVector(v, names, label) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) fail(`${label} must be a feature object`);
   const keys=Object.keys(v).sort();
@@ -704,29 +679,7 @@ function validateWprTrainerOptions(value) {
 }
 
 function validateWprModel(model) {
-  if (model?.kind !== 'engine_self_play_wpr' || ![6, 7].includes(model.version)) {
-    fail('unsupported or invalid WPR model; feature-provider-bound version 6 or simulator-identity-bound version 7 is required',
-      'SELFPLAY_WPR_MODEL_VERSION_UNSUPPORTED');
-  }
-  const identityBound = model.version === 7;
-  const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity')
-    || Object.prototype.hasOwnProperty.call(model, 'simulatorIdentitySha256');
-  let simulatorIdentity = null;
-  let simulatorIdentitySha256 = null;
-  if (identityBound) {
-    const verified = validateRolloutSimulatorIdentity(
-      model.simulatorIdentity, model.simulatorIdentitySha256, 'WPR model'
-    );
-    simulatorIdentity = verified.identity;
-    simulatorIdentitySha256 = verified.identitySha256;
-    if (simulatorIdentity.version !== model.simulatorVersion) {
-      fail('WPR v7 simulator identity version differs from simulatorVersion',
-        'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH');
-    }
-  } else if (hasSimulatorIdentity) {
-    fail('WPR v6 cannot carry full simulator identity; retrain as version 7',
-      'SELFPLAY_SIMULATOR_IDENTITY_VERSION_MISMATCH');
-  }
+  if(model?.kind!=='engine_self_play_wpr'||model.version!==6)fail('unsupported or invalid WPR model; retraining is required under feature-provider-bound WPR model version 6');
   if (model.outcomeTarget !== WPR_OUTCOME_TARGET || model.drawTreatment !== WPR_DRAW_TREATMENT) {
     fail('WPR model outcome target or draw treatment is invalid', 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
   }
@@ -790,8 +743,7 @@ function validateWprModel(model) {
     trainingDrawOnlyInitialStateClusterCount:model.trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     ...(rootIdentities ? { trainingRootIdentities: rootIdentities } : {}),
-    ...(trainerOptions ? { trainerOptions } : {}),
-    ...(identityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {})};
+    ...(trainerOptions ? { trainerOptions } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('WPR model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }
@@ -1282,21 +1234,6 @@ function validateRollout(r) {
   validateRolloutFeatureProviderIdentity(
     r.rolloutFeatureProviderIdentity, r.rolloutFeatureProviderIdentitySha256, 'WPR rollout'
   );
-  const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity');
-  const hasSimulatorIdentitySha256 = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentitySha256');
-  if (hasSimulatorIdentity !== hasSimulatorIdentitySha256) {
-    fail('WPR rollout must supply simulatorIdentity and simulatorIdentitySha256 together',
-      'SELFPLAY_SIMULATOR_IDENTITY_MISSING');
-  }
-  if (hasSimulatorIdentity) {
-    const identity = validateRolloutSimulatorIdentity(
-      r.simulatorIdentity, r.simulatorIdentitySha256, 'WPR rollout'
-    );
-    if (identity.identity.version !== r.simulatorVersion) {
-      fail('WPR rollout simulator identity version differs from simulatorVersion',
-        'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH');
-    }
-  }
 }
 function countWprOutcomes(rollouts) {
   const counts = { totalRollouts: rollouts.length, decisiveRollouts: 0, drawRollouts: 0, policySideWins: 0, opponentSideWins: 0 };
@@ -1317,9 +1254,6 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const simulatorVersions=new Set();
   let rolloutFeatureProviderIdentity = null;
   let rolloutFeatureProviderIdentitySha256 = null;
-  let simulatorIdentity = null;
-  let simulatorIdentitySha256 = null;
-  let simulatorIdentityPresence = null;
   for(const r of rollouts){
     validateRollout(r);
     const identity = validateRolloutFeatureProviderIdentity(
@@ -1337,32 +1271,8 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     if(r.policyId!==policyId)fail('WPR training data must belong to one frozen policy id');
     if(r.policyConfigSha256!==policyConfigSha256)fail('WPR training data must belong to one frozen policy config');
     simulatorVersions.add(r.simulatorVersion);
-    const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity');
-    if (simulatorIdentityPresence === null) simulatorIdentityPresence = hasSimulatorIdentity;
-    else if (simulatorIdentityPresence !== hasSimulatorIdentity) {
-      fail('WPR training rows cannot mix version-only and full-identity simulator provenance',
-        'SELFPLAY_SIMULATOR_IDENTITY_MIXED');
-    }
-    if (hasSimulatorIdentity) {
-      const identity = validateRolloutSimulatorIdentity(
-        r.simulatorIdentity, r.simulatorIdentitySha256, 'WPR training rollout'
-      );
-      if (identity.identity.version !== r.simulatorVersion) {
-        fail('WPR training rollout simulator identity version differs from simulatorVersion',
-          'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH');
-      }
-      if (simulatorIdentitySha256 === null) {
-        simulatorIdentity = identity.identity;
-        simulatorIdentitySha256 = identity.identitySha256;
-      } else if (identity.identitySha256 !== simulatorIdentitySha256
-          || stable(identity.identity) !== stable(simulatorIdentity)) {
-        fail('WPR training rows must use one immutable four-field simulator identity',
-          'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH');
-      }
-    }
   }
   if(simulatorVersions.size!==1)fail('WPR training data must use one simulator version');
-  const identityBound = simulatorIdentityPresence === true;
   const trainingInitialStateClusters=[...new Set(rollouts.map(row=>row.initialStateCluster))].sort();
   if(trainingInitialStateClusters.length<5)fail('WPR training requires at least five independent initial-state clusters');
   const rootClusterByHash=new Map();
@@ -1403,10 +1313,8 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,trainingRootIdentities,
-    trainerOptions: { epochs, learningRate, lambda },
-    ...(identityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {})};
-  return {kind:'engine_self_play_wpr',version:identityBound ? 7 : 6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
-    ...(identityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {}),
+    trainerOptions: { epochs, learningRate, lambda }};
+  return {kind:'engine_self_play_wpr',version:6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
@@ -1427,20 +1335,6 @@ function evaluateWpr({model,rollouts}) {
     if(r.policyId!==model.policyId)fail('evaluation policy id mismatch');
     if(r.policyConfigSha256!==model.policyConfigSha256)fail('evaluation policy config mismatch');
     if(r.simulatorVersion!==model.simulatorVersion)fail('evaluation simulator version mismatch');
-    const rowHasSimulatorIdentity = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity');
-    if (model.version === 7) {
-      const rowIdentity = validateRolloutSimulatorIdentity(
-        r.simulatorIdentity, r.simulatorIdentitySha256, 'WPR evaluation rollout'
-      );
-      if (rowIdentity.identitySha256 !== model.simulatorIdentitySha256
-          || stable(rowIdentity.identity) !== stable(model.simulatorIdentity)) {
-        fail('WPR evaluation simulator identity differs from the trained model',
-          'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH');
-      }
-    } else if (rowHasSimulatorIdentity) {
-      fail('WPR v6 evaluation cannot silently consume full-identity rollout rows; retrain as version 7',
-        'SELFPLAY_SIMULATOR_IDENTITY_VERSION_MISMATCH');
-    }
     const featureProvider = validateRolloutFeatureProviderIdentity(
       r.rolloutFeatureProviderIdentity, r.rolloutFeatureProviderIdentitySha256, 'WPR evaluation rollout'
     );
@@ -1520,8 +1414,7 @@ function splitByInitialStateCluster(rollouts,holdoutFraction=.2,splitSeed='veyra
 function getWprCalibrationDependencyImplementationIdentity() {
   const functions = {
     fail, digest, stableValue, stable, finiteVector,
-    validateWprTrainerOptions, validateRolloutFeatureProviderIdentity,
-    validateRolloutSimulatorIdentity, validateRollout,
+    validateWprTrainerOptions, validateRolloutFeatureProviderIdentity, validateRollout,
     validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
   };
   const implementation = Object.fromEntries(Object.entries(functions).map(([name, fn]) => [
@@ -1539,5 +1432,5 @@ function getWprCalibrationDependencyImplementationIdentity() {
   return Object.freeze({ ...core, implementationSha256: digest(core) });
 }
 
-module.exports={digest,validateActionState,trainActionValueModel,validateActionValueModel,validateWprModel,validateRollout,validateRolloutFeatureProviderIdentity,validateRolloutSimulatorIdentity,predictActionValue,predictActionUtility,evaluateActionPolicy,trainWpr,predictWpr,evaluateWpr,getWprCalibrationDependencyImplementationIdentity,createWprOutcomeEvaluator,splitByInitialStateCluster};
+module.exports={digest,validateActionState,trainActionValueModel,validateActionValueModel,validateWprModel,validateRollout,validateRolloutFeatureProviderIdentity,predictActionValue,predictActionUtility,evaluateActionPolicy,trainWpr,predictWpr,evaluateWpr,getWprCalibrationDependencyImplementationIdentity,createWprOutcomeEvaluator,splitByInitialStateCluster};
 

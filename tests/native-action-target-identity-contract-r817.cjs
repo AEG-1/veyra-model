@@ -186,6 +186,325 @@ function assertCode(callback, code, label) {
   assert.throws(callback, error => error && error.code === code, label);
 }
 
+// The availability callback result and its nested seven-gate records
+// are consumed by both decision-binding and readiness validation. Snapshot
+// them through own descriptors so no caller getter or Proxy [[Get]] can choose
+// different values for those two consumers.
+function validAvailabilityResult() {
+  return {
+    status: 'available',
+    evidence: 'synthetic availability result own-data fixture',
+    gates: Object.fromEntries(AVAILABILITY_GATES.map(gate => [gate, {
+      status: gate === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+      evidence: 'synthetic availability gate fixture'
+    }]))
+  };
+}
+
+function runAvailabilityResultProvider(fixture, result) {
+  const options = inventoryReconciliationProviderOptions(fixture);
+  options.availabilityProvider = () => result;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  return provider(fixture.roster, fixture.actorId,
+    decisionBoundInventoryContext(fixture, ['Slash']));
+}
+
+function expectAvailabilityResultRejected(label, result, getterCount = () => 0) {
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  assertCode(() => runAvailabilityResultProvider(fixture, result),
+    'STRATEGY_SKILL_AVAILABILITY_RESULT_INVALID', label);
+  assert.equal(getterCount(), 0, label + ': no caller accessor may execute');
+  assert.deepEqual(fixture.roster, before,
+    label + ': malformed callback output must fail before any roster mutation');
+}
+
+{
+  expectAvailabilityResultRejected('availability array root record', []);
+}
+{
+  const result = validAvailabilityResult();
+  result.gates = [];
+  expectAvailabilityResultRejected('availability array gate container',
+    result, () => 0);
+}
+{
+  const result = validAvailabilityResult();
+  result.gates.cooldown = [];
+  expectAvailabilityResultRejected('availability array nested gate record',
+    result, () => 0);
+}
+
+{
+  const result = validAvailabilityResult();
+  let getterReads = 0;
+  Object.defineProperty(result, 'status', {
+    enumerable: true, configurable: true,
+    get() { getterReads += 1; return 'available'; }
+  });
+  expectAvailabilityResultRejected('availability top-level status accessor',
+    result, () => getterReads);
+}
+{
+  const result = validAvailabilityResult();
+  let getterReads = 0;
+  Object.defineProperty(result.gates.cooldown, 'status', {
+    enumerable: true, configurable: true,
+    get() { getterReads += 1; return 'satisfied'; }
+  });
+  expectAvailabilityResultRejected('availability nested gate status accessor',
+    result, () => getterReads);
+}
+{
+  const result = validAvailabilityResult();
+  let getterReads = 0;
+  Object.defineProperty(result.gates, 'cooldown', {
+    enumerable: true, configurable: true,
+    get() { getterReads += 1; return { status: 'satisfied', evidence: 'forged' }; }
+  });
+  expectAvailabilityResultRejected('availability gate container accessor',
+    result, () => getterReads);
+}
+{
+  const target = validAvailabilityResult();
+  let getCalls = 0;
+  const proxy = new Proxy(target, {
+    get() {
+      getCalls += 1;
+      throw new Error('unexpected availability root [[Get]]');
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    },
+    ownKeys(inner) {
+      return Reflect.ownKeys(inner);
+    },
+    getPrototypeOf(inner) {
+      return Reflect.getPrototypeOf(inner);
+    }
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, proxy);
+  assert.equal(actions.length, 1,
+    'a descriptor-safe availability Proxy with the ordinary result shape remains accepted');
+  assert.equal(getCalls, 0,
+    'availability result snapshot must not invoke root Proxy [[Get]]');
+}
+// A stateful descriptor trap must not return one aggregate status to
+// callback binding and a different one to readiness validation.
+{
+  const target = validAvailabilityResult();
+  const originalStatus = Object.getOwnPropertyDescriptor(target, 'status');
+  let descriptorReads = 0;
+  let getCalls = 0;
+  const proxy = new Proxy(target, {
+    get() {
+      getCalls += 1;
+      throw new Error('unexpected stateful availability root [[Get]]');
+    },
+    ownKeys(inner) {
+      return Reflect.ownKeys(inner);
+    },
+    getPrototypeOf(inner) {
+      return Reflect.getPrototypeOf(inner);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'status') {
+        descriptorReads += 1;
+        return { ...originalStatus, value: descriptorReads === 1 ? 'available' : 'unavailable' };
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, proxy);
+  assert.equal(actions.length, 1,
+    'availability aggregate status must use the one detached descriptor snapshot');
+  assert.equal(descriptorReads, 1,
+    'the top-level status descriptor must be captured exactly once');
+  assert.equal(getCalls, 0,
+    'the top-level availability Proxy [[Get]] trap must remain unused');
+}
+
+// The same one-read guarantee applies to the nested gate record consumed by
+// per-gate readiness validation.
+{
+  const result = validAvailabilityResult();
+  const targetGate = result.gates.cooldown;
+  const originalStatus = Object.getOwnPropertyDescriptor(targetGate, 'status');
+  let descriptorReads = 0;
+  let getCalls = 0;
+  result.gates.cooldown = new Proxy(targetGate, {
+    get() {
+      getCalls += 1;
+      throw new Error('unexpected stateful availability gate [[Get]]');
+    },
+    ownKeys(inner) {
+      return Reflect.ownKeys(inner);
+    },
+    getPrototypeOf(inner) {
+      return Reflect.getPrototypeOf(inner);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'status') {
+        descriptorReads += 1;
+        return { ...originalStatus, value: descriptorReads === 1 ? 'satisfied' : 'blocked' };
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, result);
+  assert.equal(actions.length, 1,
+    'per-gate readiness must consume the one detached gate snapshot');
+  assert.equal(descriptorReads, 1,
+    'the nested cooldown status descriptor must be captured exactly once');
+  assert.equal(getCalls, 0,
+    'the nested gate Proxy [[Get]] trap must remain unused');
+}
+
+// A Proxy may revoke itself inside getPrototypeOf after the availability
+// wrapper's first Array.isArray check. The shared own-data reader must
+// normalize its second Array.isArray failure to the fixed availability error.
+{
+  const target = validAvailabilityResult();
+  let revocable;
+  revocable = Proxy.revocable(target, {
+    getPrototypeOf(inner) {
+      const prototype = Reflect.getPrototypeOf(inner);
+      revocable.revoke();
+      return prototype;
+    }
+  });
+  expectAvailabilityResultRejected('availability root revokes during prototype inspection',
+    revocable.proxy);
+}
+{
+  const result = validAvailabilityResult();
+  const targetGate = result.gates.cooldown;
+  let revocable;
+  revocable = Proxy.revocable(targetGate, {
+    getPrototypeOf(inner) {
+      const prototype = Reflect.getPrototypeOf(inner);
+      revocable.revoke();
+      return prototype;
+    }
+  });
+  result.gates.cooldown = revocable.proxy;
+  expectAvailabilityResultRejected('availability nested gate revokes during prototype inspection',
+    result);
+}
+
+{
+  const result = validAvailabilityResult();
+  const gates = {};
+  for (const [name, gate] of Object.entries(result.gates)) {
+    gates[name] = Object.freeze({ ...gate });
+  }
+  const frozenResult = Object.freeze({
+    status: result.status,
+    evidence: result.evidence,
+    gates: Object.freeze(gates)
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, frozenResult);
+  assert.equal(actions.length, 1,
+    'frozen own-data availability result and gate records remain valid');
+  assert.equal(frozenResult.status, 'available',
+    'availability snapshotting must not mutate the source callback result');
+}
+
+
+function runStrictAvailabilityResultProvider(fixture, availabilityResultForBinding) {
+  const options = inventoryReconciliationProviderOptions(fixture);
+  options.requireDecisionBindingEcho = true;
+  options.runtimeSkillInventoryProvider = () => ({
+    complete: true,
+    evidence: 'synthetic strict inventory fixture only',
+    skillNames: ['Slash']
+  });
+  options.runtimeSkillInventoryProviderId = 'test-r817-strict-inventory';
+  options.runtimeSkillInventoryProviderConfigHash = 'a'.repeat(64);
+
+  const baseTargetProvider = options.targetProvider;
+  options.targetProvider = args => ({
+    ...baseTargetProvider(args),
+    decisionBinding: structuredClone(args.context.runtimeProviderCallbackBinding)
+  });
+  const baseActionEnvelopeProvider = options.actionEnvelopeProvider;
+  options.actionEnvelopeProvider = args => ({
+    ...baseActionEnvelopeProvider(args),
+    decisionBinding: structuredClone(args.context.runtimeProviderCallbackBinding)
+  });
+  options.availabilityProvider = args =>
+    availabilityResultForBinding(args.context.runtimeProviderCallbackBinding);
+
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  return provider(fixture.roster, fixture.actorId, {});
+}
+
+{
+  const fixture = baseRoster();
+  let nestedGetterCalls = 0;
+  const nestedBindingValue = {};
+  Object.defineProperty(nestedBindingValue, 'secret', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedGetterCalls += 1;
+      throw new Error('nested decision-binding getter must not execute');
+    }
+  });
+  let failure;
+  try {
+    runStrictAvailabilityResultProvider(fixture, binding => {
+      const supplied = structuredClone(binding);
+      supplied.decisionKey = nestedBindingValue;
+      return { ...validAvailabilityResult(), decisionBinding: supplied };
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_PROVIDER_DECISION_BINDING_MISMATCH',
+    'an object-valued strict binding leaf must be rejected as a mismatch');
+  assert.equal(nestedGetterCalls, 0,
+    'a nested getter in a malformed availability decision-binding leaf must never execute while building failure details');
+  assert.equal(failure?.supplied?.decisionKey, '[non-primitive:object]',
+    'failure diagnostics must use a scalar-only summary, not the caller-owned binding value');
+}
+
+{
+  const fixture = baseRoster();
+  let bindingDescriptorReads = 0;
+  let bindingGetCalls = 0;
+  const actions = runStrictAvailabilityResultProvider(fixture, binding => {
+    const target = structuredClone(binding);
+    const proxy = new Proxy(target, {
+      get() {
+        bindingGetCalls += 1;
+        throw new Error('unexpected strict decision-binding [[Get]]');
+      },
+      getOwnPropertyDescriptor(inner, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+        if (key === 'callbackInvocation') {
+          bindingDescriptorReads += 1;
+          return { ...descriptor, value: bindingDescriptorReads === 1
+            ? descriptor.value : descriptor.value + 1000 };
+        }
+        return descriptor;
+      }
+    });
+    return { ...validAvailabilityResult(), decisionBinding: proxy };
+  });
+  assert.equal(actions.length, 1,
+    'strict availability binding must validate against the one detached own-data snapshot');
+  assert.equal(bindingDescriptorReads, 1,
+    'strict availability decisionBinding descriptors must be captured exactly once');
+  assert.equal(bindingGetCalls, 0,
+    'strict availability decisionBinding snapshot must not invoke Proxy [[Get]]');
+}
+
+
 // A complete actor-bound source inventory can contain a skill that is not
 // represented by the canonical kit for this actor class. Preserve known
 // siblings as diagnostics, but quarantine the unmapped skill and keep every
