@@ -3563,6 +3563,7 @@ function runOpponentPolicyEnsemble({
 }
 module.exports = Object.freeze({
   EVALUATION_SCHEMA,
+  PER_WORLD_EVALUATION_SCHEMA,
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   createR380SupportTriagePolicyDescriptor,
