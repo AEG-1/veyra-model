@@ -674,10 +674,10 @@ function validateSourceAgainstTrainingLock(lock, files) {
     }
   }
 }
-function validateCurrentMainSourceAgainstTrainingLock(lock) {
+function validateCurrentMainSourceAgainstTrainingLock(lock, currentMainRoot = path.resolve(__dirname, '..')) {
   // Refuse a stale training candidate when any source the preregistration
   // depended on has changed on the current main branch since that run.
-  const currentMainRoot = path.resolve(__dirname, '..');
+  currentMainRoot = path.resolve(currentMainRoot);
   for (const relative of Object.keys(lock.sourceSha256).sort()) {
     const absolute = path.join(currentMainRoot, relative);
     if (!fs.existsSync(absolute)
@@ -1419,6 +1419,7 @@ module.exports = Object.freeze({
   buildCandidateShortlist,
   buildSelectionPlan,
   validateSelectionPlan,
+  validateCurrentMainSourceAgainstTrainingLock,
   reserveSelectionAttempt,
   validateAttemptMarker,
   buildModelSelectionRootBundle,
