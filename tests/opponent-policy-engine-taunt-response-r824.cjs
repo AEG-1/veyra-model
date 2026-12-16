@@ -42,6 +42,9 @@ function makeCombatant({
     advancedResourceName: 'Oath',
     resource,
     resourceMax: 100,
+    // Keep the generic owner-action Chaos Eruption contract valid if a
+    // bounded 32-ply rollout reaches nine attacks; it is not a Taunt input.
+    chaosRecoveryRate: 0.01,
     armorPenBuff: 0,
     critChance: 0,
     critMultiplier: 1,
