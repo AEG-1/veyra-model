@@ -687,7 +687,7 @@ function summarizeR824CapacityResult(result, dimensions) {
     const receiptCoverage = matrix.continuationReceiptCoverage;
 
     assert.equal(mechanicsWorld.status, 'complete');
-    assert.equal(mechanicsWorld.expectedCandidateCount, expectedCandidateCount);
+    assert.equal(matrix.candidates.length, expectedCandidateCount);
     assert.equal(matrix.gridComplete, true);
     assert.equal(matrix.receiptGridComplete, true);
     assert.equal(matrix.expectedCellCount, expectedCellsForWorld);
