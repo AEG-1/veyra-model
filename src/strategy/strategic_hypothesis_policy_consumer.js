@@ -330,40 +330,34 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     // Preserve that exact candidate as an unscored row from its world-bound
     // availability receipt; do not submit it to the scorer or synthesize a score.
     const unresolvedCandidateScores = ranking.rankedCandidates.flatMap(candidate => {
-      const availability = candidate.availabilityByWorld?.[worldIndex];
-      if (!availability || availability.status !== 'outcome_unresolved') return [];
-      const reasonCode = availability.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
-      const mechanicStateIncomplete = reasonCode === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
-        || reasonCode === 'STRATEGY_MECHANIC_STATE_INVALID';
+      // Legacy availabilityByWorld.status intentionally groups action-outcome
+      // and Engine-input failures. Use the richer disposition: PolicyRuntime's
+      // engine_unscorable row is already in candidateScores and must not be
+      // duplicated or relabelled as an action-outcome blocker.
+      const unresolvedWorld = candidate.availability?.unresolvedOutcomeWorlds
+        ?.find(row => row.worldIndex === worldIndex);
+      if (!unresolvedWorld || unresolvedWorld.disposition !== 'action_outcome_unresolved') {
+        return [];
+      }
       return [{
         candidateHandle: candidate.candidateHandle,
+        disposition: 'action_outcome_unresolved',
         rankingEligible: false,
         decisionScore: null,
-        decisionBasis: mechanicStateIncomplete
-          ? 'incomplete_mechanic_state_abstention' : 'unresolved_action_outcome',
+        decisionBasis: 'unresolved_action_outcome',
         rank: null,
-        reasonCode,
-        unresolvedInputs: Array.isArray(availability.unresolvedInputs)
-          ? availability.unresolvedInputs.slice() : []
+        reasonCode: unresolvedWorld.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+        unresolvedInputs: Array.isArray(unresolvedWorld.unresolvedInputs)
+          ? unresolvedWorld.unresolvedInputs.slice() : []
       }];
     });
-    const allCandidatesUnresolved = (coverage?.candidateCount || 0) > 0
+    const allCandidatesActionUnresolved = (coverage?.candidateCount || 0) > 0
       && coverage?.scoreableCandidateCount === 0
       && unresolvedCandidateScores.length === coverage.candidateCount;
-    const allUnresolvedFromMechanicState = allCandidatesUnresolved
-      && unresolvedCandidateScores.every(row =>
-        row.reasonCode === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
-          || row.reasonCode === 'STRATEGY_MECHANIC_STATE_INVALID');
-    const unresolvedWorldStatus = allCandidatesUnresolved
-      ? (allUnresolvedFromMechanicState
-        ? 'abstained_incomplete_mechanic_state'
-        : 'abstained_unresolved_action_outcome')
-      : diagnostic.status;
-    const unresolvedSelectionStatus = allCandidatesUnresolved
-      ? (allUnresolvedFromMechanicState
-        ? 'abstain_incomplete_mechanic_state'
-        : 'abstain_unresolved_action_outcomes')
-      : diagnostic.selectionStatus;
+    const unresolvedWorldStatus = allCandidatesActionUnresolved
+      ? 'abstained_unresolved_action_outcome' : diagnostic.status;
+    const unresolvedSelectionStatus = allCandidatesActionUnresolved
+      ? 'abstain_unresolved_action_outcomes' : diagnostic.selectionStatus;
     return {
       ...diagnostic,
       status: unresolvedWorldStatus,
