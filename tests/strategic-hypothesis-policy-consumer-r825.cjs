@@ -15,15 +15,21 @@ const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.j
 const baselineState = [
   {
     id: 'actor', side: 'ally', position: 1,
-    hp: 40, maxHP: 100, alive: true, poisonTurns: 0
+    hp: 40, maxHP: 100, alive: true, poisonTurns: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'recipient', side: 'ally', position: 2,
-    hp: 70, maxHP: 100, alive: true, poisonTurns: 0
+    hp: 70, maxHP: 100, alive: true, poisonTurns: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'enemy', side: 'enemy', position: 1,
-    hp: 80, maxHP: 100, alive: true
+    hp: 80, maxHP: 100, alive: true,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
   }
 ];
 const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
@@ -179,6 +185,77 @@ assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) 
 assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   'world scoring never mutates the observed baseline roster');
 
+// A missing actor mechanic-state input must retain provider candidates but
+// abstain in every world through PolicyRuntime's shared fail-closed boundary.
+{
+  const incompleteBaselineState = structuredClone(baselineState);
+  delete incompleteBaselineState[0].chaosMarks;
+  const incompleteHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 82502,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: incompleteBaselineState,
+    sourceCursor: {
+      sinceLogId: 50,
+      lastLogId: 51,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'enemy-poison-clock',
+      rationale: 'The current response cursor does not expose the enemy poison duration.',
+      evidenceRefs: ['live-response:82502:log:51'],
+      options: [
+        {
+          id: 'no-poison',
+          assumption: 'No poison duration remains.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0 }]
+        },
+        {
+          id: 'one-turn',
+          assumption: 'One poison turn remains.',
+          evidenceClass: 'cross_source_inference',
+          patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1 }]
+        }
+      ]
+    }]
+  });
+  const slash = {
+    actionId: 'slash-enemy',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    targetId: 'enemy',
+    kind: 'atk'
+  };
+  const incompleteResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: incompleteHypothesisSet,
+    actorId: 'actor',
+    legalActions: [slash],
+    candidateSetProvider() {
+      return { legalActions: [slash], complete: true };
+    }
+  });
+  assert.equal(incompleteResult.probabilitiesAssigned, false);
+  assert.equal(incompleteResult.liveSubmissionAuthorized, false);
+  assert.equal(incompleteResult.policy.qualifiedWorldCount, 0);
+  assert.equal(incompleteResult.policy.abstainedWorldCount, 2);
+  assert.equal(incompleteResult.policy.evaluatorQualification, null);
+  assert.ok(incompleteResult.worldPolicyEvaluations.every(row =>
+    row.status === 'abstained_incomplete_mechanic_state'
+      && row.selectionStatus === 'abstain_incomplete_mechanic_state'
+      && row.evaluatorQualification == null
+      && row.candidateScores.length === 1
+      && row.candidateScores[0].rankingEligible === false
+      && row.candidateScores[0].decisionScore == null));
+  const withheldSlash = incompleteResult.ranking.rankedCandidates[0];
+  assert.equal(withheldSlash.availability.presentWorldCount, 2);
+  assert.equal(withheldSlash.status, 'outcome_unresolved');
+  assert.ok(withheldSlash.availability.unresolvedOutcomeWorlds.every(row =>
+    row.reasonCode === 'STRATEGY_CHAOS_MARK_STATE_INVALID'));
+  assert.equal(incompleteResult.ranking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(incompleteResult.ranking.recommendation.candidateHandle, null);
+}
+
 // The adapter intentionally refuses probability models, legacy full-state
 // evaluator callbacks, caller-supplied history hooks and stochastic search.
 // Those require separate source, privacy and qualification contracts.
@@ -213,4 +290,4 @@ assert.throws(() => Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
 }), /enumerable own data properties only/);
 assert.equal(accessorCalled, false);
 
-console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
+console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
