@@ -98,6 +98,103 @@ function combatant(id, side) {
   assert.equal(effects.activeDamageTakenModifier(recipient), 1.32);
 }
 
+// Exercise the real combat resolver, not only the clock helper. A Judgment Seal
+// cast installs its source-owned one-action modifier after consuming the
+// applier's prior effects. Recipient and unrelated actions preserve it; the
+// applier's next exchange uses it for damage and then consumes it.
+{
+  function resolverCombatant(id, side) {
+    return effects.makeCombatant({
+      id,
+      side,
+      class: side === 'ally' ? 'Inquisitor' : 'Paladin',
+      maxHP: 100000,
+      hp: 100000,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: side === 'ally' ? 'Zeal' : 'Oath',
+      attackCore: 1400,
+      attackEquipment: 280,
+      defenseCore: 600,
+      defenseEquipment: 120,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      tokens: 40,
+      tokensMax: 40,
+      chaosMarks: 0
+    });
+  }
+  function resolve(attacker, defender, roster, skillName, seed) {
+    return api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: skillName },
+      eventKey: 'r551-judgment-seal-resolver-' + seed,
+      rng: new api.triggers.RandomStream(seed),
+      resourceTransition: {
+        gain: 25,
+        max: 100,
+        consumeAtMax: false,
+        gainOnlyIfAlive: true
+      },
+      riderOutcomes: {},
+      procConfig: [],
+      combatants: roster
+    });
+  }
+
+  const applier = resolverCombatant('r551-resolver-applier', 'ally');
+  const recipient = resolverCombatant('r551-resolver-recipient', 'enemy');
+  const unrelated = resolverCombatant('r551-resolver-unrelated', 'ally');
+  const roster = [applier, recipient, unrelated];
+  const cast = resolve(applier, recipient, roster, 'Judgment Seal', 551103);
+  assert.ok(cast.riderEvents.some(event => event.effect === 'damage_taken'
+    || (event.effect === 'timed_modifier_applied' && event.source === 'Judgment Seal'))
+    || recipient.effects.some(effect => effect.source === 'Judgment Seal'),
+  'the connected Judgment Seal resolver path must install the recipient modifier');
+  const seal = recipient.effects.find(effect => effect.source === 'Judgment Seal'
+    && effect.key === 'damage_taken');
+  assert.ok(seal);
+  assert.deepEqual({
+    multiplier: seal.multiplier,
+    turns: seal.turns,
+    applierId: seal.applierId
+  }, { multiplier: 1.32, turns: 1, applierId: applier.id });
+  assert.equal(effects.activeDamageTakenModifier(recipient), 1.32);
+
+  resolve(unrelated, recipient, roster, 'Slash', 551104);
+  assert.equal(seal.turns, 1,
+    'an unrelated actor action must not consume the source-owned Judgment Seal clock');
+  assert.equal(effects.activeDamageTakenModifier(recipient), 1.32);
+
+  resolve(recipient, applier, roster, 'Slash', 551105);
+  assert.equal(seal.turns, 1,
+    'the recipient action must not consume the applier-owned Judgment Seal clock');
+  assert.equal(effects.activeDamageTakenModifier(recipient), 1.32);
+
+  // Match every input state after the cast except the hypothesized seal. The
+  // same applier action and RNG isolate the modifier's actual damage effect.
+  const controlApplier = structuredClone(applier);
+  const controlRecipient = structuredClone(recipient);
+  controlRecipient.effects = controlRecipient.effects.filter(effect => effect.source !== 'Judgment Seal');
+  const controlRoster = [controlApplier, controlRecipient, structuredClone(unrelated)];
+  const sealedExchange = resolve(applier, recipient, roster, 'Slash', 551106);
+  const unsealedExchange = resolve(controlApplier, controlRecipient, controlRoster, 'Slash', 551106);
+  assert.ok(sealedExchange.damage.target.dealt > unsealedExchange.damage.target.dealt,
+    'the applier next exchange must receive the Judgment Seal damage-taken multiplier');
+  assert.ok(sealedExchange.expiredSourceEffects.some(effect =>
+    effect.targetId === recipient.id && effect.source === 'Judgment Seal'
+      && effect.key === 'damage_taken'),
+  'resolveAttack must report expiration of the source-owned modifier after the applier exchange');
+  assert.equal(recipient.effects.some(effect => effect.source === 'Judgment Seal'), false,
+    'the source-owned one-action clock expires after that applier exchange');
+  assert.equal(effects.activeDamageTakenModifier(recipient), 1);
+}
+
 // Pin the R173 admission boundary independently of the multi-root Stage D
 // integration. A source-owned cross-unit effect is valid while its applier is
 // alive; if that applier is defeated before the next source action, R173 must
