@@ -30,44 +30,94 @@ function fail(code, message, details = {}) {
  * R385/R423/R447 evidence providers and seven-gate native catalog. The factory
  * owns the skill reader identity and strict decision-binding settings.
  */
-function createCurrentViewerNativeLegalActionProvider(options = {}) {
+const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS = Object.freeze(['rulesetId', 'maxActions']);
+const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = new Set(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
+
+function readCurrentViewerProviderConfiguration(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('current-viewer provider options must be an object');
   }
-  const owned = [
-    'runtimeSkillInventoryProvider', 'runtimeSkillInventoryProviderId',
-    'runtimeSkillInventoryProviderConfigHash', 'requireRuntimeSkillInventory',
-    'requireDecisionBindingEcho'
-  ];
-  const supplied = owned.filter(key => Object.prototype.hasOwnProperty.call(options, key));
-  if (supplied.length) {
-    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
-      'the shared current-viewer factory owns its R244 inventory reader and strict decision-binding settings',
-      { suppliedFields: supplied });
+
+  let keys;
+  try {
+    keys = Reflect.ownKeys(options);
+  } catch (_) {
+    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
+      'current-viewer provider options could not be inspected');
   }
 
-  const configured = { ...options };
-  if (!Object.prototype.hasOwnProperty.call(configured, 'availabilityProvider')) {
-    configured.availabilityProvider = AvailabilityR385.createCurrentViewerAvailabilityEvidenceProviderR385();
+  // Reject unsupported keys before reading any value. In particular, a
+  // caller-supplied provider getter is never invoked while we enforce the
+  // source-bound composition owned by this factory.
+  const unsupported = keys.filter(key => typeof key !== 'string'
+    || !CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET.has(key));
+  if (unsupported.length) {
+    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
+      'the shared current-viewer factory owns its availability, target, action-envelope, resolver, catalog, inventory and decision-binding composition',
+      {
+        suppliedFields: unsupported.map(key => typeof key === 'string' ? key : '<symbol>').sort()
+      });
   }
-  if (!Object.prototype.hasOwnProperty.call(configured, 'targetProvider')) {
-    configured.targetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
+
+  const configuration = Object.create(null);
+  for (const key of keys) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch (_) {
+      fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
+        'current-viewer provider options could not be inspected', { field: key });
+    }
+    if (!descriptor) {
+      fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
+        'current-viewer provider option descriptor is unavailable', { field: key });
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_ACCESSOR',
+        'current-viewer provider options must use own data properties', { field: key });
+    }
+    configuration[key] = descriptor.value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(configuration, 'rulesetId')
+      && (typeof configuration.rulesetId !== 'string' || !configuration.rulesetId.trim())) {
+    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
+      'rulesetId must be a nonempty string', { field: 'rulesetId' });
+  }
+  if (Object.prototype.hasOwnProperty.call(configuration, 'maxActions')
+      && (!Number.isSafeInteger(configuration.maxActions)
+        || configuration.maxActions < 1 || configuration.maxActions > 10000)) {
+    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
+      'maxActions must be a safe integer in [1,10000]', { field: 'maxActions' });
+  }
+  return configuration;
+}
+
+/**
+ * Compose the exact same-response R244 own-inventory reader with the current
+ * R385/R423/R447 evidence providers and seven-gate native catalog. The factory
+ * owns every provider, catalog, resolver and strict decision-binding setting.
+ * Only the deterministic ruleset label and action-count safety bound are
+ * caller-configurable; arbitrary option spreading would let callers replace
+ * the source-bound providers while retaining this factory's identity.
+ */
+function createCurrentViewerNativeLegalActionProvider(options = {}) {
+  const configured = readCurrentViewerProviderConfiguration(options);
+  return NativeActionCatalogR508.createNativeLegalActionProvider({
+    ...configured,
+    availabilityProvider: AvailabilityR385.createCurrentViewerAvailabilityEvidenceProviderR385(),
+    targetProvider: TargetProviderR423.createCurrentViewerR244TargetProviderR423({
       normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
       readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
       resolveCurrentViewerSkillDescriptorBinding: DescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding
-    });
-  }
-  if (!Object.prototype.hasOwnProperty.call(configured, 'actionEnvelopeProvider')) {
-    configured.actionEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
-  }
-
-  return NativeActionCatalogR508.createNativeLegalActionProvider({
-    ...configured,
+    }),
+    actionEnvelopeProvider: ActionEnvelope.createCurrentViewerActionEnvelopeProvider(),
     runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
     runtimeSkillInventoryProviderId: CURRENT_VIEWER_SKILL_PROVIDER_ID,
     runtimeSkillInventoryProviderConfigHash: CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256,
     requireRuntimeSkillInventory: true,
-    requireDecisionBindingEcho: true
+    requireDecisionBindingEcho: true,
+    unresolvedAvailabilityPolicy: 'exclude_skill'
   });
 }
 
