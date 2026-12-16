@@ -34,11 +34,29 @@ function makeRow(cluster, {
     scenarioUtilities: scenarioIds.map(scenarioId => ({ scenarioId, utility }))
   });
   const rootSnapshot = { syntheticRoot: cluster };
+  const actions = singleCandidate
+    ? [action('only-legal-action', highFeature, highUtility)]
+    : [
+      action('high-utility-action', highFeature, highUtility),
+      action('low-utility-action', lowFeature, lowUtility)
+    ];
   return {
     provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
     complete: true,
     terminal: true,
     candidateOutcomesComplete: true,
+    candidateOutcomeScope: 'complete_terminal_pairs_for_emitted_candidates_only',
+    candidateOutcomeCoverage: {
+      schema: 'veyra.action_candidate_outcome_coverage.r390.v1',
+      enumeratedCandidateCount: actions.length,
+      scoredCandidateCount: actions.length,
+      excludedUnresolvedCandidateCount: 0,
+      pairedScenarioCount: scenarioIds.length,
+      emittedCandidateOutcomesComplete: true,
+      allEnumeratedCandidateOutcomesComplete: true,
+      globalOptimalActionLabelEligible: complete,
+      qualificationEligible: false
+    },
     candidateSetComplete: complete,
     candidateSetScope: complete ? 'complete_catalog_action_set' : 'known_subset_action_subset',
     globalOptimalActionLabelEligible: complete,
@@ -57,12 +75,7 @@ function makeRow(cluster, {
       sourceMatchId: `synthetic-source-${scenarioId}`,
       syntheticOnly: true
     })),
-    actions: singleCandidate
-      ? [action('only-legal-action', highFeature, highUtility)]
-      : [
-        action('high-utility-action', highFeature, highUtility),
-        action('low-utility-action', lowFeature, lowUtility)
-      ]
+    actions
   };
 }
 
@@ -143,6 +156,8 @@ function trainModel(
       meanUtility: 5,
       scenarioUtilities: sameFeature.scenarioUtilities.map(sample => ({ ...sample, utility: 5 }))
     });
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.scoredCandidateCount += 1;
     return row;
   });
   const mixedModel = Learning.trainActionValueModel({
@@ -192,6 +207,8 @@ function trainModel(
       meanUtility: utility,
       scenarioUtilities: template.scenarioUtilities.map(sample => ({ ...sample, utility }))
     }));
+    row.candidateOutcomeCoverage.enumeratedCandidateCount = row.actions.length;
+    row.candidateOutcomeCoverage.scoredCandidateCount = row.actions.length;
     return row;
   });
   assert.throws(() => Learning.trainActionValueModel({
