@@ -1133,15 +1133,13 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
       fail('registered R273 rollout feature provider is unavailable',
         'R494_MODEL_SELECTION_FEATURE_PROVIDER_MISSING');
     }
-    const featureIdentity = {
-      schema: featureProvider.schema,
-      id: featureProvider.id,
-      version: featureProvider.version,
-      configSha256: featureProvider.configSha256,
-      sourceSha256: featureProvider.sourceSha256
-    };
-    if (!same(featureIdentity, frozenPlan.providerIdentity)) {
-      fail('runtime rollout feature provider differs from the frozen candidate shortlist',
+    const featureIdentity = providerIdentityFromLock(lock);
+    if (!same(featureIdentity, frozenPlan.providerIdentity)
+        || featureProvider.id !== featureIdentity.id
+        || featureProvider.version !== featureIdentity.version
+        || featureProvider.configSha256 !== featureIdentity.configSha256
+        || featureProvider.sourceSha256 !== featureIdentity.sourceSha256) {
+      fail('runtime registered rollout feature provider differs from the frozen candidate shortlist',
         'R494_MODEL_SELECTION_FEATURE_PROVIDER_MISMATCH');
     }
     const tournament = runtime.SelfPlay.runSelfPlayTournament({
