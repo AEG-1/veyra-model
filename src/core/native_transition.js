@@ -15,7 +15,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
-  advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
+  advanceAegisProtectionAction, advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
@@ -1152,6 +1152,25 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // the mutable working roster, so passing `roster` itself as the baseline
       // would alias in-place mutations and defeat the manifest validator.
       const resolverBefore = structuredClone(roster);
+      // Keep the pre-action modifier identities. A resolver can create a new
+      // timed effect; only rows that existed at this action's start consume
+      // the acting applier's clock after the resolver has used the old state.
+      const preActionTimedEffectRows = new WeakSet();
+      for (const unit of roster) {
+        const effectsField = Object.getOwnPropertyDescriptor(unit, 'effects');
+        if (!effectsField || !Object.prototype.hasOwnProperty.call(effectsField, 'value')
+            || !Array.isArray(effectsField.value)) continue;
+        const lengthField = Object.getOwnPropertyDescriptor(effectsField.value, 'length');
+        if (!lengthField || !Object.prototype.hasOwnProperty.call(lengthField, 'value')
+            || !Number.isSafeInteger(lengthField.value) || lengthField.value < 0) continue;
+        for (let index = 0; index < lengthField.value; index += 1) {
+          const slot = Object.getOwnPropertyDescriptor(effectsField.value, String(index));
+          if (slot && Object.prototype.hasOwnProperty.call(slot, 'value')
+              && slot.value && typeof slot.value === 'object' && !Array.isArray(slot.value)) {
+            preActionTimedEffectRows.add(slot.value);
+          }
+        }
+      }
       const output = resolver({
         state: roster,
         action: structuredClone(action),
@@ -1168,6 +1187,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         throw new TypeError(`native resolver for ${action.skill.name} must return { afterState, uncertainty, mutations }`);
       }
       validateResolverMutation(resolverBefore, output.afterState, output, action, token);
+      // Match the attack resolver's source-action clock at the post-action
+      // boundary. Restrict it to pre-existing rows so an effect granted by
+      // this non-attack action is not consumed by its own casting action.
+      const expiredSourceEffects = advanceApplierAction(output.afterState, actor.id, {
+        eligibleEffectRows: preActionTimedEffectRows
+      });
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
       // Resolver outputs are detached simulation records, not Engine-branded
@@ -1209,7 +1234,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             Number(link.actionsRemaining) > 0 && String(link.protectorId) === protectorId));
         if (hasPendingAegis) lifecycleUncertainty.push(`aegis_protector_revival_reactivation_unresolved:${protectorId}`);
       }
-      result = { ...output, uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
+      result = { ...output, expiredSourceEffects,
+        uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
       return finish(output.afterState, action, result, token, uncertainty, rosterInput, publicEventProjector, context, lifecycleUncertainty);
