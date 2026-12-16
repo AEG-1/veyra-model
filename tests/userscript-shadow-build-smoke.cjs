@@ -734,7 +734,7 @@ async function runScenario({
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
   assert.equal(installed.getStatus().shadowAvailable, true);
-  assert.deepEqual(installed.getStatus().matchmaking, {
+  assert.deepEqual({ ...installed.getStatus().matchmaking }, {
     status: 'adapter_unavailable',
     adapterAvailable: false,
     enabled: false,
