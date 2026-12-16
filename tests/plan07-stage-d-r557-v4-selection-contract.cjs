@@ -338,6 +338,85 @@ const blockedSummary = lineageSummary.policyDispositions.find(row => row.policyK
 assert.equal(blockedSummary.disposition, 'NOT_QUALIFIED');
 assert.equal(blockedSummary.blocker.code, 'SELFPLAY_WPR_TRAINING_RECEIPTS_INSUFFICIENT');
 
+// The separately versioned preselection gate must reconcile all six cells and
+// both preregistered policies per cell. Only actual, receipt-bound >=12-cluster
+// policies are eligible; blocked and unrun policies remain explicit.
+const preselectionGate = selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, shortlist, runtime
+);
+assert.equal(preselectionGate.schema, 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1');
+assert.equal(preselectionGate.status, 'passed_with_explicit_policy_dispositions');
+assert.equal(preselectionGate.protocolVersion, 'r557.4');
+assert.equal(preselectionGate.trainingRootCount, 20);
+assert.equal(preselectionGate.minimumIndependentSourceClustersPerPolicy, 12);
+assert.equal(preselectionGate.cellCount, 6);
+assert.equal(preselectionGate.policyDispositionCount, 12);
+assert.equal(preselectionGate.readyPolicyCount, 1);
+assert.equal(preselectionGate.notQualifiedPolicyCount, 1);
+assert.equal(preselectionGate.notRunPolicyCount, 10);
+assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingClusterCount, 12);
+assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingRootIdentities.length, 12);
+assert.equal(preselectionGate.selectionPartitionRead, false);
+assert.equal(preselectionGate.selectionRootsGenerated, false);
+assert.equal(preselectionGate.attemptReserved, false);
+assert.equal(preselectionGate.calibrationPartitionRead, false);
+assert.equal(preselectionGate.finalTestPartitionRead, false);
+assert.equal(preselectionGate.modelQualification, 'not_qualified');
+assert.equal(preselectionGate.gateSha256, runtime.Learning.digest((({ gateSha256, ...core }) => core)(preselectionGate)));
+
+// A declared cell cannot drop one policy disposition or substitute a partial
+// root/cluster lineage, even if the synthetic fixture still contains a model.
+const incompleteGateShortlist = structuredClone(shortlist);
+incompleteGateShortlist.cellSummaries.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.pop();
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, incompleteGateShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CELL_BINDING_MISMATCH');
+
+const underFloorGateShortlist = structuredClone(shortlist);
+const underFloorGatePolicy = underFloorGateShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === lineagePolicyKey);
+underFloorGatePolicy.trainingClusterCount = 11;
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, underFloorGateShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
+
+const wrongClusterMapShortlist = structuredClone(shortlist);
+const wrongClusterMapPolicy = wrongClusterMapShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === lineagePolicyKey);
+wrongClusterMapPolicy.trainingRootIdentities[0].cluster = 'forged-cluster-not-in-manifest';
+wrongClusterMapPolicy.trainingRootIdentitiesSha256 = runtime.Learning.digest(
+  wrongClusterMapPolicy.trainingRootIdentities
+);
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongClusterMapShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
+
+const missingBlockedReasonShortlist = structuredClone(shortlist);
+const missingBlockedReason = missingBlockedReasonShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === blockedPolicyKey);
+missingBlockedReason.reasonCode = '';
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, missingBlockedReasonShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_BLOCKED_DISPOSITION_INVALID');
+
+// Plan construction binds the exact gate digest before the selector records
+// model-selection seed IDs. A malformed gate cannot survive plan validation.
+const frozenPlan = selectionRunner.buildSelectionPlan(shortlistTraining, lock, runtime);
+assert.equal(frozenPlan.preselectionGate.gateSha256, preselectionGate.gateSha256);
+assert.equal(frozenPlan.preselectionGate.selectionRootsGenerated, false);
+assert.equal(frozenPlan.preselectionGate.selectionPartitionRead, false);
+const tamperedGatePlan = structuredClone(frozenPlan);
+tamperedGatePlan.preselectionGate.selectionRootsGenerated = true;
+assert.throws(() => selectionRunner.validateSelectionPlan(
+  tamperedGatePlan, shortlistTraining, lock, runtime
+), error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
+
 assert.equal(selectionRunner.PLAN_SCHEMA || 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1',
   'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1');
 assert.throws(() => selectionRunner.validateSelectionSeedInventory({
