@@ -73,6 +73,9 @@ const ROOT_GENERATOR_CONFIG_V4 = Object.freeze({
   })
 });
 const ROOT_GENERATOR_CONFIG_V4_SHA256 = Learning.digest(ROOT_GENERATOR_CONFIG_V4);
+const R557_V4_TRAINING_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1';
+const R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1';
+const R557_V4_PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1';
 const ROOT_GENERATOR_CONFIGS = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: ROOT_GENERATOR_CONFIG,
   [ROOT_GENERATOR_VERSION_V2]: ROOT_GENERATOR_CONFIG_V2,
@@ -264,6 +267,152 @@ function getSeedManifest(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
 }
 function getSeedManifestSha256(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   return getPinnedSeedManifestState(rootGeneratorVersion).sha256;
+}
+function validateR557V4PreselectionGate(gate) {
+  if (!gate || typeof gate !== 'object' || Array.isArray(gate)) {
+    fail('R557.4 model-selection inventory requires a passed preselection gate',
+      'R557_PRESELECTION_GATE_REQUIRED');
+  }
+  const core = { ...gate };
+  delete core.gateSha256;
+  const dispositions = Array.isArray(gate.cells)
+    ? gate.cells.flatMap(cell => Array.isArray(cell?.policyDispositions)
+      ? cell.policyDispositions : [])
+    : [];
+  const counts = dispositions.reduce((result, row) => {
+    if (row.disposition === 'READY_FOR_MODEL_SELECTION') result.ready += 1;
+    else if (row.disposition === 'NOT_QUALIFIED') result.notQualified += 1;
+    else if (row.disposition === 'NOT_RUN') result.notRun += 1;
+    else result.invalid += 1;
+    return result;
+  }, { ready: 0, notQualified: 0, notRun: 0, invalid: 0 });
+  const validGateSha = typeof gate.gateSha256 === 'string'
+    && /^[a-f0-9]{64}$/i.test(gate.gateSha256);
+  if (gate.schema !== R557_V4_PRESELECTION_GATE_SCHEMA
+      || gate.status !== 'passed_with_explicit_policy_dispositions'
+      || gate.protocolVersion !== ROOT_GENERATOR_VERSION_V4
+      || gate.trainingRootCount !== ROOT_GENERATOR_CONFIG_V4.splitAllocation.training
+      || gate.minimumIndependentSourceClustersPerPolicy !== 12
+      || gate.cellCount !== 6 || !Array.isArray(gate.cells) || gate.cells.length !== 6
+      || gate.policyDispositionCount !== 12 || dispositions.length !== 12
+      || dispositions.some(row => !row || typeof row.policyKey !== 'string'
+        || !row.policyKey.trim() || typeof row.policyRole !== 'string' || !row.policyRole.trim())
+      || counts.invalid !== 0 || counts.ready < 1
+      || gate.readyPolicyCount !== counts.ready
+      || gate.notQualifiedPolicyCount !== counts.notQualified
+      || gate.notRunPolicyCount !== counts.notRun
+      || gate.selectionPartitionRead !== false || gate.selectionRootsGenerated !== false
+      || gate.attemptReserved !== false || gate.calibrationPartitionRead !== false
+      || gate.finalTestPartitionRead !== false || gate.modelQualification !== 'not_qualified'
+      || new Set(gate.cells.map(cell => cell?.cellKey)).size !== 6
+      || gate.cells.some(cell => !cell || !Array.isArray(cell.policyDispositions)
+        || cell.policyDispositions.length !== 2)
+      || !validGateSha || Learning.digest(core) !== gate.gateSha256.toLowerCase()) {
+    fail('R557.4 model-selection inventory requires the intact passed 20-root/two-policy preselection gate',
+      'R557_PRESELECTION_GATE_INVALID');
+  }
+  return gate;
+}
+function validateV4SeedRows(rows, splitPartition, label, expectedCount) {
+  if (!Array.isArray(rows) || rows.length !== expectedCount) {
+    fail(label + ' does not contain its exact pinned row count', 'R557_SEED_PARTITION_INVENTORY_INVALID');
+  }
+  const ids = new Set();
+  const values = new Set();
+  const result = rows.map((row, index) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== 'seed|seedId|splitPartition'
+        || typeof row.seedId !== 'string' || !row.seedId.trim()
+        || !Number.isSafeInteger(row.seed) || row.seed < 1 || row.seed > 0xffffffff
+        || row.splitPartition !== splitPartition
+        || ids.has(row.seedId) || values.has(row.seed)) {
+      fail(label + ' contains a malformed, duplicated or wrong-partition row at index ' + index,
+        'R557_SEED_PARTITION_INVENTORY_INVALID');
+    }
+    ids.add(row.seedId);
+    values.add(row.seed);
+    return { seedId: row.seedId, seed: row.seed, splitPartition: row.splitPartition };
+  });
+  return freeze(result);
+}
+function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the training-only inventory API is reserved for the R557.4 split protocol',
+      'R557_TRAINING_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  const pinned = SEED_MANIFESTS[version];
+  const trainingCount = ROOT_GENERATOR_CONFIG_V4.splitAllocation.training;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality',
+      'R557_SEED_MANIFEST_INVALID');
+  }
+  // R557.4 fixes the training partition as the first 20 entries. This API
+  // returns only that prefix; the complete manifest is consulted solely for
+  // its opaque source digest, and no later partition row reaches the caller.
+  const seeds = validateV4SeedRows(
+    pinned.seeds.slice(0, trainingCount), 'training',
+    'R557.4 training-only seed inventory', trainingCount
+  );
+  return freeze({
+    schema: R557_V4_TRAINING_SEED_INVENTORY_SCHEMA,
+    rootGeneratorId: pinned.rootGeneratorId,
+    rootGeneratorVersion: pinned.rootGeneratorVersion,
+    simulatorVersion: pinned.simulatorVersion,
+    seedProtocol: pinned.seedProtocol,
+    splitProtocol: pinned.splitProtocol,
+    splitPartitionScope: 'training',
+    seedManifestSha256: getSeedManifestSha256(version),
+    seeds
+  });
+}
+function getModelSelectionSeedInventory(
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4,
+  preselectionGate
+) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the model-selection-only inventory API is reserved for the R557.4 split protocol',
+      'R557_MODEL_SELECTION_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  validateR557V4PreselectionGate(preselectionGate);
+  const pinned = SEED_MANIFESTS[version];
+  const config = ROOT_GENERATOR_CONFIG_V4;
+  const seedManifestSha256 = getSeedManifestSha256(version);
+  if (preselectionGate.rootGeneratorId !== pinned.rootGeneratorId
+      || preselectionGate.rootGeneratorVersion !== pinned.rootGeneratorVersion
+      || preselectionGate.seedManifestSha256 !== seedManifestSha256) {
+    fail('R557.4 preselection gate is bound to a different pinned seed source',
+      'R557_PRESELECTION_GATE_SOURCE_MISMATCH');
+  }
+  const training = getTrainingSeedInventory(version).seeds;
+  const selectionOffset = config.splitAllocation.training;
+  const selectionCount = config.splitAllocation.model_selection;
+  // The selection projection is unavailable until the gate above has passed.
+  // It reads only the next 12 rows; calibration and final-test rows remain
+  // outside this API and are never returned to model selection.
+  const selection = validateV4SeedRows(
+    pinned.seeds.slice(selectionOffset, selectionOffset + selectionCount),
+    'model_selection', 'R557.4 model-selection seed inventory', selectionCount
+  );
+  const trainingIds = new Set(training.map(row => row.seedId));
+  const trainingValues = new Set(training.map(row => row.seed));
+  if (selection.some(row => trainingIds.has(row.seedId) || trainingValues.has(row.seed))) {
+    fail('R557.4 model-selection and training seed inventories overlap',
+      'R557_SEED_PARTITION_OVERLAP');
+  }
+  return freeze({
+    schema: R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA,
+    rootGeneratorId: pinned.rootGeneratorId,
+    rootGeneratorVersion: pinned.rootGeneratorVersion,
+    simulatorVersion: pinned.simulatorVersion,
+    seedProtocol: pinned.seedProtocol,
+    splitProtocol: pinned.splitProtocol,
+    splitPartitionScope: 'model_selection',
+    seedManifestSha256,
+    preselectionGateSha256: preselectionGate.gateSha256,
+    seeds: selection
+  });
 }
 function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   const id = nonempty(seedId,'seedId');
@@ -631,6 +780,7 @@ module.exports=Object.freeze({
   ROOT_GENERATOR_CONFIG_V4,ROOT_GENERATOR_CONFIG_V4_SHA256,
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
+  getTrainingSeedInventory,getModelSelectionSeedInventory,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt

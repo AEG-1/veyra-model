@@ -13,13 +13,17 @@ require('../training/wpr/engine_selfplay_wpr_population.js');
 const trainingRunner = require('../scripts/run_stage_d_training.js');
 const selectionRunner = require('../scripts/run_stage_d_model_selection.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const manifest = require('../data/plan07_simulator_root_seed_manifest_r557_v4.json');
 const rootSource = require('../training/pipeline/engine_simulator_root_source.js');
 const lock = trainingRunner.createTrainingRunLock(api);
 const runtime = selectionRunner.loadModules();
+const trainingSeedInventory = rootSource.getTrainingSeedInventory('r557.4');
+assert.equal(trainingSeedInventory.schema,
+  'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1');
+assert.equal(trainingSeedInventory.splitPartitionScope, 'training');
+assert.equal(trainingSeedInventory.seeds.length, 20);
+assert.ok(trainingSeedInventory.seeds.every(row => row.splitPartition === 'training'));
 
-const trainingSeedRows = manifest.seeds
-  .filter(row => row.splitPartition === 'training')
+const trainingSeedRows = trainingSeedInventory.seeds
   .slice()
   .sort((left, right) => left.seedId.localeCompare(right.seedId));
 assert.equal(trainingSeedRows.length, 20);
@@ -109,6 +113,8 @@ const rootClusterManifest = Object.assign({}, rootManifestCore, {
 });
 const receiptCore = {
   schema: 'veyra.plan07.stage_d.training_run.r557_v4.v1',
+  sourceCommit: 'a'.repeat(40),
+  runnerSourceSha256: lock.sourceSha256['scripts/run_stage_d_training.js'],
   runScope: 'r557_v4_training_partition_only',
   qualificationEligible: false,
   finalTestAccessed: false,
@@ -139,11 +145,7 @@ const rootInventory = selectionRunner.validateTrainingRootManifest(training, loc
 assert.equal(rootInventory.trainingClusters.length, 20);
 assert.equal(rootInventory.rootsByCell.size, 6);
 assert.ok([...rootInventory.rootsByCell.values()].every(roots => roots.size === 20));
-const selectedSeeds = selectionRunner.validateSelectionSeedInventory(manifest, lock, runtime);
-assert.equal(selectedSeeds.length, 12);
-assert.ok(selectedSeeds.every(row => row.splitPartition === 'model_selection'));
-assert.ok(selectedSeeds.every(row => !lock.r557.trainingSeedIds.includes(row.seedId)));
-assert.equal(rootSource.getSeedManifestSha256('r557.4'), lock.r557.seedManifestSha256);
+assert.equal(trainingSeedInventory.seedManifestSha256, lock.r557.seedManifestSha256);
 
 // The preselection floor is enforced against actual receipt-backed training
 // rows, not the declared 20-root manifest size or the model's generic 5-root
@@ -338,12 +340,223 @@ const blockedSummary = lineageSummary.policyDispositions.find(row => row.policyK
 assert.equal(blockedSummary.disposition, 'NOT_QUALIFIED');
 assert.equal(blockedSummary.blocker.code, 'SELFPLAY_WPR_TRAINING_RECEIPTS_INSUFFICIENT');
 
+// The separately versioned preselection gate must reconcile all six cells and
+// both preregistered policies per cell. Only actual, receipt-bound >=12-cluster
+// policies are eligible; blocked and unrun policies remain explicit.
+assert.equal(shortlistTraining.runnerSourceSha256,
+  lock.sourceSha256['scripts/run_stage_d_training.js']);
+const preselectionGate = selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, shortlist, runtime
+);
+assert.equal(preselectionGate.schema, 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1');
+assert.equal(preselectionGate.status, 'passed_with_explicit_policy_dispositions');
+assert.equal(preselectionGate.protocolVersion, 'r557.4');
+assert.equal(preselectionGate.trainingRootCount, 20);
+assert.equal(preselectionGate.minimumIndependentSourceClustersPerPolicy, 12);
+assert.equal(preselectionGate.cellCount, 6);
+assert.equal(preselectionGate.policyDispositionCount, 12);
+assert.equal(preselectionGate.readyPolicyCount, 1);
+assert.equal(preselectionGate.notQualifiedPolicyCount, 1);
+assert.equal(preselectionGate.notRunPolicyCount, 10);
+assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingClusterCount, 12);
+assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingRootIdentities.length, 12);
+assert.equal(preselectionGate.selectionPartitionRead, false);
+assert.equal(preselectionGate.selectionRootsGenerated, false);
+assert.equal(preselectionGate.attemptReserved, false);
+assert.equal(preselectionGate.calibrationPartitionRead, false);
+assert.equal(preselectionGate.finalTestPartitionRead, false);
+assert.equal(preselectionGate.modelQualification, 'not_qualified');
+assert.equal(preselectionGate.gateSha256, runtime.Learning.digest((({ gateSha256, ...core }) => core)(preselectionGate)));
+
+const selectionInventory = rootSource.getModelSelectionSeedInventory('r557.4', preselectionGate);
+assert.equal(selectionInventory.schema,
+  'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1');
+assert.equal(selectionInventory.splitPartitionScope, 'model_selection');
+assert.equal(selectionInventory.seedManifestSha256, lock.r557.seedManifestSha256);
+assert.equal(selectionInventory.preselectionGateSha256, preselectionGate.gateSha256);
+assert.equal(selectionInventory.seeds.length, 12);
+assert.ok(selectionInventory.seeds.every(row => row.splitPartition === 'model_selection'));
+const selectedSeeds = selectionRunner.validateSelectionSeedInventory(selectionInventory, lock, runtime);
+assert.equal(selectedSeeds.length, 12);
+assert.ok(selectedSeeds.every(row => !lock.r557.trainingSeedIds.includes(row.seedId)));
+
+const malformedInventoryGate = structuredClone(preselectionGate);
+malformedInventoryGate.gateSha256 = '0'.repeat(64);
+assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', malformedInventoryGate),
+  error => error.code === 'R557_PRESELECTION_GATE_INVALID');
+
+// A declared cell cannot drop one policy disposition or substitute a partial
+// root/cluster lineage, even if the synthetic fixture still contains a model.
+const incompleteGateShortlist = structuredClone(shortlist);
+incompleteGateShortlist.cellSummaries.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.pop();
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, incompleteGateShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CELL_BINDING_MISMATCH');
+
+const underFloorGateShortlist = structuredClone(shortlist);
+const underFloorGatePolicy = underFloorGateShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === lineagePolicyKey);
+underFloorGatePolicy.trainingClusterCount = 11;
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, underFloorGateShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
+
+const wrongCandidateDescriptorShortlist = structuredClone(shortlist);
+const wrongCandidateDescriptorGroup = wrongCandidateDescriptorShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+wrongCandidateDescriptorGroup.candidates[0].descriptor.featureNamesSha256 =
+  runtime.Learning.digest('forged feature names identity');
+wrongCandidateDescriptorGroup.descriptor.candidateSetSha256 = runtime.Learning.digest(
+  wrongCandidateDescriptorGroup.candidates.map(candidate => candidate.descriptor)
+);
+const wrongCandidateGroupCore = { ...wrongCandidateDescriptorGroup.descriptor };
+delete wrongCandidateGroupCore.groupSha256;
+wrongCandidateDescriptorGroup.descriptor.groupSha256 = runtime.Learning.digest(wrongCandidateGroupCore);
+wrongCandidateDescriptorShortlist.candidateManifestSha256 = runtime.Learning.digest(
+  wrongCandidateDescriptorShortlist.candidateGroups
+    .map(group => group.descriptor)
+);
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongCandidateDescriptorShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
+
+const wrongBaselineFlagShortlist = structuredClone(shortlist);
+const wrongBaselineGroup = wrongBaselineFlagShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+wrongBaselineGroup.candidates[0].descriptor.baselineCandidate =
+  !wrongBaselineGroup.candidates[0].descriptor.baselineCandidate;
+const wrongBaselineDescriptorCore = { ...wrongBaselineGroup.candidates[0].descriptor };
+delete wrongBaselineDescriptorCore.candidateSha256;
+wrongBaselineGroup.candidates[0].descriptor.candidateSha256 =
+  runtime.Learning.digest(wrongBaselineDescriptorCore);
+wrongBaselineGroup.descriptor.candidateSetSha256 = runtime.Learning.digest(
+  wrongBaselineGroup.candidates.map(candidate => candidate.descriptor)
+);
+wrongBaselineGroup.descriptor.candidates = wrongBaselineGroup.candidates.map(candidate => candidate.descriptor);
+const wrongBaselineGroupCore = { ...wrongBaselineGroup.descriptor };
+delete wrongBaselineGroupCore.groupSha256;
+wrongBaselineGroup.descriptor.groupSha256 = runtime.Learning.digest(wrongBaselineGroupCore);
+wrongBaselineFlagShortlist.candidateManifestSha256 = runtime.Learning.digest(
+  wrongBaselineFlagShortlist.candidateGroups.map(group => group.descriptor)
+);
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongBaselineFlagShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_BASELINE_FLAG_MISMATCH');
+
+const mismatchedCandidateModelShortlist = structuredClone(shortlist);
+const mismatchedCandidateModelGroup = mismatchedCandidateModelShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+mismatchedCandidateModelGroup.candidates[0].model.coefficients[0] += 0.5;
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, mismatchedCandidateModelShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+
+const forgedCandidateManifestShortlist = structuredClone(shortlist);
+forgedCandidateManifestShortlist.candidateManifestSha256 =
+  runtime.Learning.digest('forged candidate manifest');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, forgedCandidateManifestShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_MANIFEST_DIGEST_MISMATCH');
+
+const wrongClusterMapShortlist = structuredClone(shortlist);
+const wrongClusterMapPolicy = wrongClusterMapShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === lineagePolicyKey);
+wrongClusterMapPolicy.trainingRootIdentities[0].cluster = 'forged-cluster-not-in-manifest';
+wrongClusterMapPolicy.trainingRootIdentitiesSha256 = runtime.Learning.digest(
+  wrongClusterMapPolicy.trainingRootIdentities
+);
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongClusterMapShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_ROOT_CLUSTER_MAP_MISMATCH');
+
+const wrongRunnerSourceReceipt = structuredClone(shortlistTraining);
+wrongRunnerSourceReceipt.runnerSourceSha256 = runtime.Learning.digest('different training runner');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  wrongRunnerSourceReceipt, lock, shortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_TRAINING_RUNNER_SOURCE_MISMATCH');
+
+const missingBlockedReasonShortlist = structuredClone(shortlist);
+const missingBlockedReason = missingBlockedReasonShortlist.cellSummaries
+  .find(row => row.cellKey === lineageCellKey).policyDispositions
+  .find(row => row.policyKey === blockedPolicyKey);
+missingBlockedReason.reasonCode = '';
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, missingBlockedReasonShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_BLOCKED_DISPOSITION_INVALID');
+
+// Instrument RootSource so a regression to the full-manifest API fails. The
+// successful plan must request the 20-row training projection first and the
+// 12-row model-selection projection only with its passed, digest-bound gate.
+function instrumentRootSource(reads) {
+  const instrumented = Object.create(rootSource);
+  Object.defineProperties(instrumented, {
+    getTrainingSeedInventory: {
+      value: (...args) => {
+        reads.push('training-only');
+        return rootSource.getTrainingSeedInventory(...args);
+      }
+    },
+    getModelSelectionSeedInventory: {
+      value: (...args) => {
+        reads.push('model-selection-after-gate');
+        return rootSource.getModelSelectionSeedInventory(...args);
+      }
+    },
+    getSeedManifest: {
+      value: () => {
+        reads.push('full-manifest');
+        throw new Error('R557.4 selection planning must not call the full seed-manifest API');
+      }
+    }
+  });
+  return instrumented;
+}
+const planReads = [];
+const instrumentedRuntime = Object.assign({}, runtime, {
+  RootSource: instrumentRootSource(planReads)
+});
+const frozenPlan = selectionRunner.buildSelectionPlan(shortlistTraining, lock, instrumentedRuntime);
+assert.deepEqual(planReads, ['training-only', 'model-selection-after-gate']);
+
+// A receipt-bound but wrong runner identity fails the preselection gate after
+// the training-only read. It must never request the model-selection inventory.
+const wrongRunnerTrainingCore = Object.assign({}, shortlistTraining, {
+  runnerSourceSha256: runtime.Learning.digest('different training runner source')
+});
+delete wrongRunnerTrainingCore.receiptSha256;
+const wrongRunnerTraining = Object.assign({}, wrongRunnerTrainingCore, {
+  receiptSha256: runtime.Learning.digest(wrongRunnerTrainingCore)
+});
+const rejectedPlanReads = [];
+const rejectedRuntime = Object.assign({}, runtime, {
+  RootSource: instrumentRootSource(rejectedPlanReads)
+});
+assert.throws(() => selectionRunner.buildSelectionPlan(wrongRunnerTraining, lock, rejectedRuntime),
+  error => error.code === 'R494_PRESELECTION_GATE_TRAINING_RUNNER_SOURCE_MISMATCH');
+assert.deepEqual(rejectedPlanReads, ['training-only']);
+assert.equal(frozenPlan.preselectionGate.gateSha256, preselectionGate.gateSha256);
+assert.equal(frozenPlan.preselectionGate.selectionRootsGenerated, false);
+assert.equal(frozenPlan.preselectionGate.selectionPartitionRead, false);
+const tamperedGatePlan = structuredClone(frozenPlan);
+tamperedGatePlan.preselectionGate.selectionRootsGenerated = true;
+assert.throws(() => selectionRunner.validateSelectionPlan(
+  tamperedGatePlan, shortlistTraining, lock, runtime
+), error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
+
 assert.equal(selectionRunner.PLAN_SCHEMA || 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1',
   'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1');
 assert.throws(() => selectionRunner.validateSelectionSeedInventory({
-  ...manifest,
-  seeds: manifest.seeds.filter(row => row.splitPartition !== 'training')
-}, lock, runtime), /seed inventory|partition counts|manifest/i);
+  ...selectionInventory,
+  seeds: selectionInventory.seeds.slice(1)
+}, lock, runtime), error => error.code === 'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
 assert.equal(selectionRunner.ATTEMPT_SCHEMA,
   'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1');
 assert.equal(selectionRunner.RECEIPT_SCHEMA,
