@@ -238,6 +238,17 @@ jobs:
           test -s "$SOURCE_ROOT/scripts/run_stage_d_model_selection.js"
           test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"
           test -s "$SOURCE_ROOT/scripts/test-groups.js"
+
+          # The headless runtime is a generated artifact, not a tracked source
+          # file. Build it inside the immutable R557 source snapshot so the
+          # calibration runner cannot accidentally execute a post-training
+          # runtime from current main.
+          cd "$SOURCE_ROOT"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/refresh-source-manifests.js
+          npm run build:refresh
+          npm run build:verify
+          test -s "$SOURCE_ROOT/dist/veyra-headless-runtime-r508.cjs"
           echo "source_root=$SOURCE_ROOT" >> "$GITHUB_OUTPUT"
 
       - name: Reject an existing R495 tag or global attempt artifact (tri-state)
