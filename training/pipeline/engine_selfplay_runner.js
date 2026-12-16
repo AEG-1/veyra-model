@@ -1252,8 +1252,17 @@ function generateActionValueRows({
         });
       }
       if (actions.length === 0) {
-        const error = new Error('no action has complete, independently verified terminal outcomes across every paired scenario');
-        error.code = 'ACTION_ORACLE_NO_SCOREABLE_CANDIDATES';
+        const everyEnumeratedCandidateExcludedForUnknownOutcome =
+          firstDecision.rankedActions.length > 0
+          && excludedCandidateOutcomes.length === firstDecision.rankedActions.length
+          && rootTerminalAudit.rejectedCount === 0
+          && rootTerminalAudit.unresolvedCount > 0;
+        const error = new Error(everyEnumeratedCandidateExcludedForUnknownOutcome
+          ? 'every enumerated action has an unresolved terminal outcome; no candidate label can be emitted'
+          : 'no action has complete, independently verified terminal outcomes across every paired scenario');
+        error.code = everyEnumeratedCandidateExcludedForUnknownOutcome
+          ? 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+          : 'ACTION_ORACLE_NO_SCOREABLE_CANDIDATES';
         throw error;
       }
       const candidateOutcomesComplete = actions.every(action =>
