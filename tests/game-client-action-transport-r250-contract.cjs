@@ -8713,8 +8713,13 @@ async function main() {
       }
     }), error => {
       incompleteLegalSetError = error;
-      return error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
-        && error.runtimeSkillCount === 1
+      assert.equal(error?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'unexpected earlier transport failure: ' + JSON.stringify({
+          code: error?.code,
+          message: error?.message,
+          details: error?.details
+        }));
+      return error.runtimeSkillCount === 1
         && Array.isArray(error.unresolvedSkillNames)
         && error.unresolvedSkillNames.includes('Revive')
         && error.emptySetHasExplicitExclusions === false;
