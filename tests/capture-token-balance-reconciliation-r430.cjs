@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const CaptureObservationAdapter = require('../research/capture/capture_observation_adapter.js');
 const CaptureTickReconciler = require('../research/capture/capture_tick_reconciler.js');
 
-function manifest(matchId = 'token-match') {
+function manifest(matchId = '7001') {
   return {
     s: 'matches',
     d: {
@@ -23,7 +23,7 @@ function manifest(matchId = 'token-match') {
   };
 }
 
-function rawSnapshot(kind, timestamp, lastLogId, tokens, matchId = 'token-match') {
+function rawSnapshot(kind, timestamp, lastLogId, tokens, matchId = '7001') {
   const allyPlayers = {
     '1': { key: 'ally:1', username: 'Alpha', hp: 100, tokens: tokens.alpha },
     '2': { key: 'ally:2', username: 'Bravo', hp: 100, tokens: tokens.bravo }
@@ -57,7 +57,7 @@ function action(logId, actorKey, actorSide, skillName, cost, kind = 'attack') {
   return {
     s: 'logs',
     d: {
-      matchId: 'token-match',
+      matchId: '7001',
       id: logId,
       t: 100 + logId * 50,
       kind,
@@ -75,7 +75,7 @@ function action(logId, actorKey, actorSide, skillName, cost, kind = 'attack') {
 
 function build(records) {
   const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247(records, {
-    matchId: 'token-match'
+    matchId: '7001'
   });
   return { bundle, ledger: CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle) };
 }
