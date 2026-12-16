@@ -929,7 +929,7 @@ assert.deepEqual(repeatedPoison.coverage.unmodeledMechanics.map(row => [
 // overwritten by a speculative poisonTurns patch.
 const partialPoisonRoster = structuredClone(roster);
 partialPoisonRoster[1].poisoned = true;
-partialPoisonRoster[1].sourceFieldStates.poisoned = 'present';
+partialPoisonRoster[1].sourceFieldStates.poisoned = 'boolean_true';
 const partialPoison = buildLiveMechanicsHypothesisSet({
   ...input, currentRoster: partialPoisonRoster, eventEvidence: poisonEvidence
 });
