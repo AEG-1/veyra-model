@@ -578,6 +578,58 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'oversized sidecar rejection must precede any combatant mutation');
   }
 
+  // Bound the outer caller-owned combatant reflection before any
+  // per-key descriptor read, independently of the nested 22-key sidecar cap.
+  {
+    const actor = makeNativeCombatant('native-mechanic-oversized-combatant-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-oversized-combatant-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const beforeActor = structuredClone(actor);
+    let ownKeysCalls = 0;
+    let descriptorReads = 0;
+    const oversizedActor = new Proxy(actor, {
+      ownKeys(target) {
+        ownKeysCalls += 1;
+        return [
+          ...Reflect.ownKeys(target),
+          ...Array.from({ length: 129 }, (_, index) => 'native-extra-key-' + index)
+        ];
+      },
+      getOwnPropertyDescriptor(target, key) {
+        descriptorReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => nativeTransition([oversizedActor, defender], action, {
+      rng: new api.triggers.RandomStream(55823),
+      eventKey: 'native-mechanic-oversized-combatant'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'roster' && error.reason === 'too_many_members',
+    'an oversized outer combatant ownKeys result must fail at the Native boundary');
+    assert.equal(ownKeysCalls, 1, 'the outer combatant key list must be captured once');
+    assert.equal(descriptorReads, 0,
+      'oversized outer combatant keys must be rejected before any descriptor trap');
+    assert.deepEqual(actor, beforeActor,
+      'outer reflection rejection must precede participant mutation');
+  }
+
+  // Plain and null-prototype combatant records remain supported by the
+  // bounded field-only descriptor projection.
+  {
+    const actor = Object.assign(
+      Object.create(null),
+      makeNativeCombatant('native-mechanic-null-prototype-attacker', 'ally')
+    );
+    const defender = makeNativeCombatant('native-mechanic-null-prototype-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55824),
+      eventKey: 'native-mechanic-null-prototype'
+    });
+    assert.equal(result.events.length, 1,
+      'a null-prototype combatant with own mechanic data must remain admissible');
+  }
+
   {
     const actor = makeNativeCombatant('native-mechanic-incoherent-burn-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-incoherent-burn-defender', 'enemy');
