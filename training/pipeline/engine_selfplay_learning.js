@@ -320,7 +320,9 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
       uninformativePairComparisonCount
     }),
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,
+    incompleteCandidateOutcomeRowCount,excludedCandidateOutcomeCount,
+    globalOptimalActionLabels,candidateSetQualificationEligible,
     trainerOptions,rankingTrainerOptions,modelSha256:digest(modelCore)});
 }
 function validateActionValueRankingTrainerOptions(value) {
@@ -364,10 +366,18 @@ function validateActionValueModel(model) {
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
       || !model.candidateSetScopeCounts || typeof model.candidateSetScopeCounts !== 'object'
       || !Number.isInteger(model.incompleteCandidateSetRowCount) || model.incompleteCandidateSetRowCount < 0
+      || !Number.isInteger(model.incompleteCandidateOutcomeRowCount) || model.incompleteCandidateOutcomeRowCount < 0
+      || !Number.isInteger(model.excludedCandidateOutcomeCount) || model.excludedCandidateOutcomeCount < 0
       || typeof model.globalOptimalActionLabels !== 'boolean'
       || typeof model.candidateSetQualificationEligible !== 'boolean'
-      || model.globalOptimalActionLabels !== (model.incompleteCandidateSetRowCount === 0)
-      || model.candidateSetQualificationEligible !== (model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels)) {
+      || model.globalOptimalActionLabels !== (
+        model.incompleteCandidateSetRowCount === 0
+        && model.incompleteCandidateOutcomeRowCount === 0
+        && model.excludedCandidateOutcomeCount === 0
+      )
+      || model.candidateSetQualificationEligible !== (
+        model.candidateSetMode === 'complete_catalog_only' && model.globalOptimalActionLabels
+      )) {
     fail('action-value model candidate-set qualification metadata is invalid','SELFPLAY_MODEL_CANDIDATE_SET_METADATA_INVALID');
   }
   if(typeof model.policyVersion!=='string'||!model.policyVersion||typeof model.continuationPolicyId!=='string'||!model.continuationPolicyId
