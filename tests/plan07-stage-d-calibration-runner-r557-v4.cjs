@@ -107,7 +107,12 @@ assert.deepEqual({
   version: validatedProvider.version,
   configSha256: validatedProvider.configSha256,
   sourceSha256: validatedProvider.sourceSha256
-}, lockedProviderIdentity, 'matching registered provider identity must be admitted');
+}, {
+  id: lockedProviderIdentity.id,
+  version: lockedProviderIdentity.version,
+  configSha256: lockedProviderIdentity.configSha256,
+  sourceSha256: lockedProviderIdentity.sourceSha256
+}, 'matching registered provider identity must be admitted');
 for (const [field, value] of Object.entries({
   id: 'unregistered-provider',
   version: 'tampered-version',
