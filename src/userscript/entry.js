@@ -82,16 +82,6 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
-  function installVersionRank(value) {
-    if (typeof value !== 'string') return null;
-    const match = /^0\.0\.0-r([0-9]+)-shadow$/.exec(value);
-    if (!match) return null;
-    const rank = Number(match[1]);
-    return Number.isSafeInteger(rank) ? rank : null;
-  }
-
-  const CURRENT_INSTALL_RANK = installVersionRank(INSTALL_VERSION);
-
   function removeInstallMarkers(installed) {
     for (const key of INSTALL_MARKER_KEYS) {
       try {
@@ -100,12 +90,11 @@
             && descriptor.value === installed) {
           delete root[key];
         }
-      } catch (_) { /* best-effort removal; an inaccessible marker keeps upgrades fail-closed */ }
+      } catch (_) { /* best-effort cleanup; a retained marker keeps duplicate installs blocked */ }
     }
   }
 
   function registerInstallMarkers(installed) {
-    const registered = [];
     try {
       // Never overwrite a marker that appeared after the startup preflight.
       for (const key of INSTALL_MARKER_KEYS) {
@@ -118,7 +107,6 @@
           enumerable: false,
           writable: false
         });
-        registered.push(key);
       }
       return true;
     } catch (_) {
@@ -127,87 +115,22 @@
     }
   }
 
-  // Retire only a controller whose own-data destroy method is available.
-  // Unknown/future versions and accessor-backed markers fail closed; never
-  // invoke a page getter or replace a controller that we cannot stop safely.
-  function prepareInstallSlot() {
-    const existing = [];
-    for (const key of INSTALL_MARKER_KEYS) {
-      let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(root, key);
-      } catch (_) {
-        return false;
-      }
-      if (!descriptor) continue;
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return false;
-      const previous = descriptor.value;
-      if (!previous || (typeof previous !== 'object' && typeof previous !== 'function')) return false;
-      const row = existing.find(candidate => candidate.value === previous);
-      if (row) row.keys.push(key);
-      else existing.push({ value: previous, keys: [key] });
-    }
-    if (existing.length === 0) return true;
-
-    for (const row of existing) {
-      let versionDescriptor;
-      try {
-        versionDescriptor = Object.getOwnPropertyDescriptor(row.value, 'version');
-      } catch (_) {
-        return false;
-      }
-      if (versionDescriptor) {
-        if (!Object.prototype.hasOwnProperty.call(versionDescriptor, 'value')) return false;
-        const versionRank = installVersionRank(versionDescriptor.value);
-        if (versionRank === null || versionRank >= CURRENT_INSTALL_RANK) return false;
-      } else if (row.keys.some(key => key !== VERSIONED_INSTALL_KEY)) {
-        // The stable marker is a versioned contract. An unknown stable marker
-        // cannot be safely classified as an older VEYRA installation.
-        return false;
-      }
-
-      let destroyDescriptor;
-      try {
-        destroyDescriptor = Object.getOwnPropertyDescriptor(row.value, 'destroy');
-      } catch (_) {
-        return false;
-      }
-      if (!destroyDescriptor
-          || !Object.prototype.hasOwnProperty.call(destroyDescriptor, 'value')
-          || typeof destroyDescriptor.value !== 'function'
-          || typeof reflectApplyImpl !== 'function') {
-        return false;
-      }
-      try {
-        reflectApplyImpl(destroyDescriptor.value, row.value, []);
-      } catch (_) {
-        return false;
-      }
-      // The retiring controller must release every marker that named it.
-      // A failed/partial teardown blocks the replacement rather than allowing
-      // two pollers or panels to coexist in one page realm.
-      for (const key of INSTALL_MARKER_KEYS) {
-        let descriptor;
-        try {
-          descriptor = Object.getOwnPropertyDescriptor(root, key);
-        } catch (_) {
-          return false;
-        }
-        if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || descriptor.value === row.value)) return false;
-      }
-    }
+  // A page global is not an authenticated lifecycle capability. Do not call
+  // methods on any previous marker, even when it advertises a lower version.
+  // Re-execution in the same page realm is idempotent; normal userscript
+  // upgrades take effect on navigation, which creates a fresh realm.
+  function hasInstallMarker() {
     for (const key of INSTALL_MARKER_KEYS) {
       try {
-        if (Object.getOwnPropertyDescriptor(root, key)) return false;
+        if (Object.getOwnPropertyDescriptor(root, key)) return true;
       } catch (_) {
-        return false;
+        return true;
       }
     }
-    return true;
+    return false;
   }
 
-  if (!prepareInstallSlot()) return;
+  if (hasInstallMarker()) return;
 
   const doc = root.document;
   if (!doc || !doc.body || typeof doc.createElement !== 'function') return;

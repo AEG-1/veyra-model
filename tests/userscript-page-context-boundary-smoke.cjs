@@ -1115,6 +1115,8 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
   assert.equal(visibleText.includes('PRIVATE_PANEL_DESTROY_FAILURE'), false);
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'a controller is not exposed when its duplicate-install handle could not be registered');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    'a partial stable singleton is removed when alias registration fails');
   assert.equal(testState.hostStopCalls, 1,
     'registration failure attempts Stop even when the host teardown reports an error');
   assert.equal(testState.panelDestroyCalls, 1,
@@ -1138,18 +1140,11 @@ exerciseInstallSentinelRegistrationFailureRollsBack();
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 
-function exerciseUserscriptUpgradeRetiresPriorController() {
-  for (const fixture of [
-    {
-      label: 'legacy version-specific R508 marker',
-      key: '__VEYRA_SHADOW_CONTROLLER_R508__',
-      version: null
-    },
-    {
-      label: 'older stable singleton version',
-      key: '__VEYRA_SHADOW_CONTROLLER__',
-      version: '0.0.0-r507-shadow'
-    }
+
+function exerciseLegacyInstallMarkerBlocksDuplicateRuntime() {
+  for (const marker of [
+    '__VEYRA_SHADOW_CONTROLLER_R508__',
+    '__VEYRA_SHADOW_CONTROLLER__'
   ]) {
     const body = new Element('body');
     const documentRef = { body, createElement: tag => new Element(tag) };
@@ -1158,96 +1153,134 @@ function exerciseUserscriptUpgradeRetiresPriorController() {
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL, URLSearchParams, TextEncoder, AbortController,
       performance: { now: () => 1000 },
-      fetch: async () => { throw new Error('upgrade fixture must not issue a state GET'); },
+      fetch: async () => { throw new Error('duplicate-install fixture must not issue a state GET'); },
       setInterval: () => 1, clearInterval: () => {},
       setTimeout: () => 1, clearTimeout: () => {},
-      __VEYRA_UPGRADE_COUNTS: { retired: 0 }
+      __VEYRA_UPGRADE_COUNTS: { destroyGetter: 0 }
     };
     const context = vm.createContext(sandbox);
-    const versionField = fixture.version == null
-      ? ''
-      : 'version: ' + JSON.stringify(fixture.version) + ',';
-    const oldControllerSource = [
-      'const prior = Object.freeze({',
-      '  ' + versionField,
-      '  destroy() {',
-      '    globalThis.__VEYRA_UPGRADE_COUNTS.retired += 1;',
-      '    delete globalThis[' + JSON.stringify(fixture.key) + '];',
-      '    return true;',
+    vm.runInContext([
+      'const prior = {};',
+      'Object.defineProperty(prior, "destroy", {',
+      '  get() {',
+      '    globalThis.__VEYRA_UPGRADE_COUNTS.destroyGetter += 1;',
+      '    throw new Error("page-owned prior destroy getter must not execute");',
       '  }',
       '});',
-      'Object.defineProperty(globalThis, ' + JSON.stringify(fixture.key) + ', {',
+      'Object.defineProperty(globalThis, ' + JSON.stringify(marker) + ', {',
       '  value: prior, configurable: true, enumerable: false, writable: false',
       '});'
-    ].join('\n');
-    vm.runInContext(oldControllerSource, context);
+    ].join('\\n'), context);
+    const previous = context[marker];
     vm.runInContext(bundle, context, { timeout: 30000 });
-    const installed = context.__VEYRA_SHADOW_CONTROLLER__;
-    assert.ok(installed, fixture.label + ': the stable singleton is registered');
-    assert.equal(installed, context.__VEYRA_SHADOW_CONTROLLER_R508__,
-      fixture.label + ': the compatibility alias references the same controller');
-    assert.equal(installed.version, '0.0.0-r508-shadow',
-      fixture.label + ': the installed build advertises its exact lifecycle version');
-    assert.equal(context.__VEYRA_UPGRADE_COUNTS.retired, 1,
-      fixture.label + ': the prior controller is stopped exactly once before mounting');
-    assert.equal(body.children.length, 1,
-      fixture.label + ': one panel is mounted after the prior controller is retired');
-
-    vm.runInContext(bundle, context, { timeout: 30000 });
-    assert.equal(body.children.length, 1,
-      fixture.label + ': re-executing the same build does not mount a duplicate panel');
-    assert.equal(context.__VEYRA_UPGRADE_COUNTS.retired, 1,
-      fixture.label + ': duplicate execution does not retire the current controller');
-
-    assert.equal(installed.destroy(), true,
-      fixture.label + ': current controller teardown succeeds');
+    assert.equal(context.__VEYRA_UPGRADE_COUNTS.destroyGetter, 0,
+      marker + ': duplicate detection never reads or calls a page-owned destroy property');
+    assert.strictEqual(context[marker], previous,
+      marker + ': the existing controller marker is preserved untouched');
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
-      fixture.label + ': teardown removes the stable singleton marker');
-    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
-      fixture.label + ': teardown removes the compatibility marker');
+      marker + ': a second runtime is not mounted beside the previous controller');
     assert.equal(body.children.length, 0,
-      fixture.label + ': teardown leaves no mounted panel');
+      marker + ': the blocked duplicate does not create a second panel or poller');
   }
 }
-exerciseUserscriptUpgradeRetiresPriorController();
+exerciseLegacyInstallMarkerBlocksDuplicateRuntime();
 
-function exerciseUserscriptUpgradeFailsClosedOnUnsafePriorController() {
+function exerciseStableSingletonIsIdempotentAndReleasable() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
-  const sandbox = {
+  const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL, URLSearchParams, TextEncoder, AbortController,
     performance: { now: () => 1000 },
-    fetch: async () => { throw new Error('unsafe upgrade fixture must not issue a state GET'); },
+    fetch: async () => { throw new Error('singleton fixture must not issue a state GET'); },
     setInterval: () => 1, clearInterval: () => {},
-    setTimeout: () => 1, clearTimeout: () => {},
-    __VEYRA_UPGRADE_COUNTS: { destroyGetter: 0 }
-  };
-  const context = vm.createContext(sandbox);
-  vm.runInContext([
-    'const prior = {};',
-    'Object.defineProperty(prior, "destroy", {',
-    '  get() {',
-    '    globalThis.__VEYRA_UPGRADE_COUNTS.destroyGetter += 1;',
-    '    throw new Error("prior destroy getter must not execute");',
-    '  }',
-    '});',
-    'Object.defineProperty(globalThis, "__VEYRA_SHADOW_CONTROLLER_R508__", {',
-    '  value: prior, configurable: true, enumerable: false, writable: false',
-    '});'
-  ].join('\n'), context);
+    setTimeout: () => 1, clearTimeout: () => {}
+  });
   vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(context.__VEYRA_UPGRADE_COUNTS.destroyGetter, 0,
-    'an accessor-backed old destroy method is never invoked');
-  assert.equal(body.children.length, 0,
-    'an old controller that cannot be safely stopped blocks the new mount');
-  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
-    'the unretired prior controller marker remains untouched');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER__;
+  assert.ok(installed, 'the stable marker is registered for the active controller');
+  assert.strictEqual(installed, context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'the stable marker and R508 compatibility alias identify the same controller');
+  assert.equal(installed.version, '0.0.0-r508-shadow',
+    'the controller exposes its install version');
+  assert.equal(body.children.length, 1);
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.strictEqual(context.__VEYRA_SHADOW_CONTROLLER__, installed,
+    're-evaluating the same artifact preserves its existing controller');
+  assert.equal(body.children.length, 1,
+    're-evaluating the artifact cannot create a second panel or poller');
+
+  assert.equal(installed.destroy(), true, 'explicit teardown succeeds');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
-    'the new stable marker is not registered after an unsafe retirement');
+    'teardown releases the stable singleton');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'teardown releases the version-specific compatibility alias');
+  assert.equal(body.children.length, 0);
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER__,
+    'a clean explicit teardown permits a later deliberate installation');
+  assert.equal(body.children.length, 1);
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__.destroy(), true);
 }
-exerciseUserscriptUpgradeFailsClosedOnUnsafePriorController();
+exerciseStableSingletonIsIdempotentAndReleasable();
+
+function exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm() {
+  function createPage() {
+    const body = new Element('body');
+    const documentRef = { body, createElement: tag => new Element(tag) };
+    const context = vm.createContext({
+      document: documentRef,
+      location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+      URL, URLSearchParams, TextEncoder, AbortController,
+      performance: { now: () => 1000 },
+      fetch: async () => { throw new Error('upgrade fixture must not issue a state GET'); },
+      setInterval: () => 1, clearInterval: () => {},
+      setTimeout: () => 1, clearTimeout: () => {}
+    });
+    return { body, context };
+  }
+
+  const oldPage = createPage();
+  vm.runInContext(bundle, oldPage.context, { timeout: 30000 });
+  assert.equal(oldPage.context.__VEYRA_SHADOW_CONTROLLER__?.version, '0.0.0-r508-shadow',
+    'the original artifact installs in its own page realm');
+
+  // A userscript source update is observed on a new document navigation.
+  // Use a future version marker/label to model the next published artifact;
+  // the new page has a fresh global and cannot inherit the retired realm's
+  // in-memory panel, timer or host references.
+  const nextBundle = replaceOnceForUpgrade(
+    bundle,
+    "const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R508__';",
+    "const VERSIONED_INSTALL_KEY = '__VEYRA_SHADOW_CONTROLLER_R509__';"
+  ).replace(
+    "const INSTALL_VERSION = '0.0.0-r508-shadow';",
+    "const INSTALL_VERSION = '0.0.0-r509-shadow';"
+  );
+  const newPage = createPage();
+  vm.runInContext(nextBundle, newPage.context, { timeout: 30000 });
+  const upgraded = newPage.context.__VEYRA_SHADOW_CONTROLLER__;
+  assert.ok(upgraded, 'the new artifact installs after navigation');
+  assert.equal(upgraded.version, '0.0.0-r509-shadow',
+    'the new page exposes the new install version');
+  assert.strictEqual(upgraded, newPage.context.__VEYRA_SHADOW_CONTROLLER_R509__,
+    'the new artifact publishes its own compatibility alias');
+  assert.equal(newPage.context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'the fresh realm does not retain the previous version alias');
+  assert.equal(newPage.body.children.length, 1,
+    'the upgraded artifact mounts exactly one panel in the new realm');
+  upgraded.destroy();
+  oldPage.context.__VEYRA_SHADOW_CONTROLLER__?.destroy();
+}
+function replaceOnceForUpgrade(source, needle, replacement) {
+  const index = source.indexOf(needle);
+  assert.notEqual(index, -1, 'the simulated release marker must exist');
+  return source.slice(0, index) + replacement + source.slice(index + needle.length);
+}
+exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
 
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length
