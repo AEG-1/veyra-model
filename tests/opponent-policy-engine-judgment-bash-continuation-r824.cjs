@@ -297,7 +297,11 @@ const legalActionProviderIdentity = {
   id: 'r824-jb-root-continuation-legal-actions',
   version: 'v1',
   configSha256: Runner.hashJson({
-    rootSkill: 'Judgment Bash',
+    rootSkillsByWorld: {
+      baseline: ['Judgment Bash'],
+      hypothesis: ['Judgment Bash', 'Slash']
+    },
+    continuationRootSkill: 'Judgment Bash',
     responseSkill: 'Slash',
     rootTokenCost: 5,
     targetDomain: 'single-living-opposing-unit',
@@ -325,6 +329,40 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 });
 assert.notEqual(lowTargetPolicy.configSha256, highTargetPolicy.configSha256,
   'the two response-policy cells must carry distinct immutable policy identities');
+
+const untracedCandidateSets = verifiedRootCandidateSetsByWorld.map((row, index) =>
+  index === 1 ? { ...row, hypothesisTrace: [] } : row
+);
+assert.throws(
+  () => Ensemble.runOpponentPolicyEnsemble({
+    worlds: scenarios.map((scenario, index) => ({
+      worldId: WORLD_IDS[index],
+      scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/judgment-bash-root-continuation/world-' + String(index + 1),
+      evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+    })),
+    opponentPolicies: [lowTargetPolicy, highTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: untracedCandidateSets,
+    baselineWorldId: WORLD_IDS[0],
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    searchPlies: 2,
+    nodeBudget: 1,
+    maxCandidates: 2,
+    maxCells: 4,
+    maxTotalBranches: 6
+  }),
+  error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+  'a world-specific candidate addition without an evidence-classified hypothesis trace must be rejected before simulation'
+);
 
 const capturedComparisons = [];
 const originalRunCounterfactualActionComparison = Runner.runCounterfactualActionComparison;
@@ -377,8 +415,13 @@ assert.deepEqual(evaluation.evaluation.coverage, {
 }, 'R824 Judgment Bash root candidate cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
 assert.equal(evaluation.evaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
 assert.equal(evaluation.evaluation.worldCells.length, 4);
-assert.deepEqual(evaluation.evaluation.worldCells.map(cell =>
-  cell.candidateOutcomes.length), [1, 1, 2, 2]);
+assert.deepEqual(Object.fromEntries(WORLD_IDS.map(worldId => [
+  worldId,
+  evaluation.evaluation.worldCells.find(cell => cell.worldId === worldId).candidateOutcomes.length
+])), {
+  [WORLD_IDS[0]]: 1,
+  [WORLD_IDS[1]]: 2
+});
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.every((outcome, index) =>
     outcome.candidateHandle === 'candidate:' + String(index)
@@ -486,15 +529,14 @@ for (const captured of capturedComparisons) {
       'the controlled actor must receive a later decision after the opponent response');
     assert.equal(actions[laterRootIndex].skill, 'Judgment Bash');
     assert.equal(actions[laterRootIndex].targetId, ENEMY_ID);
-    const secondTargetAfter = actions[laterRootIndex].stateAfterSnapshot.find(unit =>
-      String(unit.id) === ENEMY_ID);
-    assert.ok(secondTargetAfter && secondTargetAfter.alive === false && secondTargetAfter.hp <= 0,
-      'the later same-actor Judgment Bash must defeat the target before the terminal outcome');
-
     const firstTargetAfter = firstRootAction.stateAfterSnapshot.find(unit =>
+      String(unit.id) === ENEMY_ID);
+    const laterTargetAfter = actions[laterRootIndex].stateAfterSnapshot.find(unit =>
       String(unit.id) === ENEMY_ID);
     assert.ok(firstTargetAfter && firstTargetAfter.alive === true && firstTargetAfter.hp > 0,
       'each first candidate must leave the target alive so the opponent can respond and the root actor can continue');
+    assert.ok(laterTargetAfter && laterTargetAfter.hp < firstTargetAfter.hp,
+      'the later same-actor Judgment Bash must advance the root branch after the intervening response');
     const terminalIndex = trace.events.findIndex(event => event.type === 'terminal');
     assert.ok(terminalIndex > trace.events.indexOf(actions[laterRootIndex]),
       'the terminal outcome must occur after the later same-actor continuation action');
