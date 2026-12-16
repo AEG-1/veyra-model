@@ -729,6 +729,7 @@ function applySupportTargetPreference(profile, input, selected) {
     throw error;
   }
   const byRef = new Map();
+  const publicByRef = new Map();
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('support triage requires unique structural observation references');
@@ -736,6 +737,9 @@ function applySupportTargetPreference(profile, input, selected) {
       throw error;
     }
     byRef.set(unit.ref, unit);
+    if (unit.side === 'self') {
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+    }
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
@@ -756,7 +760,7 @@ function applySupportTargetPreference(profile, input, selected) {
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
     const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
     const target = byRef.get(targetRef);
-    const health = target?.public;
+    const health = publicByRef.get(targetRef);
     const hp = health?.hp;
     const maxHP = health?.maxHP;
     if (!handleMatch || !handleBoundToCurrentSet
@@ -784,11 +788,10 @@ function applySupportTargetPreference(profile, input, selected) {
     || left.index - right.index);
   return ranked[0].candidate;
 }
-// Revive consumes allied public state just as attack targeting consumes
-// opponent public state. Detach the exact scalar fields through own data
-// descriptors so accessors, inherited values and throwing proxies cannot
-// execute caller code or masquerade as known recipient health.
-function snapshotReviveTargetPublicState(unit) {
+// Native support targeting consumes allied public state. Detach the exact
+// scalar fields through own data descriptors so accessors, inherited values
+// and throwing proxies cannot execute caller code or masquerade as known HP.
+function snapshotSupportRecipientPublicState(unit) {
   let wrapperDescriptor;
   try {
     wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
@@ -848,7 +851,7 @@ function applyReviveTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotReviveTargetPublicState(unit));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
     }
   }
 
