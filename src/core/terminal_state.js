@@ -5,10 +5,164 @@
  * Evaluate explicit match termination and elimination without imposing a turn cap.
  * This is a terminal predicate, not a turn scheduler or a full-match runner.
  */
-function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = null, explicitDraw = false } = {}) {
+const TERMINAL_INPUT_ERRORS = new WeakSet();
+
+function terminalInputError(message, code, field) {
+  const error = new TypeError(message);
+  error.code = code;
+  if (field) error.field = field;
+  TERMINAL_INPUT_ERRORS.add(error);
+  return error;
+}
+
+function readTerminalOwnData(record, fields, { code, context, optional = [] } = {}) {
+  if (!record || typeof record !== 'object') {
+    throw terminalInputError(`${context} must be a plain own-data record`, code);
+  }
+
+  try {
+    if (Array.isArray(record)) {
+      throw terminalInputError(`${context} must be a plain own-data record`, code);
+    }
+    const prototype = Object.getPrototypeOf(record);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw terminalInputError(`${context} must not inherit terminal fields`, code);
+    }
+    const values = Object.create(null);
+    for (const field of fields) {
+      const descriptor = Object.getOwnPropertyDescriptor(record, field);
+      if (!descriptor) {
+        if (optional.includes(field)) continue;
+        values[field] = undefined;
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+        throw terminalInputError(`${context}.${field} must be an enumerable own data property`, code, field);
+      }
+      values[field] = descriptor.value;
+    }
+    return values;
+  } catch (error) {
+    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
+    throw terminalInputError(`${context} own-data inspection failed`, code);
+  }
+}
+
+function snapshotTerminalCombatants(combatants) {
+  let isArray;
+  try {
+    isArray = Array.isArray(combatants);
+  } catch (_error) {
+    throw terminalInputError(
+      'combatants array own-data inspection failed',
+      'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+    );
+  }
+  if (!isArray) return null;
+
+  let length;
+  try {
+    const prototype = Object.getPrototypeOf(combatants);
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(combatants, 'length');
+    length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      ? lengthDescriptor.value : null;
+    if (prototype !== Array.prototype || !Number.isSafeInteger(length) || length > 100) {
+      throw terminalInputError(
+        'combatants must be a dense ordinary array of at most 100 rows',
+        'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+      );
+    }
+    if (length < 1) {
+      throw terminalInputError(
+        'combatants must be a nonempty array when matchEnded is false',
+        'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+      );
+    }
+  } catch (error) {
+    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
+    throw terminalInputError(
+      'combatants array own-data inspection failed',
+      'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
+    );
+  }
+
+  const snapshots = [];
+  for (let index = 0; index < length; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(combatants, String(index));
+    } catch (_error) {
+      throw terminalInputError(
+        `combatants[${index}] own-data inspection failed`,
+        'ENGINE_TERMINAL_ROSTER_INPUT_INVALID',
+        String(index)
+      );
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value') || slot.enumerable !== true) {
+      throw terminalInputError(
+        `combatants[${index}] must be a dense own-data slot`,
+        'ENGINE_TERMINAL_ROSTER_INPUT_INVALID',
+        String(index)
+      );
+    }
+    const unit = slot.value;
+    if (!unit || typeof unit !== 'object') {
+      snapshots.push(unit);
+      continue;
+    }
+    snapshots.push(readTerminalOwnData(unit,
+      ['side', 'alive', 'hp', 'slotVacant'], {
+        code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        context: `combatants[${index}]`,
+        optional: ['slotVacant']
+      }));
+  }
+  return snapshots;
+}
+
+/**
+ * Evaluate explicit match termination and elimination without imposing a turn cap.
+ * This is a terminal predicate, not a turn scheduler or a full-match runner.
+ *
+ * The evaluator consumes only enumerable own-data fields. Terminal attribution
+ * must not execute accessors or inherit side/HP/terminal flags from caller objects.
+ */
+function evaluateTerminalState(input = {}) {
+  const captured = readTerminalOwnData(input,
+    ['combatants', 'matchEnded', 'winnerSide', 'explicitDraw'], {
+      code: 'ENGINE_TERMINAL_INPUT_INVALID',
+      context: 'terminal input',
+      optional: ['combatants', 'matchEnded', 'winnerSide', 'explicitDraw']
+    });
+  const matchEnded = captured.matchEnded === undefined ? false : captured.matchEnded;
+  const winnerSide = captured.winnerSide === undefined ? null : captured.winnerSide;
+  const explicitDraw = captured.explicitDraw === undefined ? false : captured.explicitDraw;
+
+  if (typeof matchEnded !== 'boolean') {
+    throw terminalInputError(
+      'matchEnded must be boolean when supplied',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'matchEnded'
+    );
+  }
+  if (typeof explicitDraw !== 'boolean') {
+    throw terminalInputError(
+      'explicitDraw must be boolean when supplied',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'explicitDraw'
+    );
+  }
+  if (winnerSide !== null && winnerSide !== ''
+      && winnerSide !== 'ally' && winnerSide !== 'enemy') {
+    throw terminalInputError(
+      'winnerSide must be ally, enemy, null, or empty',
+      'ENGINE_TERMINAL_INPUT_INVALID',
+      'winnerSide'
+    );
+  }
+
   if (matchEnded === true) {
     const knownWinner = winnerSide === 'ally' || winnerSide === 'enemy';
-    if (winnerSide != null && winnerSide !== '' && !knownWinner) throw new TypeError('winnerSide must be ally, enemy, null, or empty');
     if (explicitDraw === true && knownWinner) throw new TypeError('A confirmed draw cannot also have a winning side');
     return {
       terminal: true,
@@ -18,6 +172,8 @@ function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = nu
       outcomeKnown: knownWinner || explicitDraw === true
     };
   }
+
+  const combatants = snapshotTerminalCombatants(captured.combatants);
   if (!Array.isArray(combatants) || combatants.length === 0) {
     throw new TypeError('combatants must be a nonempty array when matchEnded is false');
   }
@@ -72,6 +228,5 @@ function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = nu
     aliveBySide
   };
 }
-
 module.exports = { evaluateTerminalState };
 
