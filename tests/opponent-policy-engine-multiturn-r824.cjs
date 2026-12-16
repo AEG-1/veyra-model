@@ -3321,11 +3321,12 @@ if (r381StrategicDecision.chosenAction) {
 
 // R382/R383 are also exercised through the full multi-turn producer. The
 // current source capture exposes team effect summaries but no source-bound
-// numeric stunTurns counter, so this Engine-only synthetic status must not be
-// promoted into the actor-observable input. Keep status unknown in this stack
-// integration; direct selector contracts separately exercise explicit typed,
-// absent, malformed, accessor-backed and inherited-only input fixtures.
-// All cells still use the same verified own root candidates.
+// numeric stunTurns counter. Engine combatants initialize stunTurns to zero,
+// so this stack fixture covers the no-active-Stun baseline only; that default
+// is not evidence that the source observed an explicit zero. Direct selector
+// contracts separately cover absent, malformed, accessor-backed, inherited,
+// non-enumerable and explicit own-data status inputs. All cells still use the
+// same verified own root candidates.
 const r382Worlds = r381Worlds.map(world => ({
   ...world,
   scenario: {
