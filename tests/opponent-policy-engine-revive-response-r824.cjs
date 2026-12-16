@@ -633,6 +633,11 @@ for (const cell of evaluation.evaluation.worldCells) {
   }
 }
 
+assert.ok(/^[0-9a-f]{64}$/.test(runner.terminalUtilityEvaluatorSourceSha256),
+  'the maintained R173 runner must expose a real terminal-utility source digest');
+assert.ok(evaluation.evaluation.worldCells.every(cell =>
+  cell.utilityEvaluatorIdentity.sourceSha256 === runner.terminalUtilityEvaluatorSourceSha256
+), 'every real R824 ensemble cell must carry the maintained terminal-utility source digest');
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
@@ -640,6 +645,9 @@ assert.equal(receipts.length, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+assert.ok(receipts.every(receipt =>
+  receipt.utilityEvaluatorIdentity.sourceSha256 === runner.terminalUtilityEvaluatorSourceSha256
+), 'simulator-issued continuation receipts must preserve the exact terminal-utility source identity');
 
 // R376 only applies its historical Taunt target preference when the
 // current public counter is own, enumerable, numeric and nonnegative.
