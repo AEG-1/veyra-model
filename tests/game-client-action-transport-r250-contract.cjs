@@ -1985,6 +1985,47 @@ async function main() {
   assert.equal(normalizedMismatchedMe.decision.canSubmitServerRequest, false);
   assert.equal(normalizedMismatchedMe.decision.requestBlockReason, 'account_identity_mismatch');
   assert.match(normalizedMismatchedMe.decision.requestBlockMessage, /does not match the page account/);
+  // R244 must preserve identity types at both edges of the same-response
+  // viewer binding. The existing string/string fixture above is the textual
+  // positive control; verify the JSON-number pair and mixed-type rejection.
+  const normalizedNumericIdentityPayload = battlePayload();
+  normalizedNumericIdentityPayload.me.user_id = 4401;
+  normalizedNumericIdentityPayload.turn.user_id = 4401;
+  normalizedNumericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+  const normalizeNumericIdentityState = payload =>
+    gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
+  const normalizedNumericIdentity = normalizeNumericIdentityState(normalizedNumericIdentityPayload);
+  assert.equal(normalizedNumericIdentity.decision.meUserIdMatchesPageUserId, true);
+  assert.equal(normalizedNumericIdentity.decision.isViewerTurn, true);
+  assert.equal(normalizedNumericIdentity.decision.canSubmitServerRequest, true);
+
+  const mixedTypeMeIdentityPayload = structuredClone(normalizedNumericIdentityPayload);
+  mixedTypeMeIdentityPayload.me.user_id = '4401';
+  const normalizedMixedTypeMeIdentity = normalizeNumericIdentityState(mixedTypeMeIdentityPayload);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true,
+    'the numeric turn owner still exactly matches the numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.me.userId, '4401',
+    'the normalized string ID remains available for non-authoritative metadata');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'a text-identical string me.user_id must not bind to a numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
+  const reversedMixedTypeMeIdentityPayload = battlePayload();
+  reversedMixedTypeMeIdentityPayload.me.user_id = 4401;
+  reversedMixedTypeMeIdentityPayload.turn.user_id = '4401';
+  reversedMixedTypeMeIdentityPayload.teams.ally.players_by_num['1'].user_id = '4401';
+  const normalizedReversedMixedTypeMeIdentity =
+    gameClientState.normalizeGameClientBattleState(reversedMixedTypeMeIdentityPayload,
+      { ...actorOptions, pageUserId: '4401' });
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.me.userId, '4401',
+    'numeric source IDs continue to normalize for display/metadata');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'the inverse number/string mismatch is rejected by the raw identity binding');
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {
@@ -5459,26 +5500,28 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const SYNTHETIC_MECHANIC_STATE_TAGS = Object.freeze({
-      chaosMarks: 'number_zero',
-      stunTurns: 'number_zero',
-      burnTurns: 'number_zero',
-      burnDamagePenaltyActive: 'boolean_false',
-      burnActionPending: 'boolean_false'
-    });
-    const withSyntheticMechanicState = unit => ({
+    const strategyRoster = bridge.roster.map(unit => ({
       ...unit,
-      sourceFieldStates: { ...(unit.sourceFieldStates || {}), ...SYNTHETIC_MECHANIC_STATE_TAGS },
+      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      // Explicit test-only mechanic inputs satisfy the maintained
+      // deterministic forecast contract; these neutral values are not
+      // source observations or a R509 evidence claim.
       chaosMarks: 0,
       stunTurns: 0,
       burnTurns: 0,
       burnDamagePenaltyActive: false,
-      burnActionPending: false
-    });
-    const strategyRoster = bridge.roster.map(unit => ({
-      ...withSyntheticMechanicState(unit),
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      burnActionPending: false,
+      // Keep the optional R244 knownness sidecar consistent with these
+      // explicitly synthetic test inputs. This does not create source evidence.
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5514,11 +5557,6 @@ async function main() {
     assert.equal(rankedHeal.every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
-    assert.equal(strategyRoster.every(unit => Object.entries(SYNTHETIC_MECHANIC_STATE_TAGS).every(
-      ([field, tag]) => Object.hasOwn(unit, field)
-        && unit.sourceFieldStates?.[field] === tag
-        && unit[field] === (tag === 'number_zero' ? 0 : false)
-    )), true, 'the scoreable sibling fixture carries explicit typed synthetic mechanic state and matching tags');
     assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
       'the test proves abstention even when an independently legal sibling action is scoreable');
     assert.equal(mixedDecision.selectionBlockers.length, 5);
@@ -5578,9 +5616,25 @@ async function main() {
     assert.deepEqual(evidenceOnlyDisposition.envelopeRejections, []);
 
     const evidenceOnlyStrategyRoster = evidenceOnlyRoster.map(unit => ({
-      ...withSyntheticMechanicState(unit),
+      ...unit,
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      // Keep every independent status input known in this evidence-only
+      // variant as well; the only intentionally unresolved outcome is Heal's
+      // missing source multiplier evidence.
+      chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      sourceFieldStates: {
+        ...(unit.sourceFieldStates || {}),
+        chaosMarks: 'number_zero',
+        stunTurns: 'number_zero',
+        burnTurns: 'number_zero',
+        burnDamagePenaltyActive: 'boolean_false',
+        burnActionPending: 'boolean_false'
+      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5635,9 +5689,10 @@ async function main() {
         // channels. Supply the same test-only deterministic mechanics inputs
         // used by the direct chooser assertion; they are not source evidence.
         input.roster = input.roster.map(unit => ({
-          ...withSyntheticMechanicState(unit),
+          ...unit,
           shield: Number.isFinite(unit.shield) ? unit.shield : 0,
           resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+          chaosMarks: 0,
           attackCore: 100,
           attackEquipment: 0,
           petAttackContribution: 0,
