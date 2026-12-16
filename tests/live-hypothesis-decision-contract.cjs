@@ -810,6 +810,95 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'verified_current_viewer_provider');
 }
 
+// Candidates created or materially changed by a mechanics hypothesis
+// are outputs of a conditional world, not observed live legal actions. Keep
+// current-viewer provider provenance while explicitly marking their inferred
+// candidate origin and the exact assumption classes that produced them.
+{
+  const [slash, powerSlash] = legalActions;
+  const hypothesisTargetSlash = {
+    ...slash,
+    actionId: 'slash-hypothesis-recipient',
+    targetId: 'recipient'
+  };
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const addsHypothesisTarget = worldIndex === 1;
+      const actions = addsHypothesisTarget
+        ? [slash, powerSlash, hypothesisTargetSlash]
+        : [slash, powerSlash];
+      return {
+        legalActions: actions,
+        complete: true,
+        metadata: {
+          skillDispositionReport: [{
+            skillName: 'Slash',
+            status: 'legal_candidates',
+            reasonCode: null,
+            legalActionCount: addsHypothesisTarget ? 2 : 1,
+            targetCoverage: {
+              evaluatedUnitIds: ['enemy', 'recipient'],
+              eligibleUnitIds: addsHypothesisTarget ? ['enemy', 'recipient'] : ['enemy'],
+              excludedUnits: addsHypothesisTarget ? [] : [{
+                unitId: 'recipient',
+                reasonCode: 'target_not_eligible_in_baseline_mechanics',
+                reason: 'the recipient is eligible only in the selected mechanics world'
+              }]
+            }
+          }, {
+            skillName: 'Power Slash',
+            status: 'legal_candidates',
+            reasonCode: null,
+            legalActionCount: 1,
+            targetCoverage: {
+              evaluatedUnitIds: ['enemy'],
+              eligibleUnitIds: ['enemy'],
+              excludedUnits: []
+            }
+          }]
+        }
+      };
+    },
+    scoreScenario({ legalActions: candidates }) {
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: 0.7 - index * 0.1
+        }))
+      };
+    }
+  });
+  const generatedRow = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(hypothesisTargetSlash));
+  assert.ok(generatedRow, 'a per-world candidate remains in the union even when absent from baseline');
+  assert.equal(generatedRow.availability.presentWorldCount, 1);
+  assert.deepEqual(generatedRow.availabilityByWorld.map(row => row.status),
+    ['not_available', 'available', 'not_available']);
+  const generatedDisposition = generatedRow.availabilityByWorld[1].candidateDisposition;
+  assert.equal(generatedDisposition.candidateOrigin, 'hypothesis_generated_candidate');
+  assert.equal(generatedDisposition.candidateDerivedFromHypothesis, true);
+  assert.equal(generatedDisposition.legalityStatus, 'conditional_inferred_hypothesis_candidate');
+  assert.equal(generatedDisposition.mechanicsWorldBasis, 'hypothesis_world');
+  assert.deepEqual(generatedDisposition.hypothesisEvidenceClasses,
+    [...new Set(set.scenarios[1].hypothesisTrace.map(row => row.evidenceClass))].sort());
+  assert.equal(generatedDisposition.providerDispositionStatus,
+    'current_viewer_provider_returned_candidate');
+
+  const baselineDisposition = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash))
+    .availabilityByWorld[1].candidateDisposition;
+  assert.equal(baselineDisposition.candidateOrigin, 'baseline_current_viewer_candidate');
+  assert.equal(baselineDisposition.candidateDerivedFromHypothesis, false);
+  assert.equal(baselineDisposition.legalityStatus, 'verified_current_viewer_provider');
+  assert.equal(baselineDisposition.mechanicsWorldBasis, 'hypothesis_world');
+  assert.ok(baselineDisposition.hypothesisEvidenceClasses.length > 0);
+  assert.equal(ranking.probabilitiesAssigned, false);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+}
+
 // A complete Native candidate set may contain zero actions in one mechanics
 // world. Preserve that as a real per-world availability result; it must not
 // be rejected as malformed inventory or treated as free candidate coverage.
