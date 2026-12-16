@@ -183,7 +183,7 @@ function makeFixtures(values = plannerUtilities, referenceValues = referenceUtil
           utility: referenceValues[cellIndex][candidateIndex],
           finalStateSha256,
           trajectorySha256,
-          tacticalRiskScore: riskScores[cellIndex] + candidateIndex * 0.01,
+          tacticalRiskScore: Math.min(1, riskScores[cellIndex] + candidateIndex * 0.01),
           criticalFailure: cellIndex === 0 && candidateIndex === 0
         });
       }
