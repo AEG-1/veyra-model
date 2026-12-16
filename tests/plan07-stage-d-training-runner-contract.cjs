@@ -13,12 +13,34 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not bypass exact preregistration or known-subset qualification dispositions');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
   'the test-only cell runner must not be a module export');
 assert.equal(Runner.runTrainingRun instanceof Function, true,
   'the production execution entry remains the validated runTrainingRun path');
+
+// The published training receipt is hashed after the same JSON round-trip
+// that removes optional undefined object properties from the artifact.
+// Its digest must therefore reproduce with both the producer and selector's
+// maintained Learning digest after parsing the immutable JSON.
+{
+  const receiptCore = {
+    schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
+    optionalTopLevel: undefined,
+    nested: { retained: 'value', optionalNested: undefined },
+    rows: [{ retained: 1, optionalRowField: undefined }, null]
+  };
+  const persistedReceiptCore = JSON.parse(JSON.stringify(receiptCore));
+  const actualDigest = Runner.digestSerializedJson(receiptCore);
+  assert.equal(actualDigest, Runner.digest(persistedReceiptCore),
+    'serialized receipt digest must equal the local digest of the exact persisted payload');
+  assert.equal(actualDigest, Learning.digest(persistedReceiptCore),
+    'serialized receipt digest must reproduce the same artifact hash used by R494');
+  assert.notEqual(Runner.digest(receiptCore), actualDigest,
+    'the regression fixture must contain optional fields that disappear at JSON serialization');
+}
 const rootManifest = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);
