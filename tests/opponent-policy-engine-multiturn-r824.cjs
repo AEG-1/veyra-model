@@ -2980,18 +2980,34 @@ assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
   'R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
 assert.equal(r382CapturedRuns.length, 6);
 for (const cell of r382EngineComparison.evaluation.worldCells) {
+  if (cell.opponentPolicyIdentity.id !== r383StatusAvoidance.id) continue;
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
   const run = r382CapturedRuns.find(row =>
     row.scenarioId === scenario.scenarioId
       && row.policyId === cell.opponentPolicyIdentity.id);
-  assert.ok(run, 'each R382 world-policy cell must retain its R173 comparison');
-  for (const trace of run.comparison.traces) {
+  const controlCell = r382EngineComparison.evaluation.worldCells.find(row =>
+    row.worldId === cell.worldId
+      && row.opponentPolicyIdentity.id === r382TargetControl.id);
+  const controlRun = r382CapturedRuns.find(row =>
+    row.scenarioId === scenario.scenarioId
+      && row.policyId === r382TargetControl.id);
+  assert.ok(run && controlCell && controlRun,
+    'each R383 world-policy cell must retain a same-world R376 control comparison');
+  assert.equal(run.comparison.traces.length, controlRun.comparison.traces.length,
+    'R383 and R376 must compare the same verified root candidate branches');
+  for (let index = 0; index < run.comparison.traces.length; index += 1) {
+    const trace = run.comparison.traces[index];
+    const controlTrace = controlRun.comparison.traces[index];
     const firstEnemyAttack = trace.events.find(event =>
       event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
         && event.targetId != null);
-    assert.ok(firstEnemyAttack, 'the designated first enemy responder must execute its configured legal attack');
-    assert.equal(firstEnemyAttack.targetId, 'ally-paladin-2',
-      'without a source-bound stun counter, R383 must preserve the established R376 target preference rather than infer status from Engine state');
+    const controlFirstEnemyAttack = controlTrace.events.find(event =>
+      event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
+        && event.targetId != null);
+    assert.ok(firstEnemyAttack && controlFirstEnemyAttack,
+      'R383 and its paired R376 control must execute the designated legal response');
+    assert.equal(firstEnemyAttack.targetId, controlFirstEnemyAttack.targetId,
+      'without a known active public stun, R383 must reduce to the R376 target choice for the same world and root candidate');
   }
 }
 const r382ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
