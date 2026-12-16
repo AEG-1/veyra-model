@@ -831,6 +831,33 @@ async // Per-world candidate enumeration compares the union without pretending t
     'verified_current_viewer_provider');
 }
 
+// An exhaustive world with zero legal actions is a real candidate-set
+// outcome, not malformed inventory. It prevents any candidate being called
+// robust across the declared mechanics set.
+{
+  const perWorld = [[], [legalActions[0]], []];
+  let scoredWorlds = 0;
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    legalActionsForScenario({ worldIndex }) { return perWorld[worldIndex]; },
+    scoreScenario({ legalActions: candidates }) {
+      scoredWorlds += 1;
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.equal(scoredWorlds, 1);
+  assert.deepEqual(ranking.worldCandidateCounts.map(row => row.candidateCount), [0, 1, 0]);
+  assert.equal(ranking.recommendation.status,
+    'withheld_no_candidate_available_in_every_world');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  const slash = ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:0');
+  assert.equal(slash.availabilityStatus, 'conditionally_available');
+  assert.deepEqual(slash.availabilityByWorld.map(row => row.status),
+    ['not_available', 'available', 'not_available']);
+}
+
 // No candidate common to every world is reported as a global recommendation.
 // The conditional rows remain available for diagnostics and future evidence.
 {

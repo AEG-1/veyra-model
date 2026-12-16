@@ -1417,8 +1417,12 @@ function actionFingerprint(action) {
   ]);
 }
 
-function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho = true } = {}) {
-  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+function assertCompleteNativeDecisionSet(legalActions, actorId, {
+  requireDecisionBindingEcho = true,
+  allowEmpty = false
+} = {}) {
+  if (typeof allowEmpty !== 'boolean') throw new TypeError('allowEmpty must be boolean');
+  if (!Array.isArray(legalActions) || (legalActions.length === 0 && !allowEmpty)) {
     fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS', 'the native legal-action provider returned no legal actions');
   }
   const metadata = legalActions._nativeDecisionMetadata;
@@ -1569,6 +1573,34 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
     evaluatedTargetEntries,
     eligibleTargetEntries,
     excludedTargetEntries
+  });
+}
+
+function summarizeCompleteEmptyCandidateSetCoverage(legalActions, metadata) {
+  const skillNames = metadata?.runtimeInventory?.skillNames;
+  const dispositions = metadata?.skillDispositionReport;
+  if (!Array.isArray(legalActions) || legalActions.length !== 0
+      || metadata?.runtimeInventory?.mode !== 'decision_bound_runtime_inventory'
+      || metadata?.runtimeInventory?.evidence?.complete !== true
+      || !Array.isArray(skillNames) || skillNames.length === 0
+      || new Set(skillNames).size !== skillNames.length
+      || !Array.isArray(dispositions)) return null;
+  const inventoryNames = new Set(skillNames.map(String));
+  const rows = dispositions.filter(row => inventoryNames.has(String(row?.skillName ?? '')));
+  const names = rows.map(row => String(row?.skillName ?? ''));
+  if (rows.length !== skillNames.length || new Set(names).size !== names.length
+      || skillNames.some(name => !names.includes(String(name)))
+      || rows.some(row => row.status !== 'excluded')) return null;
+  return Object.freeze({
+    status: 'complete_no_current_candidates_for_this_mechanics_world',
+    scope: 'same_response_me_skills_inventory',
+    inventorySkillCount: skillNames.length,
+    legalSkillCount: 0,
+    excludedSkillCount: skillNames.length,
+    legalActionCount: 0,
+    evaluatedTargetEntries: 0,
+    eligibleTargetEntries: 0,
+    excludedTargetEntries: 0
   });
 }
 
@@ -2054,9 +2086,10 @@ async function runGameClientEngineTurn({
               const worldLegalActions = legalActionsProvider(
                 initialState, actorId, context, effectiveActionResolvers);
               const worldMetadata = assertCompleteNativeDecisionSet(
-                worldLegalActions, actorId, { requireDecisionBindingEcho });
+                worldLegalActions, actorId, { requireDecisionBindingEcho, allowEmpty: true });
               const worldCoverage = summarizeCompleteCandidateSetCoverage(
-                worldLegalActions, worldMetadata);
+                worldLegalActions, worldMetadata)
+                || summarizeCompleteEmptyCandidateSetCoverage(worldLegalActions, worldMetadata);
               if (!worldCoverage) {
                 fail('GAME_CLIENT_HYPOTHESIS_WORLD_CANDIDATE_COVERAGE_INCOMPLETE',
                   'each mechanics world must retain a complete current-viewer inventory and target-partition receipt');
@@ -2170,8 +2203,27 @@ async function runGameClientEngineTurn({
             liveHypothesisEvidence: liveEventSummary
           };
         } else {
-          decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
-            liveHypothesisEvidence: liveEventSummary };
+          if (chosen != null) {
+            chosen = null;
+            decision = {
+              ...decision,
+              chosenAction: null,
+              selectionStatus: 'abstain_live_hypothesis_candidate_union',
+              selectionBlockers: [
+                ...(Array.isArray(decision.selectionBlockers) ? decision.selectionBlockers : []),
+                {
+                  code: 'LIVE_HYPOTHESIS_CANDIDATE_UNION_WITHHELD',
+                  recommendationStatus: recommendation.status,
+                  candidateSetUnchangedAcrossWorlds: rankedAnalysis.candidateSetUnchangedAcrossWorlds
+                }
+              ],
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          } else {
+            decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary };
+          }
         }
       } else {
         liveHypothesisAnalysisStatus = {
@@ -2194,9 +2246,10 @@ async function runGameClientEngineTurn({
   }
   if (chosen == null) {
     if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes',
-      'abstain_incomplete_mechanic_state', 'abstain_incomplete_engine_input'].includes(decision.selectionStatus)
+      'abstain_incomplete_mechanic_state', 'abstain_incomplete_engine_input',
+      'abstain_live_hypothesis_candidate_union'].includes(decision.selectionStatus)
         || (['abstain_unresolved_action_outcomes', 'abstain_incomplete_mechanic_state',
-          'abstain_incomplete_engine_input'].includes(decision.selectionStatus)
+          'abstain_incomplete_engine_input', 'abstain_live_hypothesis_candidate_union'].includes(decision.selectionStatus)
           && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
         'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
@@ -2215,7 +2268,9 @@ async function runGameClientEngineTurn({
       submission: {
         status: 'not_attempted',
         code: decision.selectionStatus === 'abstain_unresolved_action_outcomes'
-          ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED' : 'STRATEGY_UNRESOLVED_MECHANICS',
+          ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED'
+          : decision.selectionStatus === 'abstain_live_hypothesis_candidate_union'
+            ? 'LIVE_HYPOTHESIS_CANDIDATE_UNION_WITHHELD' : 'STRATEGY_UNRESOLVED_MECHANICS',
         requestSent: false
       },
       decision

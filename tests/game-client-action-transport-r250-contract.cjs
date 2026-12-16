@@ -6001,6 +6001,96 @@ async function main() {
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
 
+    // The current-viewer provider may prove that a mechanics world has no
+    // eligible skills. Preserve that exhaustive empty set and withhold the
+    // baseline pick rather than scoring or submitting an action unavailable
+    // in the cross-world candidate intersection.
+    {
+      let invocation = 0;
+      let candidateUnionSubmitCalls = 0;
+      const worldCandidateResult = await actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 14,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+          gameClientState.buildGameClientNativeEngineInput({
+            payload: state, pageUserId, myBattleSide
+          }),
+        legalActionsProvider(roster, actorId, context) {
+          const sourceActions = provider(roster, actorId, context);
+          const call = invocation++;
+          if (call === 0) return sourceActions;
+          const worldIndex = call - 1;
+          const inventoryNames = sourceActions._nativeDecisionMetadata.runtimeInventory.skillNames.map(String);
+          const skillNames = [...new Set(sourceActions.map(action =>
+            typeof action.skill === 'string' ? action.skill : action.skill?.name))];
+          const selectedSkill = worldIndex === 0 ? (skillNames[0] || null)
+            : worldIndex === 1 ? (skillNames[1] || skillNames[0] || null) : null;
+          const selectedActions = selectedSkill == null ? []
+            : sourceActions.filter(action =>
+              String(typeof action.skill === 'string' ? action.skill : action.skill?.name) === selectedSkill);
+          const metadata = sourceActions._nativeDecisionMetadata;
+          const worldMetadata = {
+            ...metadata,
+            skillDispositionReport: metadata.skillDispositionReport.map(row => {
+              if (!inventoryNames.includes(String(row.skillName))) return row;
+              if (selectedActions.length > 0 && String(row.skillName) === selectedSkill) {
+                return { ...row, legalActionCount: selectedActions.length };
+              }
+              return {
+                skillName: row.skillName,
+                kind: row.kind,
+                status: 'excluded',
+                reasonCode: 'hypothesis_world_candidate_excluded',
+                reason: 'the cloned mechanics world does not expose this skill as an eligible candidate'
+              };
+            })
+          };
+          const worldActions = selectedActions.slice();
+          Object.defineProperty(worldActions, '_nativeDecisionMetadata', {
+            value: worldMetadata, enumerable: false, configurable: false, writable: false
+          });
+          return worldActions;
+        },
+        hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options, decisionModule: LiveHypothesisDecision
+        }),
+        chooseMove({ legalActions }) {
+          return {
+            chosenAction: legalActions[0],
+            rankedActions: legalActions.map((action, index) => ({ action, decisionScore: 1 - index }))
+          };
+        },
+        hypothesisChooseMove({ legalActions }) {
+          return {
+            rankedActions: legalActions.map((action, index) => ({ action, decisionScore: 1 - index }))
+          };
+        },
+        transport: {
+          async submit() {
+            candidateUnionSubmitCalls += 1;
+            throw new Error('no-common-candidate world must not reach submit()');
+          }
+        }
+      });
+      assert.equal(worldCandidateResult.status, 'decision_abstained');
+      assert.equal(worldCandidateResult.chosenAction, null);
+      assert.equal(worldCandidateResult.decision.selectionStatus,
+        'abstain_live_hypothesis_candidate_union');
+      assert.equal(worldCandidateResult.decision.liveHypothesisAnalysis.recommendation.status,
+        'withheld_no_candidate_available_in_every_world');
+      assert.equal(worldCandidateResult.decision.liveHypothesisAnalysis.worldCandidateCounts[2].candidateCount, 0);
+      assert.equal(worldCandidateResult.decision.liveHypothesisAnalysis.worldCandidateCoverage[2].coverage.status,
+        'complete_no_current_candidates_for_this_mechanics_world');
+      assert.equal(worldCandidateResult.submission.requestSent, false);
+      assert.equal(worldCandidateResult.submission.code, 'LIVE_HYPOTHESIS_CANDIDATE_UNION_WITHHELD');
+      assert.equal(candidateUnionSubmitCalls, 0);
+    }
+
     const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
