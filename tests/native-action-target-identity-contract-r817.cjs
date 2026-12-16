@@ -445,6 +445,36 @@ function runStrictAvailabilityResultProvider(fixture, availabilityResultForBindi
 
 {
   const fixture = baseRoster();
+  let nestedGetterCalls = 0;
+  const nestedBindingValue = {};
+  Object.defineProperty(nestedBindingValue, 'secret', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedGetterCalls += 1;
+      throw new Error('nested decision-binding getter must not execute');
+    }
+  });
+  let failure;
+  try {
+    runStrictAvailabilityResultProvider(fixture, binding => {
+      const supplied = structuredClone(binding);
+      supplied.decisionKey = nestedBindingValue;
+      return { ...validAvailabilityResult(), decisionBinding: supplied };
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_PROVIDER_DECISION_BINDING_MISMATCH',
+    'an object-valued strict binding leaf must be rejected as a mismatch');
+  assert.equal(nestedGetterCalls, 0,
+    'a nested getter in a malformed availability decision-binding leaf must never execute while building failure details');
+  assert.equal(failure?.supplied?.decisionKey, '[non-primitive:object]',
+    'failure diagnostics must use a scalar-only summary, not the caller-owned binding value');
+}
+
+{
+  const fixture = baseRoster();
   let bindingDescriptorReads = 0;
   let bindingGetCalls = 0;
   const actions = runStrictAvailabilityResultProvider(fixture, binding => {

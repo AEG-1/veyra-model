@@ -1539,6 +1539,22 @@ function providerCallbackContext(decisionContext, callbackBinding) {
   };
 }
 
+function decisionBindingDiagnosticSummary(supplied) {
+  const summary = Object.create(null);
+  for (const key of DECISION_BINDING_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(supplied, key)) continue;
+    const value = supplied[key];
+    if (value === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof value)) {
+      summary[key] = value;
+    } else {
+      // A callback may place an object/Proxy in a scalar binding leaf. Keep
+      // diagnostics useful without walking or cloning any caller-owned graph.
+      summary[key] = '[non-primitive:' + typeof value + ']';
+    }
+  }
+  return summary;
+}
+
 function assertDecisionBindingEcho(result, expected, providerName, actorId, skillName) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     fail('STRATEGY_PROVIDER_DECISION_BINDING_RESULT_INVALID',
@@ -1562,7 +1578,7 @@ function assertDecisionBindingEcho(result, expected, providerName, actorId, skil
       {
         providerName, actorId: String(actorId), skillName: skillName || null,
         missingFields: missing, unknownFields: unknown.sort(), mismatchedFields: mismatched,
-        expected: structuredClone(expected), supplied: structuredClone(supplied)
+        expected: structuredClone(expected), supplied: decisionBindingDiagnosticSummary(supplied)
       });
   }
   return true;
