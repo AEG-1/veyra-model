@@ -132,16 +132,50 @@ function validateWeightedStatusInputs(unit, weights) {
   const missingFields = [];
   const invalidFields = [];
   for (const field of required) {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      invalidFields.push(field + '.reflection_failure');
+      continue;
+    }
     if (!descriptor) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state requires an own data counter');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'missing_own_data';
+        throw error;
+      }
       missingFields.push(field);
       continue;
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (field === 'stunTurns') {
+        const error = new TypeError('Stun status state requires an own data counter');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'accessor';
+        throw error;
+      }
       invalidFields.push(field);
       continue;
     }
     const value = descriptor.value;
+    if (field === 'stunTurns' && (!Number.isSafeInteger(value) || value < 0)) {
+      const error = new TypeError('Stun status state requires a nonnegative safe-integer counter');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = 'invalid_value';
+      throw error;
+    }
     if (field === 'frostfireEffects') {
       if (!Array.isArray(value)) invalidFields.push(field);
       else value.forEach((effect, index) => {
@@ -1964,9 +1998,17 @@ function chooseStrategicMove({
       stage: 'root_before_action', ply: 0, activeActorId: actorId,
       legalActionCount: scoreableActions.length, legalActions: scoreableActions, perspectiveSide
     }) : null;
-  const initial = hasScoreableActions
-    ? scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext)
-    : null;
+  let initial = null;
+  if (hasScoreableActions) {
+    try {
+      initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
+    } catch (error) {
+      // An unavailable Stun status must not abort the whole move decision.
+      // Individual deterministic previews will preserve the affected actions
+      // as unresolved and unranked below.
+      if (error?.code !== 'STRATEGY_STUN_STATUS_STATE_INVALID') throw error;
+    }
+  }
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
     const unresolvedOutcome = action.outcomeStatus === 'unresolved';
