@@ -2958,6 +2958,7 @@ function prepareCounterfactualRootDecision({
     decisionStateSha256,
     decisionState: rootDecisionState,
     legalActionSet: {
+      complete: provided.complete === true,
       completeUnderProviderContract: provided.complete === true,
       evidence: provided.evidence,
       nativeDecisionBinding: provided.nativeDecisionBinding

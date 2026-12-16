@@ -151,11 +151,12 @@ function normalizeCursor(value) {
 }
 
 function normalizeWorldInventory(value) {
-  const complete = value?.complete === true;
+  const snapshot = ownDataRecord(value, 'worldInventory');
+  const complete = snapshot.complete === true;
   const allowed = complete
     ? new Set(['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256'])
     : new Set(['complete']);
-  const inventory = ownDataRecord(value, 'worldInventory', allowed, ['complete']);
+  const inventory = ownDataRecord(snapshot, 'worldInventory', allowed, ['complete']);
   if (typeof inventory.complete !== 'boolean') {
     throw new TypeError('worldInventory.complete must be an explicit Boolean');
   }
@@ -188,7 +189,14 @@ function normalizeRolloutOptions(value) {
     weights: supplied.weights ?? {}
   };
   if (supplied.actorObservableContinuationPolicy != null) {
-    output.actorObservableContinuationPolicy = supplied.actorObservableContinuationPolicy;
+    const descriptor = ownDataRecord(supplied.actorObservableContinuationPolicy,
+      'rolloutOptions.actorObservableContinuationPolicy',
+      new Set(['id', 'version', 'configSha256', 'createPolicy']),
+      ['id', 'version', 'configSha256', 'createPolicy']);
+    if (typeof descriptor.createPolicy !== 'function') {
+      throw new TypeError('rolloutOptions.actorObservableContinuationPolicy.createPolicy must be a function');
+    }
+    output.actorObservableContinuationPolicy = descriptor;
   }
   if (supplied.enableCellResultCache != null) {
     output.enableCellResultCache = supplied.enableCellResultCache;
@@ -219,9 +227,13 @@ function normalizeRolloutOptions(value) {
       || !Number.isSafeInteger(output.maxTotalBranches) || output.maxTotalBranches < 1 || output.maxTotalBranches > 10000) {
     throw new RangeError('rolloutOptions contains a workload value outside the maintained R824 bounds');
   }
-  if (typeof output.weights !== 'object' || output.weights === null || Array.isArray(output.weights)) {
-    throw new TypeError('rolloutOptions.weights must be an object');
+  const weightOverrides = ownDataRecord(output.weights, 'rolloutOptions.weights');
+  for (const [name, value] of Object.entries(weightOverrides)) {
+    if (!name.trim() || typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new TypeError('rolloutOptions.weights must contain finite numeric own-data values');
+    }
   }
+  output.weights = Object.freeze({ ...weightOverrides });
   if (supplied.enableCellResultCache != null && typeof supplied.enableCellResultCache !== 'boolean') {
     throw new TypeError('rolloutOptions.enableCellResultCache must be Boolean');
   }
@@ -233,8 +245,18 @@ function normalizeContext(value, label) {
     'worlds', 'opponentPolicies', 'legalActionsProvider',
     'legalActionProviderIdentity', 'beliefProviderIdentity', 'decisionCursor'
   ]);
-  const worlds = denseArray(context.worlds, label + '.worlds', 2);
-  const policies = denseArray(context.opponentPolicies, label + '.opponentPolicies', 2);
+  const worlds = denseArray(context.worlds, label + '.worlds', 2)
+    .map((world, index) => snapshotPlainDataTree(world, label + '.worlds[' + index + ']'));
+  const policies = denseArray(context.opponentPolicies, label + '.opponentPolicies', 2)
+    .map((policy, index) => {
+      const descriptor = ownDataRecord(policy, label + '.opponentPolicies[' + index + ']',
+        new Set(['id', 'version', 'configSha256', 'createPolicy']),
+        ['id', 'version', 'configSha256', 'createPolicy']);
+      if (typeof descriptor.createPolicy !== 'function') {
+        throw new TypeError(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
+      }
+      return descriptor;
+    });
   if (typeof context.legalActionsProvider !== 'function') {
     throw new TypeError(label + '.legalActionsProvider must be a synchronous Engine candidate provider');
   }
@@ -255,6 +277,78 @@ function normalizeContext(value, label) {
     decisionCursor,
     rolloutOptions
   };
+}
+
+function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 100000 || depth > 20) {
+    throw new TypeError(label + ' exceeds the bounded world snapshot size');
+  }
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError(label + ' contains a non-finite number');
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
+    throw new TypeError(label + ' contains a non-data value');
+  }
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (isArray) {
+    const lengthDescriptor = descriptors.length;
+    const length = lengthDescriptor?.value;
+    const keys = Reflect.ownKeys(descriptors);
+    if (prototype !== Array.prototype || !lengthDescriptor
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(length) || length < 0 || length > 10000
+        || keys.length !== length + 1
+        || keys.some(key => typeof key !== 'string'
+          || (key !== 'length'
+            && (!/^(?:0|[1-9]\\d*)$/.test(key) || Number(key) >= length)))) {
+      throw new TypeError(label + ' must be a dense ordinary array');
+    }
+    const output = [];
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || descriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
+      }
+      output.push(snapshotPlainDataTree(descriptor.value,
+        label + '[' + index + ']', state, depth + 1));
+    }
+    return output;
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(label + ' must contain only plain own-data records');
+  }
+  const output = Object.create(null);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      throw new TypeError(label + ' contains an unsupported object key');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    Object.defineProperty(output, key, {
+      value: snapshotPlainDataTree(descriptor.value, label + '.' + key, state, depth + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
 }
 
 function ownSideDigest(roster, side) {
@@ -548,7 +642,9 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
           'the mechanics-world R824 context was not prepared exactly once before scoring');
       }
       if (!orderedCandidateIdentityMatches(legalActions, prepared.preflight.legalActions)) {
-        const unresolvedCount = prepared.preflight.legalActions.length - legalActions.length;
+        const scoreableKeys = new Set(legalActions.map(LiveHypothesis.candidateExecutionIdentity));
+        const unresolvedCount = prepared.preflight.legalActions.filter(action =>
+          !scoreableKeys.has(LiveHypothesis.candidateExecutionIdentity(action))).length;
         const diagnostics = {
           worldIndex,
           scenarioId: prepared.scenarioId,
