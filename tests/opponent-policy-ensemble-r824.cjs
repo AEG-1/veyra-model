@@ -15,6 +15,8 @@ const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const MultiWorldQuality = require('../training/evaluation/strategic_multiworld_quality.js');
+assert.equal(MultiWorldQuality.R824_PRODUCER_SCHEMA, Ensemble.PER_WORLD_EVALUATION_SCHEMA,
+  'R558 quality consumer must recognize the maintained R824 per-world v4 producer envelope');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 
 // Preserve strict R376 posterior input validation and restore semantics while
@@ -1732,7 +1734,9 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     || r380First.rankRange.worst !== r380Second.rankRange.worst;
   const r380ChosenHandle = r380UniqueLeader ? r380First.candidateHandle : null;
   const r380DecisionPoint = r380Evaluation.decisionPoint;
-  const r380MultiWorldEvaluation = r380Evaluation; // exact maintained R824 v3 producer envelope
+  assert.equal(r380Evaluation.schema, MultiWorldQuality.R824_PRODUCER_SCHEMA,
+    'the real Engine producer must be recognized as the exact R824 v4 quality envelope');
+  const r380MultiWorldEvaluation = r380Evaluation; // exact maintained R824 v4 producer envelope
   const r380PlannerResult = {
     decisionPointIdentity: r380DecisionPoint,
     multiWorldPlanner: {
