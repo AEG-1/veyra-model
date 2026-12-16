@@ -612,6 +612,9 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   let expectedReceiptCount = 0;
   let issuedReceiptCount = 0;
   let unavailableReceiptCount = 0;
+  let omittedReceiptCount = 0;
+  let notScheduledReceiptCount = 0;
+  const unavailableReceiptReasonCounts = Object.create(null);
   let candidateOutcomeCount = 0;
   const mechanicsWorlds = result.worldPolicyEvaluations.map((world, index) => {
     assert.equal(world.status, 'complete',
@@ -665,6 +668,14 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
     expectedReceiptCount += coverage.expectedReceiptCount;
     issuedReceiptCount += coverage.issuedReceiptCount;
     unavailableReceiptCount += coverage.unavailableReceiptCount;
+    omittedReceiptCount += coverage.omittedCellReceiptCount;
+    notScheduledReceiptCount += coverage.notScheduledReceiptCount;
+    for (const [reason, count] of Object.entries(
+      performanceReport.workload.continuationReceiptUnavailableReasonCounts || {}
+    )) {
+      unavailableReceiptReasonCounts[reason] =
+        (unavailableReceiptReasonCounts[reason] || 0) + count;
+    }
     candidateOutcomeCount += performanceReport.workload.candidateOutcomeCount;
     workloadResources.push(performanceReport.resources);
     return {
@@ -674,6 +685,15 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       opponentPolicyCount: policyCount,
       expectedCellCount: performanceReport.workload.expectedCellCount,
       completedCellCount: performanceReport.workload.completedCellCount,
+      continuationReceiptCoverage: {
+        expectedReceiptCount: coverage.expectedReceiptCount,
+        issuedReceiptCount: coverage.issuedReceiptCount,
+        unavailableReceiptCount: coverage.unavailableReceiptCount,
+        omittedCellReceiptCount: coverage.omittedCellReceiptCount,
+        notScheduledReceiptCount: coverage.notScheduledReceiptCount,
+        unavailableReasonCounts:
+          performanceReport.workload.continuationReceiptUnavailableReasonCounts || {}
+      },
       continuationReceiptCount: coverage.issuedReceiptCount,
       candidateOutcomeCount: performanceReport.workload.candidateOutcomeCount,
       engineLatencyMs: performanceReport.latencyMs,
@@ -686,6 +706,9 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   assert.equal(omittedCellCount, 0);
   assert.equal(issuedReceiptCount, expectedReceiptCount);
   assert.equal(unavailableReceiptCount, 0);
+  assert.equal(omittedReceiptCount, 0);
+  assert.equal(notScheduledReceiptCount, 0);
+  assert.deepEqual({ ...unavailableReceiptReasonCounts }, {});
   assert.equal(cellLatenciesMs.length, expectedCellCount);
   assert.ok(Number.isFinite(wallClockMs) && wallClockMs > 0);
   const report = {
@@ -723,6 +746,9 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       expectedContinuationReceiptCount: expectedReceiptCount,
       issuedContinuationReceiptCount: issuedReceiptCount,
       unavailableContinuationReceiptCount: unavailableReceiptCount,
+      omittedContinuationReceiptCount: omittedReceiptCount,
+      notScheduledContinuationReceiptCount: notScheduledReceiptCount,
+      unavailableReceiptReasonCounts: { ...unavailableReceiptReasonCounts },
       candidateOutcomeCount
     },
     latencyMs: {
