@@ -1419,7 +1419,8 @@ function actionFingerprint(action) {
 
 function assertCompleteNativeDecisionSet(legalActions, actorId, {
   requireDecisionBindingEcho = true,
-  allowEmpty = false
+  allowEmpty = false,
+  allowIncomplete = false
 } = {}) {
   if (!Array.isArray(legalActions) || (!allowEmpty && legalActions.length === 0)) {
     fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS', 'the native legal-action provider returned no legal actions');
@@ -1483,8 +1484,8 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
       || !Array.isArray(dispositions) || dispositions.length === 0
       || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
       || actionsOutsideInventory.length > 0
-      || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0
-      || (legalActions.length === 0 && (!allowEmpty || !emptySetHasExplicitExclusions))) {
+      || (!allowIncomplete && (unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0))
+      || (legalActions.length === 0 && (!allowEmpty || (!allowIncomplete && !emptySetHasExplicitExclusions)))) {
     fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live decisions require a complete, decision-bound current skill inventory and explicit availability/target/action dispositions; an empty per-world candidate set is complete only when every inventoried skill is explicitly excluded', {
       runtimeSkillInventoryMode: runtimeInventory.mode ?? null,
       runtimeInventoryComplete: runtimeInventory.evidence?.complete ?? null,
@@ -1849,14 +1850,21 @@ async function runGameClientEngineTurn({
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context, effectiveActionResolvers);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, {
     requireDecisionBindingEcho,
-    allowEmpty: hypothesisAnalysisProvider != null
+    allowEmpty: hypothesisAnalysisProvider != null,
+    allowIncomplete: hypothesisAnalysisProvider != null
   });
   const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
-  let decision = legalActions.length === 0 ? {
+  const baselineCandidateSetComplete = candidateSetCoverage !== null;
+  let decision = !baselineCandidateSetComplete || legalActions.length === 0 ? {
     selectionStatus: 'abstained_unresolved_proc_outcomes',
     chosenAction: null,
     chosenScore: null,
-    selectionBlockers: [{ code: 'BASELINE_CANDIDATE_SET_EMPTY', reason: 'no own action is available in the baseline mechanics world' }],
+    selectionBlockers: [{
+      code: baselineCandidateSetComplete ? 'BASELINE_CANDIDATE_SET_EMPTY' : 'BASELINE_CANDIDATE_SET_INCOMPLETE',
+      reason: baselineCandidateSetComplete
+        ? 'no own action is available in the baseline mechanics world'
+        : 'the baseline action set is not complete; per-world Native enumeration must establish each mechanics case'
+    }],
     rankedActions: []
   } : chooseMove({
     ...strategyOptions,
