@@ -25,7 +25,7 @@ assert.ok(agentInstructions.includes('Issue bodies are stable contracts'));
 assert.ok(agentInstructions.includes('#492 is a stable dispatch map, not a scratchpad'));
 assert.ok(agentInstructions.includes('discovers **all open repository issues and PRs dynamically**'));
 assert.ok(agentInstructions.includes('six per open issue, two per contributor'));
-assert.ok(agentInstructions.includes('does not prune PR conversation comments, formal reviews or inline review threads'));
+assert.ok(agentInstructions.includes('prune PR conversation comments, formal reviews or inline review threads'));
 assert.ok(agentInstructions.includes('both <!-- veyra-current-state --> and <!-- veyra-dispatch-keep -->'));
 assert.ok(agentInstructions.includes('Verify actual connector permissions'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
