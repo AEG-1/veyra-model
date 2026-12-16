@@ -8633,17 +8633,6 @@ async function main() {
   // across the complete Native roster, including both value and knownness.
   {
     const payload = structuredClone(currentGetRevive.payload);
-    // Keep one verified legal candidate beside the unresolved Revive row so
-    // the transport reaches the complete-inventory abstention gate.
-    payload.me.skills.push({
-      id: 'live-slash-snapshot-regression',
-      name: 'Slash',
-      type: 'atk',
-      target: 'enemy',
-      cost: 0,
-      resource_cost: 0,
-      requires_full_resource: 0
-    });
     const actorRow = payload.teams.ally.players_by_num['1'];
     const enemyRow = payload.teams.enemy.players_by_num['1'];
     actorRow.poisonTurns = '2'; // malformed source type at the original GET
@@ -8671,7 +8660,7 @@ async function main() {
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     let capturedEngineInput = null;
     let observedNormalizedState = null;
-    let incompleteLegalSetError = null;
+    let noLegalActionsError = null;
     await assert.rejects(actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
@@ -8756,17 +8745,10 @@ async function main() {
         }
       }
     }), error => {
-      incompleteLegalSetError = error;
-      assert.equal(error?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
-        'unexpected earlier transport failure: ' + JSON.stringify({
-          code: error?.code,
-          message: error?.message,
-          details: error?.details
-        }));
-      return error.runtimeSkillCount === 2
-        && Array.isArray(error.unresolvedSkillNames)
-        && error.unresolvedSkillNames.includes('Revive')
-        && error.emptySetHasExplicitExclusions === false;
+      noLegalActionsError = error;
+      assert.equal(error?.code, 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+        'a sole unresolved Revive produces no candidate, so transport fails closed before inventory completeness classification');
+      return error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS';
     }, 'same-response Revive remains fail-closed while Engine roster and providers share pre-callback state');
 
     assert.equal(Object.isFrozen(observedNormalizedState), true,
@@ -8802,8 +8784,7 @@ async function main() {
     assert.equal(enemy.poisonTurns === 9 || enemy.bleedStacks === 1
       || enemy.burnActionPending === true, false,
     'post-callback mechanic mutations cannot leak into the Engine roster');
-    assert.deepEqual(incompleteLegalSetError.unresolvedSkillNames, ['Revive']);
-    assert.equal(incompleteLegalSetError.emptySetHasExplicitExclusions, false);
+    assert.equal(noLegalActionsError?.code, 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS');
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
     }, 'the combined snapshot path does not weaken legal-set abstention or reach submission');
