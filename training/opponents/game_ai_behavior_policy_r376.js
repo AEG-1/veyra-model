@@ -985,14 +985,7 @@ function createGameAiBehaviorPolicy(options = {}) {
   const seed = safeOptions.seed === undefined ? 37601 : safeOptions.seed;
   const profiles = safeOptions.profiles === undefined ? {} : safeOptions.profiles;
   const defaultProfile = safeOptions.defaultProfile === undefined ? {} : safeOptions.defaultProfile;
-  const configuration = safeOptions.configuration === undefined ? {} : safeOptions.configuration;
-  id = 'veyra-game-ai-user-rotation-proxy-r376',
-  version = 'r376-user-rotation-sticky-target-v3',
-  seed = 37601,
-  profiles = {},
-  defaultProfile = {},
-  configuration = {}
-} = {}) {
+  let configuration = safeOptions.configuration === undefined ? {} : safeOptions.configuration;
   if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim()) {
     throw new TypeError('policy id and version must be nonempty strings');
   }
