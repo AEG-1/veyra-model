@@ -529,6 +529,123 @@ for (const cell of evaluation.evaluation.worldCells) {
   }
 }
 
+function makeTauntStunCompositionInput(targetOnePublic, targetTwoPublic) {
+  return {
+    ply: 1,
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: { alive: true, hp: 180000, maxHP: 180000 }
+        },
+        {
+          ref: 'opponent:1',
+          side: 'opponent',
+          public: targetOnePublic
+        },
+        {
+          ref: 'opponent:2',
+          side: 'opponent',
+          public: targetTwoPublic
+        }
+      ]
+    },
+    candidates: [
+      { handle: 'candidate:0', skill: 'Slash', kind: 'atk', target: 'opponent:1' },
+      { handle: 'candidate:1', skill: 'Slash', kind: 'atk', target: 'opponent:2' }
+    ]
+  };
+}
+
+function selectTauntStunCompositionTarget(configuration, input, policyId) {
+  const descriptor = Ensemble.createR376OpponentPolicyDescriptor({
+    id: policyId,
+    version: 'r376-taunt-stun-preference-composition-v1',
+    seed: 82481,
+    defaultProfile: {
+      rotationSlots: ['Slash'],
+      targetType: 'dyn_low'
+    },
+    configuration
+  });
+  const policy = descriptor.createPolicy();
+  const selectedHandle = policy.selectAction(input);
+  const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
+  assert.ok(selected, policyId + ' must return one of the exact current candidate handles');
+  return selected.target;
+}
+
+// R376 composes Stun focus/avoidance over the already narrowed Taunt subset.
+// Without Taunt, focus must select the known stunned target and avoidance must
+// select the known unstunned target.
+{
+  const input = makeTauntStunCompositionInput(
+    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, stunTurns: 0 },
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 1 }
+  );
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, input, 'r824-taunt-stun-base'), 'opponent:1');
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true,
+    stunAwareTargetPreference: true
+  }, input, 'r824-taunt-stun-focus-composed'), 'opponent:1',
+  'Stun focus must not escape the current Taunt-preferred subset');
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true,
+    stunAvoidanceTargetPreference: true
+  }, input, 'r824-taunt-stun-avoidance-composed'), 'opponent:1',
+  'Stun avoidance must operate only inside the Taunt-preferred subset');
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: false,
+    stunAwareTargetPreference: true
+  }, input, 'r824-stun-focus-without-taunt'), 'opponent:2',
+  'without Taunt preference, Stun focus must still choose the known active Stun target');
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: false,
+    stunAvoidanceTargetPreference: true
+  }, input, 'r824-stun-avoidance-without-taunt'), 'opponent:1',
+  'without Taunt preference, Stun avoidance must still exclude the known active Stun target');
+}
+
+// If every candidate inside the Taunt subset is stunned, R383 must retain that
+// subset rather than escaping to a non-Taunter. A hostile/accessor-backed
+// Stun counter is unknown, not active, and must likewise remain eligible.
+{
+  const stunnedTaunterInput = makeTauntStunCompositionInput(
+    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, stunTurns: 1 },
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+  );
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true,
+    stunAvoidanceTargetPreference: true
+  }, stunnedTaunterInput, 'r824-stun-avoidance-taunt-fallback'), 'opponent:1',
+  'when all Taunt-preferred candidates are stunned, avoidance must preserve the Taunt subset');
+
+  let stunGetterCalls = 0;
+  const taunterPublic = { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1 };
+  Object.defineProperty(taunterPublic, 'stunTurns', {
+    enumerable: true,
+    get() {
+      stunGetterCalls += 1;
+      return 2;
+    }
+  });
+  const unknownStunInput = makeTauntStunCompositionInput(
+    taunterPublic,
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+  );
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true,
+    stunAvoidanceTargetPreference: true
+  }, unknownStunInput, 'r824-stun-avoidance-taunt-unknown-stun'), 'opponent:1',
+  'accessor-backed unknown Stun must not remove the active Taunter from its preferred subset');
+  assert.equal(stunGetterCalls, 0,
+    'R376 target projection must not invoke caller-controlled Stun accessors');
+}
+
 console.log(
   'R824 Taunt response lifecycle passed: the same verified owner Taunt candidate runs across 2 opponent-state worlds × 2 R376 policies; Taunt-aware response targets the active caster, the control targets lowest HP, and both return to lowest HP after the caster owner-action expiry; all 4 candidate-specific continuation receipts validate; synthetic-only.'
 );
