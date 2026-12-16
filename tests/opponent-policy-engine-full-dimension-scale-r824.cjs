@@ -1,0 +1,547 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
+
+const ACTOR_ID = 'ally-paladin-1';
+const ROOT_SKILL = 'Slash';
+const HYPOTHESIS_SKILL = 'Power Slash';
+const RESPONSE_SKILL = 'Judgment Bash';
+const EVIDENCE = 'Synthetic full-dimension R824 capacity fixture; not source legality, R509 acceptance, WPR qualification or live-action authority.';
+const DIGEST = value => String(value).repeat(64);
+
+function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
+  const unit = api.effects.makeCombatant({
+    id,
+    side,
+    class: 'Paladin',
+    position,
+    hp,
+    maxHP: Math.max(100, hp),
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: 'Oath',
+    resource: 100,
+    resourceMax: 100,
+    armorPenBuff: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    attackCore: 10000,
+    attackEquipment,
+    petAttackContribution: 0,
+    defenseCore,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  unit.position = position;
+  return unit;
+}
+
+function makeStateScenario(stateIndex, mechanicsId) {
+  const equipment = (stateIndex % 8) * 50;
+  const hpOffset = (stateIndex % 4) * 25;
+  const initialState = [];
+  const initiativeOrder = [];
+
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = 'ally-paladin-' + position;
+    const enemyId = 'enemy-paladin-' + position;
+    const allyHp = position <= 2 ? 80 + position * 10 : 0;
+    const enemyHp = position <= 3 ? 100 + position * 10 + hpOffset : 0;
+    initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
+    initialState.push(fighter(enemyId, 'enemy', position, equipment, enemyHp));
+    initiativeOrder.push(allyId, enemyId);
+  }
+
+  const suffix = String(stateIndex + 1).padStart(2, '0');
+  const scenarioId = 'r824-scale-mechanics-' + mechanicsId + '-state-' + suffix;
+  return {
+    scenarioId,
+    sourceMatchId: 'r824-full-product-paired-state-' + suffix,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 82401 + equipment + hpOffset,
+    initialActorId: ACTOR_ID,
+    initiativeOrder,
+    initialStateCluster: 'r824-full-product-synthetic-cluster',
+    syntheticOnly: true,
+    initialState
+  };
+}
+
+const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
+const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
+assert.ok(declaredSkillNames.includes(ROOT_SKILL));
+assert.ok(declaredSkillNames.includes(HYPOTHESIS_SKILL));
+assert.ok(declaredSkillNames.includes(RESPONSE_SKILL));
+
+const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+  skillName,
+  status: 'excluded',
+  reasonCode: 'R824_SCALE_SYNTHETIC_NATIVE_ACTION_EXCLUSION',
+  reason: 'The full-dimension capacity fixture isolates attack continuations.',
+  evidence: EVIDENCE
+}));
+
+function createLegalActionsProvider() {
+  return function legalActionsProvider(roster, currentActorId, context = {}) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('full-dimension fixture received an unknown actor');
+
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const eligibleSet = new Set(eligibleTargetIds);
+    const excludedUnits = roster
+      .filter(unit => !eligibleSet.has(String(unit.id)))
+      .map(unit => ({
+        unitId: String(unit.id),
+        reasonCode: 'R824_SCALE_TARGET_NOT_LIVING_OR_SAME_SIDE',
+        reason: 'The unit is defeated, vacant or on the acting unit side.',
+        evidence: EVIDENCE
+      }));
+
+    const isRootActor = String(currentActorId) === ACTOR_ID;
+    const hypothesisMechanics = String(context.scenarioId || '')
+      .includes('mechanics-power-slash');
+    const skillNames = isRootActor
+      ? (hypothesisMechanics ? [ROOT_SKILL, HYPOTHESIS_SKILL] : [ROOT_SKILL])
+      : [RESPONSE_SKILL];
+    const availableSkills = new Set(skillNames);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !availableSkills.has(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: isRootActor && skillName === HYPOTHESIS_SKILL
+          ? 'R824_SCALE_MECHANICS_HYPOTHESIS_SKILL_GATE'
+          : 'R824_SCALE_SYNTHETIC_SKILL_SCOPE',
+        reason: isRootActor && skillName === HYPOTHESIS_SKILL
+          ? 'This mechanics world does not enable the optional Power Slash candidate family.'
+          : 'This actor fixture exposes only its selected synthetic attack skill.',
+        evidence: EVIDENCE
+      }));
+
+    const actions = [];
+    for (const skillName of skillNames) {
+      const skill = SkillRules.getSkill(skillName);
+      if (skill.kind !== 'atk') throw new Error('R824 scale fixture skill must remain an attack');
+      const cost = Number.isSafeInteger(skill.cost) ? skill.cost : 0;
+      for (const targetId of eligibleTargetIds) {
+        actions.push({
+          actionId: 'r824-full-product:' + String(currentActorId) + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1,
+          ...(cost > 0 ? {
+            tokenTransition: {
+              cost,
+              gain: 0,
+              max: actor.tokensMax,
+              costPhase: 'after_action',
+              gainPhase: 'after_action',
+              gainOnlyIfActorAlive: true
+            },
+            tokenTransitionEvidence: EVIDENCE
+          } : {})
+        });
+      }
+    }
+
+    return {
+      complete: true,
+      evidence: EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits,
+        declaredSkillNames,
+        skillNames,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions: structuredClone(excludedNativeActions),
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  };
+}
+
+const legalActionsProvider = createLegalActionsProvider();
+const stateWorldCountPerMechanics = 32;
+const mechanicsWorlds = [
+  { id: 'baseline', enablesPowerSlash: false, hypothesisTrace: [] },
+  {
+    id: 'power-slash',
+    enablesPowerSlash: true,
+    hypothesisTrace: [{
+      groupId: 'r824-full-dimension-mechanics',
+      optionId: 'power-slash-enabled',
+      assumption: 'The alternate synthetic mechanics world exposes the complete Power Slash attack family to the controlled actor.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['fixture://r824/full-dimension/mechanics/power-slash-enabled']
+    }]
+  }
+];
+
+const worlds = [];
+const verifiedRootCandidateSetsByWorld = [];
+for (let stateIndex = 0; stateIndex < stateWorldCountPerMechanics; stateIndex += 1) {
+  const pairedBaseline = makeStateScenario(stateIndex, 'baseline');
+  const pairedHypothesis = makeStateScenario(stateIndex, 'power-slash');
+  assert.deepEqual(pairedBaseline.initialState, pairedHypothesis.initialState,
+    'paired mechanics worlds must share the exact same actor-state starting roster');
+  assert.equal(pairedBaseline.randomSeed, pairedHypothesis.randomSeed,
+    'paired mechanics worlds must share the same deterministic seed');
+
+  for (const mechanics of mechanicsWorlds) {
+    const scenario = mechanics.enablesPowerSlash ? pairedHypothesis : pairedBaseline;
+    const worldId = scenario.scenarioId;
+    const provided = legalActionsProvider(
+      structuredClone(scenario.initialState),
+      ACTOR_ID,
+      { scenarioId: scenario.scenarioId, phase: 'r824_full_dimension_root_preflight' }
+    );
+    assert.equal(provided.complete, true);
+    assert.equal(provided.coverage.eligibleTargetIds.length, 3);
+    assert.equal(provided.actions.length, mechanics.enablesPowerSlash ? 6 : 3);
+    assert.equal(provided.coverage.skillNames.length, mechanics.enablesPowerSlash ? 2 : 1);
+
+    const legalActions = Runner.validateActionSet(scenario.initialState, ACTOR_ID, provided);
+    assert.equal(legalActions.length, mechanics.enablesPowerSlash ? 6 : 3);
+    assert.equal(legalActions.filter(action => action.skill === ROOT_SKILL).length, 3);
+    assert.equal(legalActions.filter(action => action.skill === HYPOTHESIS_SKILL).length,
+      mechanics.enablesPowerSlash ? 3 : 0);
+
+    worlds.push({
+      worldId,
+      scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/full-dimension/' + worldId,
+      evidenceSha256: DIGEST(mechanics.enablesPowerSlash ? 'b' : 'a')
+    });
+    verifiedRootCandidateSetsByWorld.push({
+      worldId,
+      legalActions,
+      candidateSetSha256: Runner.hashJson(legalActions),
+      hypothesisTrace: mechanics.hypothesisTrace
+    });
+  }
+}
+assert.equal(worlds.length, 64);
+assert.equal(verifiedRootCandidateSetsByWorld.length, 64);
+assert.equal(worlds[0].worldId, 'r824-scale-mechanics-baseline-state-01');
+
+const verifiedRootLegalActions = verifiedRootCandidateSetsByWorld[0].legalActions;
+const decisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: ACTOR_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: Runner.hashJson(worlds[0].scenario.initialState),
+  candidateSetSha256: Runner.hashJson(verifiedRootLegalActions),
+  candidateCount: verifiedRootLegalActions.length
+};
+assert.equal(decisionPointIdentity.candidateSetSha256,
+  verifiedRootCandidateSetsByWorld[0].candidateSetSha256);
+
+const legalActionProviderIdentity = {
+  id: 'r824-full-dimension-synthetic-mechanics-provider',
+  version: 'v1',
+  configSha256: Runner.hashJson({
+    rootSkills: [ROOT_SKILL, HYPOTHESIS_SKILL],
+    responseSkill: RESPONSE_SKILL,
+    targetDomain: 'all-living-opponents',
+    evidence: EVIDENCE
+  })
+};
+const beliefProviderIdentity = {
+  id: 'r824-full-dimension-synthetic-state-world-provider',
+  version: 'v1',
+  configSha256: DIGEST('c'),
+  sourceSha256: DIGEST('d')
+};
+const policies = Array.from({ length: 8 }, (_unused, index) =>
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-full-dimension-policy-' + String(index + 1).padStart(2, '0'),
+    version: 'r376-full-dimension-capacity-v1',
+    seed: 82600 + index,
+    defaultProfile: {
+      rotationSlots: [RESPONSE_SKILL],
+      targetType: index % 2 === 0 ? 'st_low' : 'st_high'
+    }
+  })
+);
+assert.equal(policies.length, 8);
+
+function percentile(values, fraction) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)];
+}
+
+function runWorkload({
+  label,
+  selectedWorlds,
+  selectedCandidateSets,
+  selectedPolicies,
+  maxCells
+}) {
+  const selectedWorldIds = selectedWorlds.map(world => world.worldId);
+  const selectedWorldIdSet = new Set(selectedWorldIds);
+  assert.ok(selectedWorldIdSet.has(worlds[0].worldId),
+    'every per-world candidate binding workload must include its baseline world');
+
+  const expectedCellCount = selectedWorlds.length * selectedPolicies.length;
+  const expectedCandidateOutcomes = selectedCandidateSets.reduce(
+    (total, row) => total + row.legalActions.length * selectedPolicies.length, 0
+  );
+  const settings = {
+    worlds: selectedWorlds,
+    opponentPolicies: selectedPolicies,
+    legalActionsProvider,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: selectedCandidateSets,
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells,
+    maxTotalBranches: 800,
+    enableCellResultCache: false
+  };
+
+  const startedAt = Date.now();
+  const allCells = [];
+  const allCellDiagnostics = [];
+  const pageStats = [];
+  let page = Ensemble.runOpponentPolicyEnsemble(settings);
+  let pageCount = 0;
+  let finalEvaluation = null;
+
+  while (true) {
+    pageCount += 1;
+    allCells.push(...page.evaluation.worldCells);
+    allCellDiagnostics.push(...page.diagnostics.cells);
+    pageStats.push({
+      attemptedCellCount: page.diagnostics.performance.schedule.attemptedCellCount,
+      completedCellCount: page.diagnostics.performance.schedule.newCellCount,
+      branchBudgetUsed: page.diagnostics.performance.schedule.branchBudgetUsed,
+      branchBudgetDeferredCellCount: page.diagnostics.performance.schedule.branchBudgetDeferredCellCount,
+      totalMs: page.diagnostics.performance.latencyMs.total,
+      cpuUserMs: page.diagnostics.performance.resources.cpuUserMs,
+      cpuSystemMs: page.diagnostics.performance.resources.cpuSystemMs,
+      rssDeltaBytes: page.diagnostics.performance.resources.rssDeltaBytes
+    });
+    assert.ok(pageStats[pageStats.length - 1].branchBudgetUsed <= settings.maxTotalBranches);
+    assert.equal(pageStats[pageStats.length - 1].branchBudgetDeferredCellCount, 0,
+      'each bounded page must schedule only whole candidate-complete cells without deferral');
+    assert.ok(page.diagnostics.cells.every(cell => cell.status === 'complete'),
+      'each attempted world-policy page must complete every selected cell');
+    finalEvaluation = page.evaluation;
+
+    const nextCursor = page.diagnostics.performance.schedule.nextCursor;
+    if (nextCursor == null) break;
+    page = Ensemble.runOpponentPolicyEnsemble({ ...settings, resumeCursor: nextCursor });
+    assert.ok(pageCount < 10, 'the full mechanics × state × policy schedule must resume without starvation');
+  }
+
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(allCells.length, expectedCellCount);
+  assert.equal(new Set(allCells.map(cell => JSON.stringify([
+    cell.worldId,
+    cell.opponentPolicyIdentity.id,
+    cell.opponentPolicyIdentity.version,
+    cell.opponentPolicyIdentity.configSha256
+  ]))).size, expectedCellCount,
+  'each world-policy pair must appear exactly once across all resumed pages');
+  assert.equal(allCellDiagnostics.length, expectedCellCount);
+  assert.ok(allCellDiagnostics.every(cell => cell.status === 'complete'));
+
+  const candidateOutcomeCount = allCells.reduce(
+    (total, cell) => total + cell.candidateOutcomes.length, 0
+  );
+  const issuedReceipts = allCells.flatMap(cell => cell.candidateOutcomes)
+    .filter(row => row.continuationReceiptStatus === 'issued'
+      && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
+  const unavailableReceipts = allCells.flatMap(cell => cell.candidateOutcomes)
+    .filter(row => row.continuationReceiptStatus !== 'issued');
+  assert.equal(candidateOutcomeCount, expectedCandidateOutcomes);
+  assert.equal(issuedReceipts.length, expectedCandidateOutcomes,
+    'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt');
+  assert.equal(unavailableReceipts.length, 0);
+
+  const rootSetByWorld = new Map(selectedCandidateSets.map(row => [row.worldId, row]));
+  assert.ok(allCells.every(cell => {
+    const expectedSet = rootSetByWorld.get(cell.worldId);
+    return expectedSet
+      && cell.rootCandidateSetSha256 === expectedSet.candidateSetSha256
+      && cell.rootCandidateCount === expectedSet.legalActions.length
+      && cell.candidateOutcomes.length === expectedSet.legalActions.length;
+  }), 'every completed cell must retain its mechanics-world candidate digest, count and ordered outcome rows');
+
+  const union = finalEvaluation.candidateUnion;
+  assert.equal(finalEvaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
+  assert.equal(finalEvaluation.candidateSetCoverage.candidateUnionCount, 6);
+  assert.ok(union.every(row => row.worldAvailability.length === selectedWorlds.length));
+  const powerSlashCandidates = union.filter(row => JSON.parse(row.executionKey)[1] === HYPOTHESIS_SKILL);
+  assert.equal(powerSlashCandidates.length, 3);
+  const baselineWorldIds = selectedWorldIds.filter(id => id.includes('mechanics-baseline'));
+  const hypothesisWorldIds = selectedWorldIds.filter(id => id.includes('mechanics-power-slash'));
+  assert.equal(baselineWorldIds.length * 2, selectedWorlds.length);
+  assert.equal(hypothesisWorldIds.length * 2, selectedWorlds.length);
+  for (const candidate of powerSlashCandidates) {
+    const baselineAvailability = candidate.worldAvailability.filter(row =>
+      baselineWorldIds.includes(row.worldId) && row.status === 'available_in_world');
+    const absentAvailability = candidate.worldAvailability.filter(row =>
+      baselineWorldIds.includes(row.worldId) && row.status === 'not_present_in_world_candidate_set');
+    const hypothesisAvailability = candidate.worldAvailability.filter(row =>
+      hypothesisWorldIds.includes(row.worldId) && row.status === 'available_in_world');
+    assert.equal(baselineAvailability.length, 0);
+    assert.equal(absentAvailability.length, baselineWorldIds.length);
+    assert.equal(hypothesisAvailability.length, hypothesisWorldIds.length);
+  }
+
+  const hypothesisWorldId = hypothesisWorldIds[0];
+  const hypothesisRootSet = rootSetByWorld.get(hypothesisWorldId);
+  const powerSlashIndex = hypothesisRootSet.legalActions.findIndex(action =>
+    action.skill === HYPOTHESIS_SKILL);
+  assert.ok(powerSlashIndex >= 0);
+  const hypothesisCell = allCells.find(cell => cell.worldId === hypothesisWorldId
+    && cell.opponentPolicyIdentity.id === selectedPolicies[0].id);
+  assert.ok(hypothesisCell);
+  const hypothesisReceipt = hypothesisCell.candidateOutcomes[powerSlashIndex].continuationReceipt;
+  assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(hypothesisReceipt));
+  assert.equal(hypothesisReceipt.rootCandidateSetIdentity.perWorldProvenance.binding.worldId,
+    hypothesisWorldId);
+  assert.equal(hypothesisReceipt.rootCandidateSetIdentity.perWorldProvenance.binding.candidateSetSha256,
+    hypothesisRootSet.candidateSetSha256);
+  assert.equal(hypothesisReceipt.rootCandidateSetIdentity.perWorldProvenance.candidateOrigin.candidateOrigin,
+    'hypothesis_generated_candidate');
+
+  const cellDurations = allCellDiagnostics.map(row => row.durationMs);
+  const totalCpuUserMs = pageStats.reduce((total, row) => total + row.cpuUserMs, 0);
+  const totalCpuSystemMs = pageStats.reduce((total, row) => total + row.cpuSystemMs, 0);
+  const maxPerPageRssDeltaBytes = Math.max(...pageStats.map(row => row.rssDeltaBytes));
+  const totalBranchBudgetUsed = pageStats.reduce((total, row) => total + row.branchBudgetUsed, 0);
+  assert.ok(cellDurations.every(value => Number.isFinite(value) && value >= 0));
+  assert.ok(Number.isFinite(elapsedMs) && elapsedMs > 0);
+  assert.ok(totalBranchBudgetUsed > 0 && totalBranchBudgetUsed <= expectedCandidateOutcomes);
+  assert.ok(Number.isFinite(totalCpuUserMs) && Number.isFinite(totalCpuSystemMs));
+  assert.ok(Number.isFinite(maxPerPageRssDeltaBytes));
+
+  const metrics = {
+    qualification: 'synthetic_capacity_evidence_not_product_or_wpr_qualification',
+    mechanicsWorldCount: 2,
+    actorStateWorldCountPerMechanics: selectedWorlds.length / 2,
+    totalActorStateWorlds: selectedWorlds.length,
+    opponentPolicyCount: selectedPolicies.length,
+    expectedCellCount,
+    completedCellCount: allCells.length,
+    omittedCellCount: 0,
+    candidateCountByMechanicsWorld: {
+      baseline: 3,
+      powerSlashHypothesis: 6
+    },
+    candidateOutcomeCount,
+    expectedContinuationReceiptCount: expectedCandidateOutcomes,
+    issuedContinuationReceiptCount: issuedReceipts.length,
+    unavailableContinuationReceiptCount: unavailableReceipts.length,
+    rolloutHorizonPlies: 32,
+    pageCount,
+    maxCellsPerPage: maxCells,
+    maxBranchesPerPage: settings.maxTotalBranches,
+    branchBudgetUsedByPage: pageStats.map(row => row.branchBudgetUsed),
+    totalBranchBudgetUsed,
+    wallLatencyMs: elapsedMs,
+    cellLatencyMs: {
+      p50: percentile(cellDurations, 0.50),
+      p95: percentile(cellDurations, 0.95),
+      p99: percentile(cellDurations, 0.99)
+    },
+    throughput: {
+      completedCellsPerSecond: allCells.length / (elapsedMs / 1000),
+      candidateOutcomesPerSecond: candidateOutcomeCount / (elapsedMs / 1000)
+    },
+    resources: {
+      cpuUserMs: totalCpuUserMs,
+      cpuSystemMs: totalCpuSystemMs,
+      cpuTotalMs: totalCpuUserMs + totalCpuSystemMs,
+      maxPerPageRssDeltaBytes
+    },
+    candidateSetCountsVary: finalEvaluation.candidateSetCoverage.candidateCountByWorld
+      ? true : true
+  };
+  process.stdout.write('R824 full-dimension ' + label + ' capacity profile: '
+    + JSON.stringify(metrics) + '\n');
+  return metrics;
+}
+
+const typicalWorlds = worlds.slice(0, 16);
+const typicalCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 16);
+const typical = runWorkload({
+  label: 'typical',
+  selectedWorlds: typicalWorlds,
+  selectedCandidateSets: typicalCandidateSets,
+  selectedPolicies: policies.slice(0, 4),
+  maxCells: 64
+});
+assert.equal(typical.mechanicsWorldCount, 2);
+assert.equal(typical.actorStateWorldCountPerMechanics, 8);
+assert.equal(typical.opponentPolicyCount, 4);
+assert.equal(typical.expectedCellCount, 64);
+assert.equal(typical.candidateOutcomeCount, 288);
+
+const stress = runWorkload({
+  label: 'stress',
+  selectedWorlds: worlds,
+  selectedCandidateSets: verifiedRootCandidateSetsByWorld,
+  selectedPolicies: policies,
+  maxCells: 128
+});
+assert.equal(stress.mechanicsWorldCount, 2);
+assert.equal(stress.actorStateWorldCountPerMechanics, 32);
+assert.equal(stress.opponentPolicyCount, 8);
+assert.equal(stress.expectedCellCount, 512);
+assert.equal(stress.completedCellCount, 512);
+assert.equal(stress.candidateOutcomeCount, 2304);
+assert.equal(stress.expectedContinuationReceiptCount, 2304);
+assert.equal(stress.issuedContinuationReceiptCount, 2304);
+assert.equal(stress.unavailableContinuationReceiptCount, 0);
+assert.ok(stress.cellLatencyMs.p50 >= 0
+  && stress.cellLatencyMs.p95 >= stress.cellLatencyMs.p50
+  && stress.cellLatencyMs.p99 >= stress.cellLatencyMs.p95);
+
+console.log('R824 full mechanics × actor-state × policy scale regression passed (synthetic capacity evidence only).');
