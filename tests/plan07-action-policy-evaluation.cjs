@@ -1578,6 +1578,11 @@ try {
   const R273 = require('../training/pipeline/engine_selfplay_runner.js');
   const registeredPublicStateFeatureProvider =
     R273.resolveRegisteredRolloutFeatureProvider('veyra-public-state-win-features');
+  assert.strictEqual(
+    R273.resolveRegisteredRolloutFeatureProvider('veyra-public-state-win-features').provider,
+    registeredPublicStateFeatureProvider.provider,
+    'repeated registry resolution must preserve the exact registered callback identity'
+  );
   assert.ok(registeredPublicStateFeatureProvider
     && /^[a-f0-9]{64}$/.test(registeredPublicStateFeatureProvider.sourceSha256),
     'the exact shared provider source digest must come from the Engine registry');
