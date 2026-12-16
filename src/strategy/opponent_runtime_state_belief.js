@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.23.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.23.0';
+const PROVIDER_VERSION = '1.24.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.24.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -45,6 +45,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.8.0';
+const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -213,6 +214,35 @@ function stableValue(value) {
 
 function stableJson(value) {
   return JSON.stringify(stableValue(value));
+}
+
+// Feature projection is a trust boundary, not a schema-only convenience.
+// Only the exact in-memory object issued by this builder may be projected.
+// Freeze every nested data value before branding it; a clone or caller-shaped
+// object cannot inherit the private WeakSet membership.
+function deepFreezeBeliefSnapshot(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_reflectionError) {
+    throw new TypeError('builder belief snapshot could not be inspected for immutable issuance');
+  }
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('builder belief snapshot must contain data properties only');
+    }
+    deepFreezeBeliefSnapshot(descriptor.value, seen);
+  }
+  try {
+    Object.freeze(value);
+  } catch (_freezeError) {
+    throw new TypeError('builder belief snapshot could not be made immutable');
+  }
+  return value;
 }
 
 function sha256(value) {
@@ -3156,7 +3186,7 @@ function buildOpponentRuntimeStateBelief({
     ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
   ])].sort();
 
-  return {
+  const belief = {
     schema: BELIEF_SCHEMA,
     provider: { ...providerIdentity },
     matchId: String(matchId),
@@ -3263,9 +3293,15 @@ function buildOpponentRuntimeStateBelief({
       liveActionPermissionChanged: false
     }
   };
+  deepFreezeBeliefSnapshot(belief);
+  ISSUED_BELIEFS.add(belief);
+  return belief;
 }
 
 function projectOpponentRuntimeStateFeatures(belief) {
+  if (!belief || typeof belief !== 'object' || !ISSUED_BELIEFS.has(belief)) {
+    throw new TypeError('opponent runtime-state feature projection requires the exact builder-issued immutable belief snapshot');
+  }
   if (!isRecord(belief) || belief.schema !== BELIEF_SCHEMA
       || !isRecord(belief.provider) || !isRecord(belief.decisionCursor)
       || !isRecord(belief.perspective)) {

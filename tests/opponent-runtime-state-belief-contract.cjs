@@ -175,7 +175,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.23.0');
+  assert.equal(belief.provider.version, '1.24.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -243,6 +243,42 @@ function makeBelief(source, options = {}) {
   'each world binds exact R558 decision identity, state/evidence/provider identity and explicit knownness');
   assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
   assert.equal(belief.authority.publicWprSchemaModified, false);
+
+  // Only the exact builder-issued object can cross the feature projector
+  // boundary, and the full nested evidence graph is immutable after issuance.
+  assert.ok(Object.isFrozen(belief));
+  assert.ok(Object.isFrozen(belief.perspective));
+  assert.ok(Object.isFrozen(belief.controlledActor));
+  assert.ok(Object.isFrozen(belief.controlledActor.publicState));
+  assert.ok(Object.isFrozen(belief.opponents));
+  assert.ok(Object.isFrozen(belief.opponents[0].directCombatStatObservations));
+  const projectedBeforeMutationAttempt = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(Reflect.set(belief.perspective, 'bindingVerified', false), false);
+  assert.equal(Reflect.set(belief.opponents[0].publicState.hp, 'value', 999999), false);
+  assert.deepEqual(projectOpponentRuntimeStateFeatures(belief), projectedBeforeMutationAttempt,
+    'attempted nested mutation cannot change projected values after issuance');
+
+  const clonedBelief = structuredClone(belief);
+  clonedBelief.perspective.bindingVerified = true;
+  clonedBelief.controlledActor.publicState.hp.value = 999999;
+  assert.throws(() => projectOpponentRuntimeStateFeatures(clonedBelief),
+    /exact builder-issued immutable belief snapshot/,
+    'structuredClone must not carry builder issuance authority into a forged mutable belief');
+
+  const forgedBelief = {
+    ...belief,
+    perspective: { ...belief.perspective, bindingVerified: true },
+    controlledActor: {
+      ...belief.controlledActor,
+      publicState: {
+        ...belief.controlledActor.publicState,
+        hp: { ...belief.controlledActor.publicState.hp, value: 999999 }
+      }
+    }
+  };
+  assert.throws(() => projectOpponentRuntimeStateFeatures(forgedBelief),
+    /exact builder-issued immutable belief snapshot/,
+    'a caller-shaped object with a valid schema and binding flag cannot mint projector authority');
 
   const byRef = new Map(belief.opponents.map(unit => [unit.ref, unit]));
   const e1 = byRef.get('enemy:1');
