@@ -624,6 +624,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       if (unresolved) {
         aggregate.unresolvedWorlds.push({
           worldIndex,
+          disposition: 'action_outcome_unresolved',
           reasonCode: unresolved.reasonCode,
           unresolvedInputs: unresolved.unresolvedInputs
         });
@@ -639,22 +640,28 @@ function scoreLiveCandidatesAcrossHypotheses({
 
     const worldSetKey = [...executionKeys].sort().join('\n');
     worldCandidateMetadata.push(worldMetadata);
-    worldCandidateSets.push({
+    const worldCandidateSet = {
       worldIndex,
       scenarioId: String(scenario.scenarioId),
       complete: worldSetComplete,
       reasonCode: typeof providerResult.reasonCode === 'string' ? providerResult.reasonCode : null,
       candidateCount: worldActions.length,
+      scoreableCandidateCount: 0,
+      scoredCandidateCount: 0,
+      engineUnscorableCandidateCount: 0,
+      outcomeUnresolvedCandidateCount: worldRows.filter(row => row.unresolved).length,
       executionKeys: [...executionKeys].sort(),
       contractKeys: [...contractKeys].sort(),
       actionByExecution: new Map(worldRows.map(row => [row.executionKey, row.action])),
       worldSetKey
-    });
+    };
+    worldCandidateSets.push(worldCandidateSet);
     if (worldIndex > 0 && worldSetKey !== worldCandidateSets[0].worldSetKey) {
       candidateSetsVary = true;
     }
 
     const scoreableRows = worldRows.filter(row => !row.unresolved);
+    worldCandidateSet.scoreableCandidateCount = scoreableRows.length;
     if (scoreableRows.length === 0) {
       worldBestHandles.push(null);
       continue;
@@ -710,9 +717,13 @@ function scoreLiveCandidatesAcrossHypotheses({
         const aggregate = union.get(executionKey);
         aggregate.unresolvedWorlds.push({
           worldIndex,
+          disposition: 'engine_unscorable',
           reasonCode,
-          unresolvedInputs
+          unresolvedInputs,
+          ...(decisionBasis ? { decisionBasis } : {}),
+          ...(inputValidationCode ? { inputValidationCode } : {})
         });
+        worldCandidateSet.engineUnscorableCandidateCount += 1;
         anyUnresolvedOutcome = true;
         continue;
       }
@@ -724,6 +735,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (seen.size !== scoreableRows.length) {
       fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world omitted or duplicated an outcome-resolvable candidate');
     }
+    worldCandidateSet.scoredCandidateCount = scoredRows.length;
     scoredRows.sort((left, right) =>
       right.score - left.score || left.executionKey.localeCompare(right.executionKey));
     const bestScore = scoredRows[0]?.score ?? null;
@@ -786,8 +798,11 @@ function scoreLiveCandidatesAcrossHypotheses({
         absentWorldIndexes,
         unresolvedOutcomeWorlds: row.unresolvedWorlds.map(value => ({
           worldIndex: value.worldIndex,
+          disposition: value.disposition || 'action_outcome_unresolved',
           reasonCode: value.reasonCode,
-          unresolvedInputs: value.unresolvedInputs.slice()
+          unresolvedInputs: value.unresolvedInputs.slice(),
+          ...(value.decisionBasis ? { decisionBasis: value.decisionBasis } : {}),
+          ...(value.inputValidationCode ? { inputValidationCode: value.inputValidationCode } : {})
         }))
       },
       availabilityByWorld,
@@ -870,6 +885,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       complete: row.complete,
       reasonCode: row.reasonCode,
       candidateCount: row.candidateCount,
+      scoreableCandidateCount: row.scoreableCandidateCount,
+      scoredCandidateCount: row.scoredCandidateCount,
+      engineUnscorableCandidateCount: row.engineUnscorableCandidateCount,
+      outcomeUnresolvedCandidateCount: row.outcomeUnresolvedCandidateCount,
       dispositionsAvailable: worldCandidateMetadata[row.worldIndex] != null
     }))
   };

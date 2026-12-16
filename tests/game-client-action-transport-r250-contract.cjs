@@ -6167,7 +6167,7 @@ async function main() {
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
-      'caller_verified_current_viewer_legal_action_set');
+      'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,

@@ -212,6 +212,54 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
     'unsupported non-null outcome states fail closed before entering the scorer');
 }
 
+// Preserve a current Engine candidate when its outcome is not rankable in
+// one mechanics world. The candidate stays present, but it contributes no score
+// in that world and any unresolved outcome withholds global selection.
+{
+  const engineUnscorableRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ worldIndex, legalActions: candidates }) {
+      return {
+        rankedActions: candidates.map((action, candidateIndex) => {
+          const engineCannotScore = worldIndex === 1 && candidateIndex === 0;
+          return {
+            action,
+            rankingEligible: !engineCannotScore,
+            decisionScore: engineCannotScore ? null
+              : (worldIndex === 2 && candidateIndex === 0 ? 0.1 : (candidateIndex === 0 ? 0.8 : 0.4)),
+            ...(engineCannotScore ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['recipient.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const unresolved = engineUnscorableRanking.rankedCandidates.find(row =>
+    row.candidateHandle === 'candidate:0');
+  assert.equal(unresolved.status, 'outcome_unresolved');
+  assert.equal(unresolved.worldCount, 2);
+  assert.deepEqual(unresolved.scoreRange, { min: 0.1, max: 0.8 });
+  assert.deepEqual(unresolved.availability.unresolvedOutcomeWorlds, [{
+    worldIndex: 1,
+    disposition: 'engine_unscorable',
+    reasonCode: 'incomplete_mechanic_state_abstention',
+    unresolvedInputs: ['recipient.poisonTurns'],
+    decisionBasis: 'incomplete_mechanic_state_abstention'
+  }]);
+  const world = engineUnscorableRanking.candidateSetCoverage.allWorlds[1];
+  assert.equal(world.scoreableCandidateCount, 2);
+  assert.equal(world.scoredCandidateCount, 1);
+  assert.equal(world.engineUnscorableCandidateCount, 1);
+  assert.equal(world.outcomeUnresolvedCandidateCount, 0);
+  assert.equal(engineUnscorableRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(engineUnscorableRanking.recommendation.candidateHandle, null);
+  assert.equal(engineUnscorableRanking.liveSubmissionAuthorized, false);
+}
+
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
