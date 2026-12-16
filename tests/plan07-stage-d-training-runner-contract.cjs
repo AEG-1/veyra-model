@@ -13,6 +13,34 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
+
+// Training receipts are persisted as JSON and then re-read by R494. The
+// producer digest must therefore match the shared learner digest over the
+// serialized object, including omitted undefined object fields and null array
+// slots. Hashing the pre-serialization object would create an unverifiable
+// immutable artifact.
+{
+  const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+  const receiptCore = {
+    nested: { retained: true, omitted: undefined },
+    outcomes: [undefined, { value: 1, omitted: undefined }]
+  };
+  const sealed = Runner.sealTrainingReceipt(receiptCore);
+  const serialized = JSON.stringify(sealed);
+  const artifact = JSON.parse(serialized);
+  const artifactCore = { ...artifact };
+  delete artifactCore.receiptSha256;
+  assert.deepEqual(artifact, {
+    nested: { retained: true },
+    outcomes: [null, { value: 1 }],
+    receiptSha256: sealed.receiptSha256
+  });
+  assert.equal(sealed.receiptSha256, Learning.digest(artifactCore),
+    'R494 must reproduce the digest from the exact JSON artifact');
+  assert.notEqual(Runner.digest(receiptCore), sealed.receiptSha256,
+    'the legacy pre-serialization digest must not be used for persisted JSON receipts');
+}
+
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not bypass exact preregistration or known-subset qualification dispositions');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
