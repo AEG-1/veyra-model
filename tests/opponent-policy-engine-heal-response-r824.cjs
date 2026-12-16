@@ -10,6 +10,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-heal-root-paladin';
@@ -539,6 +540,109 @@ const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
 assert.equal(receipts.length, 20);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 20);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+function makeHealTargetSelectionInput() {
+  return {
+    ply: 0,
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: { alive: true, hp: 80, maxHP: 100 }
+        },
+        {
+          ref: 'self:2',
+          side: 'self',
+          public: { alive: true, hp: 10, maxHP: 100 }
+        },
+        {
+          ref: 'self:3',
+          side: 'self',
+          public: { alive: true, hp: 50, maxHP: 100 }
+        }
+      ]
+    },
+    candidates: [
+      { handle: 'candidate:0', skill: 'Heal', kind: 'heal', target: 'self:2' },
+      { handle: 'candidate:1', skill: 'Heal', kind: 'heal', target: 'self:3' }
+    ]
+  };
+}
+
+{
+  const input = makeHealTargetSelectionInput();
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:2');
+  const target = input.observation.units[targetIndex];
+  let wrapperGetterCalls = 0;
+  const accessorUnit = { ref: target.ref, side: target.side };
+  Object.defineProperty(accessorUnit, 'public', {
+    enumerable: true,
+    get() {
+      wrapperGetterCalls += 1;
+      return target.public;
+    }
+  });
+  input.observation.units[targetIndex] = accessorUnit;
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-heal-target-public-wrapper-accessor',
+    version: 'r376-heal-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'lowest_hp_fraction' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+    'an accessor-backed public wrapper must not qualify as a known Heal recipient'
+  );
+  assert.equal(wrapperGetterCalls, 0,
+    'Heal triage must inspect the public wrapper descriptor instead of invoking its getter');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'an accessor-backed public wrapper must not advance or create policy state');
+}
+
+{
+  const input = makeHealTargetSelectionInput();
+  const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'self:2');
+  const target = input.observation.units[targetIndex];
+  let nestedGetterCalls = 0;
+  const publicState = { alive: true };
+  Object.defineProperty(publicState, 'hp', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 10;
+    }
+  });
+  Object.defineProperty(publicState, 'maxHP', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 100;
+    }
+  });
+  input.observation.units[targetIndex] = {
+    ref: target.ref,
+    side: target.side,
+    public: publicState
+  };
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-heal-target-nested-accessors',
+    version: 'r376-heal-target-observation-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'lowest_hp_fraction' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+    'accessor-backed HP/maxHP must remain unknown instead of influencing Heal recipient ranking'
+  );
+  assert.equal(nestedGetterCalls, 0,
+    'Heal triage must read nested HP/maxHP only through own data descriptors');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'nested accessor rejection must leave Heal policy state unchanged');
+}
 
 console.log(
   'R824 native Heal response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the Heal rotation uses complete same-side recipient coverage and a complete pre_poison multiplier, executes the native 5% max-HP Heal, and advances to Power Slash on the Cleric\'s next natural turn; the attack-only control does not Heal; synthetic-only.'
