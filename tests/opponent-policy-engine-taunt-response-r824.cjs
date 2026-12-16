@@ -68,7 +68,7 @@ function makeScenario(scenarioId, enemyAttackEquipment) {
       position: 1,
       hp: 180000,
       maxHP: 180000,
-      attackCore: 8000,
+      attackCore: 12000,
       defenseCore: 10000,
       resource: 0
     }),
@@ -88,7 +88,7 @@ function makeScenario(scenarioId, enemyAttackEquipment) {
       position: 2,
       hp: 100000,
       maxHP: 100000,
-      attackCore: 12000,
+      attackCore: 18000,
       defenseCore: 7000
     })
   ];
