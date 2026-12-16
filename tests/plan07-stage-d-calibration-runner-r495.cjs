@@ -255,15 +255,29 @@ const clusters = Array.from({ length: 24 }, (_, index) => 'cluster-' + String(in
 const assignments = clusters.map((cluster, index) => ({ cluster, foldIndex: index % 4 }));
 const foldFixture = {
   foldCount: 4,
+  foldAssignments: assignments,
   modelBinding: { foldCount: 4, foldAssignments: assignments }
 };
-assert.deepEqual(Runner.validateFoldAssignments(foldFixture,
-  clusters.map(initialStateCluster => ({ initialStateCluster })), { Learning }), assignments);
+const foldRollouts = clusters.map(initialStateCluster => ({ initialStateCluster }));
+assert.deepEqual(Runner.validateFoldAssignments(foldFixture, foldRollouts, { Learning }), assignments);
+const tamperedPublishedAssignments = assignments.map(row => ({ ...row }));
+const firstFoldZero = tamperedPublishedAssignments.findIndex(row => row.foldIndex === 0);
+const firstFoldOne = tamperedPublishedAssignments.findIndex(row => row.foldIndex === 1);
+tamperedPublishedAssignments[firstFoldZero].foldIndex = 1;
+tamperedPublishedAssignments[firstFoldOne].foldIndex = 0;
+assert.throws(() => Runner.validateFoldAssignments({
+  ...foldFixture,
+  foldAssignments: tamperedPublishedAssignments
+}, foldRollouts, { Learning }), error => error.code === 'R495_FOLD_ASSIGNMENT_INVALID');
+assert.throws(() => Runner.validateFoldAssignments({
+  ...foldFixture,
+  foldAssignments: undefined
+}, foldRollouts, { Learning }), error => error.code === 'R495_FOLD_MATRIX_INVALID');
 assert.throws(() => Runner.validateFoldAssignments({
   foldCount: 5,
+  foldAssignments: assignments,
   modelBinding: { foldCount: 5, foldAssignments: assignments.map(row => ({ ...row, foldIndex: row.foldIndex })) }
-}, clusters.map(initialStateCluster => ({ initialStateCluster })), { Learning }),
-error => error.code === 'R495_FOLD_MATRIX_INVALID');
+}, foldRollouts, { Learning }), error => error.code === 'R495_FOLD_MATRIX_INVALID');
 assert.throws(() => Runner.validateFoldAssignments({
   foldCount: 4,
   modelBinding: { foldCount: 4, foldAssignments: assignments.slice(1) }
