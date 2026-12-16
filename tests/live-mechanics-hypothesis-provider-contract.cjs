@@ -637,10 +637,32 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(unchanged.coverage.generatedScenarioCount, 6,
     'another ally acting does not consume the logged protector-owned action clock');
 
-  const ambiguousSession = createLiveMechanicsHypothesisSession({
-    decisionModule: LiveHypothesisDecision
-  });
-  ambiguousSession(input);
+  function assertRetainedActionCoverageFailure(batch, label) {
+    let builderCalls = 0;
+    const guardedSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    guardedSession(input);
+    assert.throws(() => guardedSession({
+      ...input, turnNo: 5, eventEvidence: batch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_action_observation_unresolved',
+    label + ': incomplete/ambiguous action rows must fail the retained Aegis session closed');
+    assert.equal(guardedSession.getStatus().activeRecipientCount, 1,
+      label + ': the unresolved relation must remain retained');
+    assert.equal(guardedSession.getStatus().lastCursor, 41,
+      label + ': the last verified cursor must not advance');
+    assert.equal(guardedSession.getStatus().coverageComplete, false);
+    assert.equal(guardedSession.getStatus().coverageFailure, 'aegis_action_observation_unresolved');
+    assert.equal(builderCalls, 1,
+      label + ': no hypothesis builder may run after an unattributed action row');
+  }
+
   const conflictingBatch = structuredClone(otherActorBatch);
   conflictingBatch.attackObservations = [{
     logId: 42, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
@@ -649,11 +671,28 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     logId: 42, actor: { key: 'ally:2', side: 'ally' }, target: { key: 'ally:1', side: 'ally' },
     skill: { name: 'Blessed Recovery' }
   }];
-  const ambiguousResult = ambiguousSession({
-    ...input, turnNo: 5, eventEvidence: conflictingBatch
-  });
-  assert.equal(ambiguousResult.coverage.generatedScenarioCount, 6,
-    'conflicting actor/skill rows for one log ID are not attributed to the protector');
+  assertRetainedActionCoverageFailure(conflictingBatch,
+    'two different actor/skill observations for one action log ID');
+
+  const formulaLessAttackBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'attack', hasDetails: true, hasFormula: false }],
+    attackObservations: [],
+    supportObservations: []
+  };
+  assertRetainedActionCoverageFailure(formulaLessAttackBatch,
+    'an attack log with details but no formula/attack observation');
+
+  const incompleteSupportBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42, actor: null, target: null, skill: { name: null }
+    }]
+  };
+  assertRetainedActionCoverageFailure(incompleteSupportBatch,
+    'a support observation with nullable actor and skill identity');
 
   const protectorActionBatch = structuredClone(otherActorBatch);
   protectorActionBatch.turnNo = 6;

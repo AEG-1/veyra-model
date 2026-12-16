@@ -92,6 +92,101 @@ function readOwnNonemptyText(value, field) {
   return result.valid && typeof result.value === 'string' && result.value.trim() ? result.value : null;
 }
 
+function indexSourceLogRows(logRows) {
+  const byLogId = new Map();
+  for (const row of logRows) {
+    const logIdField = readOwnDataValue(row, 'logId');
+    if (!logIdField.valid || !Number.isSafeInteger(logIdField.value) || logIdField.value < 1) continue;
+    const logId = logIdField.value;
+    if (byLogId.has(logId)) {
+      // Duplicate source identities are not a usable event join.
+      byLogId.set(logId, null);
+      continue;
+    }
+    const kind = readOwnDataValue(row, 'kind');
+    const hasDetails = readOwnDataValue(row, 'hasDetails');
+    const hasFormula = readOwnDataValue(row, 'hasFormula');
+    byLogId.set(logId, {
+      logId,
+      kind: kind.valid ? kind.value : undefined,
+      hasDetails: hasDetails.valid ? hasDetails.value : undefined,
+      hasFormula: hasFormula.valid ? hasFormula.value : undefined
+    });
+  }
+  return byLogId;
+}
+
+// A contiguous numeric cursor proves that log rows were received; it does not
+// prove that action-like rows were fully attributed. Before advancing a
+// retained Aegis action clock, require every attack/support log in the batch
+// to join exactly once to a matching, own-data actor+skill observation.
+function reconcileAegisSessionActionRows({
+  logRows, attackObservations, supportObservations, cursor, recognizedAegisRows
+}) {
+  const actionLogsById = new Map();
+  for (const sourceRow of logRows) {
+    const kindField = readOwnDataValue(sourceRow, 'kind');
+    if (!kindField.valid) return null;
+    const kind = kindField.value;
+    if (kind === 'passive' || kind === 'status' || kind === 'advanced_resource') continue;
+    if (kind !== 'attack' && kind !== 'support') return null;
+
+    const logIdField = readOwnDataValue(sourceRow, 'logId');
+    const logId = logIdField.value;
+    if (!logIdField.valid || !Number.isSafeInteger(logId)
+        || logId <= cursor.sinceLogId || logId > cursor.lastLogId
+        || actionLogsById.has(logId)) return null;
+    actionLogsById.set(logId, kind);
+  }
+
+  const recognizedAegisLogIds = new Set(recognizedAegisRows.map(row => row.logId));
+  const observationsByLogId = new Map();
+  const collect = (rows, observationKind) => {
+    for (const row of rows) {
+      const logIdField = readOwnDataValue(row, 'logId');
+      const logId = logIdField.value;
+      if (!logIdField.valid || !Number.isSafeInteger(logId)
+          || logId <= cursor.sinceLogId || logId > cursor.lastLogId
+          || !actionLogsById.has(logId)) return false;
+
+      const actorField = readOwnDataValue(row, 'actor');
+      const skillField = readOwnDataValue(row, 'skill');
+      const actorKey = actorField.valid ? readObservationUnitKey(actorField.value) : null;
+      const skillName = skillField.valid
+        ? readOwnNonemptyText(skillField.value, 'name') : null;
+      const entries = observationsByLogId.get(logId) || [];
+      entries.push({ observationKind, actorKey, skillName });
+      observationsByLogId.set(logId, entries);
+    }
+    return true;
+  };
+  if (!collect(attackObservations, 'attack')
+      || !collect(supportObservations, 'support')) return null;
+
+  const actionRows = [];
+  for (const [logId, sourceKind] of actionLogsById) {
+    const observations = observationsByLogId.get(logId) || [];
+    if (observations.length !== 1) return null;
+    const observation = observations[0];
+    if (observation.observationKind !== sourceKind
+        || typeof observation.actorKey !== 'string' || !observation.actorKey.trim()
+        || typeof observation.skillName !== 'string' || !observation.skillName.trim()) return null;
+
+    if (recognizedAegisLogIds.has(logId)) {
+      // A recognized Aegis Intervention is validated by its dedicated
+      // resolver and is deliberately not counted as a protector-owned action.
+      if (sourceKind !== 'support' || observation.skillName !== 'Aegis Intervention') return null;
+      continue;
+    }
+    actionRows.push({
+      logId,
+      actorKey: observation.actorKey,
+      skillName: observation.skillName
+    });
+  }
+  return actionRows.sort((a, b) => a.logId - b.logId);
+}
+
 function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleKey, unitsById) {
   const invalid = () => ({ recognized: true, valid: false });
   const skillRecord = readOwnDataValue(row, 'skill');
@@ -232,7 +327,7 @@ function buildLiveMechanicsHypothesisSet({
     nativeByBattleKey.set(battleKey, String(nativeId));
   }
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
-  const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
+  const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
@@ -902,7 +997,7 @@ function createLiveMechanicsHypothesisSession({
       battleKeyByNativeId.set(String(nativeId), battleKey);
     }
     const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
-    const sourceLogById = new Map(evidence.logRows.map(row => [row?.logId, row]));
+    const sourceLogById = indexSourceLogRows(evidence.logRows);
     const recognizedAegisRows = [];
     const recognizedAegisSourceRows = new WeakSet();
     const seenAegisLogIds = new Set();
@@ -918,25 +1013,24 @@ function createLiveMechanicsHypothesisSession({
       recognizedAegisSourceRows.add(row);
       recognizedAegisRows.push(resolved);
     }
-    const actionRowsByLogId = new Map();
-    const ambiguousActionLogIds = new Set();
-    for (const row of [...evidence.attackObservations, ...evidence.supportObservations]) {
-      if (row && typeof row === 'object' && recognizedAegisSourceRows.has(row)) continue;
-      if (!Number.isSafeInteger(Number(row?.logId)) || !row?.actor?.key
-          || typeof row?.skill?.name !== 'string' || !row.skill.name.trim()) continue;
-      const logId = Number(row.logId);
-      if (ambiguousActionLogIds.has(logId)) continue;
-      const observation = { logId, actorKey: String(row.actor.key), skillName: row.skill.name };
-      const prior = actionRowsByLogId.get(logId);
-      if (!prior) {
-        actionRowsByLogId.set(logId, observation);
-      } else if (prior.actorKey !== observation.actorKey
-          || prior.skillName !== observation.skillName) {
-        actionRowsByLogId.delete(logId);
-        ambiguousActionLogIds.add(logId);
+    let actionRows = [];
+    const hasRetainedActionClock = [...relations.keys()].some(recipientId => {
+      const recipient = units.get(recipientId);
+      return !recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections');
+    });
+    if (hasRetainedActionClock || recognizedAegisRows.length > 0) {
+      actionRows = reconcileAegisSessionActionRows({
+        logRows: evidence.logRows,
+        attackObservations: evidence.attackObservations,
+        supportObservations: evidence.supportObservations,
+        cursor,
+        recognizedAegisRows
+      });
+      if (!actionRows) {
+        markCoverageIncomplete('aegis_action_observation_unresolved');
+        throwIfCoverageIncomplete();
       }
     }
-    const actionRows = [...actionRowsByLogId.values()].sort((a, b) => a.logId - b.logId);
     const newAegisRows = recognizedAegisRows
       .slice().sort((a, b) => a.logId - b.logId);
 
