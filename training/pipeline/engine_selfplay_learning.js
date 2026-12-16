@@ -241,6 +241,37 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
   const unresolvedScenarioCount = excludedOutcomes.reduce(
     (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
   const enumeratedActionIds = new Set([...scoredActionIds, ...excludedActionIds]);
+  if (excludedOutcomes.length > 0) {
+    const candidateIdentities = row.enumeratedCandidateIdentities;
+    if (!Array.isArray(candidateIdentities)
+        || candidateIdentities.length !== outcomeCoverage.enumeratedCandidateCount) {
+      fail('excluded candidate outcomes require the exact enumerated candidate identity manifest',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    const identityByActionId = new Map();
+    for (const identity of candidateIdentities) {
+      if (!identity || Object.keys(identity).sort().join('|') !== 'actionId|skillName'
+          || typeof identity.actionId !== 'string' || !identity.actionId.trim()
+          || !(identity.skillName === null
+            || (typeof identity.skillName === 'string' && identity.skillName.trim()))
+          || identityByActionId.has(identity.actionId)) {
+        fail('enumerated candidate identity manifest is malformed or contains duplicate action IDs',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+      identityByActionId.set(identity.actionId, identity.skillName);
+    }
+    if (identityByActionId.size !== enumeratedActionIds.size
+        || [...identityByActionId.keys()].some(actionId => !enumeratedActionIds.has(actionId))) {
+      fail('scored and excluded candidate IDs do not exactly partition the enumerated candidate identity manifest',
+        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+    }
+    for (const excluded of excludedOutcomes) {
+      if (identityByActionId.get(excluded.actionId) !== excluded.skillName) {
+        fail('excluded candidate skill name does not match its enumerated source candidate identity',
+          'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
+      }
+    }
+  }
   if (!terminalAudit || terminalAudit.schema !== 'veyra.action_terminal_utility_agreement.r390.v1'
       || !Array.isArray(branchAudits)
       || terminalAudit.expectedComparisonCount !== expectedComparisonCount
