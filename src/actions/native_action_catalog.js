@@ -2107,10 +2107,10 @@ function createNativeLegalActionProvider({
         decisionKey,
         decisionStateSha256
       });
-      if (readerResult && typeof readerResult.then === 'function') {
-        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
-          'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
-      }
+      // The descriptor validator classifies native Promises from their
+      // prototype after successful reflection. Do not probe the then property
+      // here: caller-owned Proxies (including revoked ones) must never receive
+      // an ordinary property read before the fixed reader-error boundary.
       const normalizedReaderResult = validateRuntimeSkillInventoryReaderResult(readerResult);
       inventoryOverride = {
         ...normalizedReaderResult,
