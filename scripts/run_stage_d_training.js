@@ -1314,6 +1314,15 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
   });
 }
 
+async function loadCandidateCoverageForDevelopment(api = require(BUNDLE_PATH),
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
+  // An absent R509 receipt does not stop development WPR or known-subset
+  // action-value experiments. Such runs remain explicitly unqualified.
+  // A present but invalid/stale receipt is an error, never silently downgraded.
+  if (!fs.existsSync(receiptPath)) return null;
+  return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
+}
+
 function buildTrainingOnlyRootBundle(populationContracts) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
@@ -1861,7 +1870,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
         'STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED');
     }
   } else if (candidateCoverage != null) {
-    fail('PR-only known-subset diagnostics cannot be paired with a candidate-completeness receipt',
+    fail('known-subset development cannot be mixed with an accepted candidate-completeness receipt',
       'STAGE_D_CANDIDATE_COVERAGE_DIAGNOSTIC_MIXED_WITH_ACCEPTANCE');
   }
   const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
@@ -1979,7 +1988,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
         candidateCoverage: coverageCell ? structuredClone(coverageCell) : {
           scope: 'known_subset_diagnostic',
           completeness: 'not_established',
-          source: 'pull_request_only_full_reference_kit_harness'
+          source: 'development_training_known_subset_diagnostic'
         }
       });
     }
@@ -2004,8 +2013,10 @@ async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = D
   receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   const trainingLock = await validateTrainingRunLock(api, lockPath);
   validateLockedCandidateWprBudget(trainingLock);
-  const candidateCoverage = await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
-  return prepareTrainingRunInputsInternal(api, candidateCoverage);
+  const candidateCoverage = await loadCandidateCoverageForDevelopment(api, receiptPath, verificationOptions);
+  return prepareTrainingRunInputsInternal(api, candidateCoverage, {
+    allowKnownSubsetDiagnostic: !candidateCoverage
+  });
 }
 
 /**
@@ -2394,7 +2405,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // Execution budgets come only from this exact source-bound lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const candidateWprBudget = validateLockedCandidateWprBudget(trainingLock);
-  const candidateCoverage = await validateCandidateCoverageReceiptR489(
+  const candidateCoverage = await loadCandidateCoverageForDevelopment(
     api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
     rawOptions.candidateCoverageVerificationOptions || {}
   );
@@ -2410,16 +2421,21 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
-  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
-  const coverageByCell = new Map(candidateCoverage.cells.map(cell => [cell.cellKey, cell]));
+  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage, {
+    allowKnownSubsetDiagnostic: !candidateCoverage
+  });
+  const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
+  const fullSkillBookNames = Object.keys(require(path.join(ROOT, 'data', 'skill_book.json')).skills || {}).sort();
   const cells = prepared.preparedCells.map(cell => {
-    const coverageCell = coverageByCell.get(cell.key);
-    if (!coverageCell || !cell.candidateCoverage
-        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256) {
+    const coverageCell = coverageByCell.get(cell.key) || null;
+    if (candidateCoverage && (!coverageCell || !cell.candidateCoverage
+        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256)) {
       fail('prepared R557 cell is not bound to the accepted R489 receipt',
         'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
     }
-    const skillNames = [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort();
+    const skillNames = coverageCell
+      ? [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort()
+      : fullSkillBookNames;
     if (skillNames.length === 0) {
       fail('R489 cell yields no action-feature skills; refusing a vacuous feature schema',
         'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
@@ -2439,13 +2455,20 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
-    trainingLockApproval: structuredClone(trainingLock.approval),
-    candidateCoverage: {
+    candidateCoverage: candidateCoverage ? {
+      disposition: 'accepted_declared_domain_scope',
       receiptSha256: candidateCoverage.receiptSha256,
       scope: candidateCoverage.scope,
       coverageMode: candidateCoverage.coverageMode,
-      approval: structuredClone(candidateCoverage.approval),
+      review: structuredClone(candidateCoverage.approval),
       cells: structuredClone(candidateCoverage.cells)
+    } : {
+      disposition: 'NOT_ESTABLISHED_KNOWN_SUBSET_DIAGNOSTIC_ONLY',
+      receiptSha256: null,
+      scope: 'known_subset_diagnostic',
+      coverageMode: null,
+      review: null,
+      cells: []
     },
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
@@ -2586,6 +2609,7 @@ module.exports = Object.freeze({
   createCoverageBoundLegalActionsProvider,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
+  loadCandidateCoverageForDevelopment,
   digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
