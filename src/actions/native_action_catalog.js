@@ -1724,6 +1724,9 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     }
     return {
       skillNames: classKitSkillNames.slice(),
+      candidateSkillNames: classKitSkillNames.slice(),
+      unrecognizedSkillNames: [],
+      unrecognizedSkillDispositions: [],
       evidence: null,
       mode: 'legacy_class_kit_fallback'
     };
@@ -1771,14 +1774,23 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
   }
   const classKit = new Set(classKitSkillNames);
-  const unknownSkills = skillNames.filter(name => !classKit.has(name));
-  if (unknownSkills.length) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
-      `runtime skill inventory contains skills outside ${actor.class}'s canonical class kit: ${unknownSkills.join(', ')}`,
-      { actorClass: actor.class, unknownSkills });
-  }
+  const candidateSkillNames = skillNames.filter(name => classKit.has(name));
+  const unrecognizedSkillNames = skillNames.filter(name => !classKit.has(name));
+  const unrecognizedSkillDispositions = unrecognizedSkillNames.map(skillName => ({
+    skillName,
+    status: 'unresolved',
+    reasonCode: 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
+    reason: `runtime inventory contains ${skillName}, but it has no mapping in ${actor.class}'s canonical class kit`
+  }));
   return {
+    // Preserve the complete exact same-response inventory for reconciliation
+    // and strict completeness checks. Candidate generation consumes only the
+    // independently mapped subset; unknown entries remain visible, never
+    // silently converted into canonical actions.
     skillNames,
+    candidateSkillNames,
+    unrecognizedSkillNames,
+    unrecognizedSkillDispositions,
     evidence: {
       complete: true,
       source: inventory.evidence,
@@ -2126,7 +2138,7 @@ function createNativeLegalActionProvider({
     );
     if (decisionBinding) runtimeInventory.sourceBinding = structuredClone(decisionBinding);
     const legal = [];
-    const skillNames = runtimeInventory.skillNames;
+    const skillNames = runtimeInventory.candidateSkillNames || runtimeInventory.skillNames;
     // Preserve why every class-kit skill entered or did not enter the native
     // legal set. The paired counterfactual adapter consumes this report; it
     // must never infer an exclusion from a missing action alone.
@@ -2976,6 +2988,9 @@ function createNativeLegalActionProvider({
         providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
         runtimeInventory: Object.freeze({
           skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
+          candidateSkillNames: Object.freeze((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
+          unrecognizedSkillNames: Object.freeze((runtimeInventory.unrecognizedSkillNames || []).slice()),
+          unrecognizedSkillDispositions: Object.freeze(structuredClone(runtimeInventory.unrecognizedSkillDispositions || [])),
           evidence: runtimeInventory.evidence ? Object.freeze(structuredClone(runtimeInventory.evidence)) : null,
           mode: runtimeInventory.mode
         }),
