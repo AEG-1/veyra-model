@@ -939,6 +939,46 @@ async function verifyStochasticUnresolvedOutcomeBoundary() {
     'unresolved Heal is rejected before stochastic scenario execution yields');
 }
 
+// Transport execution identity is deliberately narrower than the
+// semantic candidate contract. Root and per-world actions may reuse a request
+// tuple only when their actual mechanics contract is identical.
+{
+  const baselineAction = {
+    actionId: 'baseline-action',
+    actorId: 'actor',
+    skill: { name: 'Slash', cost: 3, costEvidence: { source: 'root' } },
+    targetId: 'enemy',
+    mode: 'attack',
+    legalityEvidence: { decisionKey: 'root-key' },
+    resourceTransition: { resource: 'stamina', amount: 3 }
+  };
+  const sameContractWorldAction = {
+    ...baselineAction,
+    actionId: 'world-action',
+    skill: { ...baselineAction.skill, costEvidence: { source: 'world' } },
+    legalityEvidence: { decisionKey: 'world-key' }
+  };
+  const driftedWorldAction = {
+    ...sameContractWorldAction,
+    skill: { ...sameContractWorldAction.skill, cost: 4 }
+  };
+  assert.equal(
+    LiveHypothesis.candidateExecutionIdentity(baselineAction),
+    LiveHypothesis.candidateExecutionIdentity(driftedWorldAction),
+    'different mechanics contracts may share one transport execution identity'
+  );
+  assert.equal(
+    LiveHypothesis.candidateContractIdentity(baselineAction),
+    LiveHypothesis.candidateContractIdentity(sameContractWorldAction),
+    'invocation-bound evidence does not change semantic candidate identity'
+  );
+  assert.notEqual(
+    LiveHypothesis.candidateContractIdentity(baselineAction),
+    LiveHypothesis.candidateContractIdentity(driftedWorldAction),
+    'a changed skill cost remains part of the semantic candidate contract'
+  );
+}
+
 verifyStochasticUnresolvedOutcomeBoundary().then(() => {
   console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
 }).catch(error => {
