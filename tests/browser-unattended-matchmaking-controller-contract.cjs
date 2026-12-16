@@ -240,7 +240,7 @@ async function main() {
   await h.fireNext();
   assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
   assert.equal(h.controller.getStatus().pendingOperation, 'start');
-  assert.equal(h.controller.getStatus().lastRequestOutcome, 'ambiguous');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
   await h.fireNext();
   const reconcileCalls = calls.filter(row => row.method === 'reconcile');
   assert.deepEqual(reconcileCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
