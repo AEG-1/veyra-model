@@ -16,7 +16,8 @@
  *
  * An ambiguous result is never retried blindly. Its exact request identity is
  * retained and reconciliation must establish the outcome before another
- * operation may be created.
+ * operation may be created. Adapter calls are deadline-bounded so a hung
+ * promise cannot permanently hold the orchestration slot.
  */
 export function createUnattendedMatchmakingController({
   adapter = null,

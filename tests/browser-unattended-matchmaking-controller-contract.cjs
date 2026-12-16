@@ -7,7 +7,7 @@ async function drainMicrotasks() {
   for (let index = 0; index < 16; index += 1) await Promise.resolve();
 }
 
-function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], reflectApplyImpl = Reflect.apply) {
+function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], reflectApplyImpl = Reflect.apply, requestTimeoutMs = 15000) {
   const timers = [];
   const controller = createUnattendedMatchmakingController({
     adapter,
@@ -15,6 +15,7 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], re
     reflectApplyImpl: typeof reflectApplyImpl === 'function' ? reflectApplyImpl : Reflect.apply,
     createRequestId: () => requestIds.shift() || 'request-fallback',
     pollIntervalMs: 2000,
+    requestTimeoutMs,
     setTimeoutImpl(callback, delay) {
       const timer = { callback, delay, cancelled: false, fired: false };
       timers.push(timer);
@@ -302,6 +303,94 @@ async function main() {
     'joinQueue:join-in-flight',
     'reconcile:join:join-in-flight'
   ], 'the restarted controller reconciles first and never submits a duplicate join');
+  h.controller.stop();
+}
+
+// A never-settling state-changing call is bounded. Timeout preserves the
+// exact operation/request ID and the controller reconciles it before any
+// later queue/start request; a late response cannot overwrite reconciliation.
+{
+  let resolveJoin;
+  const calls = [];
+  const adapter = {
+    async readStatus() {
+      calls.push('readStatus');
+      return { status: 'idle' };
+    },
+    joinQueue({ requestId }) {
+      calls.push('joinQueue:' + requestId);
+      return new Promise(resolve => { resolveJoin = resolve; });
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile({ operation, requestId }) {
+      calls.push('reconcile:' + operation + ':' + requestId);
+      return { status: 'queued' };
+    }
+  };
+  const h = harness(adapter, ['join-timeout-request'], Reflect.apply, 1000);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(calls.length, 2);
+  const deadline = h.timers.find(row => !row.cancelled && !row.fired && row.delay === 1000);
+  assert.ok(deadline, 'each adapter operation receives a bounded deadline');
+  deadline.fired = true;
+  deadline.callback();
+  await drainMicrotasks();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_ADAPTER_TIMEOUT');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'queued');
+  assert.deepEqual(calls, [
+    'readStatus',
+    'joinQueue:join-timeout-request',
+    'reconcile:join:join-timeout-request'
+  ], 'timeout never causes a blind second join');
+  resolveJoin({ status: 'rejected' });
+  await drainMicrotasks();
+  assert.equal(h.controller.getStatus().status, 'queued',
+    'a late response from the timed-out attempt cannot overwrite reconciled state');
+  h.controller.stop();
+}
+
+// Stop must release an in-flight slot even when a read adapter ignores the
+// aborted session signal forever. Restart begins a fresh read immediately;
+// the abandoned generation cannot clear or overwrite the new generation.
+{
+  let resolveFirstRead;
+  let readCount = 0;
+  let joinCalls = 0;
+  const adapter = {
+    readStatus() {
+      readCount += 1;
+      if (readCount === 1) return new Promise(resolve => { resolveFirstRead = resolve; });
+      return Promise.resolve({ status: 'in_match' });
+    },
+    async joinQueue() { joinCalls += 1; return { status: 'queued' }; },
+    async startMatch() { return { status: 'started' }; },
+    async reconcile() { return { status: 'unavailable' }; }
+  };
+  const h = harness(adapter, ['unused-request'], Reflect.apply, 1000);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(typeof resolveFirstRead, 'function');
+  assert.equal(h.timers.some(row => !row.cancelled && !row.fired && row.delay === 1000), true);
+  assert.equal(h.controller.stop(), true);
+  await drainMicrotasks();
+  assert.equal(h.timers.some(row => !row.cancelled && !row.fired && row.delay === 1000), false,
+    'Stop cancels the abandoned operation deadline');
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(readCount, 2,
+    'a hostile unresolved read from the prior generation cannot stall the restarted controller');
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  resolveFirstRead({ status: 'idle' });
+  await drainMicrotasks();
+  assert.equal(h.controller.getStatus().status, 'in_match',
+    'a late old-generation read cannot alter the new session');
+  assert.equal(joinCalls, 0);
   h.controller.stop();
 }
 
