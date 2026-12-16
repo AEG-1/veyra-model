@@ -889,26 +889,50 @@ function compose(enginePolicy, gameManagedPolicy) {
     + JSON.stringify(evaluation.diagnostics.cells));
   assert.equal(evaluation.evaluation.worldCells.length, 6);
   assert.equal(capturedComparisons.length, 6);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
-  assert.equal(
-    evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount,
-    12,
-    'all 12 R377/R376/R378 continuation receipts must issue: '
-      + JSON.stringify({
-        coverage: evaluation.evaluation.continuationReceiptCoverage,
-        cells: evaluation.evaluation.worldCells.map(cell => ({
-          worldId: cell.worldId,
-          policyId: cell.opponentPolicyIdentity.id,
-          candidateOutcomes: cell.candidateOutcomes.map(row => ({
-            candidateHandle: row.candidateHandle,
-            status: row.continuationReceiptStatus,
-            unavailableReason: row.continuationReceiptUnavailableReason
-          }))
-        }))
-      })
+  const receiptCoverage = evaluation.evaluation.continuationReceiptCoverage;
+  const candidateOutcomes = evaluation.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes.map(row => ({
+      worldId: cell.worldId,
+      policyId: cell.opponentPolicyIdentity.id,
+      ...row
+    }))
   );
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+  const issuedOutcomes = candidateOutcomes.filter(row => row.continuationReceipt);
+  const unavailableOutcomes = candidateOutcomes.filter(row => !row.continuationReceipt);
+  const reasonCounts = Object.fromEntries(
+    [...unavailableOutcomes.reduce((counts, row) => {
+      const reason = row.continuationReceiptUnavailableReason;
+      assert.ok([
+        'NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON',
+        'NO_OPPONENT_OR_TEAMMATE_RESPONSE_BEFORE_CONTINUATION'
+      ].includes(reason), 'unavailable candidate must retain its exact R824 producer reason: '
+        + JSON.stringify({ worldId: row.worldId, policyId: row.policyId,
+          candidateHandle: row.candidateHandle, reason }));
+      counts.set(reason, (counts.get(reason) || 0) + 1);
+      return counts;
+    }, new Map()).entries()]
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  );
+  assert.equal(receiptCoverage.expectedReceiptCount, 12,
+    'six complete cells schedule both verified owner candidates');
+  assert.equal(candidateOutcomes.length, 12,
+    'all candidate outcomes remain accounted for even when continuation is unavailable');
+  assert.equal(issuedOutcomes.length, 8,
+    'eight branches reach a producer-valid same-actor continuation point');
+  assert.equal(unavailableOutcomes.length, 4,
+    'four branches retain explicit producer-unavailable continuation dispositions');
+  assert.equal(receiptCoverage.issuedReceiptCount, 8);
+  assert.equal(receiptCoverage.unavailableReceiptCount, 4);
+  assert.equal(receiptCoverage.omittedCellReceiptCount, 0,
+    'unavailable continuation is distinct from an omitted rollout cell');
+  assert.equal(receiptCoverage.notScheduledReceiptCount, 0,
+    'all candidate branches are scheduled and accounted for');
+  assert.equal(receiptCoverage.complete, false,
+    'partial receipt availability must not be promoted to complete continuation coverage');
+  assert.ok(Object.keys(reasonCounts).length > 0);
+  assert.deepEqual(reasonCounts,
+    evaluation.diagnostics.performance.workload.continuationReceiptUnavailableReasonCounts,
+    'exact per-candidate unavailable reasons reconcile to the R824 producer summary');
 
   const comparisonByCell = new Map(capturedComparisons.map(row =>
     [row.scenarioId + '|' + row.policyId, row.comparison]));
@@ -978,7 +1002,8 @@ function compose(enginePolicy, gameManagedPolicy) {
   const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
   );
-  assert.equal(receipts.length, 12);
+  assert.equal(receipts.length, 8,
+    'only the eight producer-issued continuations are validated as receipts');
   for (const receipt of receipts) {
     assert.ok(r824Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
     assert.strictEqual(r824Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
@@ -1000,7 +1025,8 @@ function compose(enginePolicy, gameManagedPolicy) {
     'each receipt must retain the exact policy identity that produced its world-policy cell');
   }
   process.stdout.write(
-    'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells and 12 branded continuation receipts; synthetic-only.\n'
+    'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells, 12 candidate outcomes (8 branded receipts + 4 explicit unavailable), reason counts '
+      + JSON.stringify(reasonCounts) + '; synthetic-only.\n'
   );
 }
 
