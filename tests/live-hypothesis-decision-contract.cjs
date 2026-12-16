@@ -915,8 +915,8 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       options: [frostfireGroups[0].options[0], {
         ...frostfireGroups[0].options[1],
         patches: [{
-          unitId: 'recipient', path: ['frostfireEffects'], op: 'set',
-          value: [{ remainingDamage: 10, totalDamage: 10, turns: 2 }]
+          unitId: 'recipient', path: ['frostfireEffects', 'remainingDamage'], op: 'set',
+          value: 10
         }]
       }]
     }]
