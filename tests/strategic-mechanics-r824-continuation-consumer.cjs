@@ -86,8 +86,8 @@ const baseScenario = makeBaseScenario();
 const controlledRootActor = baseScenario.initialState.find(unit =>
   String(unit.id) === actorId);
 assert.ok(controlledRootActor);
-controlledRootActor.hp = 900000;
-controlledRootActor.maxHP = 1000000;
+controlledRootActor.hp = 400000;
+controlledRootActor.maxHP = 400000;
 controlledRootActor.alive = true;
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
@@ -251,8 +251,9 @@ function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   const stateWorlds = [];
   for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
     const worldState = structuredClone(initialState);
-    const profiledEnemy = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
-    profiledEnemy.attackEquipment = 20000 + stateIndex * 5000;
+    for (const enemy of worldState.filter(unit => unit.side === 'enemy')) {
+      enemy.attackEquipment = stateIndex * 350;
+    }
     const engineScenario = {
       scenarioId: 'r824-mechanics-' + worldIndex + '-state-' + stateIndex,
       sourceMatchId: 'r824-synthetic-match-' + worldIndex + '-' + stateIndex,
