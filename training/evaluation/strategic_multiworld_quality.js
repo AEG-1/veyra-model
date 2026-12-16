@@ -264,6 +264,10 @@ function compareRankingAgreement(predictedValues, referenceValues) {
   }
 
   const candidateCount = predictedValues.length;
+  if (predictedValues.some(value => typeof value !== 'number' || !Number.isFinite(value))
+      || referenceValues.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+    fail('ranking agreement requires finite numeric predictions and reference utilities');
+  }
   const predictedBest = Math.max(...predictedValues);
   const referenceBest = Math.max(...referenceValues);
   const predictedTop = [];
@@ -286,31 +290,71 @@ function compareRankingAgreement(predictedValues, referenceValues) {
   const topChoiceAgreement = referenceTop.length === candidateCount
     ? null : topChoiceIntersectionCount / topChoiceUnionCount;
 
+  // Pairwise accuracy excludes pairs tied by the independent reference. Sort
+  // by reference utility, then use a Fenwick frequency tree over compressed
+  // prediction values. For each reference-value block, compare against rows
+  // from strictly lower reference blocks before inserting the block itself.
+  // This preserves exact tie semantics in O(C log C), rather than enumerating
+  // all C(C-1)/2 candidate pairs for every world-policy cell.
+  const predictedLevels = [...new Set(predictedValues)].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0);
+  const predictedRank = new Map(predictedLevels.map((value, index) => [value, index + 1]));
+  const scoreFrequency = new Uint32Array(predictedLevels.length + 1);
+  const prefixCount = end => {
+    let total = 0;
+    for (let index = end; index > 0; index -= index & -index) total += scoreFrequency[index];
+    return total;
+  };
+  const addScore = rank => {
+    for (let index = rank; index < scoreFrequency.length; index += index & -index) {
+      scoreFrequency[index] += 1;
+    }
+  };
+  const orderedByReference = referenceValues.map((reference, index) => ({
+    reference,
+    predicted: predictedValues[index],
+    originalIndex: index
+  })).sort((left, right) => left.reference < right.reference ? -1
+    : left.reference > right.reference ? 1 : left.originalIndex - right.originalIndex);
+
   let pairwiseComparablePairCount = 0;
   let pairwiseConcordantPairCount = 0;
   let pairwisePredictionTiePairCount = 0;
   let pairwiseDiscordantPairCount = 0;
   let pairwiseReferenceTiePairCount = 0;
-  for (let left = 0; left < candidateCount; left += 1) {
-    for (let right = left + 1; right < candidateCount; right += 1) {
-      const referenceDifference = referenceValues[left] - referenceValues[right];
-      if (referenceDifference === 0) {
-        pairwiseReferenceTiePairCount += 1;
-        continue;
-      }
-
-      pairwiseComparablePairCount += 1;
-      const predictedDifference = predictedValues[left] - predictedValues[right];
-      if (predictedDifference === 0) {
-        pairwisePredictionTiePairCount += 1;
-      } else if (Math.sign(predictedDifference) === Math.sign(referenceDifference)) {
-        pairwiseConcordantPairCount += 1;
-      } else {
-        pairwiseDiscordantPairCount += 1;
-      }
+  let insertedCount = 0;
+  for (let start = 0; start < orderedByReference.length;) {
+    let end = start + 1;
+    while (end < orderedByReference.length
+        && orderedByReference[end].reference === orderedByReference[start].reference) {
+      end += 1;
     }
+    const groupCount = end - start;
+    pairwiseReferenceTiePairCount += groupCount * (groupCount - 1) / 2;
+
+    // Query the tree before inserting this reference-tied block: pairs within
+    // the block are intentionally excluded from pairwise ranking accuracy.
+    for (let index = start; index < end; index += 1) {
+      const rank = predictedRank.get(orderedByReference[index].predicted);
+      const lowerPredictions = prefixCount(rank - 1);
+      const lowerOrEqualPredictions = prefixCount(rank);
+      pairwiseConcordantPairCount += lowerPredictions;
+      pairwisePredictionTiePairCount += lowerOrEqualPredictions - lowerPredictions;
+      pairwiseDiscordantPairCount += insertedCount - lowerOrEqualPredictions;
+    }
+    for (let index = start; index < end; index += 1) {
+      addScore(predictedRank.get(orderedByReference[index].predicted));
+    }
+    insertedCount += groupCount;
+    start = end;
   }
 
+  const totalCandidatePairs = candidateCount * (candidateCount - 1) / 2;
+  pairwiseComparablePairCount = totalCandidatePairs - pairwiseReferenceTiePairCount;
+  if (pairwiseComparablePairCount !== pairwiseConcordantPairCount
+      + pairwisePredictionTiePairCount + pairwiseDiscordantPairCount) {
+    fail('pairwise ranking counts do not reconcile to the comparable reference pairs');
+  }
   const pairwiseAgreement = pairwiseComparablePairCount === 0 ? null
     : (pairwiseConcordantPairCount + 0.5 * pairwisePredictionTiePairCount)
       / pairwiseComparablePairCount;
@@ -328,7 +372,6 @@ function compareRankingAgreement(predictedValues, referenceValues) {
     pairwiseReferenceTiePairCount
   };
 }
-
 function summarizeAgreement(values) {
   if (!values.length) return null;
   const sum = values.reduce((total, value) => total + value, 0);
