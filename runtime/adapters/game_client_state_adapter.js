@@ -31,6 +31,7 @@ const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
 // adapter that later supplies a separate Engine roster.
 const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+const R244_FROZEN_NORMALIZED_STATES = new WeakSet();
 const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // Preserve the exact first own-descriptor observation for optional fields that
 // are later projected into the Native Engine roster. This prevents a mutable
@@ -97,6 +98,7 @@ function freezeNormalizedR244State(normalizedState) {
     Object.freeze(value);
   };
   freezeOwnData(normalizedState, 'normalizedState');
+  R244_FROZEN_NORMALIZED_STATES.add(normalizedState);
   return normalizedState;
 }
 
@@ -1585,11 +1587,45 @@ function createGameClientRuntimeSkillInventoryProvider({
  * No token maximum or combat profile is invented.
  */
 function buildGameClientNativeEngineInput({
-  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle,
+  normalizedState: suppliedNormalizedState = null
 } = {}) {
-  const normalized = normalizeGameClientBattleState(payload, {
-    pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
-  });
+  let normalized;
+  let normalizedViewerBinding = null;
+  if (suppliedNormalizedState !== null) {
+    // The browser transport may pass its exact, frozen pre-callback R244 state
+    // into this builder. Accept it only when the opaque response identity proves
+    // that it was normalized from this exact payload object and the private
+    // normalizer-owned current-viewer binding still matches this turn.
+    if (suppliedNormalizedState === null || typeof suppliedNormalizedState !== 'object'
+        || Array.isArray(suppliedNormalizedState)
+        || !R244_FROZEN_NORMALIZED_STATES.has(suppliedNormalizedState)
+        || !SourceResponseIdentity.areSameSourceResponse(suppliedNormalizedState, payload)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
+        'pre-callback R244 state must be frozen and bound to the exact same source response');
+    }
+    normalizedViewerBinding = readNormalizedR244CurrentViewerBinding(suppliedNormalizedState);
+    const expectedViewerId = clientStateIdentityText(pageUserId, 'pageUserId');
+    if (!normalizedViewerBinding
+        || normalizedViewerBinding.currentViewerTurnVerified !== true
+        || normalizedViewerBinding.side !== myBattleSide
+        || normalizedViewerBinding.unitKey !== suppliedNormalizedState.turn?.key
+        || suppliedNormalizedState.turn?.side !== myBattleSide
+        || suppliedNormalizedState.me?.userId !== expectedViewerId
+        || suppliedNormalizedState.decision?.canSubmitServerRequest !== true
+        || suppliedNormalizedState.me?.alive !== true) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PRECALLBACK_BINDING_MISMATCH',
+        'pre-callback R244 state does not authorize this exact viewer and turn');
+    }
+    normalized = suppliedNormalizedState;
+  } else {
+    // Preserve the direct/offline adapter seam. Production transport callers
+    // pass the pre-callback state above so this path never re-reads a mutable
+    // page payload after its callback has started.
+    normalized = normalizeGameClientBattleState(payload, {
+      pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+    });
+  }
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
       'native Engine roster bridge requires the same-response living current viewer actor');
@@ -1756,9 +1792,9 @@ function buildGameClientNativeEngineInput({
 
   const actorBattleKey = normalized.turn.key;
   const actorId = nativeIdByBattleKey.get(actorBattleKey);
-  if (!actorId) {
+  if (!actorId || (normalizedViewerBinding && normalizedViewerBinding.actorId !== actorId)) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
-      'normalized turn.key must map to exactly one Engine-local roster ID');
+      'normalized turn.key must map to the exact normalizer-bound Engine-local actor ID');
   }
   const actorUnit = roster.find(unit => unit.id === actorId);
   if (!actorUnit || actorUnit.side !== normalized.turn.side
