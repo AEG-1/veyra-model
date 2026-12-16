@@ -2,7 +2,7 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
-const PublicStateWinFeatures = __require('training/wpr/policy_win_features.js');
+const PublicStateWinFeatures = __require('src/strategy/public_state_win_feature_provider.js');
 const { assertSimulatorCreatedContinuationReceipt } = __require(
   'src/strategy/candidate_continuation_receipt_verifier.js'
 );
@@ -13,7 +13,7 @@ const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.cr
 // maintained R273 public-state WPR feature provider. Model metadata alone is
 // not permission to substitute an arbitrary function with the same descriptor.
 const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
-  sourceSha256: '6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b'
+  sourceSha256: '323b36bb8b5ade6e93d422c9cae854c3ee9d93d2a1826eef3e61b8867cfe3f87'
 });
 const PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SHA256 = sha256Hex(PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY);
 
