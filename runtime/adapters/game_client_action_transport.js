@@ -2148,20 +2148,33 @@ async function runGameClientEngineTurn({
             liveHypothesisEvidence: liveEventSummary
           };
         } else if (worldCandidateAnalysisEnabled) {
-          chosen = null;
-          decision = {
-            ...decision,
-            chosenAction: null,
-            chosenScore: null,
-            selectionStatus: 'abstain_unresolved_action_outcomes',
-            selectionBlockers: [{
-              code: 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_SELECTION_WITHHELD',
-              reason: recommendation.status
-            }],
-            chosenDecisionBasis: 'per_world_candidate_union_withheld',
-            liveHypothesisAnalysis: rankedAnalysis,
-            liveHypothesisEvidence: liveEventSummary
-          };
+          const preserveBaselineDiagnostic = recommendation.status
+            === 'baseline_diagnostic_only_unmodeled_mechanics';
+          if (preserveBaselineDiagnostic && chosen != null) {
+            // One unchanged baseline world is not a counterfactual choice set.
+            // Keep the independently verified baseline decision and attach
+            // the unmodelled-mechanics diagnostic without calling it robust.
+            decision = {
+              ...decision,
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          } else {
+            chosen = null;
+            decision = {
+              ...decision,
+              chosenAction: null,
+              chosenScore: null,
+              selectionStatus: 'abstain_unresolved_action_outcomes',
+              selectionBlockers: [{
+                code: 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_SELECTION_WITHHELD',
+                reason: recommendation.status
+              }],
+              chosenDecisionBasis: 'per_world_candidate_union_withheld',
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          }
         } else {
           decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary };
