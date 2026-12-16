@@ -62,7 +62,12 @@ function validateCandidateContinuationTrainingContract({
   const basePopulationContract = populationContract.basePopulationContract;
   let baseDomain;
   try {
-    baseDomain = WprInference.validatePopulationContract(basePopulationContract);
+    // Candidate-continuation development is bound to the full-identity R419 v2
+    // source domain. The general runtime inference façade deliberately remains
+    // on its compatible v1 model contract; use the maintained population gate
+    // for this v2 source binding without creating a module-load cycle.
+    const Population = __require('training/wpr/engine_selfplay_wpr_population.js');
+    baseDomain = Population.validatePopulationDomain(basePopulationContract);
   } catch (_) {
     fail('candidate-continuation population must contain a valid full-identity R419 v2 base contract',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
