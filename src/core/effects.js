@@ -2583,14 +2583,64 @@ function clericPassive(defender, attacker, options) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
       'Cleric Passive requires explicit mirror and incomingDamage context');
   }
-  if (typeof options !== 'object' || Array.isArray(options)) {
+  let optionsAreArray;
+  try {
+    optionsAreArray = Array.isArray(options);
+  } catch (_reflectionError) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive context must be an inspectable object with own mirror and incomingDamage values');
+  }
+  if (typeof options !== 'object' || optionsAreArray) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive context must be an object with own mirror and incomingDamage values');
   }
+  const isInherited = field => {
+    // Avoid `field in options`: a Proxy has trap is caller-controlled code
+    // and must not run while checking an absent required context operand.
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(options);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} prototype must be inspectable`, field);
+    }
+    // Cycle detection alone does not bound a Proxy that synthesizes a fresh
+    // prototype object on each reflection. Cap descriptor traversal as well.
+    const MAX_PROTOTYPE_DEPTH = 64;
+    const visited = new Set();
+    while (prototype !== null) {
+      if (visited.has(prototype) || visited.size >= MAX_PROTOTYPE_DEPTH) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype chain must be inspectable`, field);
+      }
+      visited.add(prototype);
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype must be inspectable`, field);
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype must be inspectable`, field);
+      }
+    }
+    return false;
+  };
   const readOwnData = field => {
-    const descriptor = Object.getOwnPropertyDescriptor(options, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} must be an inspectable own data property`, field);
+    }
     if (!descriptor) {
-      if (field in options) {
+      if (isInherited(field)) {
         failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
           `Cleric Passive ${field} must be an own data property; inherited values are not accepted`, field);
       }
