@@ -3123,7 +3123,33 @@ try {
     ),
     baselineLegalActions: r382ActiveStunPreparedRoot.legalActions,
     stateWorlds: r382ActiveStunWorlds,
-    opponentPolicies: [r382TargetControl, r382StatusFocus, r383StatusAvoidance],
+    const r382ActiveStunControl = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-dynamic-low-active-stun-control',
+  version: 'r376-dyn-low-active-stun-control-v1',
+  seed: 38201,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+const r382ActiveStunFocus = Ensemble.createR382StunFocusPolicyDescriptor({
+  id: 'r824-r382-dynamic-low-active-stun-focus',
+  seed: 38201,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+const r383ActiveStunAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-dynamic-low-active-stun-avoidance',
+  seed: 38201,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'dyn_low' }
+});
+
+opponentPolicies: [r382ActiveStunControl, r382ActiveStunFocus, r383ActiveStunAvoidance],
     legalActionsProvider: r381ResponseLegalActionsProvider,
     legalActionProviderIdentity: r382ProviderIdentity,
     maxCells: 6
@@ -3151,9 +3177,9 @@ assert.equal(r382ActiveStunCaptures.length, 12,
   'the consumer must execute both mechanics-hypothesis branches across two state worlds × three policies');
 
 for (const captured of r382ActiveStunCaptures) {
-  const isFocus = captured.policyId === r382StatusFocus.id;
-  const isAvoidance = captured.policyId === r383StatusAvoidance.id;
-  const isControl = captured.policyId === r382TargetControl.id;
+  const isFocus = captured.policyId === r382ActiveStunFocus.id;
+  const isAvoidance = captured.policyId === r383ActiveStunAvoidance.id;
+  const isControl = captured.policyId === r382ActiveStunControl.id;
   assert.ok(isFocus || isAvoidance || isControl,
     'the active-stun rollout must preserve the declared R376/R382/R383 policy identities');
   const expectedTarget = isFocus ? 'ally-paladin-2' : 'ally-paladin-3';
