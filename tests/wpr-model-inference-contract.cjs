@@ -1548,6 +1548,14 @@ assert.throws(
   () => inference.assertTrustedWprBeliefProjectionResult({ ...trustedProjectionResult }),
   error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED'
 );
+
+const preDecisionRosterOnly = structuredClone(trustedBeliefProjection);
+preDecisionRosterOnly.worldObservations[0].features[0].temporalScope = 'current_same_response_roster';
+assert.throws(
+  () => trustedProjectionSession.evaluate(preDecisionRosterOnly),
+  error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  'same-response roster rows without an exclusive decision-time cutoff cannot reach the trusted provider'
+);
 assert.throws(() => inference.createWprBeliefProjectionEvaluator({
   modelBundles: [
     { ...trustedModelBundles[0], featureProvider: observation => observation.features },
