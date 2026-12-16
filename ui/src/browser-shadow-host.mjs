@@ -533,7 +533,10 @@ export function createVeyraBrowserShadowHost({
   clearTimeoutImpl = globalThis.clearTimeout,
   nowImpl = () => globalThis.performance?.now?.() ?? Date.now(),
   onResult = () => {},
-  onError = () => {}
+  onError = () => {},
+  matchmakingApi = null,
+  matchmakingAdapter = null,
+  createMatchmakingRequestId = null
 } = {}) {
   if (!engineApi || typeof engineApi.createGameClientActionTransport !== 'function'
       || typeof engineApi.createGameClientAutoPlayer !== 'function'
@@ -568,6 +571,33 @@ export function createVeyraBrowserShadowHost({
     } catch {
       return null;
     }
+  }
+
+  if (matchmakingApi != null
+      && typeof matchmakingApi.createUnattendedMatchmakingController !== 'function') {
+    fail('VEYRA_BROWSER_MATCHMAKING_CONTROLLER_INVALID',
+      'the browser host requires the bundled typed matchmaking coordinator');
+  }
+  const matchmakingController = matchmakingApi
+    ? matchmakingApi.createUnattendedMatchmakingController({
+      adapter: matchmakingAdapter,
+      AbortControllerImpl,
+      setTimeoutImpl,
+      clearTimeoutImpl,
+      createRequestId: createMatchmakingRequestId
+    })
+    : null;
+
+  function matchmakingStatus() {
+    return matchmakingController ? matchmakingController.getStatus() : Object.freeze({
+      status: 'adapter_unavailable',
+      adapterAvailable: false,
+      enabled: false,
+      queueState: 'not_observed',
+      pendingOperation: null,
+      requestOutcome: 'not_sent',
+      lastErrorCode: null
+    });
   }
 
   function localStateReadAgeMs() {
@@ -1328,6 +1358,7 @@ export function createVeyraBrowserShadowHost({
 
   function stop() {
     const wasRunning = running;
+    try { matchmakingController?.stop(); } catch (_) { /* the gameplay Stop path remains independent */ }
     // Engage the transport-level R459 interlock before stopping the poller so
     // future action-capable transports inherit the same emergency-stop path.
     // This operation cannot release the switch or authorize submission.
@@ -1350,8 +1381,18 @@ export function createVeyraBrowserShadowHost({
     return started;
   }
 
+  function startUnattendedMatchmaking() {
+    return matchmakingController ? matchmakingController.start() === true : false;
+  }
+
+  function stopUnattendedMatchmaking() {
+    return matchmakingController ? matchmakingController.stop() === true : false;
+  }
+
   return Object.freeze({
     startShadow,
+    startUnattendedMatchmaking,
+    stopUnattendedMatchmaking,
     stop,
     tickNow,
     getStatus() {
@@ -1368,6 +1409,7 @@ export function createVeyraBrowserShadowHost({
         stateReadReconnectAttempts,
         stateReadNextRetryDelayMs,
         localStateReadAgeMs: localStateReadAgeMs(),
+        matchmaking: matchmakingStatus(),
         stateReadAgeBasis: 'local_elapsed_since_successfully_decoded_state_response',
         serverTimestampUsed: false,
         lastStateReadTurnNo,
