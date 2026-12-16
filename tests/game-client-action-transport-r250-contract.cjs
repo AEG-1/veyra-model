@@ -5839,7 +5839,7 @@ async function main() {
         formula: { effect: 'Poison', duration_full_turns: 2 }
       }
     }];
-    let liveCandidateArray = null;
+    const liveCandidateArrays = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5854,8 +5854,9 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        liveCandidateArray = provider(roster, actorId, context);
-        return liveCandidateArray;
+        const actions = provider(roster, actorId, context);
+        liveCandidateArrays.push(actions);
+        return actions;
       },
       hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
         ...options, decisionModule: LiveHypothesisDecision
@@ -5886,6 +5887,15 @@ async function main() {
     assert.equal(liveResult.status, 'shadow_only');
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
+    assert.equal(liveCandidateArrays.length, 4,
+      'the root and each of three mechanics worlds receive a fresh Native candidate enumeration');
+    const liveDecisionBindings = liveCandidateArrays.map(actions =>
+      actions._nativeDecisionMetadata.decisionBinding);
+    assert.equal(new Set(liveDecisionBindings.map(binding => binding.invocation)).size, 4,
+      'every root/world Native enumeration uses a distinct decision-bound invocation');
+    assert.equal(liveDecisionBindings.every(binding =>
+      binding.providerId === CurrentViewerActionProvider.providerId
+        && binding.providerConfigSha256 === CurrentViewerActionProvider.providerConfigSha256), true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
@@ -5906,8 +5916,8 @@ async function main() {
     assert.equal(liveResult.decision.chosenDecisionBasis,
       'live_hypothesis_conditional_modeled_world_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
-    assert.strictEqual(liveResult.chosenAction, liveCandidateArray[2],
-      'conditional modeled-world choice maps back to the original verified candidate array');
+    assert.strictEqual(liveResult.chosenAction, liveCandidateArrays[0][2],
+      'conditional modeled-world choice maps back to the original verified root candidate array');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
@@ -6137,7 +6147,7 @@ async function main() {
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
-      'caller_verified_current_viewer_legal_action_set');
+      'caller_verified_root_set_plus_per_world_maintained_engine_supported_subset');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,

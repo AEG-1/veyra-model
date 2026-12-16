@@ -696,6 +696,7 @@ function scoreWorldSpecificLiveCandidateUnion({
       candidateCount: worldActions.length,
       scoredCandidateCount: worldScores.length,
       bestCandidateKey: bestRows.length === 1 ? bestRows[0].key : null,
+      worldSetKey: [...worldCandidateMap.keys()].sort().join('\n'),
       candidateMap: worldCandidateMap
     });
   }
