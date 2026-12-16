@@ -426,8 +426,11 @@ function runWorkload({
   assert.equal(finalEvaluation.schema, Ensemble.PER_WORLD_EVALUATION_SCHEMA);
   assert.equal(finalEvaluation.candidateSetCoverage.candidateUnionCount, 6);
   assert.ok(union.every(row => row.worldAvailability.length === selectedWorlds.length));
-  const powerSlashCandidates = union.filter(row => JSON.parse(row.executionKey)[1] === HYPOTHESIS_SKILL);
-  assert.equal(powerSlashCandidates.length, 3);
+  const powerSlashCandidates = union.filter(row =>
+    row.worldAvailability.some(availability =>
+      availability.action?.skill === HYPOTHESIS_SKILL));
+  assert.equal(powerSlashCandidates.length, 3,
+    'the candidate union must expose all three alternate-world Power Slash actions through exact action payloads');
   const baselineWorldIds = selectedWorldIds.filter(id => id.includes('mechanics-baseline'));
   const hypothesisWorldIds = selectedWorldIds.filter(id => id.includes('mechanics-power-slash'));
   assert.equal(baselineWorldIds.length * 2, selectedWorlds.length);
