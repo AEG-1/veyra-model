@@ -205,7 +205,9 @@ export function createUnattendedMatchmakingController({
       return;
     }
     if (result.status === 'ambiguous') {
-      pending = Object.freeze({ operation, requestId, matchId });
+      const pendingOperation = operation === 'reconcile'
+        ? pending?.operation || 'reconcile' : operation;
+      pending = Object.freeze({ operation: pendingOperation, requestId, matchId });
       status = 'ambiguous_reconciliation_required';
       lastRequestOutcome = 'ambiguous';
       return;
