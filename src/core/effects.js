@@ -5576,7 +5576,16 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   return { nextEffects, counterUpdates };
 }
 
-function advanceApplierAction(units, applierId) {
+function advanceApplierAction(units, applierId, {
+  eligibleEffectRows = null,
+  advanceAegis = true
+} = {}) {
+  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof WeakSet)) {
+    throw new TypeError('eligibleEffectRows must be a WeakSet when supplied');
+  }
+  if (typeof advanceAegis !== 'boolean') {
+    throw new TypeError('advanceAegis must be boolean');
+  }
   const unitList = Array.from(units || []);
   const expired = [];
   const plans = [];
@@ -5649,7 +5658,12 @@ function advanceApplierAction(units, applierId) {
 
       const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
       const ownerId = applierField.value;
-      const advances = ownerId != null && String(ownerId) === applierKey;
+      // Native non-attack resolvers may create a new timed modifier during
+      // this action. Their caller can restrict advancement to the exact row
+      // objects present before resolver execution so a new grant keeps its
+      // full first-action duration.
+      const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
+      const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
       if (!advances) {
         nextEffects.push(effect);
         continue;
@@ -5692,7 +5706,7 @@ function advanceApplierAction(units, applierId) {
   // requires the complete roster to be branded before touching a ledger.
   const aegisOwnedParticipants = unitList.filter(unit => unit
     && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
-  if (aegisOwnedParticipants.length) {
+  if (advanceAegis && aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
