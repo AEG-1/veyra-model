@@ -423,6 +423,40 @@ function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
   return actor.side;
 }
 
+function candidateDispositionMetadata(preflight) {
+  const coverage = preflight.legalActionSet.coverage || {};
+  const availableSkillNames = new Set(Array.isArray(coverage.skillNames) ? coverage.skillNames : []);
+  const excludedBySkill = new Map((Array.isArray(coverage.excludedSkills)
+    ? coverage.excludedSkills : []).map(row => [String(row?.skillName ?? ''), row]));
+  const eligibleUnitIds = Array.isArray(coverage.eligibleTargetIds)
+    ? coverage.eligibleTargetIds.map(String) : [];
+  const excludedUnits = Array.isArray(coverage.excludedUnits)
+    ? coverage.excludedUnits.map(row => ({
+      unitId: String(row?.unitId ?? ''),
+      reason: row?.reason ?? null,
+      reasonCode: row?.reasonCode ?? null
+    })) : [];
+  const declaredSkillNames = Array.isArray(coverage.declaredSkillNames)
+    ? coverage.declaredSkillNames : [];
+  return {
+    skillDispositionReport: declaredSkillNames.map(skillName => {
+      const excluded = excludedBySkill.get(String(skillName));
+      return {
+        skillName: String(skillName),
+        status: availableSkillNames.has(skillName) ? 'available' : (excluded?.status ?? 'excluded'),
+        reasonCode: availableSkillNames.has(skillName) ? null : (excluded?.reasonCode ?? null),
+        reason: availableSkillNames.has(skillName) ? null : (excluded?.reason ?? null),
+        unresolvedGates: Array.isArray(excluded?.unresolvedGates)
+          ? excluded.unresolvedGates.slice() : [],
+        targetCoverage: {
+          eligibleUnitIds: eligibleUnitIds.slice(),
+          excludedUnits: excludedUnits.map(row => ({ ...row }))
+        }
+      };
+    })
+  };
+}
+
 function orderedCandidateIdentityMatches(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
   for (let index = 0; index < left.length; index += 1) {
@@ -688,7 +722,8 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       contextByWorldIndex.set(worldIndex, record);
       return {
         legalActions: preflight.legalActions,
-        complete: preflight.legalActionSet.completeUnderProviderContract
+        complete: preflight.legalActionSet.completeUnderProviderContract,
+        metadata: candidateDispositionMetadata(preflight)
       };
     },
     scoreScenario({ legalActions, scenario, worldIndex }) {
@@ -777,15 +812,32 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       candidateSetBindingEnvelopeSha256: null
     };
   });
+  const hypothesisRanking = {
+    ...ranking,
+    rankedCandidates: ranking.rankedCandidates.map(candidate => ({
+      ...candidate,
+      availabilityByWorld: candidate.availabilityByWorld.map(world => ({
+        ...world,
+        ...(world.candidateDisposition ? {
+          candidateDisposition: {
+            ...world.candidateDisposition,
+            ...(world.candidateDisposition.legalityStatus === 'verified_current_viewer_provider' ? {
+              legalityStatus: 'engine_projected_mechanics_hypothesis_not_server_authenticated'
+            } : {})
+          }
+        } : {})
+      }))
+    }))
+  };
   return {
     schema: RESULT_SCHEMA,
     status: 'conditional_mechanics_actor_state_and_policy_analysis',
     actorId,
-    ranking,
+    ranking: hypothesisRanking,
     worldPolicyEvaluations,
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false,
-    qualification: 'synthetic_or_source_world_conditional_r824_rollout; source authentication and live action authorization are separate'
+    qualification: 'mechanics-world Engine candidate subsets and R824 continuation receipts are conditional simulator evidence; they do not create server legality, current-viewer authorization, or action-write permission'
   };
 }
 
