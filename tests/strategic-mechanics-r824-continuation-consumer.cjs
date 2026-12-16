@@ -482,119 +482,40 @@ assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOppone
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer passed');
 
 
-// The focused contract above proves semantics at a small grid. This bounded
-// capacity profile measures the same maintained R824 consumer at a wider
-// mechanics × actor-state × response-policy cardinality. Every measurement
-// still requires every root candidate in every cell to receive a terminal
-// continuation receipt; this is synthetic simulator capacity evidence only.
-const r824ScaleCrypto = require('node:crypto');
+// Measure the maintained R824 consumer, not only the lower-level R558
+// evaluator. The two existing hypothesis scenarios are the actual mechanics
+// dimension: Power Slash is available in one and absent in the other. Each
+// run scales actor-state worlds and response policies while retaining the
+// exact root preflight, candidate union and terminal-receipt consumer path.
+const r824CapacityCrypto = require('node:crypto');
 
-function r824ScaleDigest(value) {
-  return r824ScaleCrypto.createHash('sha256')
-    .update(String(value))
-    .digest('hex');
+function r824CapacityDigest(value) {
+  return r824CapacityCrypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
 function r824NearestRank(values, percentile) {
   const sorted = values.slice().sort((left, right) => left - right);
-  const index = Math.max(0, Math.ceil(percentile * sorted.length) - 1);
-  return sorted[index];
+  return sorted[Math.max(0, Math.ceil(percentile * sorted.length) - 1)];
 }
 
-const r824CapacityHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
-  matchId: 82416,
-  turnNo: 5,
-  actorId,
-  baselineState: baseScenario.initialState,
-  sourceCursor: {
-    sinceLogId: 200,
-    lastLogId: 203,
-    status: 'contiguous_response_batch_only'
-  },
-  hypothesisGroups: [
-    {
-      id: 'r824-capacity-root-skill-availability',
-      rationale: 'The synthetic mechanics dimension changes the controlled root skill candidate set while preserving the full opponent roster.',
-      evidenceRefs: ['fixture://r824/capacity/root-skill-availability'],
-      options: [
-        {
-          id: 'power-slash-available',
-          assumption: 'The controlled root has an additional Power Slash candidate against each eligible opposing target.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        },
-        {
-          id: 'power-slash-unavailable',
-          assumption: 'The alternate mechanics world withholds Power Slash while retaining the Slash candidate family.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        }
-      ]
-    },
-    {
-      id: 'r824-capacity-root-candidate-order',
-      rationale: 'The second mechanics dimension varies the ordered candidate payload without changing the eligible target domain.',
-      evidenceRefs: ['fixture://r824/capacity/root-candidate-order'],
-      options: [
-        {
-          id: 'canonical-target-order',
-          assumption: 'The provider returns the controlled root candidate payload in canonical target order.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        },
-        {
-          id: 'reverse-target-order',
-          assumption: 'The provider returns the same controlled root candidate payload in reverse order.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        }
-      ]
-    }
-  ],
-  maxScenarioCount: 4
-});
-
-assert.equal(r824CapacityHypothesisSet.scenarios.length, 4);
-assert.equal(r824CapacityHypothesisSet.coverage.truncated, false);
-assert.equal(r824CapacityHypothesisSet.coverage.optionCoverageComplete, true);
-assert.equal(r824CapacityHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+assert.equal(hypothesisSet.scenarios.length, 2);
+assert.equal(hypothesisSet.coverage.optionCoverageComplete, true);
+assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
 function createR824CapacityContextProvider(dimensions) {
   return function r824CapacityRolloutContextProvider({ initialState, scenario, worldIndex }) {
-    // Reuse the exact fixture's source-context contract, then scale only the
-    // independent state-world and response-policy dimensions.
-    const originalContext = rolloutContextProvider({ initialState, scenario, worldIndex });
-    const availabilityOption = scenario.hypothesisTrace.find(row =>
-      row.groupId === 'r824-capacity-root-skill-availability')?.optionId;
-    const orderOption = scenario.hypothesisTrace.find(row =>
-      row.groupId === 'r824-capacity-root-candidate-order')?.optionId;
-    const enableRootPowerSlash = availabilityOption === 'power-slash-available';
-    const reverseRootCandidateOrder = orderOption === 'reverse-target-order';
-    const rootProvider = createLegalActionsProvider({ enableRootPowerSlash });
-    const legalActionsProvider = (roster, currentActorId) => {
-      const provided = rootProvider(roster, currentActorId);
-      if (!reverseRootCandidateOrder || String(currentActorId) !== actorId) {
-        return provided;
-      }
-      return {
-        ...provided,
-        actions: provided.actions.slice().reverse()
-      };
-    };
-
-    const template = originalContext.worlds[0];
+    const original = rolloutContextProvider({ initialState, scenario, worldIndex });
+    const template = original.worlds[0];
     const worlds = Array.from({ length: dimensions.actorStateWorldCount }, (_, stateIndex) => {
       const state = structuredClone(initialState);
       for (const enemy of state.filter(unit => unit.side === 'enemy')) {
         enemy.attackEquipment = stateIndex * 350;
       }
-      const mechanicsWorldId = String(worldIndex);
-      const stateWorldId = 'r824-capacity-mechanics-' + mechanicsWorldId
-        + '-state-' + String(stateIndex);
+      const worldId = 'r824-capacity-mechanics-' + worldIndex + '-state-' + stateIndex;
       const stateScenario = {
         ...template.scenario,
-        scenarioId: stateWorldId + '-scenario',
-        sourceMatchId: stateWorldId + '-source-match',
+        scenarioId: worldId + '-scenario',
+        sourceMatchId: worldId + '-source-match',
         randomSeed: 825000 + worldIndex * 100 + stateIndex,
         initialActorId: actorId,
         initiativeOrder: baseScenario.initiativeOrder.slice(),
@@ -604,18 +525,17 @@ function createR824CapacityContextProvider(dimensions) {
       };
       return {
         ...template,
-        worldId: stateWorldId,
+        worldId,
         evidenceClass: 'simulator_assumption',
-        evidenceRef: 'fixture://r824/capacity/' + stateWorldId,
-        evidenceSha256: r824ScaleDigest(stateWorldId + ':synthetic-state-evidence'),
+        evidenceRef: 'fixture://r824/capacity/' + worldId,
+        evidenceSha256: r824CapacityDigest(worldId + ':synthetic-state-evidence'),
         scenario: stateScenario
       };
     });
-
     const opponentPolicies = Array.from(
       { length: dimensions.responsePolicyCount },
       (_, policyIndex) => Ensemble.createR376OpponentPolicyDescriptor({
-        id: 'r824-capacity-response-policy-' + String(policyIndex + 1),
+        id: 'r824-capacity-response-policy-' + (policyIndex + 1),
         version: 'r376-r824-capacity-v1',
         seed: 825100 + policyIndex,
         defaultProfile: {
@@ -624,31 +544,19 @@ function createR824CapacityContextProvider(dimensions) {
         }
       })
     );
-
     return {
-      ...originalContext,
+      ...original,
       worlds,
       opponentPolicies,
-      legalActionsProvider,
-      legalActionProviderIdentity: {
-        id: 'r824-capacity-world-legal-actions',
-        version: '1',
-        configSha256: r824ScaleDigest(JSON.stringify({
-          enableRootPowerSlash,
-          reverseRootCandidateOrder
-        }))
-      },
       beliefProviderIdentity: {
-        id: 'r824-capacity-actor-state-worlds',
-        version: '1',
-        configSha256: r824ScaleDigest(JSON.stringify({
+        ...original.beliefProviderIdentity,
+        configSha256: r824CapacityDigest(JSON.stringify({
           actorStateWorldCount: dimensions.actorStateWorldCount
         })),
-        sourceSha256: r824ScaleDigest('synthetic-r824-capacity-state-source')
+        sourceSha256: r824CapacityDigest('synthetic-r824-capacity-state-source')
       },
-      decisionCursor: { turnNo: 5, actionIndex: 0, eventOrder: 0 },
       rolloutOptions: {
-        ...originalContext.rolloutOptions,
+        ...original.rolloutOptions,
         continuationPolicy: 'material_baseline',
         horizonPlies: dimensions.horizonPlies,
         maxCandidates: 16,
@@ -665,117 +573,111 @@ function summarizeR824CapacityResult(result, dimensions) {
   assert.equal(result.ranking.probabilitiesAssigned, false);
   assert.equal(result.ranking.candidateSetCoverage.complete, true);
   assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
-  assert.equal(result.worldPolicyEvaluations.length, 4);
+  assert.equal(result.worldPolicyEvaluations.length, hypothesisSet.scenarios.length);
 
-  const worldSummaries = [];
-  let expectedCellCount = 0;
-  let completedCellCount = 0;
-  let expectedReceiptCount = 0;
-  let issuedReceiptCount = 0;
-  let completedContinuationPlies = 0;
-  let candidateRowsWithKnownPlies = 0;
+  let expectedCells = 0;
+  let completedCells = 0;
+  let expectedReceipts = 0;
+  let issuedReceipts = 0;
+  let completedPlies = 0;
+  let rowsWithKnownPlies = 0;
+  const mechanicsWorlds = [];
 
   for (const [worldIndex, mechanicsWorld] of result.worldPolicyEvaluations.entries()) {
-    const trace = r824CapacityHypothesisSet.scenarios[worldIndex].hypothesisTrace;
-    const skillOption = trace.find(row =>
-      row.groupId === 'r824-capacity-root-skill-availability')?.optionId;
-    const expectedCandidateCount = skillOption === 'power-slash-available' ? 10 : 5;
+    const optionId = hypothesisSet.scenarios[worldIndex].hypothesisTrace[0]?.optionId;
+    const candidateCount = optionId === 'power-slash-available' ? 10 : 5;
     const matrix = mechanicsWorld.matrix;
-    const expectedCellsForWorld = dimensions.actorStateWorldCount
-      * dimensions.responsePolicyCount;
-    const expectedReceiptsForWorld = expectedCandidateCount * expectedCellsForWorld;
+    const cellsForWorld = dimensions.actorStateWorldCount * dimensions.responsePolicyCount;
+    const receiptsForWorld = candidateCount * cellsForWorld;
     const receiptCoverage = matrix.continuationReceiptCoverage;
 
     assert.equal(mechanicsWorld.status, 'complete');
-    assert.equal(matrix.candidates.length, expectedCandidateCount);
+    assert.equal(matrix.candidates.length, candidateCount);
     assert.equal(matrix.gridComplete, true);
     assert.equal(matrix.receiptGridComplete, true);
-    assert.equal(matrix.expectedCellCount, expectedCellsForWorld);
-    assert.equal(matrix.completedCellCount, expectedCellsForWorld);
-    assert.equal(matrix.cells.length, expectedCellsForWorld);
+    assert.equal(matrix.expectedCellCount, cellsForWorld);
+    assert.equal(matrix.completedCellCount, cellsForWorld);
+    assert.equal(matrix.cells.length, cellsForWorld);
     assert.equal(receiptCoverage.complete, true);
-    assert.equal(receiptCoverage.expectedReceiptCount, expectedReceiptsForWorld);
-    assert.equal(receiptCoverage.issuedReceiptCount, expectedReceiptsForWorld);
+    assert.equal(receiptCoverage.expectedReceiptCount, receiptsForWorld);
+    assert.equal(receiptCoverage.issuedReceiptCount, receiptsForWorld);
     assert.equal(receiptCoverage.unavailableReceiptCount, 0);
     assert.equal(receiptCoverage.omittedCellReceiptCount, 0);
     assert.equal(receiptCoverage.notScheduledReceiptCount, 0);
     assert.ok(matrix.candidates.every(candidate =>
-      candidate.complete === true
-        && candidate.issuedReceiptCount === expectedCellsForWorld));
+      candidate.complete === true && candidate.issuedReceiptCount === cellsForWorld));
 
-    let worldReceiptRows = 0;
-    let worldContinuationPlies = 0;
-    let worldKnownPlyRows = 0;
+    let worldReceipts = 0;
+    let worldPlies = 0;
+    let worldRowsWithKnownPlies = 0;
     for (const cell of matrix.cells) {
       assert.equal(cell.status, 'complete');
-      assert.equal(cell.candidateOutcomes.length, expectedCandidateCount);
+      assert.equal(cell.candidateOutcomes.length, candidateCount);
       for (const outcome of cell.candidateOutcomes) {
         assert.equal(outcome.receiptAvailable, true);
         assert.equal(outcome.continuationReceiptStatus, 'issued');
         assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt(
           outcome.continuationReceipt
         ), true);
-        worldReceiptRows += 1;
+        worldReceipts += 1;
         if (Number.isSafeInteger(outcome.completedPlies)) {
-          worldContinuationPlies += outcome.completedPlies;
-          worldKnownPlyRows += 1;
           assert.ok(outcome.completedPlies >= 0
             && outcome.completedPlies <= dimensions.horizonPlies);
+          worldPlies += outcome.completedPlies;
+          worldRowsWithKnownPlies += 1;
         }
       }
     }
-
-    assert.equal(worldReceiptRows, expectedReceiptsForWorld);
-    expectedCellCount += expectedCellsForWorld;
-    completedCellCount += matrix.completedCellCount;
-    expectedReceiptCount += expectedReceiptsForWorld;
-    issuedReceiptCount += worldReceiptRows;
-    completedContinuationPlies += worldContinuationPlies;
-    candidateRowsWithKnownPlies += worldKnownPlyRows;
-    worldSummaries.push({
+    assert.equal(worldReceipts, receiptsForWorld);
+    expectedCells += cellsForWorld;
+    completedCells += matrix.completedCellCount;
+    expectedReceipts += receiptsForWorld;
+    issuedReceipts += worldReceipts;
+    completedPlies += worldPlies;
+    rowsWithKnownPlies += worldRowsWithKnownPlies;
+    mechanicsWorlds.push({
       worldIndex,
-      candidateCount: expectedCandidateCount,
-      expectedCells: expectedCellsForWorld,
+      candidateCount,
+      expectedCells: cellsForWorld,
       completedCells: matrix.completedCellCount,
-      expectedReceipts: expectedReceiptsForWorld,
-      issuedReceipts: worldReceiptRows,
-      completedContinuationPlies: worldContinuationPlies,
-      candidateRowsWithKnownPlies: worldKnownPlyRows
+      expectedReceipts: receiptsForWorld,
+      issuedReceipts: worldReceipts,
+      completedContinuationPlies: worldPlies,
+      candidateRowsWithKnownPlies: worldRowsWithKnownPlies
     });
   }
 
-  assert.equal(completedCellCount, expectedCellCount);
-  assert.equal(issuedReceiptCount, expectedReceiptCount);
+  assert.equal(completedCells, expectedCells);
+  assert.equal(issuedReceipts, expectedReceipts);
   return {
-    mechanicsWorldCount: result.worldPolicyEvaluations.length,
-    expectedCellCount,
-    completedCellCount,
-    expectedReceiptCount,
-    issuedReceiptCount,
-    unavailableReceiptCount: 0,
-    omittedCellReceiptCount: 0,
-    notScheduledReceiptCount: 0,
-    completedContinuationPlies,
-    candidateRowsWithKnownPlies,
-    worldSummaries
+    mechanicsWorldCount: mechanicsWorlds.length,
+    expectedCells,
+    completedCells,
+    expectedReceipts,
+    issuedReceipts,
+    unavailableReceipts: 0,
+    omittedCellReceipts: 0,
+    notScheduledReceipts: 0,
+    completedContinuationPlies: completedPlies,
+    candidateRowsWithKnownPlies: rowsWithKnownPlies,
+    mechanicsWorlds
   };
 }
 
 function runR824ConsumerCapacityProbe(profile, dimensions, measurementRepetitions = 5) {
   const contextProvider = createR824CapacityContextProvider(dimensions);
   const evaluate = () => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
-    hypothesisSet: r824CapacityHypothesisSet,
+    hypothesisSet,
     actorId,
     baselineLegalActions,
     rolloutContextProvider: contextProvider
   });
   const validate = result => summarizeR824CapacityResult(result, dimensions);
-
-  validate(evaluate()); // warmup: excluded from latency and CPU samples
+  validate(evaluate()); // warmup is deliberately excluded from measurements
 
   const rssBeforeBytes = process.memoryUsage().rss;
-  let peakRssBytes = rssBeforeBytes;
-  let peakHeapUsedBytes = process.memoryUsage().heapUsed;
+  let peakObservedRssBytes = rssBeforeBytes;
+  let peakObservedHeapUsedBytes = process.memoryUsage().heapUsed;
   const latencySamplesMs = [];
   let cpuUserMicros = 0;
   let cpuSystemMicros = 0;
@@ -791,23 +693,21 @@ function runR824ConsumerCapacityProbe(profile, dimensions, measurementRepetition
     const memoryAfter = process.memoryUsage();
     const summary = validate(result);
 
-    if (measuredSummary == null) measuredSummary = summary;
-    else {
-      assert.equal(summary.expectedCellCount, measuredSummary.expectedCellCount);
-      assert.equal(summary.completedCellCount, measuredSummary.completedCellCount);
-      assert.equal(summary.expectedReceiptCount, measuredSummary.expectedReceiptCount);
-      assert.equal(summary.issuedReceiptCount, measuredSummary.issuedReceiptCount);
+    if (measuredSummary == null) {
+      measuredSummary = summary;
+    } else {
+      assert.equal(summary.expectedCells, measuredSummary.expectedCells);
+      assert.equal(summary.completedCells, measuredSummary.completedCells);
+      assert.equal(summary.expectedReceipts, measuredSummary.expectedReceipts);
+      assert.equal(summary.issuedReceipts, measuredSummary.issuedReceipts);
     }
-
     latencySamplesMs.push(elapsedMs);
     cpuUserMicros += cpuDelta.user;
     cpuSystemMicros += cpuDelta.system;
-    peakRssBytes = Math.max(peakRssBytes, memoryBefore.rss, memoryAfter.rss);
-    peakHeapUsedBytes = Math.max(
-      peakHeapUsedBytes,
-      memoryBefore.heapUsed,
-      memoryAfter.heapUsed
-    );
+    peakObservedRssBytes = Math.max(peakObservedRssBytes,
+      memoryBefore.rss, memoryAfter.rss);
+    peakObservedHeapUsedBytes = Math.max(peakObservedHeapUsedBytes,
+      memoryBefore.heapUsed, memoryAfter.heapUsed);
   }
 
   const p50Ms = r824NearestRank(latencySamplesMs, 0.50);
@@ -833,16 +733,16 @@ function runR824ConsumerCapacityProbe(profile, dimensions, measurementRepetition
       horizonPlies: dimensions.horizonPlies,
       cellsPerMechanicsWorld: dimensions.actorStateWorldCount
         * dimensions.responsePolicyCount,
-      expectedWorldPolicyCells: measuredSummary.expectedCellCount,
-      completedWorldPolicyCells: measuredSummary.completedCellCount,
-      expectedCandidateContinuationReceipts: measuredSummary.expectedReceiptCount,
-      issuedCandidateContinuationReceipts: measuredSummary.issuedReceiptCount,
-      unavailableReceipts: measuredSummary.unavailableReceiptCount,
-      omittedCellReceipts: measuredSummary.omittedCellReceiptCount,
-      notScheduledReceipts: measuredSummary.notScheduledReceiptCount,
+      expectedWorldPolicyCells: measuredSummary.expectedCells,
+      completedWorldPolicyCells: measuredSummary.completedCells,
+      expectedCandidateContinuationReceipts: measuredSummary.expectedReceipts,
+      issuedCandidateContinuationReceipts: measuredSummary.issuedReceipts,
+      unavailableReceipts: measuredSummary.unavailableReceipts,
+      omittedCellReceipts: measuredSummary.omittedCellReceipts,
+      notScheduledReceipts: measuredSummary.notScheduledReceipts,
       completedContinuationPlies: measuredSummary.completedContinuationPlies,
       candidateRowsWithKnownPlies: measuredSummary.candidateRowsWithKnownPlies,
-      perMechanicsWorld: measuredSummary.worldSummaries
+      perMechanicsWorld: measuredSummary.mechanicsWorlds
     },
     samples: {
       warmupRepetitions: 1,
@@ -865,14 +765,14 @@ function runR824ConsumerCapacityProbe(profile, dimensions, measurementRepetition
       }
     },
     resources: {
-      rssBeforeBytes: rssBeforeBytes,
+      rssBeforeBytes,
       rssAfterBytes: process.memoryUsage().rss,
-      peakObservedRssBytes: peakRssBytes,
-      peakObservedHeapUsedBytes: peakHeapUsedBytes
+      peakObservedRssBytes,
+      peakObservedHeapUsedBytes
     },
     throughputAtP50: {
-      worldPolicyCellsPerSecond: measuredSummary.completedCellCount / secondsAtP50,
-      candidateReceiptsPerSecond: measuredSummary.issuedReceiptCount / secondsAtP50,
+      worldPolicyCellsPerSecond: measuredSummary.completedCells / secondsAtP50,
+      candidateReceiptsPerSecond: measuredSummary.issuedReceipts / secondsAtP50,
       completedContinuationPliesPerSecond: measuredSummary.completedContinuationPlies
         / secondsAtP50
     },
@@ -893,7 +793,7 @@ runR824ConsumerCapacityProbe('representative', {
   horizonPlies: 16
 });
 runR824ConsumerCapacityProbe('stress', {
-  actorStateWorldCount: 6,
+  actorStateWorldCount: 8,
   responsePolicyCount: 4,
   horizonPlies: 32
 });
