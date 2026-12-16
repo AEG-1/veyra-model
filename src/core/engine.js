@@ -991,10 +991,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       reason: descriptor.writable === true ? null : 'not_writable'
     };
   };
-  const attackerStunCounter = inspectStunCounter(attacker);
   const defenderStunCounter = inspectStunCounter(defender);
   if (!defenderStunCounter.valid) {
-    const error = new TypeError('Defender Stun state is unavailable; an own writable safe-integer counter is required');
+    const error = new TypeError('Defender Stun formula state is unavailable; an own safe-integer data counter is required');
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = defenderStunCounter.reason;
@@ -2120,7 +2119,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
     if (!procTargetAlive) continue;
-    const stunCounter = targetsAttacker ? attackerStunCounter : defenderStunCounter;
+    const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
     if (!stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';

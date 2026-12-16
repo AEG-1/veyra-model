@@ -309,4 +309,27 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(fixture.owner.oathShieldLayer.turnsRemaining, 2);
 }
 
+{
+  // A read-only but valid Stun clock is sufficient for the retaliation
+  // formula when no Stun is applied. Writability is required only when the
+  // confirmed proc actually targets that combatant.
+  const fixture = makeStunPreflightFixture('stun-readonly-known-nontrigger', 0);
+  Object.defineProperty(fixture.target, 'stunTurns', {
+    value: 0, enumerable: true, configurable: true, writable: false
+  });
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-readonly-known-nontrigger',
+    rng: new api.triggers.RandomStream(55160),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(fixture.owner.oathShieldCooldown, 0);
+  assert.equal(fixture.owner.oathShieldLayer, null);
+}
 console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
