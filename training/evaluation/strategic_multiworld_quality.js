@@ -1,6 +1,10 @@
 'use strict';
 
 const PLANNER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
+// R824 emits this concrete world-cell envelope. The Strategic Move consumer
+// also accepts its native producer schema so source identities are validated
+// on the real maintained output rather than a fixture-rewritten copy.
+const R824_PRODUCER_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
 const REFERENCE_SCHEMA = 'veyra.strategic_move.independent_multi_world_reference.r558.v1';
 const COMPARISON_SCHEMA = 'veyra.strategic_move.multi_world_comparison_evaluation.r558.v1';
 const RESULT_SCHEMA = 'veyra.strategic_move.multi_world_quality_report.r558.v3';
@@ -121,7 +125,7 @@ function normalizeCursor(value, label) {
   };
 }
 
-function normalizeWorldCell(value, label) {
+function normalizeWorldCell(value, label, sourceBoundUtilityIdentity) {
   exactKeys(value, [
     'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256',
     'knownnessSha256', 'beliefProviderIdentity', 'decisionCursor',
@@ -152,17 +156,27 @@ function normalizeWorldCell(value, label) {
     simulatorIdentity: normalizeIdentity(value.simulatorIdentity,
       ['id', 'version', 'configSha256', 'sourceSha256'], label + '.simulatorIdentity'),
     utilityEvaluatorIdentity: normalizeIdentity(value.utilityEvaluatorIdentity,
-      ['id', 'version', 'configSha256'], label + '.utilityEvaluatorIdentity'),
+      sourceBoundUtilityIdentity
+        ? ['id', 'version', 'configSha256', 'sourceSha256']
+        : ['id', 'version', 'configSha256'],
+      label + '.utilityEvaluatorIdentity'),
     horizonPlies: integer(value.horizonPlies, label + '.horizonPlies', 2, 32),
     candidateOutcomes: value.candidateOutcomes
   };
 }
 
-function normalizePlannerOutcome(value, label, candidateCount, horizonPlies) {
-  exactKeys(value, [
+function normalizePlannerOutcome(value, label, candidateCount, horizonPlies, r824ProducerEnvelope = false) {
+  const plannerOutcomeKeys = [
     'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
     'finalStateSha256', 'trajectorySha256'
-  ], label);
+  ];
+  // R824 v3 keeps the strict core outcome and adds authenticated continuation
+  // context. Accept exactly those documented producer fields only on v3 input;
+  // legacy R558 v2 cells retain their original exact-key contract.
+  exactKeys(value, r824ProducerEnvelope ? plannerOutcomeKeys.concat([
+    'terminalOutcome', 'continuationReceipt', 'continuationReceiptStatus',
+    'continuationReceiptUnavailableReason'
+  ]) : plannerOutcomeKeys, label);
   const handle = text(value.candidateHandle, label + '.candidateHandle');
   const match = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
   const candidateIndex = match ? Number(match[1]) : -1;
@@ -219,6 +233,131 @@ function rankUtilities(values) {
     previous = value;
   }
   return { ordered, ranks };
+}
+
+
+function aggregateRobustCandidateValues(cells,candidateCount,valuesForCell,label) {
+  if(!Array.isArray(cells)||cells.length<1||!Number.isSafeInteger(candidateCount)||candidateCount<2||typeof valuesForCell!=='function')
+    fail(label+' robust aggregation inputs are invalid');
+  const perCell=cells.map(cell=>{const values=valuesForCell(cell);
+    if(!Array.isArray(values)||values.length!==candidateCount||values.some(value=>typeof value!=='number'||!Number.isFinite(value)))
+      fail(label+' robust aggregation must preserve one finite utility per root candidate and cell');
+    return {values,ranks:rankUtilities(values).ranks,bestUtility:Math.max(...values)};});
+  const rows=Array.from({length:candidateCount},(_,candidateIndex)=>{
+    let worstCaseUtility=Infinity,bestCaseUtility=-Infinity,worstCaseRegret=-Infinity,bestRank=Infinity,worstRank=-Infinity;
+    for(const cell of perCell){const utility=cell.values[candidateIndex],rank=cell.ranks[candidateIndex];
+      worstCaseUtility=Math.min(worstCaseUtility,utility);bestCaseUtility=Math.max(bestCaseUtility,utility);
+      worstCaseRegret=Math.max(worstCaseRegret,cell.bestUtility-utility);bestRank=Math.min(bestRank,rank);worstRank=Math.max(worstRank,rank);}
+    return {candidateHandle:'candidate:'+candidateIndex,candidateIndex,worstCaseUtility,bestCaseUtility,worstCaseRegret,rankRange:{best:bestRank,worst:worstRank}};
+  }).sort((a,b)=>b.worstCaseUtility-a.worstCaseUtility||a.worstCaseRegret-b.worstCaseRegret||a.rankRange.worst-b.rankRange.worst||a.candidateIndex-b.candidateIndex);
+  let previous = null;
+  let robustOrderRank = 0;
+  return rows.map((row, index) => {
+    if (previous === null || row.worstCaseUtility !== previous.worstCaseUtility
+        || row.worstCaseRegret !== previous.worstCaseRegret
+        || row.rankRange.worst !== previous.rankRange.worst) {
+      robustOrderRank = index + 1;
+    }
+    previous = row;
+    return { ...row, robustOrderRank };
+  });
+}
+
+function summarizeRobustLeaders(aggregates) {
+  if(!Array.isArray(aggregates)||!aggregates.length)fail('robust aggregate candidate rows are required');
+  const first=aggregates[0],leaders=aggregates.filter(row=>row.worstCaseUtility===first.worstCaseUtility
+    &&row.worstCaseRegret===first.worstCaseRegret&&row.rankRange.worst===first.rankRange.worst);
+  return {unique:leaders.length===1,leader:leaders.length===1?leaders[0]:null,leaders};
+}
+
+function buildReferenceRobustChoiceAssessment(evaluatedChoiceSummary,referenceAggregates,label) {
+  if (!evaluatedChoiceSummary || typeof evaluatedChoiceSummary !== 'object'
+      || typeof evaluatedChoiceSummary.unique !== 'boolean'
+      || !Array.isArray(evaluatedChoiceSummary.leaders) || evaluatedChoiceSummary.leaders.length === 0
+      || evaluatedChoiceSummary.unique !== (evaluatedChoiceSummary.leaders.length === 1)) {
+    fail(label + ' robust choice summary must preserve its complete leader set');
+  }
+  const evaluatedCandidateHandle = evaluatedChoiceSummary.unique
+    ? evaluatedChoiceSummary.leader?.candidateHandle ?? null : null;
+  if (evaluatedChoiceSummary.unique && evaluatedCandidateHandle === null) {
+    fail(label + ' unique robust choice must identify its leader');
+  }
+  if (!evaluatedChoiceSummary.unique && evaluatedChoiceSummary.leader !== null) {
+    fail(label + ' tied robust choice must not expose an arbitrary leader');
+  }
+  const evaluatedChoiceLeaderCandidateHandles = evaluatedChoiceSummary.leaders
+    .map(row => row.candidateHandle).sort();
+  if (new Set(evaluatedChoiceLeaderCandidateHandles).size !== evaluatedChoiceLeaderCandidateHandles.length) {
+    fail(label + ' robust choice leader set contains duplicate candidates');
+  }
+  const reference = summarizeRobustLeaders(referenceAggregates);
+  let evaluated = null;
+  if (evaluatedCandidateHandle !== null) {
+    if (typeof evaluatedCandidateHandle !== 'string'
+        || !/^candidate:(0|[1-9][0-9]*)$/.test(evaluatedCandidateHandle)) {
+      fail(label + ' robust choice candidate handle is malformed');
+    }
+    evaluated = referenceAggregates.find(row => row.candidateHandle === evaluatedCandidateHandle) || null;
+    if (!evaluated) fail(label + ' robust choice candidate is outside the independent reference candidate set');
+  }
+  const leader = reference.leader;
+  const comparable = Boolean(evaluated && leader);
+  return {
+    metric: 'independent_reference_maximin_choice_agreement',
+    aggregation: 'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+    status: !evaluated ? 'evaluated_choice_withheld' : !reference.unique ? 'reference_robust_tie' : 'evaluated',
+    evaluatedChoiceStatus: evaluatedChoiceSummary.unique ? 'unique_robust_choice' : 'withheld_robust_tie',
+    evaluatedChoiceLeaderCandidateHandles,
+    evaluatedChoiceTieCount: evaluatedChoiceSummary.unique ? 0 : evaluatedChoiceSummary.leaders.length,
+    evaluatedCandidateHandle,
+    referenceCandidateHandle: leader?.candidateHandle ?? null,
+    referenceLeaderCandidateHandles: reference.leaders.map(row => row.candidateHandle).sort(),
+    agreement: comparable ? evaluatedCandidateHandle === leader.candidateHandle : null,
+    evaluatedCandidateRobustOrderRank: evaluated?.robustOrderRank ?? null,
+    evaluatedCandidateWorstCaseReferenceUtility: evaluated?.worstCaseUtility ?? null,
+    referenceWorstCaseUtility: leader?.worstCaseUtility ?? null,
+    worstCaseUtilityGap: comparable ? leader.worstCaseUtility - evaluated.worstCaseUtility : null,
+    evaluatedCandidateWorstCaseReferenceRegret: evaluated?.worstCaseRegret ?? null,
+    referenceWorstCaseRegret: leader?.worstCaseRegret ?? null,
+    worstCaseRegretGap: comparable ? evaluated.worstCaseRegret - leader.worstCaseRegret : null,
+    evaluatedCandidateWorstReferenceRank: evaluated?.rankRange.worst ?? null,
+    referenceWorstRank: leader?.rankRange.worst ?? null,
+    worstCaseRankGap: comparable ? evaluated.rankRange.worst - leader.rankRange.worst : null,
+    referenceLeaderTieCount: reference.leaders.length,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    interpretation: 'descriptive_choice_comparison_on_the_same_enumerated_cells_not_expected_utility_or_probability'
+  };
+}
+
+
+function withholdPlannerRobustChoiceForLegacyIdentity() {
+  return {
+    metric: 'independent_reference_maximin_choice_agreement',
+    aggregation: 'maximin_reference_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+    status: 'withheld_planner_implementation_source_unavailable',
+    evaluatedChoiceStatus: 'not_evaluated_legacy_v2_source_unbound_planner',
+    evaluatedChoiceLeaderCandidateHandles: [],
+    evaluatedChoiceTieCount: null,
+    evaluatedCandidateHandle: null,
+    referenceCandidateHandle: null,
+    referenceLeaderCandidateHandles: [],
+    agreement: null,
+    evaluatedCandidateRobustOrderRank: null,
+    evaluatedCandidateWorstCaseReferenceUtility: null,
+    referenceWorstCaseUtility: null,
+    worstCaseUtilityGap: null,
+    evaluatedCandidateWorstCaseReferenceRegret: null,
+    referenceWorstCaseRegret: null,
+    worstCaseRegretGap: null,
+    evaluatedCandidateWorstReferenceRank: null,
+    referenceWorstRank: null,
+    worstCaseRankGap: null,
+    referenceLeaderTieCount: null,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    interpretation: 'planner implementation source is absent under the preserved legacy R558 v2 identity contract; an independent maximin choice comparison is withheld'
+  };
 }
 
 function prepareReferenceRanking(referenceValues, requestedK) {
@@ -593,7 +732,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
   const {
     decisionPoint, candidateCount, cells, cellsByKey, referenceCellsByKey,
     plannerUtilityEvaluatorIdentity, referenceEvaluatorIdentity, horizonPlies,
-    requestedK, plannerQualityByKey, referenceRankingsByKey
+    requestedK, plannerQualityByKey, referenceRankingsByKey, referenceRobustAggregates
   } = context;
   if (!Array.isArray(comparisonEvaluations) || comparisonEvaluations.length < 2) {
     fail('comparisonEvaluations must explicitly include at least one baseline and one ablation');
@@ -622,7 +761,10 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
     if (evaluatorIdentity.id === plannerUtilityEvaluatorIdentity.id
         || evaluatorIdentity.configSha256 === plannerUtilityEvaluatorIdentity.configSha256
         || evaluatorIdentity.id === referenceEvaluatorIdentity.id
-        || evaluatorIdentity.configSha256 === referenceEvaluatorIdentity.configSha256) {
+        || evaluatorIdentity.configSha256 === referenceEvaluatorIdentity.configSha256
+        || (plannerUtilityEvaluatorIdentity.sourceSha256 != null
+          && evaluatorIdentity.sourceSha256 === plannerUtilityEvaluatorIdentity.sourceSha256)
+        || evaluatorIdentity.sourceSha256 === referenceEvaluatorIdentity.sourceSha256) {
       fail(label + ' evaluator identity must be distinct from the planner and independent reference evaluators');
     }
     const evaluatorKey = identityKey(evaluatorIdentity);
@@ -766,6 +908,9 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
       fail(label + ' must cover every planner world-policy cell exactly once');
     }
   const ndcgValues = perCell.map(row => row.ndcgAtK);
+    const comparisonAggregates=aggregateRobustCandidateValues(cells,candidateCount,
+      plannerCell=>byKey.get(cellKey(plannerCell.worldId,plannerCell.opponentPolicyIdentity)).candidateScores.map(row=>row.score),label);
+    const comparisonChoice=summarizeRobustLeaders(comparisonAggregates);
     const deltas = perCell.map(row => row.deltaNdcgVsPlanner);
     const selectedCellCount = normalizedRegrets.length;
     comparisons.push({
@@ -800,7 +945,8 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
           criticalFailureCellShare: criticalFailureCellCount / selectedCellCount,
           selectedCellCount
         }
-      }
+      },
+      robustChoiceAssessment:buildReferenceRobustChoiceAssessment(comparisonChoice,referenceRobustAggregates,label)
     });
   }
   if (counts.baseline < 1 || counts.ablation < 1) {
@@ -819,13 +965,15 @@ function evaluateStrategicMultiWorldQuality({
   if (!isRecord(plannerResult) || !isRecord(plannerResult.multiWorldPlanner)) {
     fail('plannerResult from chooseStrategicMove with a multiWorldPlanner summary is required');
   }
-  if (!isRecord(multiWorldEvaluation) || multiWorldEvaluation.schema !== PLANNER_SCHEMA) {
-    fail('multiWorldEvaluation must use the maintained R558 v2 planner-cell contract');
+  if (!isRecord(multiWorldEvaluation)
+      || ![PLANNER_SCHEMA, R824_PRODUCER_SCHEMA].includes(multiWorldEvaluation.schema)) {
+    fail('multiWorldEvaluation must use the maintained R558 planner or R824 producer-cell contract');
   }
   if (!isRecord(referenceEvaluation) || referenceEvaluation.schema !== REFERENCE_SCHEMA) {
     fail('referenceEvaluation schema is unsupported');
   }
   const evaluation = multiWorldEvaluation;
+  const sourceBoundUtilityIdentity = evaluation.schema === R824_PRODUCER_SCHEMA;
   const candidateCount = integer(evaluation.decisionPoint?.candidateCount,
     'multiWorldEvaluation.decisionPoint.candidateCount', 2, 512);
   const decisionPoint = normalizeDecisionPoint(evaluation.decisionPoint, 'multiWorldEvaluation.decisionPoint');
@@ -863,7 +1011,11 @@ function evaluateStrategicMultiWorldQuality({
   const cursorKey = canonical(decisionPoint.decisionCursor);
 
   for (let index = 0; index < evaluation.worldCells.length; index += 1) {
-    const cell = normalizeWorldCell(evaluation.worldCells[index], 'multiWorldEvaluation.worldCells[' + index + ']');
+    const cell = normalizeWorldCell(
+      evaluation.worldCells[index],
+      'multiWorldEvaluation.worldCells[' + index + ']',
+      sourceBoundUtilityIdentity
+    );
     if (cell.candidateOutcomes.length !== candidateCount) fail('planner cell candidate count differs from the exact root candidate set');
     if (canonical(cell.decisionCursor) !== cursorKey) fail('planner cell changes the exclusive decision-time cursor');
     if (horizonPlies == null) horizonPlies = cell.horizonPlies;
@@ -899,7 +1051,8 @@ function evaluateStrategicMultiWorldQuality({
         cell.candidateOutcomes[rowIndex],
         'multiWorldEvaluation.worldCells[' + index + '].candidateOutcomes[' + rowIndex + ']',
         candidateCount,
-        cell.horizonPlies
+        cell.horizonPlies,
+        evaluation.schema === R824_PRODUCER_SCHEMA
       );
       if (seen[outcome.candidateIndex]) fail('planner cell contains a duplicate candidate handle');
       outcomes[outcome.candidateIndex] = outcome;
@@ -931,41 +1084,10 @@ function evaluateStrategicMultiWorldQuality({
     fail('planner top-level and recommendation candidate handles disagree');
   }
 
-  // Reconstruct the planner's robust candidate ordering from the exact cells.
-  // Rank each cell once. Re-sorting the same candidate vector for every
-  // candidate would turn a linear-after-sort quality pass into O(C^2 log C)
-  // work for each world-policy cell.
-  const perCellRankData = cells.map(cell => {
-    const values = cell.outcomes.map(row => row.utility);
-    return { values, ranks: rankUtilities(values).ranks, bestUtility: Math.max(...values) };
-  });
-  const aggregate = Array.from({ length: candidateCount }, (_, candidateIndex) => {
-    let worstCaseUtility = Infinity;
-    let bestCaseUtility = -Infinity;
-    let worstCaseRegret = -Infinity;
-    let bestRank = Infinity;
-    let worstRank = -Infinity;
-    for (const cellData of perCellRankData) {
-      const utility = cellData.values[candidateIndex];
-      const rank = cellData.ranks[candidateIndex];
-      worstCaseUtility = Math.min(worstCaseUtility, utility);
-      bestCaseUtility = Math.max(bestCaseUtility, utility);
-      worstCaseRegret = Math.max(worstCaseRegret, cellData.bestUtility - utility);
-      bestRank = Math.min(bestRank, rank);
-      worstRank = Math.max(worstRank, rank);
-    }
-    return {
-      candidateHandle: 'candidate:' + candidateIndex,
-      candidateIndex,
-      worstCaseUtility,
-      bestCaseUtility,
-      worstCaseRegret,
-      rankRange: { best: bestRank, worst: worstRank }
-    };
-  }).sort((left, right) => right.worstCaseUtility - left.worstCaseUtility
-    || left.worstCaseRegret - right.worstCaseRegret
-    || left.rankRange.worst - right.rankRange.worst
-    || left.candidateIndex - right.candidateIndex);
+  // Recompute the planner choice once, then reuse this exact robust
+  // aggregation for independent references and baseline/ablation evaluators.
+  const aggregate=aggregateRobustCandidateValues(cells,candidateCount,
+    cell=>cell.outcomes.map(row=>row.utility),'planner');
   const first = aggregate[0];
   const second = aggregate[1];
   const hasUniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
@@ -1022,8 +1144,12 @@ function evaluateStrategicMultiWorldQuality({
   const referenceEvaluatorIdentity = normalizeIdentity(referenceEvaluation.referenceEvaluatorIdentity,
     ['id', 'version', 'configSha256', 'sourceSha256'], 'referenceEvaluation.referenceEvaluatorIdentity');
   if (referenceEvaluatorIdentity.id === plannerUtilityEvaluatorIdentity.id
-      || referenceEvaluatorIdentity.configSha256 === plannerUtilityEvaluatorIdentity.configSha256) {
-    fail('independent reference evaluator must have a distinct identity and configuration from the planner utility evaluator');
+      || referenceEvaluatorIdentity.configSha256 === plannerUtilityEvaluatorIdentity.configSha256
+      || (sourceBoundUtilityIdentity
+        && referenceEvaluatorIdentity.sourceSha256 === plannerUtilityEvaluatorIdentity.sourceSha256)) {
+    fail(sourceBoundUtilityIdentity
+      ? 'independent reference evaluator must have a distinct identity, configuration and implementation source'
+      : 'independent reference evaluator must have a distinct identity and configuration; the legacy planner implementation source is unavailable');
   }
 
   const referenceCellsByKey = new Map();
@@ -1135,18 +1261,15 @@ function evaluateStrategicMultiWorldQuality({
     cellKey(row.worldId, row.opponentPolicyIdentity),
     row.ndcgAtK
   ]));
-  const comparisonResults = evaluateComparisonEvaluations(comparisonEvaluations, {
-    decisionPoint,
-    candidateCount,
-    cells,
-    cellsByKey,
-    referenceCellsByKey,
-    plannerUtilityEvaluatorIdentity,
-    referenceEvaluatorIdentity,
-    horizonPlies,
-    requestedK,
-    plannerQualityByKey,
-    referenceRankingsByKey
+  const referenceRobustAggregates=aggregateRobustCandidateValues(cells,candidateCount,
+    cell=>referenceCellsByKey.get(cell.cellKey).candidateReferences.map(row=>row.utility),'independent reference');
+  const plannerRobustChoice=summarizeRobustLeaders(aggregate);
+  const plannerRobustChoiceAssessment = sourceBoundUtilityIdentity
+    ? buildReferenceRobustChoiceAssessment(plannerRobustChoice, referenceRobustAggregates, 'planner')
+    : withholdPlannerRobustChoiceForLegacyIdentity();
+  const comparisonResults=evaluateComparisonEvaluations(comparisonEvaluations,{
+    decisionPoint,candidateCount,cells,cellsByKey,referenceCellsByKey,referenceRobustAggregates,
+    plannerUtilityEvaluatorIdentity,referenceEvaluatorIdentity,horizonPlies,requestedK,plannerQualityByKey,referenceRankingsByKey
   });
   const ndcgValues = perCell.map(row => row.ndcgAtK);
   const chosenStatus = selectedCandidateHandle === null ? 'withheld_robust_tie' : 'evaluated_robust_choice';
@@ -1189,6 +1312,7 @@ function evaluateStrategicMultiWorldQuality({
       perCell
     },
     comparisonEvaluations: comparisonResults,
+    robustChoiceAssessment:plannerRobustChoiceAssessment,
     selectedCandidate: {
       status: chosenStatus,
       candidateHandle: selectedCandidateHandle,
@@ -1215,6 +1339,7 @@ function evaluateStrategicMultiWorldQuality({
 
 module.exports = {
   PLANNER_SCHEMA,
+  R824_PRODUCER_SCHEMA,
   REFERENCE_SCHEMA,
   COMPARISON_SCHEMA,
   RESULT_SCHEMA,
