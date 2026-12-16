@@ -37,6 +37,35 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], re
 }
 
 async function main() {
+// A scheduler that silently returns no timer handle must fail closed.
+// The controller cannot report itself enabled when there is no way to poll.
+{
+  let adapterCalls = 0;
+  const adapter = {
+    async readStatus() { adapterCalls += 1; return { status: 'idle' }; },
+    async joinQueue() { adapterCalls += 1; return { status: 'queued' }; },
+    async startMatch() { adapterCalls += 1; return { status: 'started' }; },
+    async reconcile() { adapterCalls += 1; return { status: 'not_applied' }; }
+  };
+  const controller = createUnattendedMatchmakingController({
+    adapter,
+    AbortControllerImpl: AbortController,
+    reflectApplyImpl: Reflect.apply,
+    createRequestId: () => 'scheduler-unavailable-request',
+    pollIntervalMs: 2000,
+    requestTimeoutMs: 15000,
+    setTimeoutImpl() { return null; },
+    clearTimeoutImpl() {}
+  });
+  assert.equal(controller.start(), false);
+  assert.equal(controller.getStatus().enabled, false);
+  assert.equal(controller.getStatus().status, 'adapter_error');
+  assert.equal(controller.getStatus().lastErrorCode, 'MATCHMAKING_SCHEDULER_UNAVAILABLE');
+  assert.equal(adapterCalls, 0,
+    'no adapter operation may begin when the poll scheduler has no usable handle');
+  controller.stop();
+}
+
 // Missing or malformed adapters are visibly unavailable. No call is made and
 // enabling the feature cannot accidentally fall back to a guessed endpoint.
 {
