@@ -272,9 +272,8 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       diagnostic.selectionStatus = scored.decision.selectionStatus;
       diagnostic.candidateCount = worldActions.length;
       diagnostic.scoreableCandidateCount = scored.rankedActions.length;
-      diagnostic.rankingEligibleCandidateCount = scored.decision.selectionStatus === 'ranked'
-        ? scored.candidateScores.filter(row => row.rankingEligible).length
-        : scored.candidateScores.filter(row => row.rankingEligible).length;
+      diagnostic.rankingEligibleCandidateCount =
+        scored.candidateScores.filter(row => row.rankingEligible).length;
       scoreRowsByWorld[worldIndex] = scored.candidateScores;
       return { rankedActions: scored.rankedActions };
     }
@@ -312,6 +311,15 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
     ranking,
+    candidateProvider: {
+      mode: candidateSetProvider
+        ? 'caller_supplied_per_mechanics_world_provider'
+        : 'caller_verified_baseline_action_set',
+      provenanceAuthenticatedByAdapter: false,
+      worldsWithDispositionMetadata: ranking.candidateSetCoverage.allWorlds
+        .filter(world => world.dispositionsAvailable).length,
+      totalWorlds: ranking.worldCount
+    },
     worldPolicyEvaluations,
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false,
