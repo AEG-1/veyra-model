@@ -3083,11 +3083,17 @@ function runEngineSelfPlayMatch({
   attackPreviewResolver = resolveDeterministicAttackPreview
 } = {}) {
   validateScenario(scenario, 0);
-  if (scenario.engineTransitions?.length) {
+  const hasScenarioEngineTransitions = Array.isArray(scenario.engineTransitions)
+    && scenario.engineTransitions.length > 0;
+  const hasHypothesisTrace = Array.isArray(scenario.hypothesisTrace)
+    && scenario.hypothesisTrace.length > 0;
+  if (scenario.hypothesisOnly === true || hasHypothesisTrace || hasScenarioEngineTransitions) {
     const error = new Error(
-      'runEngineSelfPlayMatch cannot execute hypothesis-only Engine transitions; use the hypothesis-aware counterfactual runner'
+      'runEngineSelfPlayMatch cannot execute hypothesis-only scenarios; use a hypothesis-aware consumer that retains their state and assumption provenance'
     );
-    error.code = 'R267_SCENARIO_TRANSITIONS_UNSUPPORTED_BY_ENGINE_SELF_PLAY';
+    error.code = hasScenarioEngineTransitions
+      ? 'R267_SCENARIO_TRANSITIONS_UNSUPPORTED_BY_ENGINE_SELF_PLAY'
+      : 'R267_HYPOTHESIS_SCENARIO_UNSUPPORTED_BY_ENGINE_SELF_PLAY';
     throw error;
   }
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required');
