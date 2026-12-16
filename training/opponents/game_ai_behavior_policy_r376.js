@@ -390,6 +390,24 @@ function getUnitSlot(ref) {
 function roleForUnit(unit) {
   return String(unit.public?.role || ROLE_BY_CLASS[unit.public?.class] || unit.public?.class || '');
 }
+function observedStunTurns(unit) {
+  try {
+    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    if (!publicDescriptor || publicDescriptor.enumerable !== true
+        || !Object.hasOwn(publicDescriptor, 'value') || !isRecord(publicDescriptor.value)) {
+      return { stunTurnsKnown: false };
+    }
+    const stunDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'stunTurns');
+    if (!stunDescriptor || stunDescriptor.enumerable !== true
+        || !Object.hasOwn(stunDescriptor, 'value')
+        || !Number.isSafeInteger(stunDescriptor.value) || stunDescriptor.value < 0) {
+      return { stunTurnsKnown: false };
+    }
+    return { stunTurnsKnown: true, stunTurns: stunDescriptor.value };
+  } catch (_reflectionError) {
+    return { stunTurnsKnown: false };
+  }
+}
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -399,8 +417,14 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   for (const row of legal) {
     const unit = byRef.get(row.target);
     if (unit.side !== 'opponent' || unit.public.alive === false || !(Number(unit.public.hp) > 0)) continue;
-    unique.set(row.target, { key: row.target, hp: Number(unit.public.hp), hpMax: Number(unit.public.maxHP),
-      slot: getUnitSlot(row.target), role: roleForUnit(unit) });
+    unique.set(row.target, {
+      key: row.target,
+      hp: Number(unit.public.hp),
+      hpMax: Number(unit.public.maxHP),
+      slot: getUnitSlot(row.target),
+      role: roleForUnit(unit),
+      ...observedStunTurns(unit)
+    });
   }
   let candidates = [...unique.values()];
   // Captured Taunt behavior is represented as a caster-owned aura. When an
@@ -412,6 +436,21 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     const tauntCandidates = candidates.filter(row =>
       Number(byRef.get(row.key)?.public?.tauntTurnsRemaining || 0) > 0);
     if (tauntCandidates.length) candidates = tauntCandidates;
+  }
+  // R382 is an explicit simulator-assumption preference over the same current
+  // legal target set. Unknown/malformed stun counters never count as active.
+  if (configuration.stunAwareTargetPreference === true) {
+    const stunnedCandidates = candidates.filter(row =>
+      row.stunTurnsKnown === true && row.stunTurns > 0);
+    if (stunnedCandidates.length) candidates = stunnedCandidates;
+  }
+  // R383 is the complementary simulator-assumption hypothesis: exclude only
+  // targets known to be stunned, and only when another current legal target
+  // remains. Unknown status is retained as unresolved, never coerced to zero.
+  if (configuration.stunAvoidanceTargetPreference === true) {
+    const alternatives = candidates.filter(row =>
+      !(row.stunTurnsKnown === true && row.stunTurns > 0));
+    if (alternatives.length) candidates = alternatives;
   }
   // Historical v2.9.0 client-side 5v5 hypothesis only. This is a policy
   // preference filter over the supplied legal candidates, never a legality
@@ -502,7 +541,28 @@ function makeActorProfile(profile = {}) {
   }
   const targetType = profile.targetType == null ? null : String(profile.targetType);
   if (targetType && !TARGET_TYPES.includes(targetType)) throw new TypeError(`invalid targetType: ${targetType}`);
-  const targetPosterior = normalizeTargetPosterior(profile.targetPosterior);
+  let targetPosteriorInput = null;
+  let targetPosteriorDescriptor;
+  try {
+    targetPosteriorDescriptor = Object.getOwnPropertyDescriptor(profile, 'targetPosterior');
+  } catch (_error) {
+    throw targetPosteriorError('profile.targetPosterior could not be safely inspected');
+  }
+  if (targetPosteriorDescriptor) {
+    if (!Object.hasOwn(targetPosteriorDescriptor, 'value')
+        || targetPosteriorDescriptor.enumerable !== true) {
+      throw targetPosteriorError('profile.targetPosterior must be an enumerable own-data property');
+    }
+    targetPosteriorInput = targetPosteriorDescriptor.value;
+  }
+  const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
+  const supportTargetRule = profile.supportTargetRule == null
+    ? 'first_legal' : String(profile.supportTargetRule);
+  if (!['first_legal', 'lowest_hp_fraction'].includes(supportTargetRule)) {
+    const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
   return {
     rotationSlots: slots,
     skipIfEffectActive: skip,
@@ -512,7 +572,7 @@ function makeActorProfile(profile = {}) {
     targetType,
     targetPosterior,
     targetLast: profile.targetLast == null ? null : String(profile.targetLast),
-    supportTargetRule: profile.supportTargetRule || 'first_legal',
+    supportTargetRule,
     rotationInference: profile.rotationInference || null,
     status: profile.rotationInference ? 'inferred_rotation_profile' : (slots && slots.length ? 'explicit_user_rotation' : 'unresolved_rotation')
   };
@@ -558,13 +618,88 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
   const actorRngSeed = Number.parseInt(sha256(`${policySeed}|${input.ply}|${actorRef}|${profile.targetType || 'prior'}`).slice(0, 8), 16);
   const actorRng = makeRng(actorRngSeed);
   if (!profile.targetType) profile.targetType = sampleTargetType(profile.targetPosterior, actorRng);
+  const previousTarget = configuration.stunAwareTargetPreference === true
+    && profile.targetLast != null
+    && !candidates.some(row => row.key === profile.targetLast)
+    ? null : profile.targetLast;
   const target = chooseTargetFromCandidates(candidates, {
     type: profile.targetType,
-    previousTarget: profile.targetLast,
+    previousTarget,
     rng: actorRng
   });
   profile.targetLast = target.key;
   return input.candidates.find(row => row.skill === selected.skill && row.target === target.key && ['attack', 'atk'].includes(String(row.kind).toLowerCase())) || selected;
+}
+function applySupportTargetPreference(profile, input, selected) {
+  if (!selected || String(selected.kind).toLowerCase() !== 'heal'
+      || profile.supportTargetRule === 'first_legal') return selected;
+  if (profile.supportTargetRule !== 'lowest_hp_fraction') {
+    const error = new TypeError('unsupported support target rule in normalized actor profile');
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+
+  const units = input?.observation?.units;
+  if (!Array.isArray(units)) {
+    const error = new TypeError('support triage requires the actor-observable unit projection');
+    error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+    throw error;
+  }
+  const byRef = new Map();
+  for (const unit of units) {
+    if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
+      const error = new TypeError('support triage requires unique structural observation references');
+      error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+      throw error;
+    }
+    byRef.set(unit.ref, unit);
+  }
+
+  const rows = input.candidates.filter(row => row?.skill === selected.skill
+    && String(row.kind).toLowerCase() === 'heal');
+  if (!rows.length) {
+    const error = new Error('selected Heal action has no current legal support-target candidates');
+    error.code = 'R376_SUPPORT_TARGET_CANDIDATES_MISSING';
+    throw error;
+  }
+
+  const ranked = rows.map(row => {
+    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
+      && candidateIndex >= 0 && candidateIndex < input.candidates.length
+      && input.candidates[candidateIndex] === row;
+    const targetRef = String(row.target || '');
+    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
+    const target = byRef.get(targetRef);
+    const health = target?.public;
+    const hp = health?.hp;
+    const maxHP = health?.maxHP;
+    if (!handleMatch || !handleBoundToCurrentSet
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self'
+        || !isRecord(health) || health.alive !== true
+        || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
+        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
+        || hp > maxHP) {
+      const error = new TypeError('Heal candidate must bind to a living same-side public HP/maxHP observation');
+      error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+      error.candidateHandle = row?.handle ?? null;
+      error.targetRef = row?.target ?? null;
+      throw error;
+    }
+    return {
+      candidate: row,
+      healthFraction: hp / maxHP,
+      slot: targetSlot,
+      index: candidateIndex
+    };
+  });
+  ranked.sort((left, right) => left.healthFraction - right.healthFraction
+    || left.slot - right.slot
+    || left.index - right.index);
+  return ranked[0].candidate;
 }
 function advanceProfile(profile, selected, slotIndex) {
   const currentIndex = profile.ownActionIndex;
@@ -576,26 +711,315 @@ function advanceProfile(profile, selected, slotIndex) {
   }
   profile.ownActionIndex++;
 }
-function createGameAiBehaviorPolicy({
-  id = 'veyra-game-ai-user-rotation-proxy-r376',
-  version = 'r376-user-rotation-sticky-target-v3',
-  seed = 37601,
-  profiles = {},
-  defaultProfile = {},
-  configuration = {}
-} = {}) {
+function gameAiProfileInputError(label, message) {
+  const error = new TypeError(label + ': ' + message);
+  error.code = 'R376_POLICY_PROFILE_INVALID';
+  throw error;
+}
+
+function snapshotGameAiProfileValue(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 20000 || depth > 16) {
+    gameAiProfileInputError(label, 'exceeds the bounded profile snapshot size');
+  }
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      gameAiProfileInputError(label, 'contains a non-finite numeric value');
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    gameAiProfileInputError(label, 'contains an unsupported non-data value');
+  }
+
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+
+  if (isArray) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    } catch (_error) {
+      gameAiProfileInputError(label, 'array length could not be safely inspected');
+    }
+    const length = lengthDescriptor?.value;
+    if (prototype !== Array.prototype || !lengthDescriptor
+        || !Object.hasOwn(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(length) || length < 0 || length > 10000
+        || keys.length !== length + 1
+        || keys.some(key => typeof key !== 'string'
+          || (key !== 'length'
+            && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
+      gameAiProfileInputError(label, 'must be a dense ordinary array without extra properties');
+    }
+    const snapshot = [];
+    for (let index = 0; index < length; index += 1) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      } catch (_error) {
+        gameAiProfileInputError(label + '[' + index + ']', 'could not be safely inspected');
+      }
+      if (!descriptor || descriptor.enumerable !== true
+          || !Object.hasOwn(descriptor, 'value')) {
+        gameAiProfileInputError(label + '[' + index + ']', 'must be an enumerable own-data element');
+      }
+      snapshot.push(snapshotGameAiProfileValue(descriptor.value,
+        label + '[' + index + ']', state, depth + 1));
+    }
+    return snapshot;
+  }
+
+  if (prototype !== Object.prototype && prototype !== null) {
+    gameAiProfileInputError(label, 'must contain only plain own-data records');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      gameAiProfileInputError(label, 'contains an unsupported object key');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch (_error) {
+      gameAiProfileInputError(label + '.' + key, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      gameAiProfileInputError(label + '.' + key, 'must be an enumerable own-data property');
+    }
+    snapshot[key] = snapshotGameAiProfileValue(descriptor.value,
+      label + '.' + key, state, depth + 1);
+  }
+  return snapshot;
+}
+
+function snapshotGameAiActorProfile(profile, label) {
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(profile);
+    prototype = Object.getPrototypeOf(profile);
+    keys = Reflect.ownKeys(profile);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+  if (!profile || typeof profile !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    gameAiProfileInputError(label, 'must be a plain actor profile object');
+  }
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      gameAiProfileInputError(label, 'contains an unsupported object property');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profile, key);
+    } catch (_error) {
+      if (key === 'targetPosterior') {
+        throw targetPosteriorError(label + '.targetPosterior could not be safely inspected');
+      }
+      gameAiProfileInputError(label + '.' + key, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      if (key === 'targetPosterior') {
+        throw targetPosteriorError(label + '.targetPosterior must be an enumerable own-data property');
+      }
+      gameAiProfileInputError(label + '.' + key, 'must be an enumerable own-data property');
+    }
+    snapshot[key] = key === 'targetPosterior'
+      ? normalizeTargetPosterior(descriptor.value)
+      : snapshotGameAiProfileValue(descriptor.value, label + '.' + key);
+  }
+  return snapshot;
+}
+
+function snapshotGameAiActorProfiles(profiles, label) {
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(profiles);
+    prototype = Object.getPrototypeOf(profiles);
+    keys = Reflect.ownKeys(profiles);
+  } catch (_error) {
+    gameAiProfileInputError(label, 'could not be safely inspected');
+  }
+  if (!profiles || typeof profiles !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    gameAiProfileInputError(label, 'must be a plain actor-reference map');
+  }
+  const snapshot = {};
+  for (const actorRef of keys) {
+    if (typeof actorRef !== 'string' || !/^self:\d+$/.test(actorRef)) {
+      gameAiProfileInputError(label, 'contains an invalid actor reference key');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(profiles, actorRef);
+    } catch (_error) {
+      gameAiProfileInputError(label + '.' + actorRef, 'could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      gameAiProfileInputError(label + '.' + actorRef, 'must be an enumerable own-data profile');
+    }
+    snapshot[actorRef] = snapshotGameAiActorProfile(
+      descriptor.value, label + '.' + actorRef);
+  }
+  return snapshot;
+}
+
+function snapshotGameAiConfiguration(configuration) {
+  const invalid = message => {
+    const error = new TypeError(message);
+    error.code = 'R376_POLICY_CONFIGURATION_INVALID';
+    throw error;
+  };
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(configuration);
+    prototype = Object.getPrototypeOf(configuration);
+    keys = Reflect.ownKeys(configuration);
+  } catch (_error) {
+    invalid('R376 policy configuration could not be safely inspected');
+  }
+  if (!configuration || typeof configuration !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    invalid('R376 policy configuration must be a plain own-data record');
+  }
+  const allowed = new Set([
+    'tauntAwareTargetPreference',
+    'stunAwareTargetPreference',
+    'stunAvoidanceTargetPreference',
+    'retiredClientBacklineGuardHypothesis'
+  ]);
+  const snapshot = {};
+  for (const key of keys) {
+    if (typeof key !== 'string' || !allowed.has(key)) {
+      invalid('R376 policy configuration contains an unsupported field');
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(configuration, key);
+    } catch (_error) {
+      invalid('R376 policy configuration field could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, 'value')) {
+      invalid('R376 policy configuration fields must be enumerable own-data properties');
+    }
+    if (descriptor.value != null && typeof descriptor.value !== 'boolean') {
+      invalid('R376 policy configuration fields must be boolean when supplied');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  return Object.freeze(snapshot);
+}
+
+function snapshotGameAiPolicyOptions(options) {
+  const invalid = message => {
+    const error = new TypeError(message);
+    error.code = 'R376_POLICY_OPTIONS_INVALID';
+    throw error;
+  };
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = Array.isArray(options);
+    prototype = Object.getPrototypeOf(options);
+    keys = Reflect.ownKeys(options);
+  } catch (_error) {
+    invalid('R376 policy options could not be safely inspected');
+  }
+  if (!options || typeof options !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    invalid('R376 policy options must be a plain object');
+  }
+  const allowed = new Set([
+    'id', 'version', 'seed', 'profiles', 'defaultProfile', 'configuration'
+  ]);
+  const snapshot = {};
+  for (const key of keys) {
+    // Unknown option names are ignored as they were by the former destructured
+    // signature; their values are never accessed.
+    if (typeof key !== 'string' || !allowed.has(key)) continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch (_error) {
+      invalid('R376 policy option ' + key + ' could not be safely inspected');
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.hasOwn(descriptor, 'value')) {
+      invalid('R376 policy option ' + key + ' must be an enumerable own-data property');
+    }
+    if (key === 'seed' && descriptor.value !== null
+        && !['number', 'string', 'boolean'].includes(typeof descriptor.value)) {
+      invalid('R376 policy seed must be a primitive number, string or boolean');
+    }
+    snapshot[key] = descriptor.value;
+  }
+  return snapshot;
+}
+
+function createGameAiBehaviorPolicy(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  const id = safeOptions.id === undefined ? 'veyra-game-ai-user-rotation-proxy-r376' : safeOptions.id;
+  const version = safeOptions.version === undefined ? 'r376-user-rotation-sticky-target-v3' : safeOptions.version;
+  const seed = safeOptions.seed === undefined ? 37601 : safeOptions.seed;
+  const profiles = safeOptions.profiles === undefined ? {} : safeOptions.profiles;
+  const defaultProfile = safeOptions.defaultProfile === undefined ? {} : safeOptions.defaultProfile;
+  let configuration = safeOptions.configuration === undefined ? {} : safeOptions.configuration;
   if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim()) {
     throw new TypeError('policy id and version must be nonempty strings');
   }
-  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
-    throw new TypeError('profiles, defaultProfile, and configuration must be objects');
+  const profileInputs = snapshotGameAiActorProfiles(profiles, 'profiles');
+  const defaultProfileInput = snapshotGameAiActorProfile(defaultProfile, 'defaultProfile');
+  configuration = snapshotGameAiConfiguration(configuration);
+  if (configuration.stunAwareTargetPreference != null
+      && typeof configuration.stunAwareTargetPreference !== 'boolean') {
+    throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
+  }
+  if (configuration.stunAvoidanceTargetPreference != null
+      && typeof configuration.stunAvoidanceTargetPreference !== 'boolean') {
+    throw new TypeError('configuration.stunAvoidanceTargetPreference must be boolean when supplied');
+  }
+  if (configuration.stunAwareTargetPreference === true
+      && configuration.stunAvoidanceTargetPreference === true) {
+    const error = new TypeError('stun focus and stun avoidance target preferences are mutually exclusive');
+    error.code = 'R376_STUN_TARGET_PREFERENCE_CONFLICT';
+    throw error;
   }
   const normalizedProfiles = {};
-  for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
-  const normalizedDefault = makeActorProfile(defaultProfile);
+  for (const [key, value] of Object.entries(profileInputs)) normalizedProfiles[key] = makeActorProfile(value);
+  const normalizedDefault = makeActorProfile(defaultProfileInput);
   const normalizedSeed = Number(seed) >>> 0;
+  // Policy identity must be derived from the same normalized state the
+  // simulator will actually use. Hashing caller-owned profiles here would
+  // traverse an already validated targetPosterior Proxy again and invoke its
+  // get trap (or execute getters on unrelated profile fields).
   const configForHash = {
-    seed: normalizedSeed, profiles, defaultProfile, configuration, modelVersion: version,
+    seed: normalizedSeed,
+    profiles: normalizedProfiles,
+    defaultProfile: normalizedDefault,
+    configuration,
+    modelVersion: version,
     targetRandomizationProtocol: TARGET_RANDOMIZATION_PROTOCOL
   };
   const configSha256 = hashConfig(configForHash);
@@ -616,12 +1040,23 @@ function createGameAiBehaviorPolicy({
     if (!actorRef) throw new TypeError('selector input is missing structural actorRef');
     const active = input.observation.units.find(unit => unit.ref === actorRef);
     if (!active || active.side !== 'self' || !isRecord(active.public)) throw new TypeError('active actor public observation is missing');
+    const hadProfile = states.has(actorRef);
     const profile = profileFor(actorRef);
-    const chosen = selectRotationSkill(profile, input.candidates, active.public);
-    if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
-    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
-    advanceProfile(profile, targeted, chosen.slotIndex);
-    return targeted.handle;
+    const profileBefore = hadProfile ? structuredClone(profile) : null;
+    try {
+      const chosen = selectRotationSkill(profile, input.candidates, active.public);
+      if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
+      const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
+      const supportTargeted = applySupportTargetPreference(profile, input, targeted);
+      advanceProfile(profile, supportTargeted, chosen.slotIndex);
+      return supportTargeted.handle;
+    } catch (error) {
+      // Invalid support observations/candidate identities must not consume an
+      // actor's rotation slot, sticky target or even create a partial actor row.
+      if (hadProfile) states.set(actorRef, profileBefore);
+      else states.delete(actorRef);
+      throw error;
+    }
   }
   return Object.freeze({
     id, version, configSha256, selectAction,
@@ -661,6 +1096,12 @@ function createGameAiBehaviorPolicy({
         tauntTargetPreference: configuration.tauntAwareTargetPreference === false
           ? 'disabled'
           : 'active_taunter_preference_within_current_legal_candidates_only',
+        stunAwareTargetPreference: configuration.stunAwareTargetPreference === true
+          ? 'prefer_known_active_stun_within_current_legal_candidates_only'
+          : 'disabled',
+        stunAvoidanceTargetPreference: configuration.stunAvoidanceTargetPreference === true
+          ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
+          : 'disabled',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
@@ -813,6 +1254,7 @@ module.exports = {
   createInferredActorProfile,
   inferTargetBehavior,
   chooseTargetFromCandidates,
+  normalizeTargetPosterior,
   createGameAiBehaviorPolicy,
   assessRotationTraceSource,
   stableJson,
