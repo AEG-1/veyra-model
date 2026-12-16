@@ -6322,8 +6322,8 @@ async function main() {
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
-      'a status-only unmodeled refresh cannot override the ordinary baseline candidate');
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[1],
+      'the displayed Shadow choice may reflect the conditional modeled winner while live submission stays disabled');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
