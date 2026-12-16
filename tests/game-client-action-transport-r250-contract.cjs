@@ -8485,9 +8485,7 @@ async function main() {
     let observedInventoryNames = null;
     let observedNativeInventoryNames = null;
     let incompleteLegalSetError = null;
-    let transportRejection = null;
-    try {
-      await actionTransport.runGameClientEngineTurn({
+    await assert.rejects(actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
