@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(process.env.VEYRA_SELECTION_SOURCE_ROOT || path.resolve(__dirname, '..'));
 const ROOT_GENERATOR_VERSION = 'r557.3';
 const TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_v3.v1';
 const TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
@@ -639,7 +639,11 @@ function sourceDependencies() {
 function currentSourceIdentity() {
   const files = {};
   for (const relative of sourceDependencies()) {
-    const absolute = path.join(ROOT, relative);
+    // The selection runner itself is the versioned orchestration layer added
+    // after training. All model/mechanics/provider dependencies are read from
+    // the exact training source tree selected by the immutable R557 receipt.
+    const absolute = relative === 'scripts/run_stage_d_model_selection.js'
+      ? __filename : path.join(ROOT, relative);
     if (!fs.existsSync(absolute)) {
       fail('selection dependency is missing: ' + relative, 'R494_MODEL_SELECTION_SOURCE_MISSING');
     }
