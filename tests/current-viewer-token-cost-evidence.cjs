@@ -169,6 +169,41 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
+// The runtime uses the skill book as the fixed-cost authority. The separate
+// 43-skill historical cohort is cited as an independent cross-check, so pin
+// that every named entry actually agrees rather than merely checking that the
+// evidence files exist.
+const canonicalSkillBookEvidence = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '../data/skill_book.json'), 'utf8'
+));
+const historicalSkillCostEvidence = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '../data/skill_cost_reference_2026-11-06.json'), 'utf8'
+));
+assert.equal(historicalSkillCostEvidence.schema, 'veyra.skill_cost_reference.v1');
+const historicalNamedCosts = Object.entries(historicalSkillCostEvidence.skills || {});
+assert.equal(historicalNamedCosts.length, 43,
+  'the pinned historical cross-check must retain its full 43-skill denominator');
+assert.equal(Object.keys(canonicalSkillBookEvidence.skills || {}).length, 43,
+  'the canonical skill book must retain the same 43 named skills');
+for (const [skillName, observation] of historicalNamedCosts) {
+  const canonicalCost = canonicalSkillBookEvidence.skills[skillName]?.cost;
+  assert.equal(observation.name, skillName,
+    skillName + ': reference entry name must match its keyed skill');
+  assert.equal(observation.status, 'consistent_in_capture_cohort',
+    skillName + ': only capture-cohort-consistent entries may support this fixed-cost cross-check');
+  assert.ok(Number.isSafeInteger(observation.observations) && observation.observations > 0,
+    skillName + ': the historical cross-check must retain a nonzero observation count');
+  assert.equal(observation.costMultiplier, 1,
+    skillName + ': the supported fixed-cost cohort must not imply an unverified multiplier');
+  assert.ok(Number.isSafeInteger(canonicalCost) && canonicalCost >= 0,
+    skillName + ': the canonical skill-book cost must be a nonnegative safe integer');
+  for (const field of ['baseCost', 'effectiveCost', 'scaledCost']) {
+    assert.equal(observation[field], canonicalCost,
+      skillName + ': historical ' + field + ' must match the maintained canonical token cost');
+  }
+}
+assert.equal(canonicalSkillBookEvidence.skills.Fireball.cost, 6);
+
 // Direct exported R385 callers without a catalog-supplied R420 snapshot keep
 // the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
 // value already returned by getOwnPropertyDescriptor on that direct call.
