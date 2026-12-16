@@ -100,6 +100,16 @@ for (const malformed of malformedTargetPartitions) {
     error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID'
   );
 }
+assert.throws(() => normalizeR550TargetCoveragePartition({
+  // Both sorted arrays collapse to "a|b|c" under a delimiter join even
+  // though the actual roster identities are different.
+  evaluatedUnitIds: ['a|b', 'c'],
+  eligibleUnitIds: ['a|b'],
+  excludedUnits: [{ unitId: 'c', reason: 'excluded', evidence: 'synthetic fixture' }]
+}, ['a', 'b|c'], 'delimiter collision fixture'),
+error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID',
+'R550 must compare full roster identities element-by-element, not by a delimiter-joined string');
+
 
 // Heal's descriptor-bound R501 target source must survive the R550 bridge
 // only when its source target coverage partitions the complete roster and
