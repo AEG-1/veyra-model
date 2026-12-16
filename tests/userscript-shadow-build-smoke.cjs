@@ -1177,11 +1177,16 @@ async function runScenario({
       'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   }
   if (expectedStatus === 'missing_profile') {
-    assert.equal(observedStatus.lastResult, null,
-      'profileless state does not produce a shadow decision');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(observedStatus.lastError?.code),
-      'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+    const result = observedStatus.lastResult;
+    assert.equal(observedStatus.lastError, null,
+      'incomplete mechanic state is reported as a shadow abstention, not a runtime error');
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation, 'not_observed');
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.requestOutcome?.requestSent, false,
+      'an incomplete mechanic state never sends an action request');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
@@ -1247,16 +1252,18 @@ async function runScenario({
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().modelAccepted, false);
   if (expectedStatus === 'missing_profile') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'missing source-backed profile inputs never produce a selected or candidate result');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID',
-      'STRATEGY_MECHANIC_STATE_INVALID']
-      .includes(installed.getStatus().lastError?.code));
-    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
-      'the surfaced profileless failure contains only its fixed symbolic code');
-    assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
-      'missing model field names are not surfaced in the installed status');
-    assert.equal(installed.getStatus().requestSent, false);
+    const result = installed.getStatus().lastResult;
+    assert.equal(installed.getStatus().lastError, null);
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation, 'not_observed');
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.requestOutcome?.requestSent, false);
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false,
+      'the abstention report remains ineligible for real-match qualification, decision authorization and training');
   } else if (expectedStatus === 'shadow_only' || expectedStatus === 'team_shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',

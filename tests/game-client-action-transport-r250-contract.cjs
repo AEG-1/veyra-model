@@ -5501,17 +5501,13 @@ async function main() {
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
     const strategyRoster = bridge.roster.map(unit => {
-      // Explicit synthetic test operands, not R244 source observations.
-      // Their matching knownness tags keep the deterministic test validator
-      // consistent without changing the canonical bridge's absent-state path.
-      const sourceFieldStates = {
-        ...(unit.sourceFieldStates || {}),
-        chaosMarks: 'number_zero',
-        stunTurns: 'number_zero',
-        burnTurns: 'number_zero',
-        burnDamagePenaltyActive: 'boolean_false',
-        burnActionPending: 'boolean_false'
-      };
+      // Synthetic operands are not source observations. Preserve unrelated
+      // R244 sidecars, but keep these synthetic mechanic fields unobserved.
+      const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+      for (const field of [
+        'chaosMarks', 'stunTurns', 'burnTurns',
+        'burnDamagePenaltyActive', 'burnActionPending'
+      ]) delete sourceFieldStates[field];
       return {
         ...unit,
         sourceFieldStates,
