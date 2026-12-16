@@ -2127,7 +2127,7 @@ async function runGameClientEngineTurn({
             throw new TypeError('live hypothesis recommendation did not resolve to one stable candidate present in every mechanics world');
           }
           const baselineAction = legalActions.find(action =>
-            actionFingerprint(action) === executionKey);
+            LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
           // Prefer the root action object when it is the same candidate. A
           // hypothesis-only candidate is still emitted by the maintained
           // Native provider for a specific world and carries its own seven-gate,
@@ -2253,10 +2253,11 @@ async function runGameClientEngineTurn({
       decision
     };
   }
-  const fingerprint = actionFingerprint(chosen);
-  const baselineCandidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
+  const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(chosen);
+  const baselineCandidateAction = legalActions.find(action =>
+    LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
   const worldCandidateAction = chosenFromWorldCandidateSet
-    ? worldCandidateActionsByExecution.get(fingerprint) : null;
+    ? worldCandidateActionsByExecution.get(executionKey) : null;
   const candidateAction = baselineCandidateAction || worldCandidateAction;
   if (!candidateAction || (!baselineCandidateAction && !chosenFromWorldCandidateSet)
       || (chosenFromWorldCandidateSet && worldCandidateAction !== chosen)) {
