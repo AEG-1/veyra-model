@@ -864,4 +864,250 @@ assert.equal(stressScale.dimensions.completedCells, 256);
 assert.equal(stressScale.coverage.expectedContinuationReceiptCount, 1728);
 assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
 
+
+{
+  // Native support candidates use their own provider coverage. In particular,
+  // Heal's living-same-side target set must not be evaluated against the
+  // attack provider's living-opponent target set.
+  const clericScenario = structuredClone(baseScenario);
+  const clericActor = clericScenario.initialState.find(unit => String(unit.id) === actorId);
+  clericActor.class = 'Cleric';
+  const clericHealTarget = clericScenario.initialState.find(unit => unit.id === 'ally-paladin-2');
+  clericHealTarget.hp = 200000;
+  for (const unit of clericScenario.initialState.filter(row => row.side === 'ally')) {
+    unit.poisonTurns = 0;
+    unit.poisoned = false;
+    unit.miracleThreadHealCut = 0;
+  }
+
+  function createClericHealProvider(healEnabled) {
+    const declaredSkillNames = Runner.listCatalogAttackSkills('Cleric');
+    const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Cleric');
+    const healTargetIdsFor = roster => roster
+      .filter(unit => unit.slotVacant !== true && unit.side === 'ally'
+        && unit.alive === true && unit.hp > 0)
+      .map(unit => String(unit.id));
+    return function clericLegalActionsProvider(roster, currentActorId) {
+      if (String(currentActorId) !== actorId) return standardProvider(roster, currentActorId);
+      const actor = roster.find(unit => String(unit.id) === actorId);
+      const attackTargetIds = roster
+        .filter(unit => unit.slotVacant !== true && unit.side !== actor.side
+          && unit.alive === true && unit.hp > 0)
+        .map(unit => String(unit.id)).sort();
+      const attackTargetSet = new Set(attackTargetIds);
+      const attackExcludedUnits = roster.filter(unit => !attackTargetSet.has(String(unit.id)))
+        .map(unit => ({
+          unitId: String(unit.id),
+          reason: 'The unit is not a living opposing attack target.',
+          evidence: FIXTURE_EVIDENCE
+        }));
+      const healTargetIds = healTargetIdsFor(roster);
+      const healTargetSet = new Set(healTargetIds);
+      const healExcludedUnits = roster.filter(unit => !healTargetSet.has(String(unit.id)))
+        .map(unit => ({
+          unitId: String(unit.id),
+          reason: 'The unit is not a living same-side Heal recipient.',
+          evidence: FIXTURE_EVIDENCE
+        }));
+      const actions = attackTargetIds.map(targetId => ({
+        actionId: 'r824-cleric-root:Slash:' + targetId,
+        actorId,
+        skill: 'Slash',
+        kind: 'atk',
+        targetId,
+        turnBonus: 1
+      }));
+      if (healEnabled) {
+        for (const targetId of healTargetIds) {
+          actions.push({
+            actionId: 'r824-cleric-root:Heal:' + targetId,
+            actorId,
+            skill: 'Heal',
+            kind: 'heal',
+            targetId,
+            targetIds: [],
+            targetCount: 1,
+            turnBonus: 1,
+            resourceTransition: null,
+            tokenTransition: {
+              cost: SkillRules.getSkill('Heal').cost,
+              gain: 0,
+              max: actor.tokensMax,
+              costPhase: 'after_action',
+              gainPhase: 'after_action',
+              gainOnlyIfActorAlive: true
+            },
+            tokenTransitionEvidence: FIXTURE_EVIDENCE,
+            healMultiplier: 1,
+            healMultiplierComplete: true,
+            healMultiplierStage: 'pre_poison'
+          });
+        }
+      }
+      const availableSkills = new Set(['Slash']);
+      const excludedSkills = declaredSkillNames.filter(name => !availableSkills.has(name))
+        .map(skillName => ({
+          skillName,
+          status: 'excluded',
+          reasonCode: 'test_fixture_attack_skill_exclusion',
+          reason: 'The synthetic Cleric fixture exposes Slash as its only attack action.',
+          evidence: FIXTURE_EVIDENCE
+        }));
+      const nativeActionNames = healEnabled ? ['Heal'] : [];
+      const excludedNativeActions = declaredNativeActionNames
+        .filter(skillName => !nativeActionNames.includes(skillName))
+        .map(skillName => ({
+          skillName,
+          status: 'excluded',
+          reasonCode: 'TEST_MECHANICS_WORLD_NATIVE_ACTION_GATE',
+          reason: skillName === 'Heal'
+            ? 'This synthetic mechanics world withholds the optional Heal action.'
+            : 'The synthetic Cleric fixture does not model this native action.',
+          evidence: FIXTURE_EVIDENCE
+        }));
+      const nativeActionTargetCoverage = healEnabled ? [{
+        skillName: 'Heal',
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleUnitIds: healTargetIds,
+        excludedUnits: healExcludedUnits
+      }] : [];
+      return {
+        complete: true,
+        evidence: FIXTURE_EVIDENCE,
+        coverage: {
+          evaluatedUnitIds: roster.map(unit => String(unit.id)),
+          eligibleTargetIds: attackTargetIds,
+          excludedUnits: attackExcludedUnits,
+          declaredSkillNames,
+          skillNames: ['Slash'],
+          excludedSkills,
+          unresolvedSkills: [],
+          declaredNativeActionNames,
+          nativeActionNames,
+          excludedNativeActions,
+          unresolvedNativeActions: [],
+          nativeActionTargetCoverage,
+          actionSetCompleteness: 'complete',
+          trainingEligible: false,
+          winProbabilityEligible: false,
+          fixtureQualification: 'synthetic_test_only'
+        },
+        actions
+      };
+    };
+  }
+
+  const clericBaselineProvider = createClericHealProvider(true);
+  const clericBaselineLegalActions = Runner.prepareCounterfactualRootDecision({
+    scenario: clericScenario,
+    legalActionsProvider: clericBaselineProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 16
+  }).legalActions;
+  const clericHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 7,
+    actorId,
+    baselineState: clericScenario.initialState,
+    sourceCursor: { sinceLogId: 120, lastLogId: 121, status: 'contiguous_response_batch_only' },
+    hypothesisGroups: [{
+      id: 'native-heal-mechanics-availability',
+      rationale: 'A synthetic mechanics alternative changes native Heal availability while retaining the same owner root state.',
+      evidenceRefs: ['fixture://r824/native-heal-disposition'],
+      options: [
+        {
+          id: 'heal-enabled',
+          assumption: 'Native Heal is available in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'heal-excluded',
+          assumption: 'Native Heal is excluded in this mechanics world.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+  const clericResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: clericHypothesisSet,
+    actorId,
+    baselineLegalActions: clericBaselineLegalActions,
+    rolloutContextProvider({ initialState, scenario, worldIndex }) {
+      const healEnabled = scenario.hypothesisTrace[0]?.optionId === 'heal-enabled';
+      const worlds = [];
+      for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
+        const worldState = structuredClone(initialState);
+        const profiledEnemy = worldState.find(unit => String(unit.id) === 'enemy-paladin-1');
+        profiledEnemy.attackEquipment = 100 + stateIndex * 350;
+        worlds.push({
+          worldId: 'r824-cleric-' + worldIndex + '-state-' + stateIndex,
+          evidenceClass: 'simulator_assumption',
+          evidenceRef: 'fixture://r824/cleric/' + worldIndex + '/state/' + stateIndex,
+          evidenceSha256: DIGEST(stateIndex === 0 ? 'f' : '9'),
+          scenario: {
+            scenarioId: 'r824-cleric-' + worldIndex + '-state-' + stateIndex,
+            sourceMatchId: 'r824-synthetic-cleric-match-' + worldIndex + '-' + stateIndex,
+            sourceMatchStartedAtMs: 100,
+            sourceMatchFinalAtMs: 3000,
+            scenarioStartedAtMs: 110,
+            randomSeed: 82440 + worldIndex * 10 + stateIndex,
+            initialActorId: actorId,
+            initiativeOrder: baseScenario.initiativeOrder.slice(),
+            initialStateCluster: 'r824-synthetic-cleric-state-cluster',
+            syntheticOnly: true,
+            initialState: worldState
+          }
+        });
+      }
+      return {
+        worlds,
+        opponentPolicies: [lowTargetPolicy, highTargetPolicy],
+        legalActionsProvider: createClericHealProvider(healEnabled),
+        legalActionProviderIdentity: {
+          id: 'r824-synthetic-cleric-legal-actions',
+          version: '1',
+          configSha256: DIGEST('c')
+        },
+        beliefProviderIdentity: {
+          id: 'r824-synthetic-cleric-opponent-state-worlds',
+          version: '1',
+          configSha256: DIGEST('d'),
+          sourceSha256: DIGEST('e')
+        },
+        worldInventory: { complete: false },
+        decisionCursor: { turnNo: 7, actionIndex: 0, eventOrder: 0 },
+        rolloutOptions: {
+          continuationPolicy: 'material_baseline',
+          horizonPlies: 32,
+          maxCandidates: 16,
+          maxCells: 4,
+          maxTotalBranches: 1024
+        }
+      };
+    }
+  });
+  const clericHealCandidate = clericResult.ranking.rankedCandidates.find(row => {
+    const identity = JSON.parse(row.executionKey);
+    return identity[1] === 'Heal' && identity[2] === 'ally-paladin-2';
+  });
+  assert.ok(clericHealCandidate,
+    'the R824 candidate union must retain a native Heal candidate present in only one mechanics world');
+  const availableHeal = clericHealCandidate.availabilityByWorld[0];
+  const excludedHeal = clericHealCandidate.availabilityByWorld[1];
+  assert.equal(availableHeal.status, 'available');
+  assert.equal(availableHeal.candidateDisposition.skillStatus, 'available');
+  assert.equal(availableHeal.candidateDisposition.targetDisposition.status, 'eligible',
+    'Heal target disposition must use living same-side native coverage, not attack target coverage');
+  assert.equal(availableHeal.candidateDisposition.legalityStatus,
+    'engine_projected_mechanics_hypothesis_not_server_authenticated');
+  assert.equal(excludedHeal.status, 'not_available');
+  assert.equal(excludedHeal.candidateDisposition.status, 'not_available');
+  assert.equal(excludedHeal.candidateDisposition.skillStatus, 'excluded');
+  assert.equal(excludedHeal.candidateDisposition.targetDisposition.status, 'not_materialized',
+    'an unavailable native action must not borrow the opposing attack target partition');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
