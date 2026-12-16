@@ -578,7 +578,6 @@ function trainModel(
     enumeratedCandidateIdentities: row.enumeratedCandidateIdentities.map(identity =>
       identity.actionId === row.excludedCandidateOutcomes[0].actionId
         ? { ...identity, skillName: null } : identity),
-    ...row,
     excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
       ...excluded,
       skillName: null
