@@ -382,32 +382,22 @@ function candidateContractIdentity(action) {
 
 function candidateExecutionIdentity(action) {
   record(action, 'candidate action');
-  const material = clone(action);
-  // Execution identity includes every caller-submitted action parameter,
-  // while excluding per-world legality/provenance and derived cost/proc
-  // transitions. Those derived contracts are compared separately below.
-  for (const key of [
-    'actionId',
-    'legalityEvidence',
-    'tokenTransitionEvidence',
-    'evidence',
-    'resourceTransition',
-    'tokenTransition',
-    'procConfig',
-    'procCatalogComplete',
-    'currentViewerSkillDescriptor',
-    'outcomeStatus',
-    'outcomeReasonCode',
-    'outcomeUnresolvedInputs',
-    'outcomeEvidence',
-    'hypothesisCandidateEvidence'
-  ]) delete material[key];
-  const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
+  const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
   if (typeof skillName !== 'string' || !skillName.trim()) {
     throw new TypeError('candidate action must have a stable skill name');
   }
-  material.skill = skillName;
-  return stableJson(material);
+  const targetIds = Array.isArray(action.targetIds) ? action.targetIds.map(String) : [];
+  // Match the maintained transport action fingerprint exactly. Per-world
+  // descriptor/callback evidence and derived mechanic transitions are not
+  // request identity; they are retained in candidateContractIdentity().
+  return JSON.stringify([
+    String(action.actorId ?? ''),
+    skillName,
+    action.targetId == null ? null : String(action.targetId),
+    targetIds,
+    action.mode ?? null,
+    action.variant ?? null
+  ]);
 }
 
 function unresolvedOutcome(action) {
