@@ -336,9 +336,7 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
 // unavailable candidate path. These cases cover the material-evaluator
 // descriptor preflight, the Engine snapshot ownKeys walk, and structuredClone
 // rejecting a Proxy even when its Stun property is a valid own data value.
-function assertProxyStunCandidateUnavailable(targetProxy, label) {
-  const owner = fighter(label + '-owner', 'ally');
-  const target = fighter(label + '-target', 'enemy');
+function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label) {
   const before = structuredClone([owner, target]);
   const decision = api.chooseStrategicMove({
     state: { combatants: [owner, targetProxy] },
@@ -369,7 +367,7 @@ function assertProxyStunCandidateUnavailable(targetProxy, label) {
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
-  assertProxyStunCandidateUnavailable(targetProxy, 'throwing Stun descriptor trap');
+  assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'throwing Stun descriptor trap');
 }
 {
   const fixture = makeStunPreflightFixture('stun-proxy-ownkeys-trap');
@@ -386,12 +384,12 @@ function assertProxyStunCandidateUnavailable(targetProxy, label) {
     },
     ownKeys() { throw new Error('synthetic ownKeys trap'); }
   });
-  assertProxyStunCandidateUnavailable(targetProxy, 'throwing Stun ownKeys trap');
+  assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'throwing Stun ownKeys trap');
 }
 {
   const fixture = makeStunPreflightFixture('stun-proxy-uncloneable');
   const targetProxy = new Proxy(fixture.target, {});
-  assertProxyStunCandidateUnavailable(targetProxy, 'uncloneable Proxy with valid Stun data');
+  assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'uncloneable Proxy with valid Stun data');
 }
 
 console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
