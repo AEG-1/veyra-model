@@ -1232,7 +1232,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   const contract = {
     schema: R419.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
     target: R419.CANDIDATE_CONTINUATION_TARGET,
-    labelSource: 'r824_authenticated_terminal_state_outcome',
+    labelSource: 'r824_same_process_simulator_terminal_state_outcome',
     drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
     receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
     rootActionSemantics: 'exogenous_verified_candidate_not_policy_selected',
