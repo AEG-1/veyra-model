@@ -77,7 +77,16 @@ function unitStatusLoad(unit) {
     burnTicksRemaining: Math.max(0, num(unit.burnTurns) - ownerStartConsumed),
     dotOwnerStartTicksApplied,
     stunTurns: (() => {
-      const descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      } catch (_reflectionError) {
+        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
       return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
         && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0
         ? descriptor.value : null;
