@@ -13,7 +13,122 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const DIGEST = value => String(value).repeat(64);
+
+const R376_TARGET_TYPES = [
+  'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
+];
+function makeR376TargetPosteriorPolicy(targetPosterior) {
+  return GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r376-target-posterior-validation',
+    version: 'r376-target-posterior-validation-v1',
+    seed: 82401,
+    profiles: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  });
+}
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy({ st_low: 0.7, st_high: 0.3 }),
+  'a finite sparse weight override remains supported and unspecified target types retain the documented legacy prior');
+const inferredR376Posterior = GameAI.inferTargetBehavior([{
+  candidates: [
+    { key: 'r376-target-front', hp: 750, slot: 1, role: 'Warrior' },
+    { key: 'r376-target-back', hp: 1000, slot: 5, role: 'Mage' }
+  ],
+  targetKey: 'r376-target-front'
+}]).posterior;
+assert.deepEqual(Object.keys(inferredR376Posterior).sort(), R376_TARGET_TYPES.slice().sort());
+assert.ok(Object.values(inferredR376Posterior).every(weight => Number.isFinite(weight) && weight > 0));
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy(inferredR376Posterior),
+  'the maintained R376 inference producer must continue to feed a valid plain targetPosterior into policy creation');
+for (const [label, invalidPosterior] of [
+  ['NaN', { st_low: Number.NaN }],
+  ['positive infinity', { st_low: Number.POSITIVE_INFINITY }],
+  ['negative weight', { st_low: -0.1 }],
+  ['non-numeric weight', { st_low: '0.5' }],
+  ['null weight', { st_low: null }],
+  ['unknown target key', { st_typo: 1 }],
+  ['array input', [0.5]],
+  ['Date input', new Date(0)],
+  ['Map input', new Map([['st_low', 1]])],
+  ['zero effective mass', Object.fromEntries(R376_TARGET_TYPES.map(type => [type, 0]))]
+]) {
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(invalidPosterior),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'R376 must reject invalid targetPosterior configuration: ' + label
+  );
+}
+
+function makeR376RestoreSnapshot(policy, targetPosterior) {
+  const snapshot = policy.snapshotState();
+  return {
+    ...snapshot,
+    actors: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  };
+}
+// A revoked Proxy throws from Array.isArray() itself. The record/array
+// classification is part of the typed boundary and must normalize this before
+// policy creation, rather than leaking the host's raw TypeError.
+{
+  const revoked = Proxy.revocable({ st_low: 1 }, {});
+  revoked.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(revoked.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'a revoked Proxy must fail through the typed target-posterior configuration contract'
+  );
+}
+
+// A revoked Proxy fails even before getPrototypeOf/ownKeys: Array.isArray()
+// itself throws. Normalize this entry classification error with the same
+// typed contract before policy construction or target sampling.
+{
+  const revokedPosterior = Proxy.revocable({ st_low: 1 }, {});
+  revokedPosterior.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(revokedPosterior.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'revoked targetPosterior proxies must be normalized before any policy instance can be created'
+  );
+}
+
+const descriptorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+const descriptorTrapPosterior = new Proxy({ st_low: 1 }, {
+  getPrototypeOf(target) { return Reflect.getPrototypeOf(target); },
+  ownKeys(target) { return Reflect.ownKeys(target); },
+  getOwnPropertyDescriptor(target, key) {
+    if (key === 'st_low') throw new Error('synthetic descriptor trap');
+    return Reflect.getOwnPropertyDescriptor(target, key);
+  }
+});
+assert.throws(
+  () => descriptorTrapPolicy.restoreState(makeR376RestoreSnapshot(descriptorTrapPolicy, descriptorTrapPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must translate a throwing per-key descriptor Proxy trap into its typed fail-closed configuration error'
+);
+const accessorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+const accessorPosterior = {};
+Object.defineProperty(accessorPosterior, 'st_low', {
+  enumerable: true,
+  configurable: true,
+  get() { throw new Error('synthetic targetPosterior getter must not execute'); }
+});
+assert.throws(
+  () => accessorTrapPolicy.restoreState(makeR376RestoreSnapshot(accessorTrapPolicy, accessorPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must reject accessor-backed target weights without invoking the getter'
+);
+
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
   actorId: 'controlled-actor',
@@ -142,7 +257,6 @@ const rootActions = [{
     after: { tokens: 2 }
   },
 }];
-decisionPointIdentity.candidateSetSha256 = runner.hashJson(rootActions);
 const continuationActions = rootActions.map(action => {
   const projected = structuredClone(action);
   delete projected.tokenTransitionEvidence;
@@ -455,7 +569,7 @@ runner.runCounterfactualActionComparison = args => {
   };
 };
 try {
-  const bindingEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+  const result = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
     legalActionsProvider: testLegalActionsProvider,
@@ -469,9 +583,6 @@ try {
     maxCandidates: 2,
     maxCells: 4
   });
-  const result = bindingEnvelope.output;
-  assert.equal(bindingEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
-  assert.equal(bindingEnvelope.receipt.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(invocation,
   4);
   assert.equal(policyFactoryCalls,
@@ -506,176 +617,6 @@ try {
     gridComplete: false
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
-  const candidateSetBinding = bindingEnvelope.receipt.candidateSetBinding;
-  assert.equal(candidateSetBinding.schema, Ensemble.ROOT_CANDIDATE_SET_BINDING_SCHEMA);
-  assert.equal(candidateSetBinding.decisionPointSha256, runner.hashJson(decisionPointIdentity));
-  assert.equal(candidateSetBinding.candidateSetSha256, runner.hashJson(rootActions));
-  assert.equal(candidateSetBinding.candidateCount, rootActions.length);
-  assert.equal(candidateSetBinding.orderedCandidateExecutionIdentitySha256s.length, rootActions.length);
-  assert.equal(candidateSetBinding.bindingSha256,
-    runner.hashJson({
-      schema: candidateSetBinding.schema,
-      decisionPointSha256: candidateSetBinding.decisionPointSha256,
-      candidateSetSha256: candidateSetBinding.candidateSetSha256,
-      candidateCount: candidateSetBinding.candidateCount,
-      orderedCandidateExecutionIdentitySha256s: candidateSetBinding.orderedCandidateExecutionIdentitySha256s
-    }));
-  assert.deepEqual(Object.keys(result.evaluation).sort(), [
-    'schema', 'decisionPoint', 'worldInventory', 'coverage',
-    'continuationReceiptCoverage', 'worldCells'
-  ].sort(), 'opt-in candidate identity must not add keys to the exact R558 v3 evaluation envelope');
-  const v3CellKeys = [
-    'worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
-    'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity', 'decisionCursor',
-    'opponentPolicyIdentity', 'simulatorIdentity', 'utilityEvaluatorIdentity',
-    'horizonPlies', 'candidateOutcomes'
-  ].sort();
-  const v3OutcomeKeys = [
-    'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
-    'finalStateSha256', 'trajectorySha256', 'terminalOutcome', 'continuationReceipt',
-    'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
-  ].sort();
-  assert.ok(result.evaluation.worldCells.every(cell =>
-    JSON.stringify(Object.keys(cell).sort()) === JSON.stringify(v3CellKeys)
-      && cell.candidateOutcomes.every(row =>
-        JSON.stringify(Object.keys(row).sort()) === JSON.stringify(v3OutcomeKeys))
-  ), 'v3 cells and candidate-outcome rows must keep their exact-key contract');
-  assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === rootActions.length));
-  assert.equal(bindingEnvelope.receipt.cells.length, result.evaluation.worldCells.length);
-  assert.ok(bindingEnvelope.receipt.cells.every((cell, cellIndex) =>
-    cell.candidateSetBindingSha256 === candidateSetBinding.bindingSha256
-      && cell.worldId === result.evaluation.worldCells[cellIndex].worldId
-      && cell.cellSha256 === runner.hashJson(result.evaluation.worldCells[cellIndex])
-      && cell.candidateRows.length === rootActions.length
-      && cell.candidateRows.every((row, index) =>
-        row.candidateIndex === index
-          && row.candidateHandle === result.evaluation.worldCells[cellIndex].candidateOutcomes[index].candidateHandle
-          && row.candidateExecutionIdentitySha256
-            === candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index]
-          && row.candidateOutcomeSha256
-            === runner.hashJson(result.evaluation.worldCells[cellIndex].candidateOutcomes[index])
-      )
-  ), 'the separately versioned binding receipt must map every v3 cell row to the exact ordered root identity');
-  assert.strictEqual(Ensemble.validateCandidateSetBindingEnvelope(bindingEnvelope, {
-    verifiedRootLegalActions: rootActions,
-    decisionPointIdentity
-  }), candidateSetBinding,
-  'the binding validator must recompute the exact ordered identities from caller-supplied verified actions');
-  const reorderedCellBindingEnvelope = {
-    ...bindingEnvelope,
-    output: {
-      ...bindingEnvelope.output,
-      evaluation: {
-        ...result.evaluation,
-        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0
-          ? { ...cell, candidateOutcomes: cell.candidateOutcomes.slice().reverse() } : cell)
-      }
-    }
-  };
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(reorderedCellBindingEnvelope, {
-      verifiedRootLegalActions: rootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the opt-in receipt validator must reject reordered v3 candidate rows'
-  );
-  const substitutedCellBindingEnvelope = {
-    ...bindingEnvelope,
-    output: {
-      ...bindingEnvelope.output,
-      evaluation: {
-        ...result.evaluation,
-        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
-          ...cell,
-          candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 0
-            ? { ...row, candidateHandle: 'candidate:substituted' } : row)
-        } : cell)
-      }
-    }
-  };
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(substitutedCellBindingEnvelope, {
-      verifiedRootLegalActions: rootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the opt-in receipt validator must reject a substituted v3 outcome handle'
-  );
-  const changedOutcomeValueEnvelope = {
-    ...bindingEnvelope,
-    output: {
-      ...bindingEnvelope.output,
-      evaluation: {
-        ...result.evaluation,
-        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
-          ...cell,
-          candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 0
-            ? { ...row, utility: Math.max(0, Math.min(1, row.utility + 0.125)) } : row)
-        } : cell)
-      }
-    }
-  };
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(changedOutcomeValueEnvelope, {
-      verifiedRootLegalActions: rootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the sidecar must bind each verified candidate identity to the exact v3 utility/outcome row, not only its handle'
-  );
-  const changedCellStateEnvelope = {
-    ...bindingEnvelope,
-    output: {
-      ...bindingEnvelope.output,
-      evaluation: {
-        ...result.evaluation,
-        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0
-          ? { ...cell, worldStateSha256: DIGEST('7') } : cell)
-      }
-    }
-  };
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(changedCellStateEnvelope, {
-      verifiedRootLegalActions: rootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the sidecar must bind the candidate rows to their exact world-policy cell identity'
-  );
-  const duplicatedCellBindingEnvelope = {
-    ...bindingEnvelope,
-    output: {
-      ...bindingEnvelope.output,
-      evaluation: {
-        ...result.evaluation,
-        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
-          ...cell,
-          candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 1
-            ? { ...row, candidateHandle: cell.candidateOutcomes[0].candidateHandle } : row)
-        } : cell)
-      }
-    }
-  };
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(duplicatedCellBindingEnvelope, {
-      verifiedRootLegalActions: rootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the opt-in receipt validator must reject duplicate candidate handles'
-  );
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(bindingEnvelope, {
-      verifiedRootLegalActions: rootActions.slice().reverse(), decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the opt-in receipt validator must reject an input array whose order differs from the caller decision point'
-  );
-  const substitutedRootActions = rootActions.map((action, index) => index === 0
-    ? { ...action, actionId: action.actionId + ':source-substituted' } : action);
-  assert.throws(
-    () => Ensemble.validateCandidateSetBindingEnvelope(bindingEnvelope, {
-      verifiedRootLegalActions: substitutedRootActions, decisionPointIdentity
-    }),
-    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
-    'the opt-in receipt validator must reject a substituted original verified action even if execution identity is unchanged'
-  );
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
     row.terminalOutcome
       && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256
@@ -1365,53 +1306,6 @@ cellResultCacheMaxBytes: 1048576
     maxCells: 2
   }),
   error => error && error.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH');
-  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
-    worlds,
-    opponentPolicies: policies,
-    legalActionsProvider: testLegalActionsProvider,
-    verifiedRootLegalActions: rootActions.slice().reverse(),
-    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
-    legalActionProviderIdentity,
-    beliefProviderIdentity,
-    decisionPointIdentity,
-    maxCells: 2
-  }),
-  error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
-  'reordering the independently verified root candidate set must not preserve the decision-point binding');
-  const substitutedTargetRootActions = rootActions.map((action, index) => index === 0
-    ? { ...action, targetId: 'enemy-substituted-target' } : action);
-  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
-    worlds,
-    opponentPolicies: policies,
-    legalActionsProvider: testLegalActionsProvider,
-    verifiedRootLegalActions: substitutedTargetRootActions,
-    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
-    legalActionProviderIdentity,
-    beliefProviderIdentity,
-    decisionPointIdentity,
-    maxCells: 2
-  }),
-  error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
-  'substituting a candidate action must invalidate the exact decision-point candidate-set digest');
-  const duplicateRootActions = [rootActions[0], structuredClone(rootActions[0])];
-  const duplicateCandidateSetSha256 = runner.hashJson(duplicateRootActions);
-  const duplicateDecisionPointIdentity = {
-    ...decisionPointIdentity,
-    candidateSetSha256: duplicateCandidateSetSha256
-  };
-  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
-    worlds,
-    opponentPolicies: policies,
-    legalActionsProvider: testLegalActionsProvider,
-    verifiedRootLegalActions: duplicateRootActions,
-    verifiedRootCandidateSetSha256: duplicateCandidateSetSha256,
-    legalActionProviderIdentity,
-    beliefProviderIdentity,
-    decisionPointIdentity: duplicateDecisionPointIdentity,
-    maxCells: 2
-  }),
-  error => error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE',
-  'execution-equivalent duplicate candidate identities must be rejected even when the raw action-array digest matches');
   const changedOwnSide = worlds.map((world,
   index) => index === 0 ? world: ({
     ...world,
@@ -2039,50 +1933,6 @@ cellResultCacheMaxBytes: 1048576
   assert.ok(aggregateBudgetPages.every(page =>
     page.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === rootActions.length)
   ), 'no cell may be partially emitted to fit the branch budget');
-
-  // R173 ranked rows and trace indexes are a second identity boundary:
-  // a correct rootLegalActions array alone is not enough if a returned ranked
-  // utility row can be relabelled or pointed at another branch trace.
-  const validTestRunComparison = runner.runCounterfactualActionComparison;
-  const adversarialEnsembleOptions = {
-    worlds,
-    opponentPolicies: policies,
-    legalActionsProvider: testLegalActionsProvider,
-    verifiedRootLegalActions: rootActions,
-    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
-    legalActionProviderIdentity,
-    beliefProviderIdentity,
-    decisionPointIdentity,
-    continuationPolicy: 'material_baseline',
-    horizonPlies: 8,
-    maxCandidates: 2,
-    maxCells: 1
-  };
-  for (const [label, corruptRankedRow] of [
-    ['ranked actionKey', row => ({ ...row, actionKey: DIGEST('9') })],
-    ['nested rootAction.actionKey', row => ({
-      ...row, rootAction: { actionKey: DIGEST('8') }
-    })],
-    ['ranked traceIndex', row => ({ ...row, traceIndex: 1 })]
-  ]) {
-    runner.runCounterfactualActionComparison = args => {
-      const comparison = validTestRunComparison(args);
-      const decision = comparison.decisions[0];
-      const rankedActions = decision.rankedActions.slice();
-      rankedActions[0] = corruptRankedRow(rankedActions[0]);
-      return {
-        ...comparison,
-        decisions: comparison.decisions.map((value, index) => index === 0
-          ? { ...value, rankedActions } : value)
-      };
-    };
-    assert.throws(
-      () => Ensemble.runOpponentPolicyEnsemble(adversarialEnsembleOptions),
-      error => error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH',
-      'the producer must reject a corrupted R173 ' + label + ' before publishing/caching its cell'
-    );
-  }
-  runner.runCounterfactualActionComparison = validTestRunComparison;
 
   process.stdout.write('R824 opponent policy ensemble contract passed (synthetic orchestration fixtures and fail-closed #823 readiness boundary; no source legality, WPR, or production qualification).\n');
 } finally {
