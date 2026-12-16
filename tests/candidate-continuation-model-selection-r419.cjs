@@ -1830,12 +1830,21 @@ assert.throws(() => ContinuationModel.createCandidateContinuationWprEvaluator({
   receiptValidator: () => ({})
 }), error => error.code === 'WPR_CONTINUATION_MODEL_INVALID',
 'candidate-continuation evaluator rejects caller-supplied validator injection through its exact input contract');
-assert.doesNotMatch(
+assert.match(
   require('node:fs').readFileSync(require('node:path').resolve(__dirname,
     '../training/wpr/candidate_continuation_wpr_model.js'), 'utf8'),
-  /__require\(['"]src\/strategy\/opponent_policy_ensemble\.js['"]\)/,
-  'the continuation model evaluator no longer imports the Node-only R824 producer to validate receipts'
+  /const R824 = __require\(['"]src\/strategy\/opponent_policy_ensemble\.js['"]\)/,
+  'the Node-only continuation evaluator must share the producer-owned R824 module instance'
 );
+assert.equal(typeof ContinuationModel.validateCandidateContinuationRuntimeReceipt, 'function');
+assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceipt(
+  authenticSyntheticContinuationReceipt, {}
+), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVIDENCE_INELIGIBLE',
+'authentic same-process receipts reach the evaluator receipt validator, then stop at the explicit synthetic-evidence boundary');
+assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceipt(
+  structuredClone(authenticSyntheticContinuationReceipt), {}
+), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'structured clones are rejected by the producer-owned same-process brand before any feature extraction');
 
 // A caller-authored source-backed-looking forecast has no public way to obtain
 // a trusted capability. The consumer must not execute injected code to inspect it.
