@@ -3196,7 +3196,7 @@ function createNativeLegalActionProvider({
         extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
           ...extra,
-          actorId: actor.id,
+          actorId: String(actorId),
           targetId: spec.targetId,
           targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
           targetCount: spec.targetCount,
