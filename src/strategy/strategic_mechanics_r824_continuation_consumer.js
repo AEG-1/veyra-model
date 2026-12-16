@@ -438,22 +438,83 @@ function candidateDispositionMetadata(preflight) {
     })) : [];
   const declaredSkillNames = Array.isArray(coverage.declaredSkillNames)
     ? coverage.declaredSkillNames : [];
+  const skillDispositionReport = declaredSkillNames.map(skillName => {
+    const excluded = excludedBySkill.get(String(skillName));
+    return {
+      skillName: String(skillName),
+      status: availableSkillNames.has(skillName) ? 'available' : (excluded?.status ?? 'excluded'),
+      reasonCode: availableSkillNames.has(skillName) ? null : (excluded?.reasonCode ?? null),
+      reason: availableSkillNames.has(skillName) ? null : (excluded?.reason ?? null),
+      unresolvedGates: Array.isArray(excluded?.unresolvedGates)
+        ? excluded.unresolvedGates.slice() : [],
+      targetCoverage: {
+        eligibleUnitIds: eligibleUnitIds.slice(),
+        excludedUnits: excludedUnits.map(row => ({ ...row }))
+      }
+    };
+  });
+
+  // Native actions have a different target domain from attack candidates:
+  // Heal targets living allies, Revive targets defeated allies, and party
+  // support actions can have no single target. Never reuse the attack
+  // eligibleTargetIds/excludedUnits partition for these actions.
+  const declaredNativeActionNames = Array.isArray(coverage.declaredNativeActionNames)
+    ? coverage.declaredNativeActionNames : [];
+  const availableNativeActionNames = new Set(Array.isArray(coverage.nativeActionNames)
+    ? coverage.nativeActionNames : []);
+  const excludedNativeBySkill = new Map((Array.isArray(coverage.excludedNativeActions)
+    ? coverage.excludedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
+  const unresolvedNativeBySkill = new Map((Array.isArray(coverage.unresolvedNativeActions)
+    ? coverage.unresolvedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
+  const nativeTargetCoverageBySkill = new Map((Array.isArray(coverage.nativeActionTargetCoverage)
+    ? coverage.nativeActionTargetCoverage : []).map(row => [String(row?.skillName ?? ''), row]));
+  const nativeCandidateTargetsBySkill = new Map();
+  for (const action of (Array.isArray(preflight.legalActions) ? preflight.legalActions : [])) {
+    const skillName = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
+    if (!declaredNativeActionNames.includes(skillName)) continue;
+    const targetIds = [
+      ...(action?.targetId == null ? [] : [String(action.targetId)]),
+      ...(Array.isArray(action?.targetIds) ? action.targetIds.map(String) : [])
+    ];
+    if (!nativeCandidateTargetsBySkill.has(skillName)) {
+      nativeCandidateTargetsBySkill.set(skillName, new Set());
+    }
+    for (const targetId of targetIds) nativeCandidateTargetsBySkill.get(skillName).add(targetId);
+  }
+
+  const nativeActionDispositionReport = declaredNativeActionNames.map(skillName => {
+    const excluded = excludedNativeBySkill.get(String(skillName));
+    const unresolved = unresolvedNativeBySkill.get(String(skillName));
+    const explicitTargetCoverage = nativeTargetCoverageBySkill.get(String(skillName))
+      || unresolved?.targetCoverage || excluded?.targetCoverage || null;
+    const candidateTargets = nativeCandidateTargetsBySkill.get(String(skillName));
+    const eligibleNativeTargetIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
+      ? explicitTargetCoverage.eligibleUnitIds.map(String)
+      : candidateTargets ? [...candidateTargets] : [];
+    const excludedNativeUnits = Array.isArray(explicitTargetCoverage?.excludedUnits)
+      ? explicitTargetCoverage.excludedUnits.map(row => ({
+        unitId: String(row?.unitId ?? ''),
+        reason: row?.reason ?? null,
+        reasonCode: row?.reasonCode ?? null
+      })) : [];
+    const available = availableNativeActionNames.has(skillName);
+    const disposition = unresolved || excluded;
+    return {
+      skillName: String(skillName),
+      status: available ? 'available' : (disposition?.status ?? 'excluded'),
+      reasonCode: available ? null : (disposition?.reasonCode ?? null),
+      reason: available ? null : (disposition?.reason ?? null),
+      unresolvedGates: Array.isArray(disposition?.unresolvedGates)
+        ? disposition.unresolvedGates.slice() : [],
+      targetCoverage: {
+        eligibleUnitIds: eligibleNativeTargetIds,
+        excludedUnits: excludedNativeUnits
+      }
+    };
+  });
+
   return {
-    skillDispositionReport: declaredSkillNames.map(skillName => {
-      const excluded = excludedBySkill.get(String(skillName));
-      return {
-        skillName: String(skillName),
-        status: availableSkillNames.has(skillName) ? 'available' : (excluded?.status ?? 'excluded'),
-        reasonCode: availableSkillNames.has(skillName) ? null : (excluded?.reasonCode ?? null),
-        reason: availableSkillNames.has(skillName) ? null : (excluded?.reason ?? null),
-        unresolvedGates: Array.isArray(excluded?.unresolvedGates)
-          ? excluded.unresolvedGates.slice() : [],
-        targetCoverage: {
-          eligibleUnitIds: eligibleUnitIds.slice(),
-          excludedUnits: excludedUnits.map(row => ({ ...row }))
-        }
-      };
-    })
+    skillDispositionReport: [...skillDispositionReport, ...nativeActionDispositionReport]
   };
 }
 
