@@ -458,8 +458,13 @@ function candidateDispositionMetadata(preflight) {
   // Heal targets living allies, Revive targets defeated allies, and party
   // support actions can have no single target. Never reuse the attack
   // eligibleTargetIds/excludedUnits partition for these actions.
+  const rootActor = Array.isArray(preflight.decisionState)
+    ? preflight.decisionState.find(unit => String(unit.id) === String(preflight.actorId))
+    : null;
   const declaredNativeActionNames = Array.isArray(coverage.declaredNativeActionNames)
-    ? coverage.declaredNativeActionNames : [];
+    ? coverage.declaredNativeActionNames
+    : rootActor && typeof rootActor.class === 'string'
+      ? Runner.listCatalogNativeActionSkills(rootActor.class) : [];
   const availableNativeActionNames = new Set(Array.isArray(coverage.nativeActionNames)
     ? coverage.nativeActionNames : []);
   const excludedNativeBySkill = new Map((Array.isArray(coverage.excludedNativeActions)
