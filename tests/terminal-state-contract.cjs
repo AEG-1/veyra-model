@@ -86,7 +86,7 @@ assert.deepEqual(Counterfactual.resolveActionComparisonTerminalOutcome(simultane
   winnerSide: null,
   draw: null,
   outcomeKnown: false,
-  reason: 'elimination'
+  reason: 'simultaneous_elimination'
 }, 'action comparison retains a complete explicit-unknown terminal receipt without inventing utility');
 assert.throws(() => Counterfactual.resolveActionComparisonTerminalOutcome({
   ...simultaneousElimination,
