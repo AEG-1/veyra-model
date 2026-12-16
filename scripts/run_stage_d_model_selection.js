@@ -513,11 +513,6 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
             fail('retrained baseline candidate does not reproduce the immutable training model digest',
               'R494_MODEL_SELECTION_BASELINE_RETRAIN_MISMATCH');
           }
-          const boundModel = Stack.R419.bindWprModelToPopulation({
-            model: candidateModel,
-            trainingRollouts: item.modelEntry.rollouts,
-            domainContract: cell.populationContract.contract
-          });
           const candidateCore = {
             candidateId: key + '::' + item.policyKey + '::lambda-' + lambda.toFixed(3),
             policyKey: item.policyKey,
@@ -543,8 +538,7 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
             descriptor: Object.assign({}, candidateCore, {
               candidateSha256: Stack.Learning.digest(candidateCore)
             }),
-            model: candidateModel,
-            boundModel
+            model: candidateModel
           });
         }
         if (candidates.filter(row => row.descriptor.baselineCandidate).length !== 1) {
@@ -614,7 +608,11 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
       'R494_MODEL_SELECTION_SEED_MANIFEST_MISMATCH');
   }
   const ids = selection.map(row => row.seedId).sort();
-  if (ids.some(id => lock.r557.trainingSeedIds.includes(id))) {
+  const trainingIds = training.map(row => row.seedId).sort();
+  if (!Array.isArray(lock.r557.trainingSeedIds)
+      || trainingIds.length !== 12
+      || !same(trainingIds, lock.r557.trainingSeedIds.slice().sort())
+      || ids.some(id => trainingIds.includes(id))) {
     fail('model-selection seed inventory overlaps the preregistered training seed IDs',
       'R494_MODEL_SELECTION_PARTITION_OVERLAP');
   }
@@ -896,7 +894,8 @@ function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
     source,
     populationMatrixSha256,
     cells: sortedCells,
-    splitManifest
+    splitManifest,
+    splitPartitionScope: 'model_selection'
   };
   const rootClusterManifest = Object.freeze(Object.assign({}, manifestCore, {
     sha256: Stack.Learning.digest(manifestCore)
@@ -1044,7 +1043,7 @@ function evaluateCandidateGroup(group, rows, Stack) {
       candidateSha256: selected.descriptor.candidateSha256,
       modelSha256: selected.descriptor.modelSha256,
       trainerOptions: selected.descriptor.trainerOptions,
-      boundModel: selected.boundModel,
+      model: selected.model,
       selectionMetrics: winner.metrics,
       qualification: 'development_selection_only_not_qualified'
     }
