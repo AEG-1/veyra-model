@@ -519,6 +519,14 @@ const CURRENT_STATUS_FIELDS = Object.freeze([
   { field: 'reviveShieldTurns', valueType: 'nonnegative_safe_integer' }
 ]);
 
+const MECHANIC_STATE_FIELDS = Object.freeze([
+  { field: 'chaosMarks', valueType: 'nonnegative_safe_integer' },
+  { field: 'stunTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'burnTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'burnDamagePenaltyActive', valueType: 'boolean' },
+  { field: 'burnActionPending', valueType: 'boolean' }
+]);
+
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
   role: 'role',
@@ -539,6 +547,7 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
 const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
   ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
   ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
+  ...MECHANIC_STATE_FIELDS.map(spec => spec.field),
   ...CURRENT_COMBAT_STAT_FIELDS,
   // Actor identity is intentionally captured last. A hostile key descriptor
   // trap cannot mutate any public/status/combat field that remains to be read.
@@ -758,6 +767,9 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         side,
         slot: String(slot),
         statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
+          observeCurrentStatusField(rowSnapshot, spec, { side, slot: String(slot) },
+            matchId, lastLogId, turnNo)),
+        mechanicStateObservations: MECHANIC_STATE_FIELDS.map(spec =>
           observeCurrentStatusField(rowSnapshot, spec, { side, slot: String(slot) },
             matchId, lastLogId, turnNo)),
         // Every public field is captured from one own descriptor. Accessors are

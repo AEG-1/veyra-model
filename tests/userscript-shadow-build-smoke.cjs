@@ -636,14 +636,11 @@ async function runScenario({
           roster: input.roster.map(unit => {
             // Explicit synthetic combat-profile/mechanic inputs for the
             // positive controlled fixture only; these are not R244 source claims.
-            const sourceFieldStates = {
-              ...(unit.sourceFieldStates || {}),
-              chaosMarks: 'number_zero',
-              stunTurns: 'number_zero',
-              burnTurns: 'number_zero',
-              burnDamagePenaltyActive: 'boolean_false',
-              burnActionPending: 'boolean_false'
-            };
+            const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+            for (const field of [
+              'chaosMarks', 'stunTurns', 'burnTurns',
+              'burnDamagePenaltyActive', 'burnActionPending'
+            ]) delete sourceFieldStates[field];
             return {
               ...unit,
               sourceFieldStates,
@@ -667,6 +664,11 @@ async function runScenario({
             };
           })
         };
+        assert.equal(builtInput.roster.every(unit =>
+          ['chaosMarks', 'stunTurns', 'burnTurns',
+            'burnDamagePenaltyActive', 'burnActionPending']
+            .every(field => !Object.hasOwn(unit.sourceFieldStates || {}, field))), true,
+        'synthetic mechanic values are not admitted as R244 source knownness');
         if (asyncLifecycle === 'stop_restart_engine_input' || asyncLifecycle === 'navigate_during_engine_input') {
           return new Promise(resolve => pendingEngineInputResolutions.push(() => resolve(builtInput)));
         }
@@ -1178,15 +1180,17 @@ async function runScenario({
   }
   if (expectedStatus === 'missing_profile') {
     const result = observedStatus.lastResult;
-    assert.equal(result?.status, 'shadow_only',
-      'profileless state returns an explicit read-only abstention instead of an arbitrary candidate or runtime failure');
-    assert.equal(result?.selectedAction?.status, 'not_selected',
-      'the sanitized browser summary never exposes a selected candidate for incomplete mechanic state');
-    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(observedStatus.lastError, null,
+      'incomplete mechanic state is reported as a shadow abstention, not a runtime error');
+    assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
+    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false,
-      'profileless mechanic state cannot reach action submission');
-    assert.equal(observedStatus.lastError == null, true,
-      'an expected model abstention is a completed diagnostic result, not a runtime exception');
+      'an incomplete mechanic state never sends an action request');
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
@@ -1253,14 +1257,19 @@ async function runScenario({
   assert.equal(installed.getStatus().modelAccepted, false);
   if (expectedStatus === 'missing_profile') {
     const result = installed.getStatus().lastResult;
+    assert.equal(installed.getStatus().lastError, null);
     assert.equal(result?.status, 'shadow_only');
+    assert.equal(result?.hypothesisAnalysis?.status, 'no_actionable_hypothesis_worlds');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
     assert.equal(result?.selectedAction?.status, 'not_selected');
-    assert.equal(result?.requestOutcome?.status, 'disabled');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false);
-    assert.equal(installed.getStatus().lastError == null, true);
-    assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
-      'missing model field names are not surfaced in the installed status');
-    assert.equal(installed.getStatus().requestSent, false);
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false,
+      'the abstention report remains ineligible for real-match qualification, decision authorization and training');
   } else if (expectedStatus === 'shadow_only' || expectedStatus === 'team_shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',
@@ -1278,22 +1287,19 @@ async function runScenario({
     assert.equal(candidateCoverage?.evaluatedTargetEntries,
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
-    assert.equal(result?.selectedAction.status, 'selected',
-      'the maintained R455 decision policy selected a generated candidate; '
-      + JSON.stringify({
-        selectedAction: result?.selectedAction,
-        selectionStatus: result?.selectionStatus,
-        decisionSelectionStatus: result?.decision?.selectionStatus,
-        blockers: result?.decision?.selectionBlockers,
-        validation: result?.decision?.rankedActions?.map(row => ({
-          decisionScore: row.decisionScore,
-          inputValidation: row.inputValidation,
-          decisionBasis: row.decisionBasis
-        })),
-        surfacedError: installed.getStatus().lastError
-      }));
+    assert.equal(result?.selectedAction?.status, 'not_selected',
+      'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false,
+      'the summarized hypothesis recommendation remains non-authorizing');
+    assert.equal(result?.candidateAvailability, 'available');
+    assert.ok(result?.legalActionCount > 0,
+      'the complete legal inventory remains visible even though mechanic-state abstention withholds selection');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
-      'production submission remains disabled after the successful shadow decision');
+      'mechanic-state abstention remains read-only and never sends an action request');
+    assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
+    assert.equal(result?.turnCycleObservation?.strategicDecisionAuthorized, false);
+    assert.equal(result?.turnCycleObservation?.trainingEligible, false);
   } else if (expectedStatus === 'actor_identity_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unbound current-turn roster actor never reaches decision evaluation');
