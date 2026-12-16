@@ -360,10 +360,16 @@ function trainModel(
     const audit = copy.terminalUtilityEvaluatorAgreement;
     audit.branchAudits = copy.actions.flatMap(action => action.scenarioUtilities.map(sample =>
       matchedTerminalBranchAudit(action.actionId, sample.scenarioId)));
-    audit.expectedComparisonCount = audit.branchAudits.length;
-    audit.comparisonsAttempted = audit.branchAudits.length;
+    audit.expectedComparisonCount = copy.candidateOutcomeCoverage.enumeratedCandidateCount
+      * copy.candidateOutcomeCoverage.pairedScenarioCount;
+    audit.comparisonsAttempted = audit.expectedComparisonCount;
     audit.matchedCount = audit.branchAudits.length;
+    audit.rejectedCount = 0;
+    audit.unresolvedCount = copy.excludedCandidateOutcomes.reduce(
+      (sum, excluded) => sum + excluded.unresolvedScenarioIds.length, 0);
     audit.comparedBranchCount = audit.branchAudits.length;
+    audit.allBranchesAgree = false;
+    audit.disposition = 'scoreable_candidate_subset_only_unresolved_candidates_excluded';
     return copy;
   });
   const delimiterCollisionModel = Learning.trainActionValueModel({
