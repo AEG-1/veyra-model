@@ -21,7 +21,8 @@ const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
 ]);
 const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
-  'reviveShieldAmount', 'reviveShieldTurns'
+  'reviveShieldAmount', 'reviveShieldTurns',
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
@@ -1544,6 +1545,9 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
+      const mechanicStateSources = Object.fromEntries(
+        ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
@@ -1567,6 +1571,9 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
+      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
+        sourceFieldStates[field] = snapshot.state;
+      }
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
@@ -1609,6 +1616,9 @@ function buildGameClientNativeEngineInput({
       }
       if (reviveShieldTurnsSource.hasOwnDataValue) {
         nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
+      }
+      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
+        if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
       }
 
       // Match R245's established page-class comparison exactly. Do not use

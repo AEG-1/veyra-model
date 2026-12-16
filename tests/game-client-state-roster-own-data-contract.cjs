@@ -1402,6 +1402,73 @@ for (const [field, inheritedValue] of [
   assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
 }
 
+// Engine-facing mechanic state is copied only from R244's first-read own-data
+// snapshots. Zero/false and the Burn final-action latch tuple remain exact values.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  Object.assign(enemyRow, {
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  normalize(payload);
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  const expected = {
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: true
+  };
+  for (const [field, value] of Object.entries(expected)) {
+    assert.equal(nativeEnemy[field], value, field + ' must preserve its exact observed value');
+    assert.equal(nativeEnemy.sourceFieldStates[field],
+      field === 'burnDamagePenaltyActive' ? 'boolean_false'
+        : field === 'burnActionPending' ? 'boolean_true' : 'number_zero');
+  }
+}
+
+// The Native bridge preserves source knownness without invoking inherited or
+// own accessors; malformed own values are retained for the Engine preflight.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const prototype = Object.create(Object.getPrototypeOf(enemyRow));
+  let getterCalls = 0;
+  Object.defineProperties(prototype, {
+    chaosMarks: { configurable: true, enumerable: true, value: 9 },
+    stunTurns: { configurable: true, enumerable: true, get() { getterCalls += 1; return 5; } }
+  });
+  Object.setPrototypeOf(enemyRow, prototype);
+  Object.defineProperty(enemyRow, 'burnTurns', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 3; }
+  });
+  enemyRow.burnDamagePenaltyActive = 'false';
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual({
+    chaosMarks: nativeEnemy.sourceFieldStates.chaosMarks,
+    stunTurns: nativeEnemy.sourceFieldStates.stunTurns,
+    burnTurns: nativeEnemy.sourceFieldStates.burnTurns,
+    burnDamagePenaltyActive: nativeEnemy.sourceFieldStates.burnDamagePenaltyActive,
+    burnActionPending: nativeEnemy.sourceFieldStates.burnActionPending
+  }, {
+    chaosMarks: 'inherited', stunTurns: 'inherited', burnTurns: 'accessor',
+    burnDamagePenaltyActive: 'nonempty_string', burnActionPending: 'absent'
+  });
+  assert.equal(Object.hasOwn(nativeEnemy, 'chaosMarks'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'stunTurns'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'burnTurns'), false);
+  assert.equal(nativeEnemy.burnDamagePenaltyActive, 'false');
+  assert.equal(Object.hasOwn(nativeEnemy, 'burnActionPending'), false);
+  assert.equal(getterCalls, 0);
+}
+
 // Omission and inherited properties remain distinguishable. The native bridge
 // never copies inherited values or turns an absent shield clock into zero.
 {

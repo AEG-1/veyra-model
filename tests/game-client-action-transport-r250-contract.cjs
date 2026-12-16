@@ -5500,39 +5500,36 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const strategyRoster = bridge.roster.map(unit => ({
-      ...unit,
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      // Explicit test-only mechanic inputs satisfy the maintained
-      // deterministic forecast contract; these neutral values are not
-      // source observations or a R509 evidence claim.
-      chaosMarks: 0,
-      stunTurns: 0,
-      burnTurns: 0,
-      burnDamagePenaltyActive: false,
-      burnActionPending: false,
-      // Keep the optional R244 knownness sidecar consistent with these
-      // explicitly synthetic test inputs. This does not create source evidence.
-      sourceFieldStates: {
-        ...(unit.sourceFieldStates || {}),
-        chaosMarks: 'number_zero',
-        stunTurns: 'number_zero',
-        burnTurns: 'number_zero',
-        burnDamagePenaltyActive: 'boolean_false',
-        burnActionPending: 'boolean_false'
-      },
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0,
-      critChance: 0,
-      retaliationCritChance: 0,
-      evadeChance: 0
-    }));
+    const strategyRoster = bridge.roster.map(unit => {
+      // Synthetic operands are not source observations. Preserve unrelated
+      // R244 sidecars, but keep these synthetic mechanic fields unobserved.
+      const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+      for (const field of [
+        'chaosMarks', 'stunTurns', 'burnTurns',
+        'burnDamagePenaltyActive', 'burnActionPending'
+      ]) delete sourceFieldStates[field];
+      return {
+        ...unit,
+        sourceFieldStates,
+        shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+        resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+        chaosMarks: 0,
+        stunTurns: 0,
+        burnTurns: 0,
+        burnDamagePenaltyActive: false,
+        burnActionPending: false,
+        attackCore: 100,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 100,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
+        critChance: 0,
+        retaliationCritChance: 0,
+        evadeChance: 0
+      };
+    });
     let unresolvedHealResolverCalls = 0;
     const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
       state: { combatants: strategyRoster },
@@ -5557,9 +5554,34 @@ async function main() {
     assert.equal(rankedHeal.every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
-    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
-      'the test proves abstention even when an independently legal sibling action is scoreable');
-    assert.equal(mixedDecision.selectionBlockers.length, 5);
+    assert.equal(strategyRoster.every(unit =>
+      ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+        .every(field => Object.hasOwn(unit, field))
+        && ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+          .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
+      'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
+    assert.equal(rankedSlash.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+      'legal Slash candidates remain visible but unscored when source-backed mechanic state is absent; '
+      + JSON.stringify({
+        selectionStatus: mixedDecision.selectionStatus,
+        blockers: mixedDecision.selectionBlockers,
+        slashRows: rankedSlash.map(row => ({
+          decisionScore: row.decisionScore,
+          decisionBasis: row.decisionBasis,
+          inputValidation: row.inputValidation,
+          deterministic: row.deterministic
+        })),
+        mechanicState: strategyRoster.map(unit => ({
+          id: unit.id,
+          values: ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+            .map(field => [field, unit[field], unit.sourceFieldStates?.[field]])
+        }))
+      }));
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5,
+      'all five unresolved Heal outcomes remain explicit global-selection blockers');
+    assert.equal(mixedDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1,
+      'the independent missing mechanic-state blocker is retained alongside the Heal outcomes');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,
@@ -5619,22 +5641,7 @@ async function main() {
       ...unit,
       shield: Number.isFinite(unit.shield) ? unit.shield : 0,
       resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      // Keep every independent status input known in this evidence-only
-      // variant as well; the only intentionally unresolved outcome is Heal's
-      // missing source multiplier evidence.
       chaosMarks: 0,
-      stunTurns: 0,
-      burnTurns: 0,
-      burnDamagePenaltyActive: false,
-      burnActionPending: false,
-      sourceFieldStates: {
-        ...(unit.sourceFieldStates || {}),
-        chaosMarks: 'number_zero',
-        stunTurns: 'number_zero',
-        burnTurns: 'number_zero',
-        burnDamagePenaltyActive: 'boolean_false',
-        burnActionPending: 'boolean_false'
-      },
       attackCore: 100,
       attackEquipment: 0,
       petAttackContribution: 0,
@@ -5667,9 +5674,14 @@ async function main() {
       row.action.skill.name === 'Heal'
     ).every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
-    assert.equal(evidenceOnlyDecision.rankedActions.filter(row =>
-      row.action.skill.name === 'Slash'
-    ).every(row => Number.isFinite(row.decisionScore)), true);
+    const evidenceOnlySlashRows = evidenceOnlyDecision.rankedActions.filter(row =>
+      row.action.skill.name === 'Slash');
+    assert.equal(evidenceOnlySlashRows.length, 5);
+    assert.equal(evidenceOnlySlashRows.every(row => row.decisionScore === null
+      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
+    'the complete legal Slash sibling set stays visible but cannot be scored from synthetic values without source-backed mechanic state');
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5);
+    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1);
     assert.equal(evidenceOnlyResolverCalls, 0);
 
     let evidenceOnlySubmitCalls = 0;
@@ -8859,6 +8871,11 @@ async function main() {
         return {
           selectionStatus: 'abstained_unresolved_proc_outcomes',
           chosenAction: null,
+          selectionBlockers: [{
+            skillName: 'Slash',
+            reasonCode: 'unknown_shield_rate',
+            unresolvedInputs: ['Mana Shield:unknown_shield_rate']
+          }],
           rankedActions: legalActions.map(action => ({
             action,
             rankingEligible: false,
