@@ -1,0 +1,847 @@
+'use strict';
+
+// Runs the maintained R824 actor-state × response-policy rollout grid inside
+// each mechanics world, then delegates candidate union/presence handling to
+// LiveHypothesis. This module never creates a live action or assigns scenario
+// likelihoods. R824 supplies the exact terminal and same-actor continuation
+// receipts for every scored root candidate.
+const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
+const Ensemble = __require('src/strategy/opponent_policy_ensemble.js');
+const Runner = __require('src/strategy/strategic_counterfactual_runner.js');
+
+const RESULT_SCHEMA = 'veyra.strategic_move.mechanics_actor_state_policy_continuation.r824.v1';
+const ROLLOUT_OPTION_KEYS = new Set([
+  'continuationPolicy',
+  'actorObservableContinuationPolicy',
+  'searchPlies',
+  'nodeBudget',
+  'horizonPlies',
+  'maxCandidates',
+  'maxCells',
+  'maxTotalBranches',
+  'enableCellResultCache',
+  'cellResultCacheMaxEntries',
+  'cellResultCacheMaxBytes',
+  'weights'
+]);
+const CONTEXT_KEYS = new Set([
+  'worlds',
+  'opponentPolicies',
+  'legalActionsProvider',
+  'legalActionProviderIdentity',
+  'beliefProviderIdentity',
+  'worldInventory',
+  'decisionCursor',
+  'decisionPointIdentity',
+  'rolloutOptions'
+]);
+
+function fail(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(label + ' must be a plain own-data record');
+  }
+  let prototype;
+  let descriptors;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(label + ' must not inherit configuration values');
+  }
+  const output = Object.create(null);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key !== 'string') throw new TypeError(label + ' cannot contain symbol keys');
+    if (allowedKeys && !allowedKeys.has(key)) {
+      fail('STRATEGIC_R824_ROLLOUT_OPTION_UNSUPPORTED',
+        label + ' contains unsupported field: ' + key);
+    }
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    Object.defineProperty(output, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  for (const key of requiredKeys) {
+    if (!Object.prototype.hasOwnProperty.call(output, key)) {
+      throw new TypeError(label + '.' + key + ' is required');
+    }
+  }
+  return output;
+}
+
+function denseArray(value, label, minimumLength = 0) {
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = isArray ? Object.getOwnPropertyDescriptors(value) : null;
+  } catch (_error) {
+    throw new TypeError(label + ' could not be safely inspected');
+  }
+  if (!isArray || prototype !== Array.prototype || !descriptors
+      || !descriptors.length || !Object.prototype.hasOwnProperty.call(descriptors.length, 'value')) {
+    throw new TypeError(label + ' must be an ordinary dense array');
+  }
+  const length = descriptors.length.value;
+  const keys = Reflect.ownKeys(descriptors);
+  if (!Number.isSafeInteger(length) || length < minimumLength
+      || keys.length !== length + 1
+      || keys.some(key => typeof key !== 'string'
+        || (key !== 'length'
+          && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
+    throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
+  }
+  const output = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
+    }
+    output.push(descriptor.value);
+  }
+  return output;
+}
+
+function identityRecord(value, label, fields) {
+  const identity = ownDataRecord(value, label, new Set(fields), fields);
+  for (const field of fields) {
+    if (typeof identity[field] !== 'string' || !identity[field].trim()) {
+      throw new TypeError(label + '.' + field + ' must be a nonempty string');
+    }
+  }
+  for (const field of fields.filter(name => name.toLowerCase().includes('sha256'))) {
+    if (!/^[a-f0-9]{64}$/i.test(identity[field])) {
+      throw new TypeError(label + '.' + field + ' must be a SHA-256 digest');
+    }
+  }
+  return Object.freeze({ ...identity });
+}
+
+function normalizeCursor(value) {
+  const cursor = ownDataRecord(value, 'decisionCursor',
+    new Set(['turnNo', 'actionIndex', 'eventOrder']),
+    ['turnNo', 'actionIndex', 'eventOrder']);
+  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+    if (!Number.isSafeInteger(cursor[field]) || cursor[field] < 0) {
+      throw new TypeError('decisionCursor.' + field + ' must be a nonnegative safe integer');
+    }
+  }
+  return Object.freeze({
+    turnNo: cursor.turnNo,
+    actionIndex: cursor.actionIndex,
+    eventOrder: cursor.eventOrder
+  });
+}
+
+function normalizeDecisionPointIdentity(value) {
+  const point = ownDataRecord(value, 'decisionPointIdentity', new Set([
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ]), [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ]);
+  if (point.schema !== Ensemble.DECISION_POINT_SCHEMA
+      || typeof point.actorId !== 'string' || !point.actorId.trim()
+      || !['ally', 'enemy'].includes(point.side)
+      || !/^[a-f0-9]{64}$/i.test(point.rootStateSha256)
+      || !/^[a-f0-9]{64}$/i.test(point.candidateSetSha256)
+      || !Number.isSafeInteger(point.candidateCount)
+      || point.candidateCount < 1 || point.candidateCount > 256) {
+    throw new TypeError('decisionPointIdentity does not match the maintained R824 decision-point schema');
+  }
+  return Object.freeze({
+    schema: point.schema,
+    actorId: point.actorId,
+    side: point.side,
+    decisionCursor: normalizeCursor(point.decisionCursor),
+    rootStateSha256: point.rootStateSha256.toLowerCase(),
+    candidateSetSha256: point.candidateSetSha256.toLowerCase(),
+    candidateCount: point.candidateCount
+  });
+}
+
+function normalizeWorldInventory(value) {
+  const snapshot = ownDataRecord(value, 'worldInventory');
+  const complete = snapshot.complete === true;
+  const allowed = complete
+    ? new Set(['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256'])
+    : new Set(['complete']);
+  const inventory = ownDataRecord(snapshot, 'worldInventory', allowed, ['complete']);
+  if (typeof inventory.complete !== 'boolean') {
+    throw new TypeError('worldInventory.complete must be an explicit Boolean');
+  }
+  if (!complete) return Object.freeze({ complete: false });
+  if (typeof inventory.completenessEvidenceRef !== 'string'
+      || !inventory.completenessEvidenceRef.trim()
+      || typeof inventory.completenessEvidenceSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(inventory.completenessEvidenceSha256)) {
+    throw new TypeError('complete worldInventory requires a completeness evidence reference and SHA-256 digest');
+  }
+  return Object.freeze({
+    complete: true,
+    completenessEvidenceRef: inventory.completenessEvidenceRef,
+    completenessEvidenceSha256: inventory.completenessEvidenceSha256.toLowerCase()
+  });
+}
+
+function normalizeRolloutOptions(value) {
+  const supplied = value == null
+    ? Object.create(null)
+    : ownDataRecord(value, 'rolloutOptions', ROLLOUT_OPTION_KEYS);
+  const output = {
+    continuationPolicy: supplied.continuationPolicy ?? 'material_baseline',
+    searchPlies: supplied.searchPlies ?? 4,
+    nodeBudget: supplied.nodeBudget ?? 1500,
+    horizonPlies: supplied.horizonPlies ?? 16,
+    maxCandidates: supplied.maxCandidates ?? 128,
+    maxCells: supplied.maxCells ?? 256,
+    maxTotalBranches: supplied.maxTotalBranches ?? 10000,
+    weights: supplied.weights ?? {}
+  };
+  if (supplied.actorObservableContinuationPolicy != null) {
+    const descriptor = ownDataRecord(supplied.actorObservableContinuationPolicy,
+      'rolloutOptions.actorObservableContinuationPolicy',
+      new Set(['id', 'version', 'configSha256', 'createPolicy']),
+      ['id', 'version', 'configSha256', 'createPolicy']);
+    if (typeof descriptor.createPolicy !== 'function') {
+      throw new TypeError('rolloutOptions.actorObservableContinuationPolicy.createPolicy must be a function');
+    }
+    output.actorObservableContinuationPolicy = descriptor;
+  }
+  if (supplied.enableCellResultCache != null) {
+    output.enableCellResultCache = supplied.enableCellResultCache;
+  }
+  if (supplied.cellResultCacheMaxEntries != null) {
+    output.cellResultCacheMaxEntries = supplied.cellResultCacheMaxEntries;
+  }
+  if (supplied.cellResultCacheMaxBytes != null) {
+    output.cellResultCacheMaxBytes = supplied.cellResultCacheMaxBytes;
+  }
+  if (!['material_baseline', 'search_policy', 'actor_observable_policy'].includes(output.continuationPolicy)) {
+    throw new TypeError('rolloutOptions.continuationPolicy is unsupported');
+  }
+  if (output.continuationPolicy === 'actor_observable_policy'
+      && (!output.actorObservableContinuationPolicy
+        || typeof output.actorObservableContinuationPolicy.createPolicy !== 'function')) {
+    throw new TypeError('actor_observable_policy requires actorObservableContinuationPolicy.createPolicy()');
+  }
+  if (output.continuationPolicy !== 'actor_observable_policy'
+      && output.actorObservableContinuationPolicy != null) {
+    throw new TypeError('actorObservableContinuationPolicy is only valid for actor_observable_policy');
+  }
+  if (!Number.isSafeInteger(output.searchPlies) || output.searchPlies < 2 || output.searchPlies > 8
+      || !Number.isSafeInteger(output.nodeBudget) || output.nodeBudget < 1 || output.nodeBudget > 100000
+      || !Number.isSafeInteger(output.horizonPlies) || output.horizonPlies < 2 || output.horizonPlies > 32
+      || !Number.isSafeInteger(output.maxCandidates) || output.maxCandidates < 1 || output.maxCandidates > 256
+      || !Number.isSafeInteger(output.maxCells) || output.maxCells < 1 || output.maxCells > 256
+      || !Number.isSafeInteger(output.maxTotalBranches) || output.maxTotalBranches < 1 || output.maxTotalBranches > 10000) {
+    throw new RangeError('rolloutOptions contains a workload value outside the maintained R824 bounds');
+  }
+  const weightOverrides = ownDataRecord(output.weights, 'rolloutOptions.weights');
+  for (const [name, value] of Object.entries(weightOverrides)) {
+    if (!name.trim() || typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new TypeError('rolloutOptions.weights must contain finite numeric own-data values');
+    }
+  }
+  output.weights = Object.freeze({ ...weightOverrides });
+  if (supplied.enableCellResultCache != null && typeof supplied.enableCellResultCache !== 'boolean') {
+    throw new TypeError('rolloutOptions.enableCellResultCache must be Boolean');
+  }
+  return Object.freeze(output);
+}
+
+function normalizeContext(value, label) {
+  const context = ownDataRecord(value, label, CONTEXT_KEYS, [
+    'worlds', 'opponentPolicies', 'legalActionsProvider',
+    'legalActionProviderIdentity', 'beliefProviderIdentity', 'decisionCursor'
+  ]);
+  const worlds = denseArray(context.worlds, label + '.worlds', 2)
+    .map((world, index) => snapshotPlainDataTree(world, label + '.worlds[' + index + ']'));
+  const policies = denseArray(context.opponentPolicies, label + '.opponentPolicies', 2)
+    .map((policy, index) => {
+      const descriptor = ownDataRecord(policy, label + '.opponentPolicies[' + index + ']',
+        new Set(['id', 'version', 'configSha256', 'createPolicy']),
+        ['id', 'version', 'configSha256', 'createPolicy']);
+      if (typeof descriptor.createPolicy !== 'function') {
+        throw new TypeError(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
+      }
+      return descriptor;
+    });
+  if (typeof context.legalActionsProvider !== 'function') {
+    throw new TypeError(label + '.legalActionsProvider must be a synchronous Engine candidate provider');
+  }
+  const legalActionProviderIdentity = identityRecord(context.legalActionProviderIdentity,
+    label + '.legalActionProviderIdentity', ['id', 'version', 'configSha256']);
+  const beliefProviderIdentity = identityRecord(context.beliefProviderIdentity,
+    label + '.beliefProviderIdentity', ['id', 'version', 'configSha256', 'sourceSha256']);
+  const worldInventory = normalizeWorldInventory(context.worldInventory ?? { complete: false });
+  const decisionCursor = normalizeCursor(context.decisionCursor);
+  const decisionPointIdentity = context.decisionPointIdentity == null
+    ? null : normalizeDecisionPointIdentity(context.decisionPointIdentity);
+  if (decisionPointIdentity
+      && Runner.hashJson(decisionPointIdentity.decisionCursor) !== Runner.hashJson(decisionCursor)) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_CURSOR_MISMATCH',
+      label + '.decisionPointIdentity does not match the supplied exclusive decision cursor');
+  }
+  const rolloutOptions = normalizeRolloutOptions(context.rolloutOptions);
+  return {
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: context.legalActionsProvider,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    worldInventory,
+    decisionCursor,
+    decisionPointIdentity,
+    rolloutOptions
+  };
+}
+
+function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 100000 || depth > 20) {
+    throw new TypeError(label + ' exceeds the bounded world snapshot size');
+  }
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError(label + ' contains a non-finite number');
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
+    throw new TypeError(label + ' contains a non-data value');
+  }
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (isArray) {
+    const lengthDescriptor = descriptors.length;
+    const length = lengthDescriptor?.value;
+    const keys = Reflect.ownKeys(descriptors);
+    if (prototype !== Array.prototype || !lengthDescriptor
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(length) || length < 0 || length > 10000
+        || keys.length !== length + 1
+        || keys.some(key => typeof key !== 'string'
+          || (key !== 'length'
+            && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
+      throw new TypeError(label + ' must be a dense ordinary array');
+    }
+    const output = [];
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || descriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
+      }
+      output.push(snapshotPlainDataTree(descriptor.value,
+        label + '[' + index + ']', state, depth + 1));
+    }
+    return output;
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(label + ' must contain only plain own-data records');
+  }
+  const output = Object.create(null);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+      throw new TypeError(label + ' contains an unsupported object key');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    Object.defineProperty(output, key, {
+      value: snapshotPlainDataTree(descriptor.value, label + '.' + key, state, depth + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
+}
+
+function ownSideDigest(roster, side) {
+  if (!Array.isArray(roster)) throw new TypeError('world scenario initialState must be an array');
+  return Runner.hashJson(roster.filter(unit => unit && unit.side === side));
+}
+
+function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
+  const actor = initialState.find(unit => String(unit?.id) === actorId);
+  if (!actor || !['ally', 'enemy'].includes(actor.side)) {
+    throw new TypeError(label + ' mechanics world must contain the controlled actor on a recognized side');
+  }
+  const ownDigest = ownSideDigest(initialState, actor.side);
+  const seenWorldIds = new Set();
+  for (const [index, world] of stateWorlds.entries()) {
+    if (!world || typeof world !== 'object' || Array.isArray(world) || !world.scenario) {
+      throw new TypeError(label + '.worlds[' + index + '] must contain a materialized Engine scenario');
+    }
+    const scenario = world.scenario;
+    if (String(scenario.initialActorId) !== actorId
+        || String(scenario.initialState?.find(unit => String(unit?.id) === actorId)?.side) !== actor.side) {
+      fail('STRATEGIC_R824_MECHANICS_ROOT_ACTOR_MISMATCH',
+        label + '.worlds[' + index + '] changes the controlled root actor or side');
+    }
+    if (ownSideDigest(scenario.initialState, actor.side) !== ownDigest) {
+      fail('STRATEGIC_R824_CONTROLLED_SIDE_STATE_MISMATCH',
+        label + '.worlds[' + index + '] does not start from the same fresh controlled-side state');
+    }
+    const worldId = String(world.worldId ?? '');
+    if (!worldId || seenWorldIds.has(worldId)) {
+      throw new TypeError(label + '.worlds requires unique nonempty worldId values');
+    }
+    seenWorldIds.add(worldId);
+  }
+  return actor.side;
+}
+
+function candidateDispositionMetadata(preflight) {
+  const coverage = preflight.legalActionSet.coverage || {};
+  const availableSkillNames = new Set(Array.isArray(coverage.skillNames) ? coverage.skillNames : []);
+  const excludedBySkill = new Map((Array.isArray(coverage.excludedSkills)
+    ? coverage.excludedSkills : []).map(row => [String(row?.skillName ?? ''), row]));
+  const eligibleUnitIds = Array.isArray(coverage.eligibleTargetIds)
+    ? coverage.eligibleTargetIds.map(String) : [];
+  const excludedUnits = Array.isArray(coverage.excludedUnits)
+    ? coverage.excludedUnits.map(row => ({
+      unitId: String(row?.unitId ?? ''),
+      reason: row?.reason ?? null,
+      reasonCode: row?.reasonCode ?? null
+    })) : [];
+  const declaredSkillNames = Array.isArray(coverage.declaredSkillNames)
+    ? coverage.declaredSkillNames : [];
+  return {
+    skillDispositionReport: declaredSkillNames.map(skillName => {
+      const excluded = excludedBySkill.get(String(skillName));
+      return {
+        skillName: String(skillName),
+        status: availableSkillNames.has(skillName) ? 'available' : (excluded?.status ?? 'excluded'),
+        reasonCode: availableSkillNames.has(skillName) ? null : (excluded?.reasonCode ?? null),
+        reason: availableSkillNames.has(skillName) ? null : (excluded?.reason ?? null),
+        unresolvedGates: Array.isArray(excluded?.unresolvedGates)
+          ? excluded.unresolvedGates.slice() : [],
+        targetCoverage: {
+          eligibleUnitIds: eligibleUnitIds.slice(),
+          excludedUnits: excludedUnits.map(row => ({ ...row }))
+        }
+      };
+    })
+  };
+}
+
+function orderedCandidateIdentityMatches(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (LiveHypothesis.candidateExecutionIdentity(left[index])
+          !== LiveHypothesis.candidateExecutionIdentity(right[index])
+        || LiveHypothesis.candidateContractIdentity(left[index])
+          !== LiveHypothesis.candidateContractIdentity(right[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildDecisionPointIdentity(preflight, decisionCursor, sourceIdentity = null) {
+  const derived = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: preflight.actorId,
+    side: preflight.side,
+    decisionCursor,
+    rootStateSha256: preflight.decisionStateSha256,
+    candidateSetSha256: Runner.hashJson(preflight.legalActions),
+    candidateCount: preflight.legalActions.length
+  };
+  if (sourceIdentity == null) return Object.freeze(derived);
+  if (sourceIdentity.actorId !== preflight.actorId
+      || sourceIdentity.side !== preflight.side
+      || sourceIdentity.candidateSetSha256 !== derived.candidateSetSha256
+      || sourceIdentity.candidateCount !== derived.candidateCount
+      || Runner.hashJson(sourceIdentity.decisionCursor) !== Runner.hashJson(decisionCursor)) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_POINT_MISMATCH',
+      'the authenticated source decision point must bind this mechanics-world root actor, exact candidate list and cursor');
+  }
+  return sourceIdentity;
+}
+
+function candidateRowsForMatrix(evaluation, candidateCount) {
+  const cells = Array.isArray(evaluation?.worldCells) ? evaluation.worldCells : [];
+  const expectedCellCount = evaluation?.coverage?.expectedCellCount;
+  const gridComplete = evaluation?.coverage?.gridComplete === true
+    && Number.isSafeInteger(expectedCellCount)
+    && cells.length === expectedCellCount
+    && evaluation.coverage.completedCellCount === expectedCellCount;
+  const receiptCoverage = evaluation?.continuationReceiptCoverage;
+  const receiptGridComplete = receiptCoverage?.complete === true
+    && receiptCoverage.expectedReceiptCount === expectedCellCount * candidateCount
+    && receiptCoverage.issuedReceiptCount === expectedCellCount * candidateCount
+    && receiptCoverage.unavailableReceiptCount === 0
+    && receiptCoverage.omittedCellReceiptCount === 0
+    && receiptCoverage.notScheduledReceiptCount === 0;
+  const perCandidate = Array.from({ length: candidateCount }, () => []);
+  const cellSummaries = [];
+  for (const cell of cells) {
+    const rows = Array.isArray(cell?.candidateOutcomes) ? cell.candidateOutcomes : [];
+    if (rows.length !== candidateCount) {
+      cellSummaries.push({
+        worldId: cell?.worldId ?? null,
+        opponentPolicyIdentity: cell?.opponentPolicyIdentity ?? null,
+        status: 'candidate_rows_incomplete',
+        candidateCount: rows.length
+      });
+      continue;
+    }
+    const candidateCells = [];
+    for (let index = 0; index < candidateCount; index += 1) {
+      const row = rows[index];
+      const receipt = row?.continuationReceipt;
+      const valid = row?.candidateHandle === 'candidate:' + String(index)
+        && row.complete === true
+        && row.terminal === true
+        && Number.isFinite(row.utility) && row.utility >= 0 && row.utility <= 1
+        && row.continuationReceiptStatus === 'issued'
+        && Ensemble.isSimulatorCreatedContinuationReceipt(receipt);
+      if (valid) perCandidate[index].push(row);
+      candidateCells.push({
+        candidateIndex: index,
+        candidateHandle: row?.candidateHandle ?? null,
+        utility: Number.isFinite(row?.utility) ? row.utility : null,
+        completedPlies: Number.isSafeInteger(row?.completedPlies) ? row.completedPlies : null,
+        continuationReceiptStatus: row?.continuationReceiptStatus ?? 'missing',
+        receiptAvailable: valid,
+        continuationReceipt: receipt ?? null
+      });
+    }
+    cellSummaries.push({
+      worldId: cell.worldId,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      status: candidateCells.every(row => row.receiptAvailable) ? 'complete' : 'receipt_or_outcome_incomplete',
+      candidateOutcomes: candidateCells
+    });
+  }
+  const candidates = perCandidate.map((rows, candidateIndex) => {
+    const complete = gridComplete && receiptGridComplete
+      && rows.length === expectedCellCount;
+    const utilities = rows.map(row => row.utility);
+    return {
+      candidateIndex,
+      candidateHandle: 'candidate:' + String(candidateIndex),
+      complete,
+      expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
+      issuedReceiptCount: rows.length,
+      utilityRange: utilities.length ? {
+        min: Math.min(...utilities),
+        max: Math.max(...utilities)
+      } : null,
+      worstCaseUtility: complete ? Math.min(...utilities) : null,
+      bestCaseUtility: utilities.length ? Math.max(...utilities) : null
+    };
+  });
+  return {
+    gridComplete,
+    receiptGridComplete,
+    expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
+    completedCellCount: cells.length,
+    continuationReceiptCoverage: receiptCoverage ?? null,
+    candidates,
+    cells: cellSummaries
+  };
+}
+
+function evaluateMechanicsWorldWithR824({
+  context,
+  preflight,
+  decisionCursor,
+  sourceDecisionPointIdentity,
+  mechanicsScenarioId,
+  actorId,
+  worldIndex,
+  legalActions,
+  unresolvedRootCandidateCount
+}) {
+  const rolloutOptions = context.rolloutOptions;
+  const expectedCellCount = context.worlds.length * context.opponentPolicies.length;
+  if (expectedCellCount > rolloutOptions.maxCells) {
+    fail('STRATEGIC_R824_MATRIX_BUDGET_INCOMPLETE',
+      'the requested actor-state × policy matrix exceeds rolloutOptions.maxCells');
+  }
+  const requiredBranches = expectedCellCount * legalActions.length;
+  if (requiredBranches > rolloutOptions.maxTotalBranches) {
+    fail('STRATEGIC_R824_MATRIX_BUDGET_INCOMPLETE',
+      'rolloutOptions.maxTotalBranches cannot cover every candidate in every world-policy cell');
+  }
+  const hasSourceWorlds = context.worlds.some(world => world.scenario.syntheticOnly !== true);
+  if (hasSourceWorlds && sourceDecisionPointIdentity == null) {
+    fail('STRATEGIC_R824_SOURCE_DECISION_POINT_REQUIRED',
+      'source-backed mechanics worlds require an authenticated per-mechanics-world decisionPointIdentity');
+  }
+  const decisionPointIdentity = buildDecisionPointIdentity(
+    preflight, decisionCursor, sourceDecisionPointIdentity
+  );
+  for (const [index, world] of context.worlds.entries()) {
+    if (world.scenario.syntheticOnly !== true) {
+      if (!world.decisionPointIdentity
+          || Runner.hashJson(world.decisionPointIdentity) !== Runner.hashJson(decisionPointIdentity)) {
+        fail('STRATEGIC_R824_SOURCE_DECISION_POINT_MISMATCH',
+          'source-backed actor-state worlds must bind the exact authenticated mechanics-world decision point');
+      }
+    }
+  }
+  const rolloutResult = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+    worlds: context.worlds,
+    opponentPolicies: context.opponentPolicies,
+    legalActionsProvider: context.legalActionsProvider,
+    verifiedRootLegalActions: preflight.legalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity: context.legalActionProviderIdentity,
+    beliefProviderIdentity: context.beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: context.worldInventory,
+    ...rolloutOptions
+  });
+  Ensemble.validateCandidateSetBindingEnvelope(rolloutResult, {
+    verifiedRootLegalActions: preflight.legalActions,
+    decisionPointIdentity
+  });
+  const evaluation = rolloutResult.output?.evaluation;
+  if (!evaluation || evaluation.schema !== Ensemble.EVALUATION_SCHEMA) {
+    fail('STRATEGIC_R824_EVALUATION_SCHEMA_INVALID',
+      'R824 producer did not return its maintained evaluation schema');
+  }
+  const candidateMatrix = candidateRowsForMatrix(evaluation, preflight.legalActions.length);
+  const rankedActions = legalActions.map((action, candidateIndex) => {
+    const matrixRow = candidateMatrix.candidates[candidateIndex];
+    const rankingEligible = unresolvedRootCandidateCount === 0 && matrixRow?.complete === true;
+    return {
+      action,
+      rankingEligible,
+      decisionScore: rankingEligible ? matrixRow.worstCaseUtility : null,
+      decisionBasis: rankingEligible
+        ? 'r824_min_terminal_utility_across_actor_state_and_opponent_policy_cells'
+        : unresolvedRootCandidateCount > 0
+          ? 'r824_withheld_unresolved_root_candidate_outcomes'
+          : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
+    };
+  });
+  return {
+    rankedActions,
+    diagnostics: {
+      worldIndex,
+      scenarioId: String(mechanicsScenarioId),
+      status: unresolvedRootCandidateCount > 0
+        ? 'withheld_unresolved_root_candidate_outcomes'
+        : candidateMatrix.gridComplete && candidateMatrix.receiptGridComplete
+          ? 'complete' : 'incomplete',
+      decisionPointIdentity,
+      matrix: candidateMatrix,
+      producerDiagnostics: rolloutResult.output.diagnostics,
+      candidateSetBindingReceipt: rolloutResult.receipt,
+      candidateSetBindingEnvelopeSha256: rolloutResult.receipt?.envelopeSha256 ?? null
+    }
+  };
+}
+
+function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
+  const options = ownDataRecord(input, 'input', new Set([
+    'hypothesisSet', 'actorId', 'baselineLegalActions', 'rolloutContextProvider'
+  ]), ['hypothesisSet', 'actorId', 'rolloutContextProvider']);
+  const actorId = String(options.actorId);
+  if (!actorId.trim()) throw new TypeError('actorId must be a nonempty controlled actor ID');
+  if (typeof options.rolloutContextProvider !== 'function') {
+    throw new TypeError('rolloutContextProvider must be a synchronous mechanics-world R824 context provider');
+  }
+  const baselineLegalActions = options.baselineLegalActions == null
+    ? [] : denseArray(options.baselineLegalActions, 'baselineLegalActions');
+  const contextByWorldIndex = new Map();
+  const diagnosticsByWorldIndex = new Map();
+
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: options.hypothesisSet,
+    actorId,
+    legalActions: baselineLegalActions,
+    candidateSetProvider({ initialState, scenario, worldIndex }) {
+      const scenarioContext = Object.freeze({
+        scenarioId: String(scenario.scenarioId),
+        hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
+        hypothesisOnly: scenario.hypothesisOnly === true
+      });
+      const supplied = options.rolloutContextProvider({
+        actorId,
+        initialState: structuredClone(initialState),
+        scenario: scenarioContext,
+        worldIndex
+      });
+      const label = 'rolloutContextProvider world ' + worldIndex;
+      const context = normalizeContext(supplied, label);
+      const side = assertSharedOwnerState(initialState, context.worlds, actorId, label);
+      const preflight = Runner.prepareCounterfactualRootDecision({
+        scenario: context.worlds[0].scenario,
+        legalActionsProvider: context.legalActionsProvider,
+        perspectiveSide: side,
+        continuationPolicy: context.rolloutOptions.continuationPolicy,
+        maxCandidates: context.rolloutOptions.maxCandidates
+      });
+      if (preflight.actorId !== actorId || preflight.side !== side) {
+        fail('STRATEGIC_R824_MECHANICS_ROOT_ACTOR_MISMATCH',
+          'R173 preflight returned a different controlled root actor or side');
+      }
+      const record = {
+        scenarioId: String(scenario.scenarioId),
+        context,
+        preflight,
+        side
+      };
+      contextByWorldIndex.set(worldIndex, record);
+      return {
+        legalActions: preflight.legalActions,
+        complete: preflight.legalActionSet.completeUnderProviderContract,
+        metadata: candidateDispositionMetadata(preflight)
+      };
+    },
+    scoreScenario({ legalActions, scenario, worldIndex }) {
+      const prepared = contextByWorldIndex.get(worldIndex);
+      if (!prepared || prepared.scenarioId !== String(scenario.scenarioId)) {
+        fail('STRATEGIC_R824_MECHANICS_WORLD_CONTEXT_MISSING',
+          'the mechanics-world R824 context was not prepared exactly once before scoring');
+      }
+      if (!orderedCandidateIdentityMatches(legalActions, prepared.preflight.legalActions)) {
+        const scoreableKeys = new Set(legalActions.map(LiveHypothesis.candidateExecutionIdentity));
+        const unresolvedCount = prepared.preflight.legalActions.filter(action =>
+          !scoreableKeys.has(LiveHypothesis.candidateExecutionIdentity(action))).length;
+        const diagnostics = {
+          worldIndex,
+          scenarioId: prepared.scenarioId,
+          status: 'withheld_unresolved_or_filtered_root_candidate_set',
+          expectedCandidateCount: prepared.preflight.legalActions.length,
+          scoreableCandidateCount: legalActions.length,
+          unresolvedRootCandidateCount: Math.max(0, unresolvedCount),
+          decisionPointIdentity: null,
+          matrix: null,
+          candidateSetBindingReceipt: null,
+          candidateSetBindingEnvelopeSha256: null
+        };
+        diagnosticsByWorldIndex.set(worldIndex, diagnostics);
+        return {
+          rankedActions: legalActions.map(action => ({
+            action,
+            rankingEligible: false,
+            decisionScore: null,
+            decisionBasis: 'r824_withheld_unresolved_or_filtered_root_candidate_set'
+          }))
+        };
+      }
+      if (prepared.preflight.legalActionSet.completeUnderProviderContract !== true) {
+        const diagnostics = {
+          worldIndex,
+          scenarioId: prepared.scenarioId,
+          status: 'withheld_incomplete_engine_candidate_enumeration',
+          expectedCandidateCount: prepared.preflight.legalActions.length,
+          scoreableCandidateCount: legalActions.length,
+          unresolvedRootCandidateCount: 0,
+          decisionPointIdentity: null,
+          matrix: null,
+          candidateSetBindingReceipt: null,
+          candidateSetBindingEnvelopeSha256: null
+        };
+        diagnosticsByWorldIndex.set(worldIndex, diagnostics);
+        return {
+          rankedActions: legalActions.map(action => ({
+            action,
+            rankingEligible: false,
+            decisionScore: null,
+            decisionBasis: 'r824_withheld_incomplete_engine_candidate_enumeration'
+          }))
+        };
+      }
+      const evaluated = evaluateMechanicsWorldWithR824({
+        context: prepared.context,
+        preflight: prepared.preflight,
+        decisionCursor: prepared.context.decisionCursor,
+        sourceDecisionPointIdentity: prepared.context.decisionPointIdentity,
+        mechanicsScenarioId: prepared.scenarioId,
+        actorId,
+        worldIndex,
+        legalActions,
+        unresolvedRootCandidateCount: 0
+      });
+      diagnosticsByWorldIndex.set(worldIndex, evaluated.diagnostics);
+      return { rankedActions: evaluated.rankedActions };
+    }
+  });
+
+  const worldPolicyEvaluations = (options.hypothesisSet.scenarios || []).map((scenario, worldIndex) => {
+    const diagnostic = diagnosticsByWorldIndex.get(worldIndex);
+    return diagnostic || {
+      worldIndex,
+      scenarioId: String(scenario.scenarioId),
+      status: 'not_scored_no_outcome_resolvable_candidates',
+      expectedCandidateCount: 0,
+      scoreableCandidateCount: 0,
+      unresolvedRootCandidateCount: 0,
+      decisionPointIdentity: null,
+      matrix: null,
+      candidateSetBindingReceipt: null,
+      candidateSetBindingEnvelopeSha256: null
+    };
+  });
+  const hypothesisRanking = {
+    ...ranking,
+    rankedCandidates: ranking.rankedCandidates.map(candidate => ({
+      ...candidate,
+      availabilityByWorld: candidate.availabilityByWorld.map(world => ({
+        ...world,
+        ...(world.candidateDisposition ? {
+          candidateDisposition: {
+            ...world.candidateDisposition,
+            ...(world.candidateDisposition.legalityStatus === 'verified_current_viewer_provider' ? {
+              legalityStatus: 'engine_projected_mechanics_hypothesis_not_server_authenticated'
+            } : {})
+          }
+        } : {})
+      }))
+    }))
+  };
+  return {
+    schema: RESULT_SCHEMA,
+    status: 'conditional_mechanics_actor_state_and_policy_analysis',
+    actorId,
+    ranking: hypothesisRanking,
+    worldPolicyEvaluations,
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false,
+    qualification: 'mechanics-world Engine candidate subsets and R824 continuation receipts are conditional simulator evidence; they do not create server legality, current-viewer authorization, or action-write permission'
+  };
+}
+
+module.exports = Object.freeze({
+  RESULT_SCHEMA,
+  evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies
+});
