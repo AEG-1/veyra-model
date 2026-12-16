@@ -4270,11 +4270,11 @@ async function main() {
       const inheritedGlobalTransport = actionTransport.createGameClientActionTransport({
         fetchImpl: async (url, options) => {
           inheritedFallbackCalls += 1;
-          assert.match(url, /pvp_battle\\.php/);
+          assert.match(url, /pvp_battle\.php/);
           assert.equal(options.credentials, 'same-origin');
           return {
             ok: true, status: 200,
-            text: async () => 'var PVP_ACTION_CSRF = \\"f00baa\\";'
+            text: async () => 'var PVP_ACTION_CSRF = "f00baa";'
           };
         },
         csrfProvider: async () => null,
