@@ -92,7 +92,9 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.ok(installed, label + ': the real userscript bootstrap installed its controller');
   assert.equal(installed.getStatus().shadowAvailable, true);
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.getStatus().modelAccepted, false);
+  assert.equal(Object.hasOwn(installed.getStatus(), 'activationAuthorized'), false,
+    label + ': read-only Shadow has a model-acceptance lock and no separate activation approval');
 
   const panelHost = body.children[0].children[0];
   const pinControls = panelHost.children[2];

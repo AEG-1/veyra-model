@@ -31,7 +31,7 @@ assert.ok(agentInstructions.includes('Verify actual connector permissions'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(!agentInstructions.includes('issues/148'));
 assert.ok(agentInstructions.includes('Avoid artificial one-file, one-field, one-skill or checklist PRs'));
-assert.ok(agentInstructions.includes('routine implementation progress belongs in commits and PR checks'));
+assert.ok(agentInstructions.includes('Routine implementation progress belongs in commits and PR checks'));
 assert.ok(agentInstructions.includes('PR discussions remain intact for the lifetime of the PR and become a closed archive afterward'));
 
 const exactHeadValidationWorkflows = [
