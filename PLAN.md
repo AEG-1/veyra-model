@@ -337,7 +337,7 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 
 The project is complete only when all of these are true:
 
-- Current-client page/script signals and sanitized current API/state shapes are documented through the explicit owner-approved alternative source in [the versioned DevTools receipt](docs/evidence/current-client/manual-devtools-2026-12-08.json), with source comment, original timestamp and SHA-256 provenance. The accepted scope and unresolved action POST/CSRF/server semantics are recorded in A1 and the evidence crosswalk.
+- Current-client page/script signals and sanitized current API/state shapes are documented through the previously accepted alternative source in [the versioned DevTools receipt](docs/evidence/current-client/manual-devtools-2026-12-08.json), with source comment, original timestamp and SHA-256 provenance. The accepted scope and unresolved action POST/CSRF/server semantics are recorded in A1 and the evidence crosswalk.
 - Historical logs/matches/turns/raw/misc analysis is complete enough to support mechanics implementation, reproducible and privacy-safe.
 - Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns, and the exhaustive mechanics census accounts for every mechanic-bearing path and distinct signature in all enumerated available source/data families with no silent omissions.
 - Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; unresolved mechanics remain explicit and are exercised in hypothesis-only simulations where feasible, while live candidate promotion stays restricted to verified legality.
