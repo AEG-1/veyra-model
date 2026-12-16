@@ -144,7 +144,7 @@ function rankingAgreementOracle(predictedValues, referenceValues) {
   };
 }
 
-function makeFixtures(values = plannerUtilities) {
+function makeFixtures(values = plannerUtilities, referenceValues = referenceUtilities) {
   const plannerCells = [];
   const referenceCells = [];
   for (let worldIndex = 0; worldIndex < worldIds.length; worldIndex += 1) {
@@ -173,7 +173,7 @@ function makeFixtures(values = plannerUtilities) {
         });
         candidateReferences.push({
           candidateHandle,
-          utility: referenceUtilities[cellIndex][candidateIndex],
+          utility: referenceValues[cellIndex][candidateIndex],
           finalStateSha256,
           trajectorySha256,
           tacticalRiskScore: riskScores[cellIndex] + candidateIndex * 0.01,
@@ -424,6 +424,9 @@ assert.equal(result.ranking.pairwiseAgreement.metric,
   'pairwise_accuracy_half_credit_for_prediction_ties');
 assert.equal(result.ranking.pairwiseAgreement.comparableCandidatePairCount, 8);
 assert.equal(result.ranking.pairwiseAgreement.referenceTieCandidatePairCount, 4);
+assert.equal(result.ranking.pairwiseAgreement.macroSummary.count, 3);
+assert.equal(result.ranking.pairwiseAgreement.informativeCellCount, 3);
+assert.equal(result.ranking.pairwiseAgreement.uninformativeCellCount, 1);
 assert.equal(result.comparisonEvaluations.baselineCount, 1);
 assert.equal(result.comparisonEvaluations.ablationCount, 1);
 assert.equal(result.comparisonEvaluations.evaluators.length, 2);
@@ -566,6 +569,36 @@ assert.equal(predictedTieCell.pairwisePredictionTiePairCount, 1);
 assert.equal(predictedTieCell.pairwiseDiscordantPairCount, 1);
 assert.equal(predictedTieCell.pairwiseAgreement, 0.5,
   'a predicted pairwise tie receives half credit, with inversions still penalized');
+
+const pairwisePlannerValues = plannerUtilities.map(values => values.slice());
+pairwisePlannerValues[0] = [10, 9, 5];
+pairwisePlannerValues[1] = [10, 9, 5];
+const pairwiseReferenceValues = referenceUtilities.map(values => values.slice());
+pairwiseReferenceValues[0] = [1, 1, 2]; // two comparable pairs; both predictions are inverted.
+pairwiseReferenceValues[1] = [3, 2, 1]; // three comparable pairs; all predictions are concordant.
+pairwiseReferenceValues[2] = [0, 0, 0]; // no preference; excluded from the macro denominator.
+const pairwiseAggregationResult = Quality.evaluateStrategicMultiWorldQuality({
+  ...makeFixtures(pairwisePlannerValues, pairwiseReferenceValues),
+  k: 2
+});
+const pairwiseAggregation = pairwiseAggregationResult.ranking.pairwiseAgreement;
+assert.equal(pairwiseAggregation.macroSummary.count, 3);
+assert.equal(pairwiseAggregation.informativeCellCount, 3);
+assert.equal(pairwiseAggregation.uninformativeCellCount, 1);
+assert.equal(pairwiseAggregation.totalCellCount, 4);
+assert.equal(pairwiseAggregation.perCellComparablePairCount, undefined);
+assert.equal(pairwiseAggregation.comparableCandidatePairCount, 7);
+assert.equal(pairwiseAggregation.concordantCandidatePairCount, 5);
+assert.equal(pairwiseAggregation.agreement, 5 / 7);
+assert.equal(pairwiseAggregation.macroSummary.mean, (0 + 1 + 1) / 3);
+assert.notEqual(pairwiseAggregation.agreement, pairwiseAggregation.macroSummary.mean,
+  'pooled pair accuracy and unweighted per-cell macro accuracy must remain distinct');
+assert.equal(pairwiseAggregationResult.ranking.perCell[0].pairwiseComparablePairCount, 2);
+assert.equal(pairwiseAggregationResult.ranking.perCell[0].pairwiseAgreement, 0);
+assert.equal(pairwiseAggregationResult.ranking.perCell[1].pairwiseComparablePairCount, 3);
+assert.equal(pairwiseAggregationResult.ranking.perCell[1].pairwiseAgreement, 1);
+assert.equal(pairwiseAggregationResult.ranking.perCell[2].pairwiseComparablePairCount, 0);
+assert.equal(pairwiseAggregationResult.ranking.perCell[2].pairwiseAgreement, null);
 
 const tieValues = Array.from({ length: 4 }, () => [1, 1, 1]);
 const tieFixtures = makeFixtures(tieValues);
