@@ -1,6 +1,8 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
+const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const { assertSimulatorCreatedContinuationReceipt } = __require('src/strategy/candidate_continuation_receipt_verifier.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -20,6 +22,10 @@ const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
+
+const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
+  sourceSha256: 'caa3b101b554fe1c2d821cf0440fa176c51221ea264625940d93415ac4eb2f3b'
+});
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -826,9 +832,304 @@ function validateRuntimeContext(context, verifiedBinding) {
     simulatorIdentity
   };
 }
-function createPopulationBoundWprEvaluator({
-  boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
-} = {}) {
+function validateCandidateContinuationReceipt(input = {}) {
+  if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
+    fail('candidate-continuation validation accepts only receipt and expectedBindings; caller-supplied validators are forbidden',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATION_INPUT_INVALID');
+  }
+  const { receipt, expectedBindings } = input;
+  if (!isRecord(receipt)) {
+    fail('candidate continuation must retain the original R824 receipt object',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
+  }
+  assertSimulatorCreatedContinuationReceipt(receipt);
+  const receiptSchema = receipt.schema;
+  const isReceiptV3 = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
+  const expectedBindingFields = [
+    'candidateHandle', 'rootActionSha256',
+    ...(isReceiptV3 ? ['verifiedRootActionSha256'] : []),
+    'rootActionExecutionKey', 'rootCandidateSetIdentity',
+    'rootDecisionPointIdentity', 'rootDecisionPointSha256',
+    'sourceWorldIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
+    'rolloutConfiguration', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity'
+  ];
+  exactKeys(expectedBindings, expectedBindingFields, 'candidateContinuation.expectedBindings');
+  const verifiedRootActionSha256 = isReceiptV3
+    ? sha(expectedBindings.verifiedRootActionSha256,
+      'candidateContinuation.expectedBindings.verifiedRootActionSha256')
+    : null;
+
+  const point = validateDecisionPoint(expectedBindings.rootDecisionPointIdentity);
+  const match = /^candidate:(\d+)$/.exec(text(
+    expectedBindings.candidateHandle, 'candidateContinuation.expectedBindings.candidateHandle'
+  ));
+  if (!match || Number(match[1]) >= point.candidateCount) {
+    fail('candidate continuation handle is outside the independently verified root candidate set',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  const rootActionSha256 = sha(
+    expectedBindings.rootActionSha256, 'candidateContinuation.expectedBindings.rootActionSha256'
+  );
+  text(expectedBindings.rootActionExecutionKey,
+    'candidateContinuation.expectedBindings.rootActionExecutionKey');
+  exactKeys(expectedBindings.rootCandidateSetIdentity,
+    ['candidateSetSha256', 'candidateCount'],
+    'candidateContinuation.expectedBindings.rootCandidateSetIdentity');
+  if (sha(expectedBindings.rootCandidateSetIdentity.candidateSetSha256,
+      'candidateContinuation.expectedBindings.rootCandidateSetIdentity.candidateSetSha256')
+        !== point.candidateSetSha256
+      || expectedBindings.rootCandidateSetIdentity.candidateCount !== point.candidateCount) {
+    fail('candidate continuation expected candidate-set identity differs from the verified decision point',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  if (sha(expectedBindings.rootDecisionPointSha256,
+      'candidateContinuation.expectedBindings.rootDecisionPointSha256')
+        !== sha256Hex(stable(point))) {
+    fail('candidate continuation expected decision-point digest does not match its supplied identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+
+  const sourceWorld = expectedBindings.sourceWorldIdentity;
+  exactKeys(sourceWorld, [
+    'worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
+    'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity',
+    'scenarioMaterializationIdentity'
+  ], 'candidateContinuation.expectedBindings.sourceWorldIdentity');
+  text(sourceWorld.worldId, 'candidateContinuation.expectedBindings.sourceWorldIdentity.worldId');
+  sha(sourceWorld.worldStateSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.worldStateSha256');
+  if (sourceWorld.knownnessSha256 !== null) {
+    sha(sourceWorld.knownnessSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.knownnessSha256');
+  } else if (sourceWorld.evidenceClass !== 'simulator_assumption'
+      || !String(sourceWorld.evidenceRef || '').startsWith('fixture://')) {
+    fail('only an explicitly synthetic fixture world may have unknown knownness for continuation WPR',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  if (!R558_WORLD_EVIDENCE_CLASSES.includes(sourceWorld.evidenceClass)) {
+    fail('candidate continuation source-world evidence class is unsupported',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  text(sourceWorld.evidenceRef, 'candidateContinuation.expectedBindings.sourceWorldIdentity.evidenceRef');
+  sha(sourceWorld.evidenceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.evidenceSha256');
+  exactKeys(sourceWorld.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity');
+  text(sourceWorld.beliefProviderIdentity.id, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.id');
+  text(sourceWorld.beliefProviderIdentity.version, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.version');
+  sha(sourceWorld.beliefProviderIdentity.configSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.configSha256');
+  sha(sourceWorld.beliefProviderIdentity.sourceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.sourceSha256');
+  if (sourceWorld.scenarioMaterializationIdentity !== null) {
+    const materialization = sourceWorld.scenarioMaterializationIdentity;
+    exactKeys(materialization, [
+      'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+      'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+    ], 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity');
+    if (materialization.schema !== 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1'
+        || materialization.worldId !== sourceWorld.worldId
+        || sha(materialization.inputWorldStateSha256,
+          'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.inputWorldStateSha256')
+          !== sourceWorld.worldStateSha256) {
+      fail('candidate continuation scenario materialization is not bound to its exact source world',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+    }
+    text(materialization.id, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.id');
+    text(materialization.version, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.version');
+    sha(materialization.configSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.configSha256');
+    sha(materialization.sourceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.sourceSha256');
+    text(materialization.matchId, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.matchId');
+    sha(materialization.scenarioSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.scenarioSha256');
+  }
+
+  const opponentPolicyIdentity = validateOpponentPolicyIdentity(
+    expectedBindings.opponentPolicyIdentity, 'candidateContinuation.expectedBindings.opponentPolicyIdentity'
+  );
+  const simulatorIdentity = validateSimulatorIdentity(
+    expectedBindings.simulatorIdentity, 'candidateContinuation.expectedBindings.simulatorIdentity'
+  );
+  if (!isRecord(expectedBindings.rolloutConfiguration)) {
+    fail('candidate continuation rollout configuration must be the independently supplied producer configuration',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  const rolloutConfigurationSha256 = sha(expectedBindings.rolloutConfigurationSha256,
+    'candidateContinuation.expectedBindings.rolloutConfigurationSha256');
+  if (sha256Hex(stable(expectedBindings.rolloutConfiguration)) !== rolloutConfigurationSha256) {
+    fail('candidate continuation rollout configuration digest does not match the supplied configuration',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  exactKeys(expectedBindings.utilityEvaluatorIdentity, ['id', 'version', 'configSha256'],
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity');
+  text(expectedBindings.utilityEvaluatorIdentity.id,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.id');
+  text(expectedBindings.utilityEvaluatorIdentity.version,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.version');
+  sha(expectedBindings.utilityEvaluatorIdentity.configSha256,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.configSha256');
+
+  // Same-process issuance proves the receipt object came from the loaded R824
+  // producer. Bind every caller-supplied identity to that immutable payload;
+  // provenance alone must not let a caller relabel an authentic receipt.
+  const receiptRootCandidate = receipt.rootCandidate;
+  const receiptRootAction = receiptRootCandidate?.action;
+  const receiptRootActionSha256 = isRecord(receiptRootAction)
+    ? sha256Hex(stable(receiptRootAction)) : null;
+  if (!isRecord(receiptRootCandidate)
+      || receiptRootCandidate.candidateHandle !== expectedBindings.candidateHandle
+      || !receiptRootActionSha256
+      || receiptRootCandidate.actionSha256 !== receiptRootActionSha256
+      || receiptRootActionSha256 !== rootActionSha256
+      || receiptRootCandidate.executionKey !== expectedBindings.rootActionExecutionKey
+      || !same(receipt.rootCandidateSetIdentity, expectedBindings.rootCandidateSetIdentity)
+      || !same(receipt.rootDecisionPointIdentity, point)
+      || !same(receipt.sourceWorldIdentity, sourceWorld)
+      || !same(receipt.opponentPolicyIdentity, expectedBindings.opponentPolicyIdentity)
+      || !same(receipt.simulatorIdentity, expectedBindings.simulatorIdentity)
+      || !same(receipt.utilityEvaluatorIdentity, expectedBindings.utilityEvaluatorIdentity)) {
+    fail('candidate continuation expected identities do not match the authentic R824 receipt payload',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+
+  let continuationPolicyIdentity = null;
+  if (isReceiptV3) {
+    const receiptRolloutConfiguration = receipt.rolloutConfiguration;
+    const identity = receiptRolloutConfiguration?.continuationPolicyIdentity;
+    if (!isRecord(receiptRolloutConfiguration)) {
+      fail('R824 v3 receipt omits its authenticated rollout configuration',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE');
+    }
+    if (sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256
+        || sha(receipt.rolloutConfigurationSha256,
+          'candidateContinuation.receipt.rolloutConfigurationSha256') !== rolloutConfigurationSha256) {
+      fail('R824 v3 receipt rollout configuration differs from the independently bound expectation',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+    }
+    if (!isRecord(identity)
+        || Object.keys(identity).sort().join('|') !== 'configSha256|id|version'
+        || receiptRolloutConfiguration.continuationPolicy !== 'actor_observable_policy'
+        || typeof identity.id !== 'string' || !identity.id.trim()
+        || typeof identity.version !== 'string' || !identity.version.trim()
+        || typeof identity.configSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(identity.configSha256)) {
+      fail('R824 v3 receipt does not bind a versioned controlled-actor continuation policy identity',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE');
+    }
+    continuationPolicyIdentity = Object.freeze({
+      id: identity.id,
+      version: identity.version,
+      configSha256: identity.configSha256.toLowerCase()
+    });
+  }
+  if (!['veyra.strategic_move.candidate_continuation_receipt.r824.v1',
+    'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+    'veyra.strategic_move.candidate_continuation_receipt.r824.v3'].includes(receiptSchema)
+      || receipt.transferability !== 'same_process_capability_only'
+      || !isRecord(receipt.continuation)
+      || receipt.continuation.featureCutoff !== 'pre_action_exclusive'
+      || receipt.continuation.postDecisionOutcomeIncluded !== false
+      || !isRecord(receipt.continuation.observation)
+      || !isRecord(receipt.continuation.decisionPointIdentity)
+      || !isRecord(receipt.continuation.cursor)
+      || receipt.continuation.cursor.actorId !== point.actorId
+      || receipt.continuation.cursor.side !== point.side
+      || !Number.isSafeInteger(receipt.continuation.cursor.sameActorDecisionIndex)
+      || receipt.continuation.cursor.sameActorDecisionIndex < 1) {
+    fail('R824 receipt does not contain a later same-actor exclusive pre-action continuation observation',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_CUTOFF_INVALID');
+  }
+  const continuationPoint = receipt.continuation.decisionPointIdentity;
+  const continuationCursor = receipt.continuation.cursor;
+  if (continuationPoint.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
+      || continuationPoint.rootDecisionPointSha256 !== sha256Hex(stable(point))
+      || continuationPoint.actorId !== point.actorId
+      || continuationPoint.side !== point.side
+      || !isRecord(continuationPoint.cursor)
+      || sha256Hex(stable(continuationPoint.cursor)) !== sha256Hex(stable(continuationCursor))
+      || continuationPoint.stateSha256 !== receipt.continuation.stateSha256
+      || continuationPoint.observationSha256 !== receipt.continuation.observationSha256
+      || continuationPoint.candidateSetSha256 !== receipt.continuation.legalCandidateSetSha256
+      || continuationPoint.candidateCount !== receipt.continuation.legalCandidateCount
+      || !Number.isSafeInteger(continuationPoint.candidateCount)
+      || continuationPoint.candidateCount < 1) {
+    fail('R824 continuation point/cursor/observation/candidate-set links do not reconcile to the exact root decision',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POINT_BINDING_INVALID');
+  }
+  const terminalStateSha256 = sha(receipt.terminalStateSha256,
+    'candidateContinuation.receipt.terminalStateSha256');
+  let terminalOutcome = null;
+  let terminalOutcomeSide = null;
+  let terminalOutcomeIdentity = null;
+  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+      || receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3') {
+    const outcome = receipt.terminalOutcome;
+    exactKeys(outcome, ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'],
+      'candidateContinuation.receipt.terminalOutcome');
+    if (outcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+        || !['ally', 'enemy'].includes(outcome.rootActorSide)
+        || !['ally', 'enemy', 'draw'].includes(outcome.winnerSide)
+        || !['policy_side_win', 'opponent_side_win', 'draw'].includes(outcome.outcome)
+        || outcome.rootActorSide !== point.side
+        || sha(outcome.terminalStateSha256, 'candidateContinuation.receipt.terminalOutcome.terminalStateSha256')
+          !== terminalStateSha256) {
+      fail('R824 v2 terminal outcome is malformed or detached from its root actor/final state',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    const expectedOutcome = outcome.winnerSide === 'draw' ? 'draw'
+      : outcome.winnerSide === outcome.rootActorSide ? 'policy_side_win' : 'opponent_side_win';
+    if (outcome.outcome !== expectedOutcome) {
+      fail('R824 v2 terminal class does not match the authenticated root-side winner',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    terminalOutcome = outcome.outcome;
+    terminalOutcomeSide = outcome.rootActorSide;
+    terminalOutcomeIdentity = immutableSnapshot(outcome);
+  }
+  if (isReceiptV3) {
+    const originalVerifiedRootAction = receipt.rootCandidate?.verifiedRootAction;
+    const actualVerifiedRootActionSha256 = isRecord(originalVerifiedRootAction)
+      ? sha256Hex(stable(originalVerifiedRootAction)) : null;
+    if (!actualVerifiedRootActionSha256
+        || actualVerifiedRootActionSha256 !== verifiedRootActionSha256
+        || receipt.rootCandidate?.verifiedRootActionSha256 !== actualVerifiedRootActionSha256) {
+      fail('R824 v3 original verified root candidate does not match the independently supplied caller digest',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_VERIFIED_ROOT_ACTION_MISMATCH');
+    }
+  }
+  return Object.freeze({
+    schema: 'veyra.wpr.candidate_continuation_receipt_validation.r558.v1',
+    receiptSchema,
+    receiptSha256: sha(receipt.receiptSha256, 'candidateContinuation.receipt.receiptSha256'),
+    terminalOutcome,
+    terminalOutcomeSide,
+    terminalOutcomeIdentity,
+    terminalStateSha256,
+    syntheticOnly: receipt.syntheticOnly === true,
+    candidateHandle: expectedBindings.candidateHandle,
+    rootActionSha256,
+    verifiedRootActionSha256,
+    rootDecisionPointIdentity: point,
+    sourceWorldIdentity: Object.freeze({ ...sourceWorld }),
+    opponentPolicyIdentity,
+    simulatorIdentity,
+    rolloutConfigurationSha256,
+    continuationPolicyIdentity,
+    continuationDecisionPointIdentity: immutableSnapshot(receipt.continuation.decisionPointIdentity),
+    continuationCursor: immutableSnapshot(receipt.continuation.cursor),
+    continuationObservationSha256: sha(receipt.continuation.observationSha256,
+      'candidateContinuation.receipt.continuation.observationSha256'),
+    continuationObservation: immutableSnapshot(receipt.continuation.observation),
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false
+  });
+}
+
+function createPopulationBoundWprEvaluator(input = {}) {
+  if (!isRecord(input)
+      || Object.prototype.hasOwnProperty.call(input, 'receiptValidator')
+      || Object.prototype.hasOwnProperty.call(input, 'continuationReceiptValidator')) {
+    fail('population-bound WPR does not accept caller-supplied continuation receipt validators',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED');
+  }
+  const {
+    boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
+  } = input;
   const immutableBoundModel = immutableSnapshot(boundModel);
   const verified = verifyBoundWprModel(immutableBoundModel);
   if (!verified.calibration) {
@@ -1462,6 +1763,12 @@ module.exports = Object.freeze({
   applyWprCalibration,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
+  CANDIDATE_CONTINUATION_FEATURE_PROVIDER,
+  buildCandidateContinuationFeatures: CandidateContinuationFeatures.buildCandidateContinuationFeatures,
+  validateCandidateContinuationReceipt,
+  immutableSnapshot,
+  validateFeatureProviderIdentity,
+  finiteVector,
   evaluateWprConditionalWorldMatrix,
   evaluateWprBeliefProjection
 });
