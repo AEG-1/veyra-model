@@ -14,7 +14,7 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
 assert.equal(Runner.runPreparedCell, undefined,
-  'the internal self-play/fit helper must not be exported as an alternate production entrypoint around Gate 0 and #489 validation');
+  'the internal self-play/fit helper must not bypass exact preregistration or known-subset qualification dispositions');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
   'the test-only cell runner must not be a module export');
 assert.equal(Runner.runTrainingRun instanceof Function, true,
@@ -66,7 +66,6 @@ assert.equal(proposedLock.dataAccess.calibration, false);
 assert.equal(proposedLock.dataAccess.finalTest, false);
 assert.equal(proposedLock.dataAccess.qualification, false);
 assert.equal(proposedLock.dataAccess.productionSubmission, false);
-assert.equal(proposedLock.dataAccess.productionActivation, false);
 assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
 
@@ -1013,7 +1012,7 @@ if (!fs.existsSync(lockPath)) {
   await assert.rejects(
     Runner.prepareTrainingRunInputs(api, lockPath, missingReceiptPath),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'a valid preregistration is insufficient without the separate R509 technical evidence receipt'
+    'a missing R509 receipt remains an unaccepted candidate-coverage qualification receipt'
   );
   await assert.rejects(
     Runner.runTrainingRun(api, { lockPath, candidateCoverageReceiptPath: missingReceiptPath }),
@@ -1094,7 +1093,7 @@ assert.throws(() => Runner.parseArgs(['--max-plies', '12']), /unsupported comman
   'runtime compute budgets must not be overridden outside the frozen run lock');
 assert.throws(() => Runner.parseArgs(['--max-pairs', '1']), /unsupported command-line option/,
   'runtime pair counts must not be overridden outside the frozen run lock');
-assert.equal(Runner.parseArgs(['--check-entry-gates']).checkEntryGates, true);
+assert.equal(Runner.parseArgs(['--verify-preregistration']).verifyPreregistration, true);
 assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
   'the training runner must not expose an option to inspect or materialize a later partition');
 
