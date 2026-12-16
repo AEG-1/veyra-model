@@ -262,6 +262,11 @@
       "type": "js"
     },
     {
+      "id": "src/strategy/candidate_continuation_feature_provider.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js"
@@ -409,6 +414,16 @@
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",
       "oldId": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
+      "type": "js"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_training_rows.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_wpr_model.js",
+      "oldId": null,
       "type": "js"
     },
     {

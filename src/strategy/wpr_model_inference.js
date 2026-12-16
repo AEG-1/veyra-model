@@ -210,6 +210,10 @@ function validateFeatureProviderIdentity(identity, identitySha256, label = 'feat
   }
   return { identity: Object.freeze(normalized), identitySha256: expected };
 }
+
+// Verify a continuation receipt through the R824 same-process capability and
+// return a stable WPR-facing projection. Only the verifier is consumed here;
+// the producer/issuer is never returned or exposed by the WPR API.
 function validateOwnPolicyIdentity(value, label = 'policyIdentity') {
   exactKeys(value, ['id', 'version', 'configSha256'], label);
   return Object.freeze({
@@ -1458,6 +1462,8 @@ module.exports = Object.freeze({
   validateWprModel,
   validatePopulationContract,
   verifyBoundWprModel,
+  immutableSnapshot,
+  finiteVector,
   predictWprRaw,
   applyWprCalibration,
   createPopulationBoundWprEvaluator,
