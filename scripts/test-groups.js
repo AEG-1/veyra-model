@@ -134,6 +134,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
     'tests/plan07-stage-d-r557-v4-preregistration.cjs',
     'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
+    'tests/plan07-stage-d-r557-v4-selection-contract.cjs',
     'tests/plan07-named-action-policy-baselines.cjs',
     'tests/plan07-stage-d-one-cell-integration.cjs',
     'tests/plan07-stage-d-training-runner-contract.cjs',

@@ -5,12 +5,29 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ROOT = path.resolve(process.env.VEYRA_SELECTION_SOURCE_ROOT || path.resolve(__dirname, '..'));
-const ROOT_GENERATOR_VERSION = 'r557.3';
-const TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_v3.v1';
-const TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
-const PLAN_SCHEMA = 'veyra.plan07.stage_d.model_selection_plan.r494.v1';
-const ATTEMPT_SCHEMA = 'veyra.plan07.stage_d.model_selection_attempt.r494.v1';
-const RECEIPT_SCHEMA = 'veyra.plan07.stage_d.model_selection_receipt.r494.v1';
+const REQUESTED_PROTOCOL_VERSION = process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION || 'r557.3';
+if (!['r557.3', 'r557.4'].includes(REQUESTED_PROTOCOL_VERSION)) {
+  throw new TypeError('unsupported Stage D selection root protocol: ' + REQUESTED_PROTOCOL_VERSION);
+}
+const ROOT_GENERATOR_VERSION = REQUESTED_PROTOCOL_VERSION;
+const IS_R557_V4 = ROOT_GENERATOR_VERSION === 'r557.4';
+const TRAINING_ROOT_COUNT = IS_R557_V4 ? 20 : 12;
+const MANIFEST_SEED_COUNT = IS_R557_V4 ? 56 : 48;
+const TRAINING_RECEIPT_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.training_run.r557_v4.v1'
+  : 'veyra.plan07.stage_d.training_run.r557_v3.v1';
+const TRAINING_LOCK_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1'
+  : 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
+const PLAN_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1'
+  : 'veyra.plan07.stage_d.model_selection_plan.r494.v1';
+const ATTEMPT_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1'
+  : 'veyra.plan07.stage_d.model_selection_attempt.r494.v1';
+const RECEIPT_SCHEMA = IS_R557_V4
+  ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1'
+  : 'veyra.plan07.stage_d.model_selection_receipt.r494.v1';
 const PROVIDER_ID = 'veyra-public-state-win-features';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -333,7 +350,7 @@ function verifyTrainingReceipt(training, lock, Stack) {
     fail('training receipt digest does not reproduce the immutable artifact',
       'R494_MODEL_SELECTION_TRAINING_RECEIPT_DIGEST_MISMATCH');
   }
-  if (training.runScope !== 'r557_v3_training_partition_only'
+  if (training.runScope !== (IS_R557_V4 ? 'r557_v4_training_partition_only' : 'r557_v3_training_partition_only')
       || training.qualificationEligible !== false
       || training.finalTestAccessed !== false
       || training.calibrationAccessed !== false
@@ -346,9 +363,9 @@ function verifyTrainingReceipt(training, lock, Stack) {
     && training.source.rootClusterManifest.splitManifest;
   if (!isRecord(training.source) || !isRecord(training.source.rootClusterManifest)
       || training.source.rootClusterManifest.splitPartitionScope !== 'training'
-      || training.source.rootCount !== 12
+      || training.source.rootCount !== TRAINING_ROOT_COUNT
       || !isRecord(split)
-      || split.trainingClusters.length !== 12
+      || split.trainingClusters.length !== TRAINING_ROOT_COUNT
       || split.modelSelectionClusters.length !== 0
       || split.calibrationClusters.length !== 0
       || split.finalTestClusters.length !== 0) {
@@ -376,7 +393,7 @@ function validatePrerequisites(training, lock, Stack) {
       || lock.frozenScope !== 'training_only_development'
       || lock.protocolIdentity?.issueNumber !== 488
       || lock.r557?.rootGeneratorVersion !== ROOT_GENERATOR_VERSION
-      || lock.r557?.trainingRootCount !== 12
+      || lock.r557?.trainingRootCount !== TRAINING_ROOT_COUNT
       || lock.dataAccess?.training !== true
       || lock.dataAccess?.modelSelection !== false
       || lock.dataAccess?.calibration !== false
@@ -429,8 +446,8 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
   }
   const trainingClusters = new Set(manifestCell.roots.map(row => row.clusterId));
   const trainingHashes = new Set(manifestCell.roots.map(row => row.initialStateSha256.toLowerCase()));
-  if (trainingClusters.size !== 12) {
-    fail('training root manifest cell does not contain twelve distinct training clusters',
+  if (trainingClusters.size !== TRAINING_ROOT_COUNT) {
+    fail('training root manifest cell does not contain the exact declared training cluster count',
       'R494_MODEL_SELECTION_TRAINING_PARTITION_INVALID');
   }
   for (const row of modelEntry.rollouts) {
@@ -610,10 +627,10 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
   const training = seeds.filter(row => row.splitPartition === 'training');
   const calibration = seeds.filter(row => row.splitPartition === 'calibration');
   const finalTest = seeds.filter(row => row.splitPartition === 'final_test');
-  if (seeds.length !== 48 || selection.length !== 12 || training.length !== 12
-      || calibration.length !== 12 || finalTest.length !== 12
+  if (seeds.length !== MANIFEST_SEED_COUNT || selection.length !== 12
+      || training.length !== TRAINING_ROOT_COUNT || calibration.length !== 12 || finalTest.length !== 12
       || selection.some(row => !Number.isSafeInteger(row.seed) || !row.seedId)) {
-    fail('R557 v3 source seed inventory must contain four disjoint twelve-root partitions',
+    fail('R557 ' + ROOT_GENERATOR_VERSION + ' source inventory must contain its exact disjoint partition counts',
       'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
   }
   if (Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION) !== lock.r557.seedManifestSha256) {
@@ -623,7 +640,7 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
   const ids = selection.map(row => row.seedId).sort();
   const trainingIds = training.map(row => row.seedId).sort();
   if (!Array.isArray(lock.r557.trainingSeedIds)
-      || trainingIds.length !== 12
+      || trainingIds.length !== TRAINING_ROOT_COUNT
       || !same(trainingIds, lock.r557.trainingSeedIds.slice().sort())
       || ids.some(id => trainingIds.includes(id))) {
     fail('model-selection seed inventory overlaps the preregistered training seed IDs',
@@ -649,7 +666,8 @@ function sourceDependencies() {
     'scripts/candidate_coverage_bridge.js',
     'src/strategy/strategic_counterfactual_runner.js',
     'data/skill_book.json',
-    'data/plan07_simulator_root_seed_manifest_r557_v3.json'
+    (IS_R557_V4 ? 'data/plan07_simulator_root_seed_manifest_r557_v4.json' : 'data/plan07_simulator_root_seed_manifest_r557_v3.json'),
+    ...(IS_R557_V4 ? ['scripts/run_stage_d_training_r557_v4.js'] : [])
   ];
 }
 function currentSourceIdentity(lock) {
@@ -1465,6 +1483,7 @@ module.exports = Object.freeze({
   PLAN_SCHEMA,
   ATTEMPT_SCHEMA,
   RECEIPT_SCHEMA,
+  loadModules,
   CANDIDATE_LAMBDAS,
   MIN_DECISIVE_ROLLOUTS,
   MIN_DECISIVE_CLUSTERS,
