@@ -1499,8 +1499,15 @@ function stableDecisionValue(value, active = new WeakSet()) {
 function hashRuntimeDecisionState(roster, actorId, context) {
   // Bind every enumerable scheduler/runtime field, not a hand-maintained allowlist.
   // This catches new branch, queue, initiative or turn-position fields without
-  // silently leaving them outside the decision fingerprint.
-  const payload = stableDecisionValue({ actorId: String(actorId), roster, context: context ?? {} });
+  // silently leaving them outside the decision fingerprint. The raw response
+  // object is excluded only when its exact pre-callback R244 normalized snapshot
+  // is present; the detached snapshot itself remains in the fingerprint.
+  let hashContext = context ?? {};
+  if (hashContext && hashContext.gameClientNormalizedState) {
+    hashContext = { ...hashContext };
+    delete hashContext.gameClientState;
+  }
+  const payload = stableDecisionValue({ actorId: String(actorId), roster, context: hashContext });
   let serialized;
   try {
     serialized = JSON.stringify(payload);
@@ -1532,9 +1539,26 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
   };
 }
 
+function cloneDecisionContext(decisionContext) {
+  if (!decisionContext || typeof decisionContext !== 'object'
+      || !decisionContext.gameClientNormalizedState) {
+    return cloneDecisionContext(decisionContext);
+  }
+  const normalizedState = decisionContext.gameClientNormalizedState;
+  const cloneInput = { ...decisionContext };
+  // The mutable raw Response.json() graph is not a provider input once its
+  // normalizer-issued R244 snapshot exists. In particular, do not clone or
+  // traverse a page-adapter-mutated response after the callback boundary.
+  delete cloneInput.gameClientState;
+  delete cloneInput.gameClientNormalizedState;
+  const cloned = structuredClone(cloneInput);
+  cloned.gameClientNormalizedState = normalizedState;
+  return cloned;
+}
+
 function providerCallbackContext(decisionContext, callbackBinding) {
   return {
-    ...structuredClone(decisionContext),
+    ...cloneDecisionContext(decisionContext),
     runtimeProviderCallbackBinding: structuredClone(callbackBinding)
   };
 }
@@ -2210,7 +2234,7 @@ function createNativeLegalActionProvider({
         roster: structuredClone(roster),
         actor: structuredClone(actor),
         actorId: String(actorId),
-        context: structuredClone(context),
+        context: cloneDecisionContext(context),
         decisionKey,
         decisionStateSha256
       });
@@ -2235,7 +2259,7 @@ function createNativeLegalActionProvider({
       // In strict mode it must echo that binding in its result, preventing a
       // stale cached response from silently crossing decision/branch boundaries.
       decisionContext = {
-        ...structuredClone(context),
+        ...cloneDecisionContext(context),
         decisionKey,
         runtimeDecisionBinding: structuredClone(decisionBinding)
       };
@@ -2325,7 +2349,7 @@ function createNativeLegalActionProvider({
         ...availabilityRequest,
         context: availabilityCallbackBinding
           ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
-          : structuredClone(decisionContext)
+          : cloneDecisionContext(decisionContext)
       });
       const availabilityResult = snapshotAvailabilityProviderResult(
         availabilityResultRaw, { includeDecisionBinding: requireDecisionBindingEcho });
@@ -2400,7 +2424,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneDecisionContext(decisionContext)
         });
         targetSet = snapshotTargetProviderResult(targetSet, skillName);
         if (requireDecisionBindingEcho) {
@@ -2430,7 +2454,7 @@ function createNativeLegalActionProvider({
       };
       if (skillName === 'Sanctified Breach') {
         const hasCurrentViewerR244Binding = Boolean(decisionContext
-          && decisionContext.gameClientState
+          && (decisionContext.gameClientNormalizedState || (decisionContext.gameClientNormalizedState || decisionContext.gameClientState))
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding);
         if (hasCurrentViewerR244Binding) {
@@ -2455,7 +2479,7 @@ function createNativeLegalActionProvider({
             ...targetRequest,
             context: targetCallbackBinding
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
-              : structuredClone(decisionContext)
+              : cloneDecisionContext(decisionContext)
           });
           targetSet = snapshotTargetProviderResult(targetSet, skillName);
           if (requireDecisionBindingEcho) {
@@ -2549,7 +2573,7 @@ function createNativeLegalActionProvider({
         // so a malformed recipient still yields a source-only incomplete
         // diagnostic. Its candidate set is never used on either early return.
         const hasCurrentViewerR244Binding = decisionContext
-          && decisionContext.gameClientState
+          && (decisionContext.gameClientNormalizedState || (decisionContext.gameClientNormalizedState || decisionContext.gameClientState))
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding;
         if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
@@ -2687,7 +2711,7 @@ function createNativeLegalActionProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneDecisionContext(decisionContext)
         });
         targetSet = snapshotTargetProviderResult(targetSet, skillName);
         if (requireDecisionBindingEcho) {
@@ -2807,7 +2831,7 @@ function createNativeLegalActionProvider({
           ...envelopeRequest,
           context: envelopeCallbackBinding
             ? providerCallbackContext(decisionContext, envelopeCallbackBinding)
-            : structuredClone(decisionContext)
+            : cloneDecisionContext(decisionContext)
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);

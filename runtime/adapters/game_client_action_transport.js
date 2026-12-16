@@ -1710,6 +1710,7 @@ async function runGameClientEngineTurn({
     ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
     ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
   });
+  gameClientState.freezeNormalizedR244State(descriptorState);
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,
@@ -1847,12 +1848,13 @@ async function runGameClientEngineTurn({
     // descriptor identity that authorizes current-viewer provider callbacks.
     rootConstruction,
     currentViewerSkillDescriptorBinding,
+    gameClientNormalizedState: descriptorState,
     gameClientState: payload,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,
     gameClientActorId: actorId,
-    gameClientActorUserId: String(payload.me.user_id),
+    gameClientActorUserId: descriptorState.me.userId,
     gameClientActorBattleKey: actorBattleKey,
     // Preserve the validated Engine-local ID -> source battle-key bridge for
     // downstream providers. Native IDs and page keys are separate namespaces.

@@ -1,4 +1,6 @@
 
+  const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
   
@@ -491,8 +493,12 @@
     }
     const identity = descriptorBinding.identity;
     const root = context.rootConstruction;
+    const normalizedState = context.gameClientNormalizedState;
     const state = context.gameClientState;
-    if (!root || !state || typeof state !== 'object') throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING', 'descriptor binding requires the R347 root and exact same-response gameClientState');
+    if (!root || (!normalizedState && (!state || typeof state !== 'object'))) {
+      throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
+        'descriptor binding requires the R347 root and the normalizer-issued pre-callback R244 state');
+    }
     const checks = [
       ['matchId', String(root.matchId ?? ''), identity.matchId],
       ['lastLogId', Number(root.lastLogId), identity.lastLogId],
@@ -512,37 +518,97 @@
       ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
     for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
-    const rawMatchId = state.match?.match_id ?? state.match_id;
-    const rawLastLogId = Number(state.last_log_id);
-    const rawTurnNo = Number(state.match?.turn_no);
-    const rawActorKey = String(state.turn?.key ?? '');
-    const rawUserId = String(state.me?.user_id ?? '');
-    if (String(rawMatchId ?? '') !== identity.matchId) mismatch('state.matchId', identity.matchId, rawMatchId);
-    if (rawLastLogId !== identity.lastLogId) mismatch('state.lastLogId', identity.lastLogId, rawLastLogId);
-    if (rawTurnNo !== identity.turnNo) mismatch('state.turnNo', identity.turnNo, rawTurnNo);
-    if (rawActorKey !== identity.actorBattleKey) mismatch('state.actorBattleKey', identity.actorBattleKey, rawActorKey);
-    if (rawUserId !== identity.viewerUserId) mismatch('state.viewerUserId', identity.viewerUserId, rawUserId);
-    if (state.turn?.user_id !== context.gameClientPageUserId) mismatch('state.turn.user_id', context.gameClientPageUserId, state.turn?.user_id);
-    if (String(state.turn?.side ?? '') !== identity.viewerSide) mismatch('state.turn.side', identity.viewerSide, state.turn?.side);
-    // Both account identities belong to the same raw response. The page
-    // compares turn.user_id with strict JavaScript equality, and the R244
-    // viewer gate also requires raw me.user_id to match USER_ID exactly.
-    // The normalized viewerUserId above is text metadata, never identity proof.
-    if (state.ok !== true || state.me?.in_match !== true || state.me?.alive !== true
-        || state.match?.ended !== false
-        || state.me?.user_id !== context.gameClientPageUserId
-        || state.turn?.user_id !== context.gameClientPageUserId
-        || String(state.turn?.side ?? '') !== String(identity.viewerSide)) {
-      throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
-        'descriptor binding is not from the strictly bound live current account actor turn');
+
+    let inventoryRows;
+    if (normalizedState) {
+      const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedState);
+      const inventoryObservation = gameClientState.readNormalizedR244SkillInventoryObservation(normalizedState);
+      if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
+          || !inventoryObservation || !Object.isFrozen(inventoryObservation)
+          || !Object.isFrozen(inventoryObservation.skills)
+          || !Array.isArray(inventoryObservation.skills)) {
+        throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
+          'descriptor binding requires the normalizer-issued R244 current-viewer and skill-inventory capabilities');
+      }
+      const snapshotChecks = [
+        ['state.matchId', String(normalizedState.match?.matchId ?? ''), identity.matchId],
+        ['state.lastLogId', normalizedState.stream?.lastLogId, identity.lastLogId],
+        ['state.turnNo', normalizedState.match?.turnNo, identity.turnNo],
+        ['state.actorBattleKey', String(normalizedState.turn?.key ?? ''), identity.actorBattleKey],
+        ['state.viewerUserId', String(normalizedState.me?.userId ?? ''), identity.viewerUserId],
+        ['state.viewerSide', String(normalizedState.turn?.side ?? ''), identity.viewerSide],
+        ['state.pageUserId', normalizedState.decision?.pageUserId, identity.pageUserId],
+        ['state.pageUserIdType', normalizedState.decision?.pageUserIdType, identity.pageUserIdType],
+        ['viewerBinding.matchId', String(viewerBinding.matchId), identity.matchId],
+        ['viewerBinding.lastLogId', viewerBinding.lastLogId, identity.lastLogId],
+        ['viewerBinding.turnNo', viewerBinding.turnNo, identity.turnNo],
+        ['viewerBinding.unitKey', String(viewerBinding.unitKey), identity.actorBattleKey],
+        ['viewerBinding.side', viewerBinding.side, identity.viewerSide],
+        ['viewerBinding.actorId', viewerBinding.actorId, String(context.gameClientActorId ?? actorId ?? '')],
+        ['inventory.matchId', String(inventoryObservation.matchId), identity.matchId],
+        ['inventory.lastLogId', inventoryObservation.lastLogId, identity.lastLogId],
+        ['inventory.turnNo', inventoryObservation.turnNo, identity.turnNo],
+        ['inventory.actorUnitKey', String(inventoryObservation.actorUnitKey), identity.actorBattleKey],
+        ['inventory.actorSide', inventoryObservation.actorSide, identity.viewerSide],
+        ['inventory.pageUserId', String(inventoryObservation.pageUserId), identity.viewerUserId]
+      ];
+      for (const [field, actual, expected] of snapshotChecks) {
+        if (actual !== expected) mismatch(field, expected, actual);
+      }
+      if (normalizedState.decision?.canSubmitServerRequest !== true
+          || normalizedState.decision?.isViewerTurn !== true
+          || normalizedState.decision?.userIdStrictlyMatches !== true
+          || normalizedState.decision?.meUserIdMatchesPageUserId !== true) {
+        throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
+          'the normalizer-issued R244 snapshot is not bound to the living current account turn owner');
+      }
+      const expectedSourceFieldState = inventoryObservation.skills.length === 0
+        ? 'empty_array' : 'nonempty_array';
+      if (inventoryObservation.schemaVersion !== '1.0.0'
+          || inventoryObservation.source !== 'r244_normalized_me_skills'
+          || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
+          || inventoryObservation.sourcePath !== 'me.skills'
+          || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
+          || inventoryObservation.sourceFieldState !== expectedSourceFieldState
+          || inventoryObservation.skills.some(row => !row || !Object.isFrozen(row))) {
+        throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
+          'normalizer-issued R244 skill inventory has an invalid same-response source schema');
+      }
+      inventoryRows = inventoryObservation.skills;
+    } else {
+      // Compatibility for direct/offline consumers that do not come through
+      // the maintained transport. The live Engine path always supplies the
+      // private normalized-state capability above.
+      const rawMatchId = state.match?.match_id ?? state.match_id;
+      const rawLastLogId = Number(state.last_log_id);
+      const rawTurnNo = Number(state.match?.turn_no);
+      const rawActorKey = String(state.turn?.key ?? '');
+      const rawUserId = String(state.me?.user_id ?? '');
+      if (String(rawMatchId ?? '') !== identity.matchId) mismatch('state.matchId', identity.matchId, rawMatchId);
+      if (rawLastLogId !== identity.lastLogId) mismatch('state.lastLogId', identity.lastLogId, rawLastLogId);
+      if (rawTurnNo !== identity.turnNo) mismatch('state.turnNo', identity.turnNo, rawTurnNo);
+      if (rawActorKey !== identity.actorBattleKey) mismatch('state.actorBattleKey', identity.actorBattleKey, rawActorKey);
+      if (rawUserId !== identity.viewerUserId) mismatch('state.viewerUserId', identity.viewerUserId, rawUserId);
+      if (state.turn?.user_id !== context.gameClientPageUserId) mismatch('state.turn.user_id', context.gameClientPageUserId, state.turn?.user_id);
+      if (String(state.turn?.side ?? '') !== identity.viewerSide) mismatch('state.turn.side', identity.viewerSide, state.turn?.side);
+      if (state.ok !== true || state.me?.in_match !== true || state.me?.alive !== true
+          || state.match?.ended !== false
+          || state.me?.user_id !== context.gameClientPageUserId
+          || state.turn?.user_id !== context.gameClientPageUserId
+          || String(state.turn?.side ?? '') !== String(identity.viewerSide)) {
+        throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
+          'descriptor binding is not from the strictly bound live current account actor turn');
+      }
+      if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
+      inventoryRows = state.me.skills;
     }
+
     const matches = descriptorBinding.skills.filter(row => row && row.name === String(skillName));
     if (matches.length !== 1) throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE', `expected exactly one current-viewer descriptor for ${skillName}; found ${matches.length}`);
     const row = matches[0];
     if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
-    if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
     const requestedSkillName = positiveIdentity(skillName, 'skillName');
-    const rawMatches = state.me.skills.map((skill, index) => {
+    const rawMatches = inventoryRows.map((skill, index) => {
       if (!skill || typeof skill !== 'object' || Array.isArray(skill)) return null;
       const observedName = readOwnSkillIdentity(skill, 'name', index);
       return observedName.present
@@ -569,7 +635,6 @@
       limitations: descriptorBinding.limitations.slice()
     };
   }
-  
 
   // Reconcile the complete post-adapter inventory with the exact descriptor
   // snapshot captured before page callbacks. Per-skill checks alone miss skills
