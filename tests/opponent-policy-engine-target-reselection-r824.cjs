@@ -445,17 +445,48 @@ console.log(
       }
     };
   });
-  const inferredTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
-    idPrefix: 'r824-r378-synthetic-target-alternatives',
-    actorRef: 'self:1',
-    traceRows: syntheticTargetTrace,
-    sourceEvidenceRef: 'fixture://r824/r378/synthetic-target-alternatives',
-    sourceEvidenceSha256: runner.hashJson(syntheticTargetTrace),
-    sourceEvidenceClass: 'simulator_assumption',
-    sourceTraceCutoff: { exclusiveLogId: 108, timestamp: 1400, turnNo: 1 },
-    side: 'foe',
-    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
-  });
+  const createTargetPolicySet = (traceRows, suffix) =>
+    Ensemble.createR378ObservedGameAiPolicyDescriptors({
+      idPrefix: 'r824-r378-synthetic-target-' + suffix,
+      actorRef: 'self:1',
+      traceRows,
+      sourceEvidenceRef: 'fixture://r824/r378/target-' + suffix,
+      sourceEvidenceSha256: runner.hashJson(traceRows),
+      sourceEvidenceClass: 'simulator_assumption',
+      sourceTraceCutoff: { exclusiveLogId: 108, timestamp: 1400, turnNo: 1 },
+      side: 'foe',
+      defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+    });
+  const inferredTargetPolicySet = createTargetPolicySet(syntheticTargetTrace, 'alternatives');
+
+  // Target selection evidence is admitted only when the observed target is
+  // bound to the exact decision-time candidate set and that set's digest.
+  const forgedTargetDigestTrace = structuredClone(syntheticTargetTrace);
+  forgedTargetDigestTrace[0].targetObservation.candidateSetSha256 = DIGEST('0');
+  assert.throws(() => createTargetPolicySet(forgedTargetDigestTrace, 'forged-digest'),
+    error => error.code === 'R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH',
+    'R378 must reject a decision-time candidate list whose digest does not match its normalized content');
+
+  const wrongTargetBindingTrace = structuredClone(syntheticTargetTrace);
+  wrongTargetBindingTrace[0].targetObservation.targetKey = FRONT_ID;
+  assert.throws(() => createTargetPolicySet(wrongTargetBindingTrace, 'wrong-target'),
+    error => error.code === 'R378_OBSERVED_TARGET_ACTION_BINDING_MISMATCH',
+    'R378 must reject target evidence that does not name the target of the same observed action');
+
+  // Never compress a missing target decision out of a multi-turn attack trace:
+  // doing so would turn nonadjacent observations into a false sticky sequence.
+  const incompleteTargetTrace = structuredClone(syntheticTargetTrace);
+  delete incompleteTargetTrace[1].targetObservation;
+  const incompleteTargetPolicySet =
+    createTargetPolicySet(incompleteTargetTrace, 'incomplete-target-trace');
+  assert.equal(incompleteTargetPolicySet.targetBehavior.status,
+    'incomplete_decision_observations');
+  assert.equal(incompleteTargetPolicySet.traceIdentity.targetDecisionCoverageComplete, false);
+  assert.equal(incompleteTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+  assert.deepEqual(incompleteTargetPolicySet.targetBehavior.alternatives, []);
+  assert.equal(incompleteTargetPolicySet.hypotheses.length, 1);
+  assert.equal(incompleteTargetPolicySet.hypotheses[0].targetType, null,
+    'incomplete target observations must not produce an evidence-informed target alternative');
   assert.equal(inferredTargetPolicySet.qualification,
     'hypothesis_only_observed_behavior_proxy');
   assert.equal(inferredTargetPolicySet.sourceEvidence.evidenceClass,
