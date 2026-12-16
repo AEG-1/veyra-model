@@ -5935,9 +5935,11 @@ async function main() {
       'the complete 5v5 shadow decision must never call the transport submit seam');
 
     // Use the same 5v5 current-viewer frame with an Aegis support log and
-    // an ambiguous Poison application/refresh in one response. Aegis worlds
-    // remain comparable; Poison stays explicitly unmodeled. The ranker may
-    // select only a clearly conditional candidate from the same legal set.
+    // one Poison application/refresh in the same response. The explicit source
+    // absence permits expired/active-at-event-duration sensitivity alternatives,
+    // crossed with the three Aegis clock worlds. Neither group closes the
+    // unresolved refresh/owner-turn mechanics, so ranking remains conditional
+    // and no live submission is authorized.
     payload.last_log_id = 14;
     payload.new_logs = [{
       id: 13,
@@ -6027,7 +6029,19 @@ async function main() {
       }))
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 6,
+      'three Aegis clock alternatives cross with the two bounded Poison duration sensitivities');
+    const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
+      .scenarioCoverage.optionCoverageByGroup;
+    assert.equal(Object.keys(liveScenarioGroups).length, 2,
+      'the complete response hypothesis set must retain both the Aegis and Poison groups');
+    const poisonGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
+      groupId.startsWith('poison-recipient-game-client:ally:2-log-14'));
+    assert.ok(poisonGroup, 'the Poison event must produce its own source-linked sensitivity group');
+    assert.deepEqual(poisonGroup[1], [
+      'expired-before-decision-cursor',
+      'active-at-applied-duration'
+    ], 'the full Cartesian world set must cover both Poison alternatives');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
