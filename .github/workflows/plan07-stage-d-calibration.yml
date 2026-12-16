@@ -145,6 +145,11 @@ jobs:
           gh run download "$SELECTION_RUN_ID" --name "$SELECTION_PLAN_ARTIFACT" --dir "$RUNNER_TEMP/r495-input/selection-plan"
           SELECTION_PLAN="$RUNNER_TEMP/r495-input/selection-plan/r494-model-selection-plan.json"
           test -s "$SELECTION_PLAN"
+          PLAN_SELECTION_SHA="$(jq -r '.selectionRunnerCommit // empty' "$SELECTION_PLAN")"
+          if [[ "$PLAN_SELECTION_SHA" != "$SELECTION_SHA" ]]; then
+            echo "The frozen R494 plan runner commit does not match the exact successful selection workflow run." >&2
+            exit 1
+          fi
           TRAINING_SHA="$(jq -r '.trainingSourceCommit // empty' "$SELECTION_PLAN")"
           if [[ ! "$TRAINING_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The immutable R494 plan does not contain an exact training source commit." >&2
@@ -201,6 +206,12 @@ jobs:
           test -s "$TRAINING_FILE"
           test -s "$PREREG_FILE"
           test -s "$SELECTION_RECEIPT"
+          RECEIPT_SELECTION_SHA="$(jq -r '.selectionRunnerCommit // empty' "$SELECTION_RECEIPT")"
+          RECEIPT_TRAINING_SHA="$(jq -r '.trainingSourceCommit // empty' "$SELECTION_RECEIPT")"
+          if [[ "$RECEIPT_SELECTION_SHA" != "$SELECTION_SHA" || "$RECEIPT_TRAINING_SHA" != "$TRAINING_SHA" ]]; then
+            echo "The R494 receipt is not bound to the exact successful selection run and R557 training source." >&2
+            exit 1
+          fi
           echo "selection_run_id=$SELECTION_RUN_ID" >> "$GITHUB_OUTPUT"
           echo "selection_sha=$SELECTION_SHA" >> "$GITHUB_OUTPUT"
           echo "training_run_id=$TRAINING_RUN_ID" >> "$GITHUB_OUTPUT"
