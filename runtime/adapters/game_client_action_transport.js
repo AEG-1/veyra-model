@@ -2128,10 +2128,18 @@ async function runGameClientEngineTurn({
           }
           const baselineAction = legalActions.find(action =>
             LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
-          // Prefer the root action object when it is the same candidate. A
-          // hypothesis-only candidate is still emitted by the maintained
-          // Native provider for a specific world and carries its own seven-gate,
-          // target and action-envelope evidence; transport revalidates it below.
+          // Execution identity is intentionally narrower than the semantic
+          // action contract. A root candidate with the same request tuple must
+          // not replace a per-world Native candidate whose cost, transitions,
+          // proc rules or parameters differ.
+          if (baselineAction
+              && LiveHypothesisDecision.candidateContractIdentity(baselineAction)
+                !== LiveHypothesisDecision.candidateContractIdentity(worldAction)) {
+            fail('GAME_CLIENT_HYPOTHESIS_BASELINE_CANDIDATE_CONTRACT_MISMATCH',
+              'the baseline action shares a transport key with the selected world candidate but has a different semantic contract');
+          }
+          // Prefer the root object only after semantic contract equality is
+          // established; otherwise only the verified world object is eligible.
           chosen = baselineAction || worldAction;
           chosenFromWorldCandidateSet = !baselineAction;
           decision = {
