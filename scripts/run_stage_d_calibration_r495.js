@@ -517,10 +517,31 @@ function selectedGroupRecords(training, lock, selectionPlan, selectionReceipt, S
   }
   return { shortlist, records, cells: summaries };
 }
+function validateFrozenSelectionPlan(selectionPlan, training, lock, Stack = loadModules()) {
+  // R494's immutable plan digest includes selectionRunnerCommit, which R494
+  // reconstructs from process.env.GITHUB_SHA. During R495 that environment
+  // variable is the current main commit, not the original selection commit.
+  // Replay the exact commit recorded in the frozen R494 plan only for this
+  // synchronous validation call, then restore the R495 workflow identity.
+  const frozenRunnerCommit = selectionPlan?.selectionRunnerCommit;
+  if (typeof frozenRunnerCommit !== 'string' || !/^[a-f0-9]{40}$/.test(frozenRunnerCommit)) {
+    fail('R494 frozen plan must carry its exact selection runner commit',
+      'R495_SELECTION_RUNNER_COMMIT_INVALID');
+  }
+  const currentWorkflowCommit = process.env.GITHUB_SHA;
+  try {
+    process.env.GITHUB_SHA = frozenRunnerCommit;
+    return Stack.Selector.validateSelectionPlan(selectionPlan, training, lock, Stack);
+  } finally {
+    if (currentWorkflowCommit === undefined) delete process.env.GITHUB_SHA;
+    else process.env.GITHUB_SHA = currentWorkflowCommit;
+  }
+}
+
 function buildCalibrationPlan(training, lock, selectionPlan, selectionReceipt, Stack = loadModules()) {
   Stack.Selector.validatePrerequisites(training, lock, Stack);
   Stack.Selector.validateCurrentMainSourceAgainstTrainingLock(lock, ROOT);
-  const frozenSelectionPlan = Stack.Selector.validateSelectionPlan(selectionPlan, training, lock, Stack);
+  const frozenSelectionPlan = validateFrozenSelectionPlan(selectionPlan, training, lock, Stack);
   if (!isRecord(selectionReceipt) || selectionReceipt.schema !== Stack.Selector.RECEIPT_SCHEMA) {
     fail('R495 requires the exact immutable R494 selection receipt', 'R495_SELECTION_RECEIPT_INVALID');
   }
@@ -1663,7 +1684,7 @@ module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
   loadModules, validateCalibrationSeedInventory, validateUpstreamRootClusterPartitions,
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
-  selectedGroupRecords, buildCalibrationPlan, validateCalibrationPlan,
+  selectedGroupRecords, validateFrozenSelectionPlan, buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
   fitLogitCalibrationRegression, clusterBootstrapIntervals, applyCalibration,
