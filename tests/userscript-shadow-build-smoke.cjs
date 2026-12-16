@@ -89,6 +89,24 @@ const manifest = JSON.parse(manifestText);
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 assert.equal(manifest.schema, 'veyra.browser_userscript_build_manifest.v1');
 assert.equal(manifest.artifactStatus, 'development_shadow_only_not_release');
+assert.equal(manifest.userscript.name, 'VEYRA Browser Controller (R508 Development)');
+assert.deepEqual(manifest.components, {
+  browserDecisionKernel: {
+    file: 'dist/veyra-player-decision-kernel-r508.js',
+    embedded: true
+  },
+  browserHost: {
+    source: 'ui/src/browser-shadow-host.mjs',
+    export: 'createVeyraBrowserShadowHost',
+    embedded: true
+  },
+  statusControlPanel: {
+    source: 'ui/src/panel.mjs',
+    export: 'mountVeyraStatusPanel',
+    embedded: true,
+    isolation: 'Shadow DOM'
+  }
+}, 'the installable browser artifact explicitly contains the decision kernel, host and UI panel');
 assert.deepEqual(manifest.build, {
   commitSha: process.env.GITHUB_SHA || null,
   sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
@@ -135,6 +153,8 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'VEYRA controller status',
+  'Start shadow',
   'data-veyra-account-pin',
   'data-veyra-side-pin',
   'Read-only shadow mode',
@@ -144,6 +164,7 @@ for (const marker of [
 }
 assert.match(bundle, /productionSubmissionEnabled:\s*false/);
 assert.match(bundle, /activationAuthorized:\s*false/);
+assert.match(bundle, /@description\\s+Bundled browser decision kernel \\+ embedded status\\/control panel/);
 assert.ok(!bundle.includes('GM_xmlhttpRequest'));
 assert.ok(!bundle.includes('unsafeWindow'));
 assert.ok(!bundle.includes('root.prompt'), 'the installable shadow UI does not invoke native browser prompts');
