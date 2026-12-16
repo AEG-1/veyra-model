@@ -701,13 +701,15 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
         throw error;
       }
       const expectedHandle = 'candidate:' + index;
-      if (!handleDescriptor || !Object.hasOwn(handleDescriptor, 'value')
+      if (!handleDescriptor || handleDescriptor.enumerable !== true
+          || !Object.hasOwn(handleDescriptor, 'value')
           || handleDescriptor.value !== expectedHandle) {
         const error = new TypeError('R381 candidate handles must bind to the exact current ordered candidate set');
         error.code = 'R381_CANDIDATE_SET_INVALID';
         throw error;
       }
-      if (!skillDescriptor || !Object.hasOwn(skillDescriptor, 'value')
+      if (!skillDescriptor || skillDescriptor.enumerable !== true
+          || !Object.hasOwn(skillDescriptor, 'value')
           || typeof skillDescriptor.value !== 'string' || !skillDescriptor.value.trim()) {
         const error = new TypeError('R381 candidate skill name must be an explicit own-data string');
         error.code = 'R381_CANDIDATE_SET_INVALID';
@@ -721,7 +723,8 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
         error.candidateHandle = expectedHandle;
         throw error;
       }
-      if (!costDescriptor || !Object.hasOwn(costDescriptor, 'value')) {
+      if (!costDescriptor || costDescriptor.enumerable !== true
+          || !Object.hasOwn(costDescriptor, 'value')) {
         const error = new Error('R381 requires an explicit own-data token cost for every candidate');
         error.code = 'R381_TOKEN_COST_UNKNOWN';
         error.candidateHandle = expectedHandle;

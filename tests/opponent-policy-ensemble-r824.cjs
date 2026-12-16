@@ -456,6 +456,29 @@ assert.throws(() => r381Descriptor.createPolicy().selectAction(r381AccessorCostI
   'R381 must reject an accessor-backed cost without treating the getter result as canonical data');
 assert.equal(r381AccessorGetterCalls, 0,
   'R381 must inspect the own property descriptor without executing an accessor-backed cost getter');
+const r381HiddenCostInput = structuredClone(r381Input);
+Object.defineProperty(r381HiddenCostInput.candidates[0], 'cost', {
+  value: r381JudgmentCost,
+  enumerable: false,
+  configurable: true,
+  writable: true
+});
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381HiddenCostInput),
+  error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
+  'R381 must not consume a non-enumerable cost omitted from the projected candidate record');
+
+const r381HiddenHandleInput = structuredClone(r381Input);
+const r381HandleValue = r381HiddenHandleInput.candidates[0].handle;
+delete r381HiddenHandleInput.candidates[0].handle;
+Object.defineProperty(r381HiddenHandleInput.candidates[0], 'handle', {
+  value: r381HandleValue,
+  enumerable: false,
+  configurable: true,
+  writable: true
+});
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381HiddenHandleInput),
+  error => error?.code === 'R381_CANDIDATE_SET_INVALID',
+  'R381 must bind candidates only through enumerable projected identity handles');
 const r381InvalidCostInput = structuredClone(r381Input);
 r381InvalidCostInput.candidates[0].cost = -1;
 assert.throws(() => r381Descriptor.createPolicy().selectAction(r381InvalidCostInput),
