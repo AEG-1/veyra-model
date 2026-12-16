@@ -828,7 +828,7 @@ const permutedTieResult = Quality.evaluateStrategicMultiWorldQuality({
   ...makeFixtures(permutedTiePlannerValues, permutedTieReferenceValues),
   k: 2
 });
-assert.equal(permutedTieCell.ndcgAtK, permutedTieResult.ranking.perCell[0].ndcgAtK,
+assert.equal(predictedTieCell.ndcgAtK, permutedTieResult.ranking.perCell[0].ndcgAtK,
   'NDCG must be invariant when candidate enumeration swaps members of an equal-score predicted tie');
 
 // Exercise a predicted tie block that straddles @k: only one of the tied
