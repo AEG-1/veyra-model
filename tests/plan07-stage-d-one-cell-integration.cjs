@@ -338,44 +338,33 @@ assert.notEqual(result.actionOracle.disposition, 'NOT_RUN',
   'the R273 action-oracle generator itself must execute');
 assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
 
-// A single unresolved Judgment Seal candidate must not erase the other
-// independently terminal-verified actions in the same root. The unknown action
-// remains excluded and visible; only the complete paired outcomes are fitted.
+// Root 010 contains a pre-terminal mechanics gap: the simulator cannot
+// complete a Judgment Seal owner-expiry transition after its applier is
+// defeated. That is not an explicit terminal unknown tuple, so it must remain
+// a root-level block with zero candidate/scenario terminal comparisons. The
+// candidate-local continuation rule is separately tested with real terminal
+// receipts in plan07-named-action-policy-baselines.cjs.
 assert.ok(result.actionOracle.generation);
 assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
-assert.equal(result.actionOracle.blockedRootCount, 0,
-  'an unresolved candidate outcome must not block scoreable siblings at root 010; blocked='
-    + JSON.stringify(result.actionOracle.generation.blocked));
-const root010Row = result.actionOracle.rows.find(row =>
+const blockedRoot010 = result.actionOracle.generation.blocked.find(row =>
   row.initialStateCluster === root010.initialStateCluster);
-assert.ok(root010Row,
-  'root 010 must emit a known-subset diagnostic row for its scoreable candidates');
-assert.equal(root010Row.candidateOutcomesComplete, true,
-  'every action included in the row must have a complete paired terminal outcome');
-assert.equal(root010Row.candidateSetComplete, false);
-assert.equal(root010Row.globalOptimalActionLabelEligible, false);
-assert.equal(root010Row.candidateOutcomeCoverage.enumeratedCandidateCount,
-  root010Row.candidateOutcomeCoverage.scoredCandidateCount
-    + root010Row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount);
-assert.equal(root010Row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete, false);
-assert.equal(root010Row.candidateOutcomeCoverage.qualificationEligible, false);
-const excludedSeal = root010Row.excludedCandidateOutcomes.find(row =>
-  row.skillName === 'Judgment Seal');
-assert.ok(excludedSeal,
-  'the unresolved Judgment Seal action must remain explicitly excluded, not imputed');
-assert.equal(excludedSeal.status, 'excluded_unresolved_terminal_outcome');
-assert.equal(excludedSeal.reasonCode, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
-assert.equal(excludedSeal.unresolvedScenarioIds.length, root010Row.sourceScenarioProvenance.length);
-assert.ok(root010Row.actions.length > 0,
-  'other terminally scoreable candidate actions remain available');
-assert.equal(root010Row.actions.some(action => action.actionId === excludedSeal.actionId), false,
-  'the unresolved Judgment Seal candidate must never enter the fitted action subset');
-assert.equal(root010Row.candidateOutcomeCoverage.globalOptimalActionLabelEligible, false);
-assert.equal(root010Row.terminalUtilityEvaluatorAgreement.unresolvedCount,
-  excludedSeal.unresolvedScenarioIds.length);
-assert.equal(root010Row.terminalUtilityEvaluatorAgreement.allBranchesAgree, false);
-assert.equal(root010Row.terminalUtilityEvaluatorAgreement.disposition,
-  'scoreable_candidate_subset_only_unresolved_candidates_excluded');
+assert.ok(blockedRoot010,
+  'root 010 remains blocked while Judgment Seal owner-expiry mechanics are unresolved');
+assert.equal(blockedRoot010.code, 'ACTION_ORACLE_BLOCKED');
+assert.match(blockedRoot010.message, /Judgment Seal.*owner-expiry is unresolved/);
+assert.deepEqual(blockedRoot010.terminalUtilityAudit, {
+  expectedComparisonCount: 0,
+  comparisonsAttempted: 0,
+  matchedCount: 0,
+  rejectedCount: 0,
+  unresolvedCount: 0,
+  disposition: 'root_quarantined_before_terminal_utility_comparison',
+  primaryEvaluator: 'r173-terminal-predicate-winner-map',
+  independentEvaluator: 'r273-final-roster-survivor-recount'
+});
+assert.equal(result.actionOracle.rows.some(row =>
+  row.initialStateCluster === root010.initialStateCluster), false,
+  'a pre-terminal mechanics failure cannot be relabeled as candidate-local terminal unknown');
 for (const blocked of result.actionOracle.generation.blocked) {
   assert.ok(blocked.code);
   assert.ok(blocked.message);
