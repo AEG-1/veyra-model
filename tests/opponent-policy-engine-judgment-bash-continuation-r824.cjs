@@ -357,7 +357,20 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceip
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.notScheduledReceiptCount, 0);
 assert.equal(capturedComparisons.length, 4);
 
-for (const captured of capturedComparisons) {
+for (let capturedIndex = 0; capturedIndex < capturedComparisons.length; capturedIndex += 1) {
+  const captured = capturedComparisons[capturedIndex];
+  const cell = evaluation.evaluation.worldCells[capturedIndex];
+  const expectedWorldId = capturedIndex < 2
+    ? 'r824-jb-opponent-state-standard'
+    : 'r824-jb-opponent-state-higher-attack';
+  const expectedPolicyId = capturedIndex % 2 === 0
+    ? lowTargetPolicy.id : highTargetPolicy.id;
+  assert.equal(cell.worldId, expectedWorldId,
+    'the ensemble cell order must retain the declared paired opponent-state world');
+  assert.equal(cell.opponentPolicyIdentity.id, expectedPolicyId,
+    'the ensemble cell order must retain the declared response-policy identity');
+  assert.equal(captured.policyId, expectedPolicyId,
+    'the captured Engine comparison must correspond to its exact world-policy cell');
   assert.equal(captured.comparison.metadata.syntheticOnly, true);
   assert.equal(captured.comparison.traces.length, 1);
   const trace = captured.comparison.traces[0];
@@ -399,10 +412,6 @@ for (const captured of capturedComparisons) {
   const terminal = trace.events[terminalIndex];
   assert.equal(terminal.winnerSide, 'ally');
 
-  const cell = evaluation.evaluation.worldCells.find(row =>
-    row.worldId === captured.scenarioId.replace('r824-jb-root-response-', 'r824-jb-opponent-state-')
-      && row.opponentPolicyIdentity.id === captured.policyId);
-  assert.ok(cell, 'captured Engine run must bind to one exact world-policy cell');
   const receipt = cell.candidateOutcomes[0].continuationReceipt;
   assert.equal(receipt.rootCandidate.action.skill, 'Judgment Bash');
   assert.equal(receipt.continuation.cursor.actorId, ROOT_ID);
