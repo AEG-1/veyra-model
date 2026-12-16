@@ -104,6 +104,82 @@ function trainModel(
 }
 
 
+// The known-subset trainer accepts only explicit excluded-outcome records
+// that reconcile to a real paired scenario. This fixture is diagnostic-only:
+// it can train from complete scored siblings, but cannot claim global labels.
+{
+  const rows = Array.from({ length: 5 }, (_, index) => makeRow(
+    'unresolved-candidate-root-' + index,
+    { complete: false }
+  ));
+  for (const row of rows) {
+    const scenarioId = row.sourceScenarioProvenance[0].scenarioId;
+    row.candidateOutcomeCoverage.enumeratedCandidateCount += 1;
+    row.candidateOutcomeCoverage.excludedUnresolvedCandidateCount = 1;
+    row.candidateOutcomeCoverage.allEnumeratedCandidateOutcomesComplete = false;
+    row.candidateOutcomeCoverage.globalOptimalActionLabelEligible = false;
+    row.globalOptimalActionLabelEligible = false;
+    row.excludedCandidateOutcomes = [{
+      actionId: 'unresolved-seal-' + row.initialStateCluster,
+      skillName: 'Judgment Seal',
+      status: 'excluded_unresolved_terminal_outcome',
+      reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
+      unresolvedScenarioIds: [{
+        scenarioId,
+        reasonCode: 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+      }]
+    }];
+  }
+  const model = Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(model.candidateSetQualificationEligible, false);
+  assert.equal(model.globalOptimalActionLabels, false);
+  assert.equal(model.excludedCandidateOutcomeCount, rows.length);
+  assert.equal(model.incompleteCandidateOutcomeRowCount, rows.length);
+
+  const malformed = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [{ ...excluded.unresolvedScenarioIds[0], scenarioId: 'not-a-paired-scenario' }]
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: malformed,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'excluded terminal outcomes must bind to an actual paired scenario');
+
+  const overlap = rows.map(row => ({
+    ...row,
+    actions: row.actions.map(action => ({ ...action })),
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      actionId: row.actions[0].actionId
+    }))
+  }));
+  assert.throws(() => Learning.trainActionValueModel({
+    rows: overlap,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
+  'one action cannot be both scored and excluded');
+}
+
 // A deliberately high-branching fit must be rejected from the conservative
 // sum-of-n-choose-2 bound before the pair-comparison array is created. Five
 // independent roots satisfy the source-cluster floor; each state has 142
