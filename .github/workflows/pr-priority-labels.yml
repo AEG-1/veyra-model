@@ -10,7 +10,7 @@ on:
 
 permissions:
   issues: write
-  pull-requests: read
+  pull-requests: write
 
 concurrency:
   group: veyra-critical-pr-label-\${{ github.event.pull_request.number || github.ref }}

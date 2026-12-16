@@ -2,13 +2,14 @@
 
 **Plan ID:** `VEYRA-OPERATING-PLAN-07`  
 **Lock state:** **LOCKED EXECUTION BASELINE**  
+**Lock rule:** This baseline is frozen after the present owner-directed amendment. No further edits are made for implementation details, status or workflow sequencing; any later change to product direction or acceptance policy requires a separate explicit owner-directed amendment.  
 **Decision authority:** the owner sets product direction and makes one final model decision: ACCEPT the exact qualified model or RETURN it for more training. All intermediate work is team-executed and requires no owner approval checkpoint.
 
 This is the single finish-oriented product, evidence and acceptance contract for VEYRA. It is not the worker onboarding document: start in AGENTS.md and the live dispatch body in issue #492. Read only the sections relevant to the task; do not preload this entire file for routine work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
 
 ## 1. The finish line
 
-Deliver and maintain an installable browser userscript that makes strong, evidence-based decisions for the owner's authenticated game account. After the user explicitly starts a match/run, VEYRA must autonomously decide and submit actions **only for that account, only on that account's fresh authorized turn**.
+Deliver and maintain an installable browser userscript that makes strong, evidence-based decisions for the owner's authenticated game account. VEYRA may autonomously enter matchmaking and start new matches without per-match user intervention once unattended mode is enabled. After a match is active, it must autonomously decide and submit actions **only for the authenticated owner's account, only on that account's fresh authorized turn**.
 
 The finished product must:
 
@@ -20,16 +21,16 @@ The finished product must:
 6. Improve decision and match outcomes against strong reproducible baselines, with reliability and safety treated as hard requirements rather than trade-offs.
 7. Be reproducibly built, versioned, installable, observable, disableable and recoverable.
 
-**Product boundary:** VEYRA never acts for a teammate or opponent and does not start matchmaking unattended. Team-wide controls require verified team-leader identity and the server permission. Autonomous own-turn action selection/submission is the target behavior. Research, implementation, training, model selection, calibration, confirmation and release preparation proceed without owner approval checkpoints. The sole owner decision is final model acceptance: ACCEPT the exact qualified model/package or RETURN it for more training. Acceptance applies to that exact model/package; there is no separate activation approval. Account, own-turn, server-permission, privacy and transport checks remain automatic technical/runtime safeguards, not owner gates.
+**Product boundary:** VEYRA never acts for a teammate or opponent. When unattended mode is enabled, it may initiate matchmaking and start new matches without per-match user intervention. Team-wide controls require verified team-leader identity and the server permission. Research, implementation, training, model selection, calibration, confirmation and release preparation proceed without owner approval checkpoints. The sole owner decision is final model acceptance: ACCEPT the exact qualified model/package or RETURN it for more training. Acceptance applies to that exact model/package; there is no separate activation approval. Authenticated-account, own-turn, server-permission, candidate-legality, privacy and transport checks remain automatic technical/runtime safeguards, not owner gates.
 
 ## 2. Non-negotiable product and evidence rules
 
 These rules apply to every agent, branch, issue, PR, workflow and report.
 
-- **One actor:** bind the authenticated owner account at explicit run start. Before every action, verify fresh match identity, same account as turn owner, same viewer side, alive/eligible actor and action legality from the same fresh state.
+- **One actor:** bind the authenticated owner account to the active match. Before every action, verify fresh match identity, same account as turn owner, same viewer side, alive/eligible actor and action legality from the same fresh state.
 - **No proxy actions:** never submit a character action for another player. Team leadership does not grant permission to act as another player.
 - **Team controls:** require both `viewer.is_party_leader === true` and the relevant server permission flag (for example `viewer.can_toggle_auto === true`). A visible button or permission flag alone is insufficient.
-- **No unattended matchmaking:** the user starts the match/run. VEYRA may act autonomously after that start.
+- **Unattended match start:** when enabled, VEYRA may enter matchmaking and start the owner's matches without per-match user intervention. Match initiation never authorizes actions for another player; all gameplay writes remain subject to the separate live-action checks below.
 - **Live action eligibility:** stale/mismatched/malformed/ambiguous state, unknown legality, actor mismatch or missing permission means do not submit that action. This rule governs live writes only; it does not restrict research, inferred-mechanics work, hypothesis scenarios, simulation, forecasting, strategy or unrelated implementation. Do not silently turn missing/null/empty/false into zero or true.
 - **Reconcile before retry:** after an ambiguous action response, fetch fresh state and determine whether the action committed before considering another submission. Never blind-retry a potentially committed action.
 - **Evidence stays classified:** current controlled-actor state, server outcomes, spectator observations, historical records, Engine reconstructions and synthetic assumptions are different evidence classes. Do not promote one into another.
@@ -127,7 +128,7 @@ This is an ongoing completeness objective, not a separate phase or a prerequisit
 7. Extend existing tests and build checks to catch concrete missing mappings or newly observed signatures. Add a dedicated checker only when an actual gap in the existing tests is demonstrated; it is not a prerequisite to the first useful analysis or a supported feature.
 8. Obtain independent cross-review of the source-to-contract and implementation-to-test mapping. A researcher must not self-certify the completeness of their own audit.
 
-**Completion definition:** 100% accounting of mechanic-bearing paths and distinct signatures in the enumerated available source/data corpus is the final completeness target, delivered incrementally rather than as an upfront gate. Every mechanic claimed as supported must already have evidence-to-contract-to-code-to-test traceability. Uncovered or unobserved behavior remains explicitly unknown; it does not prevent hypothesis-driven offline or live scoring. Live hypothesis-conditioned forecasts/recommendations are expected product behavior. Only a candidate/action whose legality, identity or authorization depends on that missing behavior is withheld from selection/submission.
+**Completion definition:** 100% accounting of mechanic-bearing paths and distinct signatures in the enumerated available source/data corpus is the final completeness target, delivered incrementally rather than as an upfront gate. Every mechanic claimed as supported must already have evidence-to-contract-to-code-to-test traceability. Uncovered or unobserved behavior remains explicitly unknown; it does not prevent hypothesis-driven offline or live scoring. Live hypothesis-conditioned forecasts/recommendations are expected product behavior. Only a candidate/action whose legality, identity or authorization depends on that missing behavior is withheld from selection/submission. The accepted R509 receipt is required for complete source-backed legal-candidate coverage and action-selection qualification in its claimed domain; its absence does not gate mechanics discovery, Engine implementation, WPR development, conditional simulation or known-subset training.
 
 ### Stage C — Complete the decision Engine
 
@@ -151,6 +152,8 @@ Keep adapters, state, rules/mechanics, candidate generation, simulation/forecast
 **Exit for Stage C:** the browser kernel processes real-source-shaped states, builds verified candidates and passes actor/turn/target/cost/unknownness tests. On the same live frame it also ingests ordered log evidence, creates labelled alternatives for unresolved mechanics, evaluates the same candidates across worlds and surfaces conditional ranks/ranges with the assumption trace. Inferred results are never described as corroborated mechanics or server authorization.
 
 ### Stage D — Validate decision quality and WPR
+
+**Machine-enforced execution order (not owner checkpoints):** freeze the protocol, provider/policy identities, thresholds and split digests before data access; run training-only development; compare the finite model-selection shortlist once and freeze the chosen candidate; fit calibration using development data with root-cluster cross-fitting; evaluate the untouched final-test partition once; then assemble the exact-identity qualification dossier. Each stage verifies the prior receipt and partition isolation automatically. No manual Gate 0, intermediate owner approval or post-acceptance activation approval is part of this sequence.
 
 WPR is essential. Evaluate three separate outcomes: action-selection quality (the decision policy, historically called Strategic Move), WPR predictive quality, and improvement from the integrated decision path. Passing one does not imply the others.
 
@@ -181,7 +184,7 @@ WPR is essential. Evaluate three separate outcomes: action-selection quality (th
 
 - Build the installable userscript for the actual target pages using the modular browser Engine.
 - Complete the real client adapter and map state/request/response contracts to the canonical model.
-- Wire the autonomous loop after explicit user start; do not add unattended match/queue initiation.
+- Wire unattended mode to initiate matchmaking/start matches when enabled and run autonomous own-turn decisions without a per-match click. Keep all gameplay writes bound to the authenticated owner and that account's fresh own turn.
 - Keep the owner-account pin, own-turn checks, server permission checks, fresh-state checks, request idempotency, ambiguous-outcome reconciliation and kill switch in the live path—not only in tests.
 - Provide compact diagnostics that reveal state age, actor/turn decision, candidate availability, selected action, request outcome and reconciliation result without leaking credentials/private values.
 - Keep browser UI responsive and isolate network/decision work so failures do not freeze the page.

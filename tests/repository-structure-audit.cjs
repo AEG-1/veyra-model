@@ -24,14 +24,15 @@ assert.ok(agentInstructions.includes('Do not copy the commit diary, file invento
 assert.ok(agentInstructions.includes('Issue bodies are stable contracts'));
 assert.ok(agentInstructions.includes('#492 is a stable dispatch map, not a scratchpad'));
 assert.ok(agentInstructions.includes('discovers **all open repository issues and PRs dynamically**'));
-assert.ok(agentInstructions.includes('at most six ordinary comments per active thread'));
+assert.ok(agentInstructions.includes('six per open issue, two per contributor'));
+assert.ok(agentInstructions.includes('does not prune PR conversation comments, formal reviews or inline review threads'));
 assert.ok(agentInstructions.includes('both <!-- veyra-current-state --> and <!-- veyra-dispatch-keep -->'));
 assert.ok(agentInstructions.includes('Verify actual connector permissions'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(!agentInstructions.includes('issues/148'));
 assert.ok(agentInstructions.includes('Avoid artificial one-file, one-field, one-skill or checklist PRs'));
 assert.ok(agentInstructions.includes('routine implementation progress belongs in commits and PR checks'));
-assert.ok(agentInstructions.includes('Closed threads remain archives'));
+assert.ok(agentInstructions.includes('PR discussions remain intact for the lifetime of the PR and become a closed archive afterward'));
 
 const exactHeadValidationWorkflows = [
   '.github/workflows/engine-validation.yml',
@@ -115,7 +116,13 @@ assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing pe
 assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
 assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
 assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
-assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
+assert.ok(operatingPlan.includes('The sole owner decision is final model acceptance'));
+assert.ok(!operatingPlan.includes('No unattended matchmaking'));
+assert.ok(!operatingPlan.includes('After the user explicitly starts a match/run'));
+assert.ok(operatingPlan.includes('no separate activation approval'));
+assert.ok(operatingPlan.includes('may autonomously enter matchmaking and start new matches without per-match user intervention once unattended mode is enabled'));
+assert.ok(operatingPlan.includes('Machine-enforced execution order (not owner checkpoints)'));
+assert.ok(operatingPlan.includes('This baseline is frozen after the present owner-directed amendment'));
 
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(!operatingPlan.includes('- [ ] ') && !operatingPlan.includes('- [x] '), 'the Plan must not embed live completion-status markers');

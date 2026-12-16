@@ -42,7 +42,9 @@ assert.equal(r459ControlSelfTest.checkCount, r459ControlSelfTest.passedCount);
 assert.ok(r459ControlSelfTest.checkCount >= 10,
   'the full R459 control suite must exercise the staged-safe controls');
 assert.equal(r459ControlSelfTest.productionSubmissionEnabled, false);
-assert.equal(r459ControlSelfTest.activationAuthorized, false);
+assert.equal(r459ControlSelfTest.modelAccepted, false);
+assert.equal(Object.hasOwn(r459ControlSelfTest, 'activationAuthorized'), false,
+  'the runtime self-test exposes model acceptance, not a second activation approval');
 
 // The token-rule detector consumes canonical skill/rider metadata only.
 // The two historical log fields are distinct: a boolean proc outcome is not a
