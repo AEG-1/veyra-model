@@ -470,13 +470,32 @@ assert.throws(() => evaluateTerminalState({}),
 assert.equal(evaluateTerminalState({
   matchEnded: true, winnerSide: 'enemy', explicitDraw: false
 }).winnerSide, 'enemy');
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'spectator', alive: true, hp: 1 }] }), /side ally\|enemy/);
-assert.throws(() => evaluateTerminalState({ combatants: [null] }), /side ally\|enemy/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: 1, hp: 1 }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: Number.NaN }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: -1 }] }), /boolean alive and finite nonnegative hp/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: true, hp: 0 }] }), /alive flag conflicts with HP/);
-assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'ally', alive: false, hp: 1 }] }), /alive flag conflicts with HP/);
+for (const malformedRow of [null, 'combatant', 7, () => {}, []]) {
+  assert.throws(() => evaluateTerminalState({
+    combatants: [malformedRow]
+  }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+  'every roster entry must be a plain own-data combatant record');
+}
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'spectator', alive: true, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'side');
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: 1, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'alive');
+for (const hp of [Number.NaN, -1, Infinity, '1']) {
+  assert.throws(() => evaluateTerminalState({
+    combatants: [{ side: 'ally', alive: true, hp }]
+  }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'hp');
+}
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: true, hp: 0 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
+assert.throws(() => evaluateTerminalState({
+  combatants: [{ side: 'ally', alive: false, hp: 1 }]
+}), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
 
 assert.throws(() => evaluateTerminalState({
   matchEnded: true,

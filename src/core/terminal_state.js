@@ -111,10 +111,6 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
     const unit = slot.value;
-    if (!unit || typeof unit !== 'object') {
-      snapshots.push(unit);
-      continue;
-    }
     snapshots.push(readTerminalOwnData(unit,
       ['side', 'alive', 'hp', 'slotVacant'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -189,13 +185,33 @@ function evaluateTerminalState(input = {}) {
   const representedSides = new Set();
   for (let index = 0; index < combatants.length; index += 1) {
     const unit = combatants[index];
-    if (!unit || typeof unit !== 'object' || !['ally', 'enemy'].includes(unit.side)) {
-      throw new TypeError(`combatants[${index}] requires side ally|enemy`);
+    if (!['ally', 'enemy'].includes(unit.side)) {
+      throw terminalInputError(
+        `combatants[${index}] requires side ally|enemy`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'side'
+      );
     }
-    if (typeof unit.alive !== 'boolean' || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0) {
-      throw new TypeError(`combatants[${index}] requires boolean alive and finite nonnegative hp`);
+    if (typeof unit.alive !== 'boolean') {
+      throw terminalInputError(
+        `combatants[${index}].alive must be boolean`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'alive'
+      );
     }
-    if (unit.alive !== (unit.hp > 0)) throw new RangeError(`combatants[${index}] alive flag conflicts with HP`);
+    if (typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0) {
+      throw terminalInputError(
+        `combatants[${index}].hp must be finite and nonnegative`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'hp'
+      );
+    }
+    if (unit.alive !== (unit.hp > 0)) {
+      throw terminalInputError(
+        `combatants[${index}] alive flag conflicts with HP`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      );
+    }
     if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant')
         && typeof unit.slotVacant !== 'boolean') {
       const error = new TypeError(`combatants[${index}].slotVacant must be boolean when supplied`);
