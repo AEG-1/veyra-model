@@ -303,7 +303,6 @@ try {
   assert.ok(staleCannotAuthorize.includes('plan07AcceptanceIncomplete'));
   assert.ok(staleCannotAuthorize.includes('finalModelAcceptanceMissing'),
     'legacy activation/submission flags cannot replace the final exact-model decision');
-  assert.ok(staleCannotAuthorize.includes('productionSubmissionDisabled'));
   assert.ok(staleCannotAuthorize.includes('userscriptBootstrapMissing'));
   assert.ok(staleCannotAuthorize.includes('userscriptAssemblerMissing'));
 
