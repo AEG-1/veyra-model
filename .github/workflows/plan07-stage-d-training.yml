@@ -21,7 +21,6 @@ on:
       - scripts/refresh-source-manifests.js
       - tests/source-manifest-refresh-contract.cjs
       - config/engine-module-inventory.json
-      - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
@@ -85,7 +84,7 @@ permissions:
 
 jobs:
   training-evaluation-validation:
-    name: R550/R273/R369 training-evaluation and lock-gate contracts
+    name: R550/R273/R369 training-evaluation and preregistration contracts
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -125,13 +124,13 @@ jobs:
             dist/veyra-headless-runtime-r508.cjs
           if-no-files-found: error
           retention-days: 7
-      - name: Exercise R550, R273, R369 and explicit not-run lock path
+      - name: Exercise R550, R273, R369 and automatic training preregistration
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
       - name: Generate exact v3 training preregistration (does not create roots)
         env:
-          DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+          PREREG_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-preregistration.json
         run: |
           node scripts/run_stage_d_training.js --write-lock "$DRAFT_LOCK_PATH"
           node -e "
@@ -163,7 +162,7 @@ jobs:
       - name: Retain the generated training preregistration identity
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-gate0-draft-lock-${{ github.sha }}
+          name: veyra-plan07-r557-v3-training-preregistration-${{ github.sha }}
           path: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
           if-no-files-found: error
           retention-days: 30
