@@ -806,7 +806,7 @@ function verifyBoundWprModel(boundModel) {
   const calibration = boundModel.calibrationBinding == null
     ? null : verifyCalibrationBinding(boundModel.calibrationBinding, modelIdentity, domain);
   const core = {
-    schema: R419_BOUND_MODEL_SCHEMA,
+    schema: identityBound ? R419_BOUND_MODEL_SCHEMA_V2 : R419_BOUND_MODEL_SCHEMA,
     modelSha256: boundModel.modelSha256,
     trainingRowsSha256: boundModel.trainingRowsSha256,
     populationContract: domain.contract,
