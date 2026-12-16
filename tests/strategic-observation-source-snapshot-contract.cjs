@@ -1,0 +1,200 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const {
+  buildActorObservableSelectorInput
+} = require('../src/strategy/strategic_observation.js');
+
+const MECHANIC_FIELDS = [
+  'chaosMarks', 'stunTurns', 'burnTurns',
+  'burnDamagePenaltyActive', 'burnActionPending'
+];
+
+function makeUnit(id, side, extras = {}) {
+  return {
+    id, side, position: 1, class: 'Warrior', role: 'Warrior',
+    hp: 100, maxHP: 100, alive: true, shield: 0,
+    tokens: 0, tokensMax: 10, resource: 0, resourceMax: 100,
+    ...extras
+  };
+}
+
+function makeRoster(targetExtras = {}) {
+  return [
+    makeUnit('ally-1', 'ally', {
+      position: 1,
+      chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false
+    }),
+    makeUnit('enemy-1', 'enemy', {
+      position: 1,
+      chaosMarks: 0,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      ...targetExtras
+    })
+  ];
+}
+
+function build(roster) {
+  return buildActorObservableSelectorInput({
+    roster,
+    actorId: 'ally-1',
+    perspectiveSide: 'ally',
+    legalActions: [{
+      actionId: 'slash-1',
+      actorId: 'ally-1',
+      targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    ply: 0
+  });
+}
+
+function projectedOpponent(input) {
+  const row = input.observation.units.find(unit => unit.side === 'opponent');
+  assert.ok(row, 'selector input must contain the opponent structural unit');
+  return row;
+}
+
+// An enumerable own getter on any of the five Engine-sensitive status fields
+// must never be executed or appear as a known public observation.
+{
+  const getterCalls = Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0]));
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    sourceFieldStates: Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 'accessor']))
+  });
+  for (const field of MECHANIC_FIELDS) {
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls[field] += 1;
+        return field === 'burnDamagePenaltyActive' || field === 'burnActionPending'
+          ? true : 7;
+      }
+    });
+  }
+  const input = build([makeRoster()[0], target]);
+  assert.deepEqual(getterCalls, Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0])));
+  const opponent = projectedOpponent(input);
+  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
+  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
+}
+
+// Inherited accessors and inherited data values remain unknown. The prototype
+// is inspected only through descriptors; neither getter may run.
+{
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    sourceFieldStates: { stunTurns: 'inherited', burnTurns: 'inherited' }
+  });
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperties(prototype, {
+    stunTurns: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 3; }
+    },
+    burnTurns: { configurable: true, enumerable: true, value: 2 }
+  });
+  Object.setPrototypeOf(target, prototype);
+  const input = build([makeRoster()[0], target]);
+  assert.equal(getterCalls, 0);
+  const opponent = projectedOpponent(input);
+  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
+  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
+}
+
+// Exact own-data zero/false and the valid Burn final-action latch survive.
+// The same descriptor snapshot also preserves the source-state distinctions.
+{
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true,
+    sourceFieldStates: {
+      chaosMarks: 'number_zero',
+      stunTurns: 'number_zero',
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_true'
+    }
+  });
+  const input = build([makeRoster()[0], target]);
+  const opponent = projectedOpponent(input);
+  assert.equal(opponent.public.stunTurns, 0);
+  assert.equal(opponent.public.burnTurns, 0);
+}
+
+// Malformed values and source-tag mismatches are omitted rather than coerced.
+{
+  const malformed = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    stunTurns: '3',
+    burnTurns: 1,
+    sourceFieldStates: {
+      stunTurns: 'nonempty_string',
+      burnTurns: 'number_zero'
+    }
+  });
+  const input = build([makeRoster()[0], malformed]);
+  const opponent = projectedOpponent(input);
+  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false,
+    'a string clock cannot become a numeric status feature');
+  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false,
+    'a mismatched source-state tag cannot authorize the copied value');
+}
+
+// A getter inside the own-data sourceFieldStates map is untrusted too.
+// It must not be executed or silently ignored as though no source tag existed.
+{
+  let stateGetterCalls = 0;
+  const sourceFieldStates = {};
+  Object.defineProperty(sourceFieldStates, 'stunTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_zero';
+    }
+  });
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1, stunTurns: 0, sourceFieldStates
+  });
+  const input = build([makeRoster()[0], target]);
+  assert.equal(stateGetterCalls, 0);
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'stunTurns'), false,
+    'an accessor-backed sidecar tag cannot authorize the raw status value');
+}
+
+// A nested display effect accessor is omitted from the safe snapshot too;
+// the descriptor-safe graph clone never delegates raw nested objects to
+// structuredClone().
+{
+  let getterCalls = 0;
+  const effect = { kind: 'Taunt' };
+  Object.defineProperty(effect, 'turns', {
+    enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  const target = makeUnit('enemy-1', 'enemy', { position: 1, effects: [effect] });
+  const input = build([makeRoster()[0], target]);
+  assert.equal(getterCalls, 0);
+  const opponent = projectedOpponent(input);
+  assert.deepEqual(opponent.public.effects, [{ kind: 'Taunt' }]);
+}
+
+console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');

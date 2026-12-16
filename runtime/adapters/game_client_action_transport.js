@@ -1907,7 +1907,12 @@ async function runGameClientEngineTurn({
     };
   }
   const explicitDecisionAbstention = decision.chosenAction == null
-    && ['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus);
+    && [
+      'abstained_unresolved_proc_outcomes',
+      'abstain_unresolved_action_outcomes',
+      'abstain_incomplete_mechanic_state',
+      'abstain_incomplete_engine_input'
+    ].includes(decision.selectionStatus);
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let chosenFromWorldCandidateSet = false;
@@ -2237,11 +2242,16 @@ async function runGameClientEngineTurn({
     }
   }
   if (chosen == null) {
-    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
-        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
-          && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
+    const allowedNoChoiceStatuses = [
+      'abstained_unresolved_proc_outcomes',
+      'abstain_unresolved_action_outcomes',
+      'abstain_incomplete_mechanic_state',
+      'abstain_incomplete_engine_input'
+    ];
+    if (!allowedNoChoiceStatuses.includes(decision.selectionStatus)
+        || !Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
-        'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
+        'the Strategic Move policy omitted a chosen action without a typed fail-closed abstention and explicit blockers');
     }
     if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
       // Shadow remains the product's read-only browser state surface even
@@ -2254,6 +2264,7 @@ async function runGameClientEngineTurn({
         turnNo: turn.turnNo,
         actorId,
         actorBattleKey,
+        selectionStatus: decision.selectionStatus,
         legalActionCount: legalActions.length,
         candidateSetCoverage,
         legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
@@ -2281,7 +2292,11 @@ async function runGameClientEngineTurn({
       submission: {
         status: 'not_attempted',
         code: decision.selectionStatus === 'abstain_unresolved_action_outcomes'
-          ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED' : 'STRATEGY_UNRESOLVED_MECHANICS',
+          ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED'
+          : decision.selectionStatus === 'abstain_incomplete_mechanic_state'
+            ? 'STRATEGY_MECHANIC_STATE_INVALID'
+            : decision.selectionStatus === 'abstain_incomplete_engine_input'
+              ? 'DETERMINISTIC_INPUT_INCOMPLETE' : 'STRATEGY_UNRESOLVED_MECHANICS',
         requestSent: false
       },
       decision

@@ -91,6 +91,224 @@ function safeScalar(value) {
   return undefined;
 }
 
+const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
+  chaosMarks: 'nonnegative_safe_integer',
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean'
+});
+const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
+
+function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return typeof value === 'symbol' || typeof value === 'function'
+      ? OMIT_ACTOR_OBSERVABLE_VALUE : value;
+  }
+  if (depth > 64) return OMIT_ACTOR_OBSERVABLE_VALUE;
+  if (seen.has(value)) return seen.get(value);
+
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_reflectionError) {
+    return OMIT_ACTOR_OBSERVABLE_VALUE;
+  }
+  if (!array && prototype !== Object.prototype && prototype !== null) {
+    return OMIT_ACTOR_OBSERVABLE_VALUE;
+  }
+
+  let output;
+  if (array) {
+    const lengthDescriptor = descriptors.length;
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || lengthDescriptor.value > 100000) return OMIT_ACTOR_OBSERVABLE_VALUE;
+    output = new Array(lengthDescriptor.value);
+  } else {
+    output = {};
+  }
+  seen.set(value, output);
+
+  for (const key of Object.keys(descriptors)) {
+    if (array && key === 'length') continue;
+    const descriptor = descriptors[key];
+    if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      // Accessors are deliberately omitted; cloning the descriptor's value
+      // through structuredClone would execute an enumerable getter.
+      continue;
+    }
+    const cloned = cloneActorObservableDataGraph(descriptor.value, seen, depth + 1);
+    if (cloned === OMIT_ACTOR_OBSERVABLE_VALUE) continue;
+    try {
+      Object.defineProperty(output, key, {
+        configurable: true, enumerable: true, writable: true, value: cloned
+      });
+    } catch (_defineError) {
+      return OMIT_ACTOR_OBSERVABLE_VALUE;
+    }
+  }
+  return output;
+}
+
+function actorObservableInheritedFieldState(unit, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(unit);
+  } catch (_reflectionError) {
+    return 'reflection_error';
+  }
+  const seen = new Set([unit]);
+  for (let depth = 0; prototype !== null; depth += 1) {
+    if (depth >= 64 || seen.has(prototype)) return 'reflection_error';
+    seen.add(prototype);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      return 'reflection_error';
+    }
+    if (descriptor) return 'inherited';
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return 'reflection_error';
+    }
+  }
+  return 'absent';
+}
+
+function actorObservableMechanicKnownness(field, value) {
+  const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
+  if (valueType === 'boolean') {
+    if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+  } else if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'non_finite_number';
+    if (!Number.isSafeInteger(value)) return value < 0 ? 'number_negative' : 'malformed_type';
+    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+  }
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'string') return value.length === 0 ? 'empty_string' : 'nonempty_string';
+  if (Array.isArray(value)) return value.length === 0 ? 'empty_array' : 'nonempty_array';
+  if (typeof value === 'object') return value && Object.keys(value).length === 0
+    ? 'empty_object' : 'nonempty_object';
+  return 'malformed_type';
+}
+
+function actorObservableSourceStateDescriptors(unitDescriptors) {
+  const descriptor = unitDescriptors.sourceFieldStates;
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { status: descriptor ? 'accessor' : 'absent', fields: Object.create(null) };
+  }
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(descriptor.value);
+    prototype = Object.getPrototypeOf(descriptor.value);
+    descriptors = Object.getOwnPropertyDescriptors(descriptor.value);
+  } catch (_reflectionError) {
+    return { status: 'reflection_error', fields: Object.create(null) };
+  }
+  if (!descriptor.value || array || (prototype !== Object.prototype && prototype !== null)) {
+    return { status: 'malformed', fields: Object.create(null) };
+  }
+  const fields = Object.create(null);
+  for (const field of Object.keys(descriptors)) {
+    const fieldDescriptor = descriptors[field];
+    if (!Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) {
+      fields[field] = 'source_state_accessor';
+    } else if (typeof fieldDescriptor.value !== 'string') {
+      fields[field] = 'source_state_malformed';
+    } else {
+      fields[field] = fieldDescriptor.value;
+    }
+  }
+  return { status: 'present', fields };
+}
+
+function snapshotActorObservableRosterUnit(unit, index) {
+  if (unit == null || typeof unit !== 'object') {
+    throw new TypeError('actor-observable roster row ' + index + ' must be an object');
+  }
+  let array;
+  let descriptors;
+  try {
+    array = Array.isArray(unit);
+    descriptors = Object.getOwnPropertyDescriptors(unit);
+  } catch (_reflectionError) {
+    throw new TypeError('actor-observable roster row ' + index + ' could not be descriptor-snapshotted');
+  }
+  if (array) {
+    throw new TypeError('actor-observable roster row ' + index + ' must not be an array');
+  }
+
+  const safeUnit = {};
+  const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
+  const sourceStates = actorObservableSourceStateDescriptors(descriptors);
+  for (const field of Object.keys(descriptors)) {
+    if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
+    const descriptor = descriptors[field];
+    if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    const value = cloneActorObservableDataGraph(descriptor.value);
+    if (value === OMIT_ACTOR_OBSERVABLE_VALUE) continue;
+    Object.defineProperty(safeUnit, field, {
+      configurable: true, enumerable: true, writable: true, value
+    });
+  }
+
+  const safeSourceFieldStates = {};
+  for (const [field, state] of Object.entries(sourceStates.fields)) {
+    Object.defineProperty(safeSourceFieldStates, field, {
+      configurable: true, enumerable: true, writable: true, value: state
+    });
+  }
+  for (const field of Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES)) {
+    const descriptor = descriptors[field];
+    let observedState;
+    let value;
+    let present = false;
+    if (!descriptor) {
+      observedState = actorObservableInheritedFieldState(unit, field);
+    } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      observedState = 'accessor';
+    } else {
+      present = true;
+      value = descriptor.value;
+      observedState = actorObservableMechanicKnownness(field, value);
+    }
+
+    const suppliedState = sourceStates.fields[field];
+    if (sourceStates.status === 'accessor' || sourceStates.status === 'reflection_error'
+        || sourceStates.status === 'malformed') {
+      observedState = 'source_state_' + sourceStates.status;
+      present = false;
+    } else if (suppliedState !== undefined && suppliedState !== observedState) {
+      observedState = 'source_state_mismatch';
+      present = false;
+    }
+
+    if (present && (observedState === 'number_zero' || observedState === 'number_positive'
+        || observedState === 'boolean_true' || observedState === 'boolean_false')) {
+      Object.defineProperty(safeUnit, field, {
+        configurable: true, enumerable: true, writable: true, value
+      });
+    }
+    Object.defineProperty(safeSourceFieldStates, field, {
+      configurable: true, enumerable: true, writable: true, value: observedState
+    });
+  }
+  Object.defineProperty(safeUnit, 'sourceFieldStates', {
+    configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
+  });
+  return safeUnit;
+}
+
 function unitSlot(unit, index, roster = null) {
   const explicit = Number.isInteger(unit.position) ? unit.position
     : Number.isInteger(unit.slot) ? unit.slot : null;
@@ -393,14 +611,21 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const sideCounts = new Map();
   const idMap = new Map();
   const safeRoster = roster.map((unit, index) => {
-    const side = String(unit.side) === String(perspectiveSide) ? 'self' : 'opponent';
+    // Snapshot own data descriptors before any clone or policy projection.
+    // In particular, raw roster accessors must not be materialized by
+    // structuredClone() and mistaken for source-observed status counters.
+    const safeSourceUnit = snapshotActorObservableRosterUnit(unit, index);
+    if (safeSourceUnit.id == null || safeSourceUnit.side == null) {
+      throw new TypeError('actor-observable roster row ' + index + ' requires own data id and side');
+    }
+    const side = String(safeSourceUnit.side) === String(perspectiveSide) ? 'self' : 'opponent';
     const preceding = sideCounts.get(side) || 0;
-    const explicitPosition = Number.isInteger(unit.position) ? unit.position
-      : Number.isInteger(unit.slot) ? unit.slot : null;
+    const explicitPosition = Number.isInteger(safeSourceUnit.position) ? safeSourceUnit.position
+      : Number.isInteger(safeSourceUnit.slot) ? safeSourceUnit.slot : null;
     sideCounts.set(side, preceding + 1);
     const safeId = `r266_unit_${index}`;
-    idMap.set(String(unit.id), safeId);
-    return { ...structuredClone(unit), id: safeId, side,
+    idMap.set(String(safeSourceUnit.id), safeId);
+    return { ...safeSourceUnit, id: safeId, side,
       position: explicitPosition == null ? preceding + 1 : explicitPosition };
   });
   const safeActorId = idMap.get(String(actorId));

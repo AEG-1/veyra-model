@@ -645,6 +645,57 @@ function makePayload(formula, kind = 'attack') {
     'R246 must not invoke inherited status accessors');
 }
 
+// Engine-sensitive mechanic state is a distinct R246 channel. The exact
+// actor path and response cursor survive while absent/inherited/malformed values
+// stay unknown; this does not widen statusObservations.
+{
+  const source = makePayload({});
+  const ally = source.teams.ally.players_by_num['1'];
+  Object.defineProperties(ally, {
+    chaosMarks: { value: 0, enumerable: true },
+    stunTurns: { value: 0, enumerable: true },
+    burnTurns: { value: 0, enumerable: true },
+    burnDamagePenaltyActive: { value: false, enumerable: true },
+    burnActionPending: { value: true, enumerable: true }
+  });
+  const enemy = source.teams.enemy.players_by_num['1'];
+  const prototype = Object.create(Object.getPrototypeOf(enemy));
+  let inheritedGetterCalls = 0;
+  Object.defineProperties(prototype, {
+    chaosMarks: { configurable: true, enumerable: true, value: 8 },
+    burnTurns: { configurable: true, enumerable: true, get() { inheritedGetterCalls += 1; return 4; } }
+  });
+  Object.setPrototypeOf(enemy, prototype);
+  enemy.stunTurns = -1;
+  enemy.burnDamagePenaltyActive = 'false';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const rows = new Map(batch.rosterState.map(row => [row.unitKey, row]));
+  const allyState = rows.get('synthetic-actor').mechanicStateObservations;
+  assert.deepEqual(allyState.map(row => row.field), [
+    'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+  ]);
+  assert.deepEqual(allyState.map(row => row.value), [0, 0, 0, false, true]);
+  assert.deepEqual(allyState.map(row => row.knownness), [
+    'observed_numeric_zero', 'observed_numeric_zero', 'observed_numeric_zero',
+    'observed_boolean_false', 'observed_boolean_true'
+  ]);
+  assert.ok(allyState.every(row => row.sourcePath.startsWith('teams.ally.players_by_num.1.')
+    && row.matchId === 90210 && row.turnNo === 17 && row.observedAtLogId === 1
+    && row.temporalScope === 'current_same_response_roster'
+    && row.evidenceClass === 'observed_context'));
+  assert.equal(rows.get('synthetic-actor').statusObservations.length, 6);
+  const enemyState = rows.get('synthetic-target').mechanicStateObservations;
+  const byField = new Map(enemyState.map(row => [row.field, row]));
+  assert.equal(byField.get('chaosMarks').knownness, 'inherited');
+  assert.equal(byField.get('burnTurns').knownness, 'inherited');
+  assert.equal(byField.get('stunTurns').knownness, 'malformed_nonnegative_safe_integer');
+  assert.equal(byField.get('stunTurns').value, null);
+  assert.equal(byField.get('burnDamagePenaltyActive').knownness, 'malformed_boolean_value');
+  assert.equal(byField.get('burnDamagePenaltyActive').value, null);
+  assert.equal(byField.get('burnActionPending').knownness, 'absent');
+  assert.equal(inheritedGetterCalls, 0);
+}
+
 // Own status accessors fail closed; their getters are never invoked.
 {
   const source = makePayload({});
