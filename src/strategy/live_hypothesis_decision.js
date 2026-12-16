@@ -467,22 +467,34 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   if (rows.length !== 1) {
     return { status: 'unresolved_provider_disposition', ...provenance };
   }
-  const row = rows[0];
-  const targetId = action?.targetId == null ? null : String(action.targetId);
+  const targetIds = Array.isArray(action?.targetIds)
+    ? action.targetIds.map(String) : [];
+  const targetId = action?.targetId == null
+    ? (targetIds.length === 1 ? targetIds[0] : null)
+    : String(action.targetId);
   const coverage = row.targetCoverage;
   const eligibleTargets = Array.isArray(coverage?.eligibleUnitIds)
     ? coverage.eligibleUnitIds.map(String) : [];
   const excludedTargets = Array.isArray(coverage?.excludedUnits)
     ? coverage.excludedUnits : [];
-  const excludedTarget = targetId == null ? null : excludedTargets.find(item =>
-    String(item?.unitId ?? '') === targetId);
-  const targetDisposition = targetId == null ? null
-    : eligibleTargets.includes(targetId) ? { status: 'eligible' }
-      : excludedTarget ? {
-        status: 'excluded',
-        reasonCode: excludedTarget.reasonCode ?? null,
-        reason: excludedTarget.reason ?? null
-      } : { status: 'not_materialized' };
+  const targetDispositionFor = id => {
+    if (eligibleTargets.includes(id)) return { status: 'eligible' };
+    const excludedTarget = excludedTargets.find(item =>
+      String(item?.unitId ?? '') === id);
+    return excludedTarget ? {
+      status: 'excluded',
+      reasonCode: excludedTarget.reasonCode ?? null,
+      reason: excludedTarget.reason ?? null
+    } : { status: 'not_materialized' };
+  };
+  const targetDisposition = targetId == null ? null : targetDispositionFor(targetId);
+  // Group/native support candidates can bind more than one recipient in
+  // targetIds. Preserve each recipient's per-world eligibility; a single
+  // targetDisposition cannot describe a mixed eligible/excluded partition.
+  const targetDispositions = targetIds.map(id => ({
+    targetId: id,
+    ...targetDispositionFor(id)
+  }));
   if (!available) {
     return {
       status: 'not_available',
@@ -494,7 +506,8 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
       reason: row.reason ?? null,
       unresolvedGates: Array.isArray(row.unresolvedGates)
         ? row.unresolvedGates.slice() : [],
-      targetDisposition
+      targetDisposition,
+      ...(targetDispositions.length ? { targetDispositions } : {})
     };
   }
   const gates = action?.legalityEvidence?.availabilityGates;
@@ -516,6 +529,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     ...provenance,
     skillStatus: row.status ?? null,
     targetDisposition,
+    ...(targetDispositions.length ? { targetDispositions } : {}),
     availabilityGates: gateStatus,
     ...(unresolved ? {
       outcomeReasonCode: unresolved.reasonCode,

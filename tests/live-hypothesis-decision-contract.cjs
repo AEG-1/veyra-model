@@ -810,6 +810,118 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'verified_current_viewer_provider');
 }
 
+// Multi-recipient/native support candidates retain each recipient's
+// world-specific eligibility. A single targetDisposition cannot summarize a
+// candidate whose recipient set spans both eligible and excluded units.
+{
+  const groupCandidate = {
+    actionId: 'sanctified-breach-group',
+    actorId: 'actor',
+    skill: { name: 'Sanctified Breach' },
+    kind: 'support',
+    targetIds: ['actor', 'recipient']
+  };
+  const groupRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: [...legalActions, groupCandidate],
+    candidateSetProvider({ worldIndex }) {
+      const groupAvailable = worldIndex === 0;
+      const groupCoverage = {
+        evaluatedUnitIds: ['actor', 'recipient', 'enemy'],
+        eligibleUnitIds: groupAvailable ? ['actor', 'recipient'] : ['actor'],
+        excludedUnits: groupAvailable ? [{
+          unitId: 'enemy',
+          reasonCode: 'opposing_side_not_supported',
+          reason: 'Sanctified Breach affects same-side recipients only'
+        }] : [
+          {
+            unitId: 'recipient',
+            reasonCode: 'recipient_ineligible_in_world',
+            reason: 'the hypothesis world removes this recipient from the supported set'
+          },
+          {
+            unitId: 'enemy',
+            reasonCode: 'opposing_side_not_supported',
+            reason: 'Sanctified Breach affects same-side recipients only'
+          }
+        ]
+      };
+      return {
+        legalActions: groupAvailable ? [groupCandidate, ...legalActions] : legalActions,
+        complete: true,
+        metadata: {
+          skillDispositionReport: [
+            {
+              skillName: 'Sanctified Breach',
+              status: groupAvailable ? 'legal_candidates' : 'excluded',
+              reasonCode: groupAvailable ? null : 'recipient_ineligible_in_world',
+              reason: groupAvailable ? null : 'no complete recipient set in this mechanics world',
+              targetCoverage: groupCoverage
+            },
+            {
+              skillName: 'Slash',
+              status: 'legal_candidates',
+              targetCoverage: {
+                evaluatedUnitIds: ['enemy'],
+                eligibleUnitIds: ['enemy'],
+                excludedUnits: []
+              }
+            },
+            {
+              skillName: 'Power Slash',
+              status: 'legal_candidates',
+              targetCoverage: {
+                evaluatedUnitIds: ['enemy'],
+                eligibleUnitIds: ['enemy'],
+                excludedUnits: []
+              }
+            }
+          ]
+        }
+      };
+    },
+    scoreScenario({ legalActions: candidates }) {
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: index === 0 ? 0.7 : 0.4
+        }))
+      };
+    }
+  });
+  const groupRow = groupRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(groupCandidate));
+  assert.ok(groupRow);
+  assert.deepEqual(groupRow.availability.presentWorldIndexes, [0]);
+  assert.deepEqual(
+    groupRow.availabilityByWorld[0].candidateDisposition.targetDispositions,
+    [
+      { targetId: 'actor', status: 'eligible' },
+      { targetId: 'recipient', status: 'eligible' }
+    ],
+    'the enabled Native support world retains both selected recipients as eligible'
+  );
+  const excludedDisposition = groupRow.availabilityByWorld[1].candidateDisposition;
+  assert.equal(excludedDisposition.status, 'not_available');
+  assert.deepEqual(excludedDisposition.targetDispositions, [
+    { targetId: 'actor', status: 'eligible' },
+    {
+      targetId: 'recipient',
+      status: 'excluded',
+      reasonCode: 'recipient_ineligible_in_world',
+      reason: 'the hypothesis world removes this recipient from the supported set'
+    }
+  ], 'a disabled world must explain the per-recipient difference, not collapse it to a missing action');
+  assert.deepEqual(
+    groupRow.availabilityByWorld[2].candidateDisposition.targetDispositions,
+    excludedDisposition.targetDispositions,
+    'the same conditional recipient restriction is preserved in every matching world'
+  );
+  assert.equal(groupRanking.probabilitiesAssigned, false);
+  assert.equal(groupRanking.liveSubmissionAuthorized, false);
+}
+
 // Candidates created or materially changed by a mechanics hypothesis
 // are outputs of a conditional world, not observed live legal actions. Keep
 // current-viewer provider provenance while explicitly marking their inferred
