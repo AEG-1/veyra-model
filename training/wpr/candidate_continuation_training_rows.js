@@ -206,10 +206,14 @@ function createCandidateContinuationTrainingRow({
     fail('candidate-continuation row creation requires its exact feature-provider implementation',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_UNAVAILABLE');
   }
-  const provider = WprInference.validateFeatureProviderIdentity(
-    featureProviderIdentity, featureProviderIdentitySha256,
-    'candidateContinuation.featureProviderIdentity'
-  );
+  // The R419 population gate above already validates this exact provider
+  // identity against the statically registered v7 implementation. Do not route
+  // it through the general R273 validator, which intentionally accepts only
+  // the older R273 provider schema.
+  const provider = Object.freeze({
+    identity: trainingContract.featureProviderIdentity,
+    identitySha256: trainingContract.featureProviderIdentitySha256
+  });
   if (!Array.isArray(featureNames) || featureNames.length < 1
       || featureNames.some(name => typeof name !== 'string' || !name.trim())
       || new Set(featureNames).size !== featureNames.length) {

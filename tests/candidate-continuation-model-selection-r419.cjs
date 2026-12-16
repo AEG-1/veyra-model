@@ -25,6 +25,7 @@ if (typeof global.__require !== 'function') {
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 const ContinuationFeatures = require('../src/strategy/candidate_continuation_feature_provider.js');
+const WprInference = global.__require('src/strategy/wpr_model_inference.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
 const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
@@ -50,6 +51,21 @@ const registeredContinuationIdentity =
 assert.equal(registeredContinuationIdentity.configSha256, registeredContinuationProvider.configSha256,
   'registered config digest must match provider-authored identity');
 assert.equal(SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider('not-registered'), null);
+
+// Candidate-continuation row admission reuses the WPR subsystem's safe data
+// snapshot and finite-vector primitives. Keep these utilities available as
+// maintained exports rather than relying on inaccessible module internals.
+assert.equal(typeof WprInference.immutableSnapshot, 'function');
+assert.equal(typeof WprInference.finiteVector, 'function');
+const candidateContinuationSnapshot = WprInference.immutableSnapshot({
+  features: { signal: 0 },
+  source: ['same-process']
+});
+assert.ok(Object.isFrozen(candidateContinuationSnapshot));
+assert.ok(Object.isFrozen(candidateContinuationSnapshot.features));
+assert.deepEqual(WprInference.finiteVector({ signal: 0 }, ['signal']), [0]);
+assert.throws(() => WprInference.finiteVector({ signal: NaN }, ['signal']),
+  error => error?.code === 'WPR_RUNTIME_FEATURE_INVALID');
 
 // Exercise the real candidate-continuation row-admission contract against a
 // full-identity R419 v2 source population. This catches both dangling runner
