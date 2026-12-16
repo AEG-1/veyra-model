@@ -1513,6 +1513,8 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
       skillDispositionCount: Array.isArray(dispositions) ? dispositions.length : null,
       duplicateDispositionNames,
       missingInventoryDispositions,
+      unrecognizedRuntimeSkillNames: Array.isArray(runtimeInventory.unrecognizedSkillNames)
+        ? runtimeInventory.unrecognizedSkillNames.map(String) : [],
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
       partialCandidateSkillNames,
@@ -2218,8 +2220,30 @@ async function runGameClientEngineTurn({
             };
           }
         } else {
-          decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
-            liveHypothesisEvidence: liveEventSummary };
+          const preserveBaselineDiagnostic = recommendation.status
+            === 'baseline_diagnostic_only_unmodeled_mechanics';
+          if (preserveBaselineDiagnostic && chosen != null) {
+            decision = {
+              ...decision,
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          } else {
+            chosen = null;
+            decision = {
+              ...decision,
+              chosenAction: null,
+              chosenScore: null,
+              selectionStatus: 'abstain_unresolved_action_outcomes',
+              selectionBlockers: [{
+                code: 'LIVE_HYPOTHESIS_WORLD_CANDIDATE_SELECTION_WITHHELD',
+                reason: recommendation.status
+              }],
+              chosenDecisionBasis: 'per_world_candidate_union_withheld',
+              liveHypothesisAnalysis: rankedAnalysis,
+              liveHypothesisEvidence: liveEventSummary
+            };
+          }
         }
       } else {
         liveHypothesisAnalysisStatus = {
