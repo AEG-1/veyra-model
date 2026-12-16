@@ -14,6 +14,7 @@ const { buildPublicStateValueObservation, terminalWinProbability, validateObserv
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const ModelInference = __require("src/strategy/model_inference.js");
+const WprInference = __require("src/strategy/wpr_model_inference.js");
 const { predictActionValue } = ModelInference;
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { sha256Hex } = __require("src/core/sha256.js");
@@ -3696,6 +3697,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
 function bindStrategicStateWprEvaluation({
   stateWprEvaluation, multiWorldEvaluation, decisionPointIdentity, multiWorldResult
 }) {
+  WprInference.assertTrustedWprBeliefProjectionResult(stateWprEvaluation);
   const label = 'stateWprEvaluation';
   strategicExactKeys(stateWprEvaluation, [
     'schema', 'status', 'decisionPointIdentity', 'ownPolicyIdentity',
@@ -4244,6 +4246,8 @@ function chooseStrategicMove({
   actionFeatureProvider = null,
   multiWorldEvaluation = null,
   stateWprEvaluation = null,
+  stateWprEvaluatorSession = null,
+  stateWprFeatureProjection = null,
   candidateSetBindingEnvelopes: suppliedCandidateSetBindingEnvelopes = null,
   candidateContinuationWprEvaluator = null
 }) {
@@ -4306,10 +4310,23 @@ function chooseStrategicMove({
   if (multiWorldEvaluation != null && (scheduledSearchRequested || replyActorIds.length)) {
     throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
   }
+  const stateWprSessionRequested = stateWprEvaluatorSession != null || stateWprFeatureProjection != null;
+  if ((stateWprEvaluatorSession == null) !== (stateWprFeatureProjection == null)) {
+    throw new TypeError('stateWprEvaluatorSession and stateWprFeatureProjection must be supplied together');
+  }
+  if (stateWprSessionRequested && stateWprEvaluation != null) {
+    throw new TypeError('supply either a trusted stateWprEvaluatorSession + projection or one stateWprEvaluation, not both');
+  }
+  if (stateWprSessionRequested && multiWorldEvaluation == null) {
+    throw new TypeError('trusted state WPR evaluation requires the matching multiWorldEvaluation');
+  }
+  if (stateWprEvaluatorSession != null) {
+    WprInference.assertTrustedWprBeliefProjectionEvaluatorSession(stateWprEvaluatorSession);
+  }
   if (stateWprEvaluation != null && multiWorldEvaluation == null) {
     throw new TypeError('stateWprEvaluation requires the matching multiWorldEvaluation');
   }
-  if (stateWprEvaluation != null && outcomeEvaluator != null) {
+  if ((stateWprEvaluation != null || stateWprSessionRequested) && outcomeEvaluator != null) {
     throw new TypeError('supply the aligned multi-world stateWprEvaluation or a single root outcomeEvaluator, not both');
   }
   if (multiWorldEvaluation != null && unresolvedOutcomeActions.length) {
@@ -4377,8 +4394,15 @@ function chooseStrategicMove({
       candidateContinuationWprEvaluator
     });
   }
-  const stateWprResult = stateWprEvaluation == null ? null : bindStrategicStateWprEvaluation({
-    stateWprEvaluation,
+  if (stateWprEvaluatorSession != null
+      && (!multiWorldResult || multiWorldResult.summary?.gridComplete !== true)) {
+    throw new TypeError('trusted WPR inference requires a complete Strategic Move world-policy rollout grid');
+  }
+  const resolvedStateWprEvaluation = stateWprEvaluatorSession == null
+    ? stateWprEvaluation
+    : stateWprEvaluatorSession.evaluate(stateWprFeatureProjection);
+  const stateWprResult = resolvedStateWprEvaluation == null ? null : bindStrategicStateWprEvaluation({
+    stateWprEvaluation: resolvedStateWprEvaluation,
     multiWorldEvaluation,
     decisionPointIdentity: multiWorldDecisionPointIdentity,
     multiWorldResult

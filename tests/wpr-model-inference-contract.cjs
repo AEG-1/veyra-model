@@ -2607,6 +2607,12 @@ const scaleSession = inference.createWprBeliefProjectionEvaluator({
   maxWorldPolicyCells: 256
 });
 const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparationStart) / 1e6;
+assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession(scaleSession), true,
+  'only the exact maintained evaluator session receives its same-realm trust capability');
+assert.equal(inference.isTrustedWprBeliefProjectionEvaluatorSession({ ...scaleSession }), false,
+  'a copied evaluator-shaped object does not inherit the private session capability');
+assert.throws(() => inference.assertTrustedWprBeliefProjectionEvaluatorSession({ ...scaleSession }),
+  error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATOR_SESSION_REQUIRED');
 const coldCallStart = process.hrtime.bigint();
 const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
 const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
@@ -2616,6 +2622,14 @@ assert.equal(featureProviderInvocationCount - sessionProviderCallsBefore, scaleW
   'the prepared session extracts and vectorizes one feature projection per world, not once per policy cell');
 assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
   'prepared-session predictions must exactly match one-shot population-bound evaluation');
+assert.equal(inference.isTrustedWprBeliefProjectionResult(sessionParityResult), true,
+  'a projection result is trusted only when emitted by the maintained model-bound session');
+assert.equal(inference.isTrustedWprBeliefProjectionResult(coldCallResult), true,
+  'the one-shot maintained entrypoint delegates through the same trusted session path');
+assert.equal(inference.isTrustedWprBeliefProjectionResult({ ...sessionParityResult }), false,
+  'a spread/JSON-style copy of the prediction grid cannot retain its private trust capability');
+assert.throws(() => inference.assertTrustedWprBeliefProjectionResult({ ...sessionParityResult }),
+  error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED');
 
 const scaleBaselineEvaluators = scaleWorkload.modelBundles.map((bundle, index) => {
   const domain = scaleBoundModels[index].domain;

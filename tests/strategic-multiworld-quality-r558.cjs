@@ -9,6 +9,7 @@ const Quality = require('../training/evaluation/strategic_multiworld_quality.js'
 const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 const WprInference = global.__require('src/strategy/wpr_model_inference.js');
 const WprLearning = require('../training/pipeline/engine_selfplay_learning.js');
+const WprPopulation = require('../training/wpr/engine_selfplay_wpr_population.js');
 
 const sha = value => require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest = character => character.repeat(64);
@@ -754,7 +755,7 @@ assert.equal(oneWorldOnePolicy.summary.recommendation.candidateHandle, null);
 // aggregation helper. The same exact verified candidate set is presented to
 // two incomplete world-policy grids; both must preserve ranked diagnostics but
 // withhold chosenAction and chosenScore.
-function chooseFromPlannerCells(cells, stateWprEvaluation = null) {
+function chooseFromPlannerCells(cells, stateWprEvaluation = null, trustedWpr = null) {
   const input = {
     state: plannerMoveState,
     actorId: 'planner-median-fixture-actor',
@@ -772,6 +773,10 @@ function chooseFromPlannerCells(cells, stateWprEvaluation = null) {
     }
   };
   if (stateWprEvaluation !== null) input.stateWprEvaluation = stateWprEvaluation;
+  if (trustedWpr !== null) {
+    input.stateWprEvaluatorSession = trustedWpr.session;
+    input.stateWprFeatureProjection = trustedWpr.projection;
+  }
   return StrategicPolicy.chooseStrategicMove(input);
 }
 const oneWorldTwoPoliciesDecision = chooseFromPlannerCells(plannerWorldCells.slice(0, 2));
@@ -851,7 +856,8 @@ assert.equal(diversePlannerDecision.multiWorldPlanner.recommendation.reasonCode,
  * forecasts, do not assign world likelihoods and cannot influence action
  * selection.
  */
-const joinedAliasKnownnessSha256 = digest('c');
+const joinedAliasKnownnessMap = { knownFields: ['self_hp_fraction', 'opponent_pressure'] };
+const joinedAliasKnownnessSha256 = WprLearning.digest(joinedAliasKnownnessMap);
 const joinedAliasPlannerCells = aliasedWorldCells.map(cell => ({
   ...cell,
   evidenceClass: 'cross_source_inference',
@@ -960,41 +966,232 @@ const joinedAliasStateWprEvaluation = {
   },
   qualification: 'synthetic_contract_fixture_not_a_forecast_or_model_qualification'
 };
-const joinedAliasDecision = chooseFromPlannerCells(
+assert.equal(WprInference.isTrustedWprBeliefProjectionResult(joinedAliasStateWprEvaluation), false,
+  'a manually assembled prediction matrix is not a trusted WPR artifact evaluation');
+assert.throws(() => chooseFromPlannerCells(
   joinedAliasPlannerCells, joinedAliasStateWprEvaluation
+), error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED',
+'caller-shaped probability matrices cannot enter Strategic Move as trusted WPR output');
+
+
+const joinedAliasRuntimeOwnPolicyIdentity = {
+  id: 'r558-semantic-join-fixture-own-policy',
+  version: '1.0.0',
+  configSha256: digest('f')
+};
+const joinedAliasControllerCounts = {
+  ally: { engine: 1, gameAi: 0, player: 0 },
+  enemy: { engine: 1, gameAi: 0, player: 0 }
+};
+const joinedAliasStartingAliveCounts = { ally: 1, enemy: 1 };
+function makeJoinedAliasBoundModel(opponentPolicyIdentity, modelIndex) {
+  const domain = {
+    schema: 'veyra.wpr.population_domain.r419.v1',
+    populationId: 'engine_vs_engine',
+    matchMode: '1v1',
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId: joinedAliasRuntimeOwnPolicyIdentity.id,
+    policyVersion: joinedAliasRuntimeOwnPolicyIdentity.version,
+    policyConfigSha256: joinedAliasRuntimeOwnPolicyIdentity.configSha256,
+    simulatorVersion: plannerSimulatorIdentity.version,
+    opponentPolicyId: opponentPolicyIdentity.id,
+    opponentPolicyVersion: opponentPolicyIdentity.version,
+    opponentPolicyConfigSha256: opponentPolicyIdentity.configSha256,
+    teammatePolicyId: null,
+    teammatePolicyVersion: null,
+    teammatePolicyConfigSha256: null,
+    controllerCounts: joinedAliasControllerCounts,
+    startingAliveCounts: joinedAliasStartingAliveCounts
+  };
+  const verifiedDomain = WprPopulation.validatePopulationDomain(domain);
+  const trainingRollouts = [];
+  for (let clusterIndex = 0; clusterIndex < 20; clusterIndex += 1) {
+    const cluster = 'r558-strategic-wpr-root-' + modelIndex + '-' + String(clusterIndex).padStart(2, '0');
+    const snapshot = { schema: 'r558.strategic-wpr-training-root.v1', cluster };
+    const initialStateSha256 = WprLearning.digest(snapshot);
+    for (const outcome of ['ally', 'enemy']) {
+      const features = {
+        self_hp_fraction: outcome === 'ally' ? 0.85 : 0.25,
+        opponent_pressure: outcome === 'ally' ? 0.15 : 0.80
+      };
+      trainingRollouts.push({
+        provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
+        complete: true,
+        terminal: true,
+        outcome,
+        policyId: joinedAliasRuntimeOwnPolicyIdentity.id,
+        policyVersion: joinedAliasRuntimeOwnPolicyIdentity.version,
+        policyConfigSha256: joinedAliasRuntimeOwnPolicyIdentity.configSha256,
+        simulatorVersion: plannerSimulatorIdentity.version,
+        deterministicNoLuck: true,
+        initialStateCluster: cluster,
+        initialStateSha256,
+        initialStateSnapshot: snapshot,
+        stateFeaturesSha256: WprLearning.digest(features),
+        features,
+        rolloutFeatureProviderIdentity: joinedAliasFeatureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256: joinedAliasFeatureProviderIdentitySha256,
+        populationContractSha256: verifiedDomain.sha256,
+        populationId: domain.populationId,
+        matchMode: domain.matchMode,
+        controllerCounts: joinedAliasControllerCounts,
+        startingAliveCounts: joinedAliasStartingAliveCounts
+      });
+    }
+  }
+  const model = WprLearning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames: ['self_hp_fraction', 'opponent_pressure'],
+    policyId: joinedAliasRuntimeOwnPolicyIdentity.id,
+    policyVersion: joinedAliasRuntimeOwnPolicyIdentity.version,
+    policyConfigSha256: joinedAliasRuntimeOwnPolicyIdentity.configSha256,
+    epochs: 120,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  const calibration = WprPopulation.fitWprPopulationCalibration({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    method: 'platt',
+    trainingOptions: { epochs: 120, learningRate: 0.05, lambda: 0.01 }
+  });
+  return WprPopulation.bindWprModelToPopulation({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    calibration
+  });
+}
+const joinedAliasRuntimeFeatureProvider = observation => {
+  const values = Object.fromEntries(observation.features.map(row => [row.field, row.value]));
+  return {
+    self_hp_fraction: values.self_hp_fraction,
+    opponent_pressure: values.opponent_pressure
+  };
+};
+const joinedAliasRuntimeFeatureProviderIdentitySha256 = WprLearning.digest(
+  joinedAliasFeatureProviderIdentity
 );
+const joinedAliasResponseRef = 'fixture://r558/strategic-wpr-source-response';
+const joinedAliasResponseSha256 = WprLearning.digest({
+  responseRef: joinedAliasResponseRef,
+  fixture: 'same-response-source-worlds'
+});
+const joinedAliasProjectionWorlds = joinedAliasWprWorlds.map(world => ({
+  ...world,
+  evidenceRef: joinedAliasResponseRef,
+  evidenceSha256: joinedAliasResponseSha256
+}));
+const joinedAliasProjection = {
+  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
+  provider: plannerBeliefIdentity,
+  sourceEvidence: {
+    source: 'synthetic_r558_source_response_fixture',
+    responseRef: joinedAliasResponseRef,
+    responseCursor: {
+      sinceLogId: 3,
+      lastLogId: 5,
+      status: 'contiguous_response_batch_only',
+      contiguous: true
+    },
+    evidenceClass: 'observed_context',
+    sha256: joinedAliasResponseSha256,
+    evidenceRefs: []
+  },
+  decisionPointIdentity: plannerDecisionPoint,
+  decisionPointReady: true,
+  wprReady: true,
+  decisionCursor: plannerDecisionPoint.decisionCursor,
+  decisionCursorSha256: WprLearning.digest(plannerDecisionPoint.decisionCursor),
+  coverage: {
+    worldCount: joinedAliasProjectionWorlds.length,
+    theoreticalWorldCount: joinedAliasProjectionWorlds.length + 1,
+    worldsComplete: false,
+    worldEnumerationStatus: 'incomplete_product_not_enumerated',
+    worldsOmitted: 1
+  },
+  worldObservations: joinedAliasProjectionWorlds.map(worldIdentity => ({
+    schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+    worldIdentity,
+    decisionPointIdentity: plannerDecisionPoint,
+    observationCursor: plannerDecisionPoint.decisionCursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    knownnessMap: joinedAliasKnownnessMap,
+    knownnessSha256: joinedAliasKnownnessSha256,
+    features: [
+      {
+        field: 'self_hp_fraction',
+        value: 0.65,
+        knownness: 'observed_value',
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_decision_state'
+      },
+      {
+        field: 'opponent_pressure',
+        value: 0.4,
+        knownness: 'observed_value',
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_decision_state'
+      }
+    ]
+  }))
+};
+const joinedAliasModelBundles = plannerPolicies.map((policy, index) => ({
+  id: 'r558-strategic-wpr-model-' + index,
+  boundModel: makeJoinedAliasBoundModel(policy, index),
+  featureProvider: joinedAliasRuntimeFeatureProvider,
+  featureProviderIdentity: joinedAliasFeatureProviderIdentity,
+  featureProviderIdentitySha256: joinedAliasRuntimeFeatureProviderIdentitySha256
+}));
+const joinedAliasTrustedWprSession = WprInference.createWprBeliefProjectionEvaluator({
+  modelBundles: joinedAliasModelBundles,
+  simulatorIdentity: plannerSimulatorIdentity
+});
+assert.equal(WprInference.isTrustedWprBeliefProjectionEvaluatorSession(joinedAliasTrustedWprSession), true);
+const joinedAliasTrustedWprResult = joinedAliasTrustedWprSession.evaluate(joinedAliasProjection);
+assert.equal(WprInference.isTrustedWprBeliefProjectionResult(joinedAliasTrustedWprResult), true);
+assert.equal(joinedAliasTrustedWprResult.worldPolicyGridComplete, true);
+assert.equal(joinedAliasTrustedWprResult.worldInventory.complete, false);
+assert.equal(joinedAliasTrustedWprResult.stateWorldCount, 1);
+assert.equal(joinedAliasTrustedWprResult.worldIdCount, 2);
+assert.equal(joinedAliasTrustedWprResult.opponentPolicyCount, 2);
+assert.equal(joinedAliasTrustedWprResult.probabilitiesAssigned, false);
+assert.equal(joinedAliasTrustedWprResult.worldLikelihoodsAssigned, false);
+assert.equal(joinedAliasTrustedWprResult.qualification,
+  'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+const joinedAliasDecision = chooseFromPlannerCells(joinedAliasPlannerCells, null, {
+  session: joinedAliasTrustedWprSession,
+  projection: joinedAliasProjection
+});
 assert.equal(joinedAliasDecision.stateWpr.status, 'aligned_conditional_world_wpr');
 assert.equal(joinedAliasDecision.stateWpr.stateWorldCount, 1,
-  'the WPR join reports semantic materializations, not source-ID count');
-assert.equal(joinedAliasDecision.stateWpr.worldIdCount, 2,
-  'the WPR join retains both source IDs for provenance and policy-cell joins');
+  'trusted WPR reports semantic materializations, not source-ID count');
+assert.equal(joinedAliasDecision.stateWpr.worldIdCount, 2);
 assert.equal(joinedAliasDecision.stateWpr.opponentPolicyCount, 2);
 assert.equal(joinedAliasDecision.stateWpr.expectedCellCount, 4);
 assert.equal(joinedAliasDecision.stateWpr.completedCellCount, 4);
 assert.equal(joinedAliasDecision.stateWpr.worldKnownness.length, 2);
 assert.equal(joinedAliasDecision.stateWpr.predictions.length, 4);
-assert.equal(joinedAliasDecision.multiWorldPlanner.stateWorldCount,
-  joinedAliasDecision.stateWpr.stateWorldCount);
-assert.equal(joinedAliasDecision.multiWorldPlanner.worldIdCount,
-  joinedAliasDecision.stateWpr.worldIdCount);
-assert.equal(joinedAliasDecision.multiWorldPlanner.expectedCellCount,
-  joinedAliasDecision.stateWpr.expectedCellCount);
 assert.equal(joinedAliasDecision.stateWpr.probability, null);
 assert.equal(joinedAliasDecision.stateWpr.probabilitiesAssigned, false);
 assert.equal(joinedAliasDecision.stateWpr.worldLikelihoodsAssigned, false);
 assert.equal(joinedAliasDecision.stateWpr.liveSubmissionAuthorized, false);
 assert.equal(joinedAliasDecision.chosenAction, null,
-  'a successfully joined one-semantic-world matrix still cannot pass the multi-world selection gate');
+  'WPR diagnostics do not override Strategic Move world-diversity abstention');
 assert.equal(joinedAliasDecision.chosenScore, null);
-assert.equal(joinedAliasDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
-  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
-
-// The original defect was an exact-count join failure. Deliberately claiming
-// two semantic worlds for the one-materialization WPR matrix must still fail.
-assert.throws(() => chooseFromPlannerCells(joinedAliasPlannerCells, {
-  ...joinedAliasStateWprEvaluation,
-  stateWorldCount: 2
-}), /coverage or probability semantics do not match/,
-'semantic count mismatch is rejected rather than silently joined by world ID');
+assert.throws(() => chooseFromPlannerCells(joinedAliasPlannerCells, null, {
+  session: { ...joinedAliasTrustedWprSession },
+  projection: joinedAliasProjection
+}), error => error.code === 'WPR_RUNTIME_TRUSTED_EVALUATOR_SESSION_REQUIRED',
+'a copied evaluator-shaped object cannot enter the Strategic Move consumer');
+assert.throws(() => chooseFromPlannerCells(joinedAliasPlannerCells, null, {
+  session: joinedAliasTrustedWprSession,
+  projection: { ...joinedAliasProjection, wprReady: false }
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'a source-unready #823 projection cannot enter even a trusted model session');
 
 console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');

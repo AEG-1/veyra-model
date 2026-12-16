@@ -42,6 +42,34 @@ const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 const MAX_WPR_SNAPSHOT_TOTAL_ENTRIES = 131072;
 const MAX_WPR_SNAPSHOT_DEPTH = 64;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
+// Same-realm capabilities distinguish results produced by the maintained
+// population-bound evaluator from caller-shaped matrices or JSON copies.
+const TRUSTED_WPR_BELIEF_PROJECTION_SESSIONS = new WeakSet();
+const TRUSTED_WPR_BELIEF_PROJECTION_RESULTS = new WeakSet();
+
+function isTrustedWprBeliefProjectionEvaluatorSession(value) {
+  return isRecord(value) && TRUSTED_WPR_BELIEF_PROJECTION_SESSIONS.has(value);
+}
+
+function isTrustedWprBeliefProjectionResult(value) {
+  return isRecord(value) && TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.has(value);
+}
+
+function assertTrustedWprBeliefProjectionEvaluatorSession(value) {
+  if (!isTrustedWprBeliefProjectionEvaluatorSession(value)) {
+    fail('Strategic Move requires a same-realm population-bound WPR evaluator session',
+      'WPR_RUNTIME_TRUSTED_EVALUATOR_SESSION_REQUIRED');
+  }
+  return value;
+}
+
+function assertTrustedWprBeliefProjectionResult(value) {
+  if (!isTrustedWprBeliefProjectionResult(value)) {
+    fail('Strategic Move requires the exact result emitted by a maintained population-bound WPR evaluator session',
+      'WPR_RUNTIME_TRUSTED_EVALUATION_REQUIRED');
+  }
+  return value;
+}
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -1975,7 +2003,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
   const worldInventoryComplete = coverage.worldsComplete === true
     && coverage.worldCount === coverage.theoreticalWorldCount
     && coverage.worldsOmitted === 0;
-  return Object.freeze({
+  const trustedResult = Object.freeze({
     ...matrix,
     worldPolicyGridComplete,
     beliefProviderIdentity,
@@ -2001,6 +2029,8 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     simulatorTrainingBinding: prepared.simulatorTrainingBinding,
     qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
   });
+  TRUSTED_WPR_BELIEF_PROJECTION_RESULTS.add(trustedResult);
+  return trustedResult;
 }
 
 
@@ -2010,7 +2040,7 @@ function createWprBeliefProjectionEvaluator({
   const prepared = prepareWprBeliefProjectionModels({
     modelBundles, simulatorIdentity, maxWorldPolicyCells
   });
-  return Object.freeze({
+  const session = Object.freeze({
     schema: 'veyra.wpr.population_bound_world_evaluator_session.r558.v1',
     modelBundleCount: prepared.bundles.length,
     simulatorIdentity: prepared.simulator,
@@ -2019,6 +2049,8 @@ function createWprBeliefProjectionEvaluator({
       return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared);
     }
   });
+  TRUSTED_WPR_BELIEF_PROJECTION_SESSIONS.add(session);
+  return session;
 }
 
 function evaluateWprBeliefProjection({
@@ -2225,6 +2257,10 @@ module.exports = Object.freeze({
   evaluateCandidateContinuation: evaluateCandidateContinuationReceipt,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
+  isTrustedWprBeliefProjectionEvaluatorSession,
+  isTrustedWprBeliefProjectionResult,
+  assertTrustedWprBeliefProjectionEvaluatorSession,
+  assertTrustedWprBeliefProjectionResult,
   evaluateWprConditionalWorldMatrix,
   evaluateWprBeliefProjection
 });
