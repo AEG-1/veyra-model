@@ -452,6 +452,50 @@ assert.equal(parser.reserve, false);
 assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json']),
   error => error.code === 'R495_ARGUMENT_INVALID');
 
+// Rebuilding R494 in the later R495 workflow must use the original training
+// source SHA, because that is the exact selectionRunnerCommit frozen by R494.
+// The host workflow's newer GITHUB_SHA must be restored after reconstruction.
+{
+  const original = process.env.GITHUB_SHA;
+  const trainingSourceCommit = 'fe825622b18b109b000a7f8c395f7c5c3d280547';
+  const selected = {
+    selectionRunnerCommit: trainingSourceCommit
+  };
+  const expected = { frozen: true };
+  let observed = null;
+  const stack = {
+    Selector: {
+      validateSelectionPlan(plan, training, lock, runtime) {
+        observed = {
+          sha: process.env.GITHUB_SHA,
+          plan,
+          training,
+          lock,
+          runtime
+        };
+        return expected;
+      }
+    }
+  };
+  try {
+    process.env.GITHUB_SHA = '2f5e784a5b5480ebff3fd4b2088252db0156ea8b';
+    assert.equal(Runner.validateFrozenSelectionPlan(
+      { sourceCommit: trainingSourceCommit }, {}, selected, stack
+    ), expected);
+    assert.equal(observed.sha, trainingSourceCommit,
+      'R494 selection-plan reconstruction must be stamped with its frozen runner source');
+    assert.equal(process.env.GITHUB_SHA, '2f5e784a5b5480ebff3fd4b2088252db0156ea8b',
+      'the host GITHUB_SHA must be restored after deterministic plan reconstruction');
+    assert.throws(() => Runner.validateFrozenSelectionPlan(
+      { sourceCommit: trainingSourceCommit }, {},
+      { selectionRunnerCommit: 'a'.repeat(40) }, stack
+    ), error => error.code === 'R495_SELECTION_RUNNER_SOURCE_MISMATCH');
+  } finally {
+    if (original === undefined) delete process.env.GITHUB_SHA;
+    else process.env.GITHUB_SHA = original;
+  }
+}
+
 const workflowSource = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/plan07-stage-d-calibration.yml'), 'utf8');
 assert.ok(workflowSource.includes('git archive "$TRAINING_SHA" | tar -x -C "$SOURCE_ROOT"'));
 assert.ok(workflowSource.includes('test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"'));
