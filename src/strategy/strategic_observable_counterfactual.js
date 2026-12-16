@@ -14,7 +14,8 @@ const {
   counterfactualActionExecutionKey,
   hashJson,
   runCounterfactualActionComparison,
-  validateActionSet
+  validateActionSet,
+  applyR267ScenarioEngineTransitions
 } = __require("src/strategy/strategic_counterfactual_runner.js");
 
 function requireText(value, label) {
@@ -61,6 +62,7 @@ function validateHiddenStateSet(hiddenStateSet) {
 
 
 const HYPOTHESIS_SCENARIO_SCHEMA = 'veyra.research.mechanics_hypothesis_scenario_set.r267.v1';
+const R267_SCENARIO_ENGINE_TRANSITION_SCHEMA = 'veyra.r267.scenario_engine_transition.v1';
 const HYPOTHESIS_EVIDENCE_CLASSES = new Set([
   'observed_context',
   'cross_source_inference',
@@ -74,6 +76,136 @@ const FORBIDDEN_HYPOTHESIS_PATH_SEGMENTS = new Set([
 
 function hypothesisSlug(value) {
   return String(value).trim().replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 80);
+}
+
+function r267JudgmentSealApplierIdsFromBaseline(baselineScenario) {
+  if (!baselineScenario || !Array.isArray(baselineScenario.initialState)) {
+    throw new TypeError('scenario Engine transitions require a baseline initialState roster');
+  }
+  const read = (value, field, label, optional = false) => {
+    const arrayIndexOrLength = Array.isArray(value)
+      && (field === 'length' || /^(0|[1-9][0-9]*)$/.test(field));
+    if (!value || typeof value !== 'object'
+        || (Array.isArray(value) && !arrayIndexOrLength)) {
+      throw new TypeError(label + ' must be an object or a descriptor-addressable array index');
+    }
+    let descriptor;
+    try { descriptor = Object.getOwnPropertyDescriptor(value, field); }
+    catch (_) { throw new TypeError(label + '.' + field + ' descriptor is unreadable'); }
+    if (!descriptor) {
+      if (optional) return undefined;
+      throw new TypeError(label + '.' + field + ' must be an own data field');
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError(label + '.' + field + ' must be own data');
+    }
+    return descriptor.value;
+  };
+  const readArray = (value, field, label) => {
+    let isArray = false;
+    try { isArray = Array.isArray(value); }
+    catch (_) { throw new TypeError(label + ' must be a safely inspectable array'); }
+    if (!isArray) throw new TypeError(label + ' must be an array');
+    let descriptor;
+    try { descriptor = Object.getOwnPropertyDescriptor(value, String(field)); }
+    catch (_) { throw new TypeError(label + '[' + field + '] descriptor is unreadable'); }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || (String(field) !== 'length' && descriptor.enumerable !== true)) {
+      throw new TypeError(label + '[' + field + '] must be an own enumerable data element');
+    }
+    return descriptor.value;
+  };
+  const byId = new Map();
+  for (const [index, unit] of baselineScenario.initialState.entries()) {
+    const id = read(unit, 'id', 'baseline unit ' + index);
+    if (typeof id !== 'string' || !id.trim() || byId.has(id)) {
+      throw new TypeError('baseline roster must have unique string actor IDs for scenario Engine transitions');
+    }
+    byId.set(id, unit);
+  }
+  const applierIds = new Set();
+  for (const [unitIndex, unit] of baselineScenario.initialState.entries()) {
+    const effects = read(unit, 'effects', 'baseline unit ' + unitIndex, true);
+    if (effects == null) continue;
+    const length = readArray(effects, 'length', 'baseline source effects');
+    if (!Number.isSafeInteger(length) || length < 0) {
+      throw new TypeError('baseline source effects length must be a nonnegative safe integer');
+    }
+    for (let index = 0; index < length; index += 1) {
+      const effect = readArray(effects, String(index), 'baseline effect');
+      if (read(effect, 'source', 'baseline effect', true) !== 'Judgment Seal'
+          || read(effect, 'key', 'Judgment Seal effect', true) !== 'damage_taken') continue;
+      const applierId = read(effect, 'applierId', 'Judgment Seal effect', true);
+      const turns = read(effect, 'turns', 'Judgment Seal effect', true);
+      if (typeof applierId !== 'string' || !applierId.trim()
+          || !Number.isSafeInteger(turns) || turns < 1) {
+        throw new TypeError('Judgment Seal scenario transition requires an explicit applier and positive action clock');
+      }
+      const applier = byId.get(applierId);
+      if (!applier || read(applier, 'alive', 'Judgment Seal applier') !== true
+          || !Number.isFinite(read(applier, 'hp', 'Judgment Seal applier'))
+          || read(applier, 'hp', 'Judgment Seal applier') <= 0) {
+        throw new TypeError('Judgment Seal scenario transition requires a living same-roster applier');
+      }
+      applierIds.add(applierId);
+    }
+  }
+  if (!applierIds.size) throw new TypeError('Judgment Seal scenario transition requires an active source-owned effect');
+  return [...applierIds].sort();
+}
+
+function normalizeR267ScenarioEngineTransitions(transitions, {
+  groupId, optionId, assumption, evidenceClass, evidenceRefs, baselineScenario
+} = {}) {
+  if (transitions == null) return [];
+  if (!Array.isArray(transitions)) {
+    throw new TypeError('hypothesis engineTransitions must be an array when supplied');
+  }
+  if (transitions.length && evidenceClass !== 'simulator_assumption') {
+    throw new TypeError('scenario Engine transitions must remain explicitly labelled simulator_assumption');
+  }
+  const seen = new Set();
+  return transitions.map((row, index) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      throw new TypeError('scenario Engine transition ' + index + ' must be an object');
+    }
+    let descriptors;
+    try {
+      descriptors = Object.getOwnPropertyDescriptors(row);
+    } catch (_) {
+      throw new TypeError('scenario Engine transition ' + index + ' descriptors are unreadable');
+    }
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.length !== 3 || keys.some(key => typeof key !== 'string')
+        || !['mechanic', 'schema', 'transition'].every(key =>
+          Object.prototype.hasOwnProperty.call(descriptors, key)
+          && Object.prototype.hasOwnProperty.call(descriptors[key], 'value'))) {
+      throw new TypeError('scenario Engine transition ' + index + ' requires exactly three own data fields');
+    }
+    const schema = descriptors.schema.value;
+    const mechanic = descriptors.mechanic.value;
+    const transition = descriptors.transition.value;
+    if (schema !== R267_SCENARIO_ENGINE_TRANSITION_SCHEMA
+        || mechanic !== 'Judgment Seal'
+        || !['preserve_applier_action_clock_after_death', 'expire_on_applier_death'].includes(transition)) {
+      throw new TypeError('scenario Engine transition ' + index + ' uses an unsupported mechanic rule');
+    }
+    const applierIds = r267JudgmentSealApplierIdsFromBaseline(baselineScenario);
+    const key = mechanic + ':' + transition;
+    if (seen.has(key)) throw new TypeError('scenario Engine transition duplicates ' + key);
+    seen.add(key);
+    return {
+      schema,
+      mechanic,
+      transition,
+      applierIds,
+      hypothesisGroupId: groupId,
+      hypothesisOptionId: optionId,
+      assumption,
+      evidenceClass,
+      evidenceRefs: evidenceRefs.slice()
+    };
+  });
 }
 
 function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
@@ -242,6 +374,24 @@ function buildHypothesisCompletionSetR267({
         });
         continue;
       }
+      let engineTransitions;
+      try {
+        engineTransitions = normalizeR267ScenarioEngineTransitions(option?.engineTransitions, {
+          groupId,
+          optionId,
+          assumption,
+          evidenceClass,
+          evidenceRefs: evidenceRefs.map(ref => ref.trim()).sort(),
+          baselineScenario
+        });
+      } catch (error) {
+        rejectedOptions.push({
+          optionId,
+          disposition: 'not_modeled_invalid_engine_transition',
+          reason: String(error.message || error).slice(0, 220)
+        });
+        continue;
+      }
       optionIds.add(optionId);
       validOptions.push({
         id: optionId,
@@ -250,7 +400,8 @@ function buildHypothesisCompletionSetR267({
         evidenceRefs: evidenceRefs.map(ref => ref.trim()).sort(),
         confidenceBand: ['low', 'medium', 'high'].includes(option?.confidenceBand)
           ? option.confidenceBand : 'unrated',
-        patches
+        patches,
+        engineTransitions
       });
     }
     if (!validOptions.length) {
@@ -308,16 +459,21 @@ function buildHypothesisCompletionSetR267({
           evidenceClass: item.option.evidenceClass,
           evidenceRefs: item.option.evidenceRefs,
           confidenceBand: item.option.confidenceBand,
-          rationale: item.group.rationale
+          rationale: item.group.rationale,
+          engineTransitions: structuredClone(item.option.engineTransitions || [])
         });
       }
+      const scenarioEngineTransitions = trace.flatMap(row => row.engineTransitions || []);
       const suffix = trace.map(row => `${hypothesisSlug(row.groupId)}=${hypothesisSlug(row.optionId)}`).join('__')
         || 'baseline_observation_only';
+      const transitionSuffix = scenarioEngineTransitions.length
+        ? '__engine_' + hashJson(scenarioEngineTransitions).slice(0, 12) : '';
       scenario.sourceScenarioId = scenario.scenarioId;
-      scenario.scenarioId = `${scenario.scenarioId}::hypothesis::${suffix}`;
+      scenario.scenarioId = `${scenario.scenarioId}::hypothesis::${suffix}${transitionSuffix}`;
       scenario.syntheticOnly = baselineScenario.syntheticOnly === true;
       scenario.hypothesisOnly = true;
       scenario.hypothesisTrace = trace;
+      scenario.engineTransitions = scenarioEngineTransitions;
       scenarios.push(scenario);
     } catch (error) {
       rejectedCombinations.push({
@@ -659,7 +815,14 @@ function projectAndSortRootActions(scenario, legalActionsProvider, perspectiveSi
     branchId: `${scenario.scenarioId}:counterfactual:root-preflight`
   };
   const provided = legalActionsProvider(structuredClone(scenario.initialState), actorId, context);
-  const validated = validateActionSet(scenario.initialState, actorId, provided);
+  const afterActionScenarioTransition = scenario.engineTransitions?.length
+    ? (beforeRoster, afterRoster, triggerEventId) => applyR267ScenarioEngineTransitions({
+      scenario, beforeRoster, afterRoster, triggerEventId
+    })
+    : null;
+  const validated = validateActionSet(scenario.initialState, actorId, provided, {
+    afterActionScenarioTransition
+  });
   if (validated.some(action => action?.outcomeStatus === 'unresolved')) {
     const error = new Error('R267 branch comparison cannot simulate a legal action with unresolved outcome mechanics');
     error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';

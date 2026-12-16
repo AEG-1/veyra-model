@@ -3,7 +3,7 @@
   "id": "veyra-strategic-counterfactual-runner",
   "version": "r421_rampage_howl_captured_modifier_variants_v1",
   "sourceModuleId": "src/strategy/strategic_counterfactual_runner.js",
-  "sourceSha256": "a9d84a443b12a610ea41198e50328dd2d85a63c7cfd97131209372e2d770561a",
+  "sourceSha256": "db3c196fb3b083a4d7b2158e72b866befa1bd1f99b5b9191461e9910b44bbcce",
   "configurationSchema": "veyra.r173_simulator_engine_configuration.v1",
   "scope": "implementation_semantics_only"
 }

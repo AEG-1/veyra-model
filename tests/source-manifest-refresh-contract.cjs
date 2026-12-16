@@ -8,7 +8,8 @@ const path = require('node:path');
 const {
   parseArguments,
   refreshSourceManifests,
-  deriveCiRefreshOptions
+  deriveCiRefreshOptions,
+  refreshSourceManifestsFromInventory
 } = require('../scripts/refresh-source-manifests.js');
 
 function digest(value) {
@@ -157,6 +158,92 @@ try {
 
   // The separately packaged userscript browser entry is covered by the
   // userscript provenance manifest, not the Engine/headless module inventory.
+
+// The R173 runtime simulator identity must follow the exact registered source
+// bytes. Both the explicit refresh path and the CI inventory refresh path use
+// this one generator, so a simulator edit cannot leave training receipts with
+// a stale implementation digest.
+{
+  const simulatorRoot = path.join(root, 'r173-simulator-identity');
+  for (const directory of ['build', 'data', 'src']) {
+    fs.mkdirSync(path.join(simulatorRoot, directory), { recursive: true });
+  }
+  const moduleId = 'src/strategy/strategic_counterfactual_runner.js';
+  const manifestId = 'data/r173_simulator_identity.json';
+  const initialRunner = `const SIMULATION_VERSION = 'r421_test_fixture_v1';\nmodule.exports = "initial";\n`;
+  const refreshedRunner = `const SIMULATION_VERSION = 'r422_test_fixture_v2';\nmodule.exports = "updated";\n`;
+  const ciRunner = `const SIMULATION_VERSION = 'r423_test_fixture_ci_v3';\nmodule.exports = "ci-updated";\n`;
+  const writeRunner = value => {
+    const sourcePath = path.join(simulatorRoot, moduleId);
+    fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+    fs.writeFileSync(sourcePath, value);
+  };
+  const identity = {
+    schema: 'veyra.r173_simulator_identity_manifest.v1',
+    id: 'veyra-strategic-counterfactual-runner',
+    version: 'r421_test_fixture_v1',
+    sourceModuleId: moduleId,
+    sourceSha256: digest('stale source identity'),
+    configurationSchema: 'veyra.r173_simulator_engine_configuration.v1',
+    scope: 'implementation_semantics_only'
+  };
+  writeRunner(initialRunner);
+  fs.writeFileSync(path.join(simulatorRoot, manifestId), JSON.stringify(identity, null, 2) + '\n');
+  const manifestRow = {
+    id: manifestId,
+    oldId: null,
+    type: 'json',
+    bytes: Buffer.byteLength(JSON.stringify(identity, null, 2) + '\n'),
+    sha256: digest(JSON.stringify(identity, null, 2) + '\n')
+  };
+  const runnerRow = {
+    id: moduleId,
+    oldId: null,
+    type: 'js',
+    bytes: Buffer.byteLength(initialRunner),
+    sha256: digest(initialRunner)
+  };
+  fs.writeFileSync(path.join(simulatorRoot, 'build/module-registry.json'), JSON.stringify({
+    schema: 'test.module.registry.v1',
+    modules: [manifestRow, runnerRow]
+  }, null, 2) + '\n');
+  fs.writeFileSync(path.join(simulatorRoot, 'SHA256SUMS_SOURCE.txt'),
+    [manifestRow, runnerRow].map(row => row.sha256 + '  ' + row.id).join('\n') + '\n');
+
+  const inventory = {
+    schema: 'veyra.engine.module_path_inventory.v1',
+    modules: [
+      { id: manifestId, oldId: null, type: 'json' },
+      { id: moduleId, oldId: null, type: 'js' }
+    ]
+  };
+  writeRunner(refreshedRunner);
+  refreshSourceManifests(simulatorRoot);
+  let refreshedIdentity = JSON.parse(fs.readFileSync(path.join(simulatorRoot, manifestId), 'utf8'));
+  let refreshedRegistry = JSON.parse(fs.readFileSync(path.join(simulatorRoot, 'build/module-registry.json'), 'utf8'));
+  assert.equal(refreshedIdentity.sourceSha256, digest(refreshedRunner),
+    'explicit source refresh updates the R173 simulator source identity');
+  assert.equal(refreshedIdentity.version, 'r422_test_fixture_v2',
+    'explicit source refresh updates the R173 semantic simulator version');
+  assert.equal(refreshedRegistry.modules.find(row => row.id === moduleId).sha256, digest(refreshedRunner));
+  assert.equal(refreshedRegistry.modules.find(row => row.id === manifestId).sha256,
+    digest(fs.readFileSync(path.join(simulatorRoot, manifestId))),
+    'the manifest module digest is calculated after its simulator identity has been refreshed');
+
+  writeRunner(ciRunner);
+  refreshSourceManifestsFromInventory(simulatorRoot, inventory);
+  refreshedIdentity = JSON.parse(fs.readFileSync(path.join(simulatorRoot, manifestId), 'utf8'));
+  refreshedRegistry = JSON.parse(fs.readFileSync(path.join(simulatorRoot, 'build/module-registry.json'), 'utf8'));
+  assert.equal(refreshedIdentity.sourceSha256, digest(ciRunner),
+    'CI inventory refresh updates the R173 simulator source identity');
+  assert.equal(refreshedIdentity.version, 'r423_test_fixture_ci_v3',
+    'CI inventory refresh updates the R173 semantic simulator version');
+  assert.equal(refreshedRegistry.modules.find(row => row.id === moduleId).sha256, digest(ciRunner));
+  assert.equal(refreshedRegistry.modules.find(row => row.id === manifestId).sha256,
+    digest(fs.readFileSync(path.join(simulatorRoot, manifestId))),
+    'CI refresh records the final manifest bytes after the identity update');
+}
+
   const browserEntryDiff = ['M', 'src/userscript/entry.js'].join(String.fromCharCode(9));
   assert.equal(validateModuleInventoryDiff(browserEntryDiff,
     require('../scripts/refresh-source-manifests.js').readModulePathInventory(root)), true,

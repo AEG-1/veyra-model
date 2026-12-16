@@ -31,6 +31,8 @@ const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
 
 const SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v1';
+const R267_SCENARIO_ENGINE_TRANSITION_SCHEMA = 'veyra.r267.scenario_engine_transition.v1';
+const R267_PRESERVED_JUDGMENT_SEAL_OWNERS_BY_ROSTER = new WeakMap();
 const ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION = 'r273_action_terminal_receipt_v2';
 const SIDES = new Set(['ally', 'enemy']);
 const STATUS_COUNTER_FIELDS = ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'];
@@ -259,7 +261,12 @@ function validateRosterEffectOwnership(roster) {
       const applier = byId.get(String(effect.applierId));
       if (!applier) throw new TypeError(`timed effect ${effect.source} references missing applier ${effect.applierId}`);
       if (!applier.alive && String(unit.id) !== String(applier.id)) {
-        throw new TypeError(`timed effect ${effect.source} remains on another unit after its applier is defeated; owner-expiry is unresolved`);
+        const retainedByExplicitScenario = effect.source === 'Judgment Seal'
+          && effect.key === 'damage_taken'
+          && R267_PRESERVED_JUDGMENT_SEAL_OWNERS_BY_ROSTER.get(roster)?.has(String(applier.id));
+        if (!retainedByExplicitScenario) {
+          throw new TypeError(`timed effect ${effect.source} remains on another unit after its applier is defeated; owner-expiry is unresolved`);
+        }
       }
       if (!classesForSkill(effect.source).includes(applier.class)) {
         throw new TypeError(`timed effect ${effect.source} is not catalogued for applier class ${applier.class}`);
@@ -823,7 +830,12 @@ function validateBloodFrenzyRetaliationOutcome(action, label = action.actionId |
   return true;
 }
 
-function validateActionPreview(roster, action, label = action.actionId || action.skill) {
+function validateActionPreview(roster, action, label = action.actionId || action.skill,
+  { afterActionScenarioTransition = null } = {}) {
+  if (afterActionScenarioTransition != null
+      && typeof afterActionScenarioTransition !== 'function') {
+    throw new TypeError('afterActionScenarioTransition must be a function or null');
+  }
   const actor = findUnit(roster, action.actorId);
   const target = findUnit(roster, action.targetId);
   if (actor.slotVacant === true || target.slotVacant === true) {
@@ -974,6 +986,16 @@ function validateActionPreview(roster, action, label = action.actionId || action
   });
   if (preview.result?.uncertainty?.length) {
     throw new Error(`${skillName} has unresolved deterministic uncertainty: ${preview.result.uncertainty.join(', ')}`);
+  }
+  if (afterActionScenarioTransition) {
+    const transitionEvents = afterActionScenarioTransition(
+      roster,
+      preview.afterState.combatants,
+      `preflight:${label}`
+    );
+    if (!Array.isArray(transitionEvents)) {
+      throw new TypeError('afterActionScenarioTransition must return an event array');
+    }
   }
   validateInitialRoster(preview.afterState.combatants);
   return { preview, tokenTransition };
@@ -1237,6 +1259,156 @@ function validateInitialRoster(roster) {
   return roster;
 }
 
+function readR267OwnData(value, field, label, optional = false) {
+  const arrayIndexOrLength = Array.isArray(value)
+    && (field === 'length' || /^(0|[1-9][0-9]*)$/.test(field));
+  if (!value || typeof value !== 'object'
+      || (Array.isArray(value) && !arrayIndexOrLength)) {
+    throw new TypeError(`${label} must be an object or a descriptor-addressable array index`);
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(value, field);
+  } catch (_) {
+    throw new TypeError(`${label}.${field} descriptor is unreadable`);
+  }
+  if (!descriptor) {
+    if (optional) return undefined;
+    throw new TypeError(`${label}.${field} must be an own data property`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw new TypeError(`${label}.${field} must not be accessor-backed`);
+  }
+  return descriptor.value;
+}
+
+function readR267ArrayOwnData(value, field, label) {
+  let isArray = false;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_) {
+    throw new TypeError(`${label} must be a safely inspectable array`);
+  }
+  if (!isArray) throw new TypeError(`${label} must be an array`);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(value, String(field));
+  } catch (_) {
+    throw new TypeError(`${label}[${field}] descriptor is unreadable`);
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || (String(field) !== 'length' && descriptor.enumerable !== true)) {
+    throw new TypeError(`${label}[${field}] must be an own enumerable data element`);
+  }
+  return descriptor.value;
+}
+
+function validateR267ScenarioEngineTransitions(scenario, scenarioIndex) {
+  const transitions = readR267OwnData(scenario, 'engineTransitions',
+    `scenarios[${scenarioIndex}]`, true);
+  if (transitions == null) return [];
+  if (!Array.isArray(transitions)) {
+    throw new TypeError(`scenarios[${scenarioIndex}].engineTransitions must be an array`);
+  }
+  if (transitions.length && scenario.hypothesisOnly !== true) {
+    throw new TypeError(`scenarios[${scenarioIndex}] Engine transitions require a hypothesis-only scenario`);
+  }
+  const traceRows = Array.isArray(scenario.hypothesisTrace) ? scenario.hypothesisTrace : [];
+  const seen = new Set();
+  for (const [transitionIndex, row] of transitions.entries()) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      throw new TypeError(`scenarios[${scenarioIndex}].engineTransitions[${transitionIndex}] must be an object`);
+    }
+    let descriptors;
+    try {
+      descriptors = Object.getOwnPropertyDescriptors(row);
+    } catch (_) {
+      throw new TypeError(`scenarios[${scenarioIndex}] Engine transition descriptors are unreadable`);
+    }
+    const expectedKeys = [
+      'applierIds', 'assumption', 'evidenceClass', 'evidenceRefs', 'hypothesisGroupId',
+      'hypothesisOptionId', 'mechanic', 'schema', 'transition'
+    ];
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.length !== expectedKeys.length || keys.some(key => typeof key !== 'string')
+        || expectedKeys.some(key => !Object.prototype.hasOwnProperty.call(descriptors, key)
+          || !Object.prototype.hasOwnProperty.call(descriptors[key], 'value'))) {
+      throw new TypeError(`scenarios[${scenarioIndex}] Engine transition requires the exact own-data contract`);
+    }
+    const values = Object.fromEntries(expectedKeys.map(key => [key, descriptors[key].value]));
+    if (values.schema !== R267_SCENARIO_ENGINE_TRANSITION_SCHEMA
+        || values.mechanic !== 'Judgment Seal'
+        || !['preserve_applier_action_clock_after_death', 'expire_on_applier_death'].includes(values.transition)
+        || !Array.isArray(values.applierIds) || values.applierIds.length === 0
+        || values.applierIds.some(id => typeof id !== 'string' || !id.trim())
+        || new Set(values.applierIds).size !== values.applierIds.length
+        || values.evidenceClass !== 'simulator_assumption'
+        || typeof values.assumption !== 'string' || !values.assumption.trim()
+        || typeof values.hypothesisGroupId !== 'string' || !values.hypothesisGroupId.trim()
+        || typeof values.hypothesisOptionId !== 'string' || !values.hypothesisOptionId.trim()
+        || !Array.isArray(values.evidenceRefs) || values.evidenceRefs.length === 0
+        || values.evidenceRefs.some(ref => typeof ref !== 'string' || !ref.trim())
+        || new Set(values.evidenceRefs).size !== values.evidenceRefs.length) {
+      throw new TypeError(`scenarios[${scenarioIndex}] contains an unsupported or malformed Engine transition`);
+    }
+    const key = `${values.mechanic}:${values.transition}:${values.hypothesisGroupId}:${values.hypothesisOptionId}`;
+    if (seen.has(key)) throw new TypeError(`scenarios[${scenarioIndex}] duplicates Engine transition ${key}`);
+    seen.add(key);
+    const trace = traceRows.find(item => item
+      && item.groupId === values.hypothesisGroupId
+      && item.optionId === values.hypothesisOptionId);
+    if (!trace || trace.assumption !== values.assumption
+        || trace.evidenceClass !== values.evidenceClass
+        || JSON.stringify(trace.evidenceRefs) !== JSON.stringify(values.evidenceRefs)
+        || !Array.isArray(trace.engineTransitions)
+        || !trace.engineTransitions.some(item => item
+          && item.schema === values.schema
+          && item.mechanic === values.mechanic
+          && item.transition === values.transition)) {
+      throw new TypeError(`scenarios[${scenarioIndex}] Engine transition is not bound to its hypothesis trace`);
+    }
+
+    const observedApplierIds = new Set();
+    for (const [unitIndex, unit] of scenario.initialState.entries()) {
+      const effects = readR267OwnData(unit, 'effects',
+        `scenarios[${scenarioIndex}].initialState[${unitIndex}]`, true);
+      if (effects == null) continue;
+      if (!Array.isArray(effects)) {
+        throw new TypeError(`scenarios[${scenarioIndex}] initial effects must be an array`);
+      }
+      const length = readR267OwnData(effects, 'length', 'scenario effects');
+      if (!Number.isSafeInteger(length) || length < 0) {
+        throw new TypeError(`scenarios[${scenarioIndex}] effects length is malformed`);
+      }
+      for (let effectIndex = 0; effectIndex < length; effectIndex += 1) {
+        const effect = readR267OwnData(effects, String(effectIndex), 'scenario effects');
+        const source = readR267OwnData(effect, 'source', 'scenario effect', true);
+        if (source !== 'Judgment Seal') continue;
+        const keyName = readR267OwnData(effect, 'key', 'Judgment Seal effect', true);
+        const applierId = readR267OwnData(effect, 'applierId', 'Judgment Seal effect', true);
+        const turns = readR267OwnData(effect, 'turns', 'Judgment Seal effect', true);
+        if (keyName !== 'damage_taken' || applierId == null) continue;
+        if (!Number.isSafeInteger(turns) || turns < 1) {
+          throw new TypeError(`scenarios[${scenarioIndex}] Judgment Seal expiry rule requires a positive safe-integer effect clock`);
+        }
+        const applier = scenario.initialState.find(candidate =>
+          String(readR267OwnData(candidate, 'id', 'scenario roster unit')) === String(applierId));
+        if (applier && readR267OwnData(applier, 'alive', 'Judgment Seal applier') === true
+            && Number.isFinite(readR267OwnData(applier, 'hp', 'Judgment Seal applier'))
+            && readR267OwnData(applier, 'hp', 'Judgment Seal applier') > 0) {
+          observedApplierIds.add(String(applierId));
+        }
+      }
+    }
+    const expectedApplierIds = [...observedApplierIds].sort();
+    if (!expectedApplierIds.length
+        || values.applierIds.slice().sort().join('|') !== expectedApplierIds.join('|')) {
+      throw new TypeError(`scenarios[${scenarioIndex}] Judgment Seal transition applier IDs must match the common starting-state effects`);
+    }
+  }
+  return transitions;
+}
+
 function validateScenario(scenario, index) {
   if (!scenario || typeof scenario !== 'object' || Array.isArray(scenario)) throw new TypeError(`scenarios[${index}] must be an object`);
   requireText(scenario.scenarioId, `scenarios[${index}].scenarioId`);
@@ -1266,6 +1438,7 @@ function validateScenario(scenario, index) {
     throw new TypeError(`scenarios[${index}].initiativeOrder must contain every combatant exactly once`);
   }
   if (!ids.has(String(scenario.initialActorId))) throw new TypeError(`scenarios[${index}].initialActorId is not in the roster`);
+  validateR267ScenarioEngineTransitions(scenario, index);
   return scenario;
 }
 
@@ -1323,7 +1496,13 @@ function settleActionTokenTransition(afterState, beforeRoster, action) {
   };
 }
 
-function validateActionSet(roster, actorId, provided) {
+function validateActionSet(roster, actorId, provided, {
+  afterActionScenarioTransition = null
+} = {}) {
+  if (afterActionScenarioTransition != null
+      && typeof afterActionScenarioTransition !== 'function') {
+    throw new TypeError('afterActionScenarioTransition must be a function or null');
+  }
   if (!provided || typeof provided !== 'object' || Array.isArray(provided)
       || provided.complete !== true || typeof provided.evidence !== 'string' || !provided.evidence.trim()
       || !Array.isArray(provided.actions) || provided.actions.length === 0
@@ -1807,7 +1986,7 @@ function validateActionSet(roster, actorId, provided) {
       validateProcConfig(action);
       if (action.modifiers != null && Object.keys(action.modifiers).length) throw new TypeError(`action ${actionId} cannot include modifiers in this scope`);
       const normalized = { ...clone(action), skill: skillName };
-      validateActionPreview(roster, normalized, actionId);
+      validateActionPreview(roster, normalized, actionId, { afterActionScenarioTransition });
       normalizedActions.push(normalized);
     } else {
       if (!nativeActionNames.includes(skillName)) {
@@ -1961,8 +2140,15 @@ const nativeSupportTransition = createNativeActionTransition({
 const strategicSelectionResolvers = createCaptureBackedActionResolvers();
 
 function resolveAction(roster, action, eventId, traceEvents,
-  { attackPreviewResolver = resolveDeterministicAttackPreview } = {}) {
+  {
+    attackPreviewResolver = resolveDeterministicAttackPreview,
+    afterActionScenarioTransition = null
+  } = {}) {
   if (typeof attackPreviewResolver !== 'function') throw new TypeError('attackPreviewResolver must be a function');
+  if (afterActionScenarioTransition != null
+      && typeof afterActionScenarioTransition !== 'function') {
+    throw new TypeError('afterActionScenarioTransition must be a function or null');
+  }
   const actor = findUnit(roster, action.actorId);
   const skill = getSkill(action.skill);
   if (actor.slotVacant === true) {
@@ -1996,7 +2182,6 @@ function resolveAction(roster, action, eventId, traceEvents,
       throw new Error(`native action ${eventId} has unresolved uncertainty: ${output.uncertainty.join(', ')}`);
     }
     const afterState = output.afterState;
-    validateInitialRoster(afterState);
     const actorBefore = findUnit(before, action.actorId);
     const actorAfter = findUnit(afterState, action.actorId);
     const tokenLedger = action.tokenTransition;
@@ -2055,7 +2240,13 @@ function resolveAction(roster, action, eventId, traceEvents,
       } : null,
       supportRecipientsBefore, supportRecipientsAfter
     };
-    traceEvents.push(event);
+    const scenarioTransitionEvents = afterActionScenarioTransition
+      ? afterActionScenarioTransition(before, afterState, eventId) : [];
+    if (!Array.isArray(scenarioTransitionEvents)) {
+      throw new TypeError('afterActionScenarioTransition must return an event array');
+    }
+    validateInitialRoster(afterState);
+    traceEvents.push(event, ...scenarioTransitionEvents);
     return { afterState, event, preview: null };
   }
   const target = findUnit(roster, action.targetId);
@@ -2099,7 +2290,8 @@ function resolveAction(roster, action, eventId, traceEvents,
   const aegisProtectionsAfter = aegisRosterSnapshot(afterState);
   const ownerQueuesAfter = ownerQueueRosterSnapshot(afterState);
   const tokenTransition = settleActionTokenTransition(afterState, roster, action);
-  validateInitialRoster(afterState);
+  const actionAfterStateHash = hashJson(afterState);
+  const actionAfterStateSnapshot = clone(afterState);
   const event = {
     eventId,
     type: 'attack_action',
@@ -2108,8 +2300,8 @@ function resolveAction(roster, action, eventId, traceEvents,
     actionId: String(action.actionId),
     skill: action.skill,
     beforeStateHash: beforeHash,
-    afterStateHash: hashJson(afterState),
-    stateBeforeSnapshot, stateAfterSnapshot: clone(afterState),
+    afterStateHash: actionAfterStateHash,
+    stateBeforeSnapshot, stateAfterSnapshot: actionAfterStateSnapshot,
     targetDamage: preview.result.damage.target.dealt,
     lifecycleUncertainty: clone(preview.result.lifecycleUncertainty || []),
     damageStages: clone(preview.result.damage.stages),
@@ -2133,7 +2325,13 @@ function resolveAction(roster, action, eventId, traceEvents,
     actorHpAfter: findUnit(afterState, action.actorId).hp,
     tokenTransition
   };
-  traceEvents.push(event);
+  const scenarioTransitionEvents = afterActionScenarioTransition
+    ? afterActionScenarioTransition(stateBeforeSnapshot, afterState, eventId) : [];
+  if (!Array.isArray(scenarioTransitionEvents)) {
+    throw new TypeError('afterActionScenarioTransition must return an event array');
+  }
+  validateInitialRoster(afterState);
+  traceEvents.push(event, ...scenarioTransitionEvents);
   return { afterState, event, preview };
 }
 
@@ -2317,33 +2515,97 @@ function selectActorObservableAction({ roster, actorId, legalActions, perspectiv
 }
 
 function makeSearchCallbacks({ scenario, legalActionsProvider, opponentPolicy, perspectiveSide, maxPlies, arm, branchId,
-  chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider }) {
+  chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, rootRoster = null,
+  searchTransitionAudit = null }) {
   const order = scenario.initiativeOrder.map(String);
   const initialActorId = String(scenario.initialActorId);
+  const scenarioEngineTransitionsEnabled = Array.isArray(scenario.engineTransitions)
+    && scenario.engineTransitions.length > 0;
   const lifecycle = createScenarioNativeLifecycle({ scenario, arm, branchId: `${branchId}:search`,
     chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider });
   const turnProvider = (roster, context) => {
     const terminal = evaluateTerminalState({ combatants: roster });
     if (terminal.terminal) return { done: true };
     const lastActorId = context.lastAction?.actorId ?? null;
+    brandR267PreservedJudgmentSealOwners(scenario, roster);
     const next = prepareNextScheduledActor(roster, order, lastActorId, initialActorId, lifecycle, null, 'search');
     if (!next) return { done: true, preparedState: roster };
     const actorId = next.actorId;
     const actor = findUnit(roster, actorId);
+    const r267SchedulerState = scenarioEngineTransitionsEnabled
+      ? {
+        ...((context.schedulerState && typeof context.schedulerState === 'object'
+          && !Array.isArray(context.schedulerState)) ? context.schedulerState : {}),
+        r267ScenarioApplierState: captureR267ScenarioApplierState(scenario, roster)
+      }
+      : context.schedulerState ?? null;
+    const afterActionScenarioTransition = scenario.engineTransitions?.length
+      ? (beforeRoster, afterRoster, triggerEventId) => applyR267ScenarioEngineTransitions({
+        scenario, beforeRoster, afterRoster, triggerEventId
+      })
+      : null;
     const actionSet = validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
       scenarioId: scenario.scenarioId,
       phase: 'search_continuation',
       ply: context.ply,
       branchId: `${branchId}:search:ply:${context.ply}`
-    }));
+    }), { afterActionScenarioTransition });
     const selectedActions = actor.side === perspectiveSide
       ? actionSet
       : [pickOpponentAction(actionSet, { actorId, scenarioId: scenario.scenarioId, ply: context.ply }, opponentPolicy,
         { roster, actorId, perspectiveSide: actor.side })];
-    return { actorId, legalActions: selectedActions, preparedState: roster };
+    return {
+      actorId,
+      legalActions: selectedActions,
+      preparedState: roster,
+      ...(scenarioEngineTransitionsEnabled ? { schedulerState: r267SchedulerState } : {})
+    };
+  };
+  turnProvider.initializeState = state => {
+    if (!scenarioEngineTransitionsEnabled) return null;
+    const initialRoster = Array.isArray(state?.combatants) ? state.combatants : rootRoster;
+    if (!Array.isArray(initialRoster)) {
+      throw new TypeError('R267 search initialization requires the exact root combatant roster');
+    }
+    return {
+      r267ScenarioApplierState: captureR267ScenarioApplierState(scenario, initialRoster)
+    };
   };
   const advanceState = (roster, context) => {
     const action = context?.action;
+    const scenarioTransitionEvents = [];
+    if (action && scenarioEngineTransitionsEnabled) {
+      const beforeRoster = context?.schedulerState?.r267ScenarioApplierState;
+      if (!Array.isArray(beforeRoster)) {
+        throw new TypeError('R267 search action is missing its bound pre-action applier state');
+      }
+      const triggerEventId = `${branchId}:search:action:${Number.isSafeInteger(context?.ply) ? context.ply : 0}:${String(action.actorId)}:${String(action.actionId || action.skill?.name || 'action')}`;
+      scenarioTransitionEvents.push(...applyR267ScenarioEngineTransitions({
+        scenario,
+        beforeRoster,
+        afterRoster: roster,
+        triggerEventId
+      }));
+      if (Array.isArray(searchTransitionAudit)) {
+        for (const event of scenarioTransitionEvents) {
+          searchTransitionAudit.push({
+            eventId: event.eventId,
+            triggerEventId: event.triggerEventId,
+            mechanic: event.mechanic,
+            transition: event.transition,
+            schema: event.schema,
+            evidenceClass: event.evidenceClass,
+            hypothesisGroupId: event.hypothesisGroupId,
+            hypothesisOptionId: event.hypothesisOptionId,
+            applierId: event.applierId,
+            recipientIds: event.recipientIds.slice(),
+            removedEffectCount: event.removedEffectCount,
+            beforeStateHash: event.beforeStateHash,
+            afterStateHash: event.afterStateHash
+          });
+        }
+      }
+    }
     if (action) {
       // A branch may cross from eight to nine marks inside the search horizon.
       // Require the same explicit owner-start inputs that the later lifecycle
@@ -2360,15 +2622,18 @@ function makeSearchCallbacks({ scenario, legalActionsProvider, opponentPolicy, p
       // support actions and make before_action costs visible too late.
       finalizeScheduledActorTurn(roster, action.actorId, lifecycle, null, 'search');
     }
+    brandR267PreservedJudgmentSealOwners(scenario, roster);
     validateInitialRoster(roster);
-    return roster;
+    return scenarioTransitionEvents.length
+      ? { afterState: roster, events: scenarioTransitionEvents }
+      : roster;
   };
   return { turnProvider, advanceState, maxPlies };
 }
 
 function selectPerspectiveAction({ arm, roster, actorId, legalActions, scenario, legalActionsProvider,
   opponentPolicy, perspectiveSide, searchPlies, nodeBudget, weights, branchId,
-  chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider }) {
+  chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, searchTransitionAudit = null }) {
   const state = { combatants: clone(roster) };
   const shared = {
     state,
@@ -2383,7 +2648,8 @@ function selectPerspectiveAction({ arm, roster, actorId, legalActions, scenario,
     return chooseStrategicMove(shared).chosenAction;
   }
   const callbacks = makeSearchCallbacks({ scenario, legalActionsProvider, opponentPolicy, perspectiveSide, maxPlies: searchPlies,
-    arm, branchId, chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider });
+    arm, branchId, chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider,
+    rootRoster: roster, searchTransitionAudit });
   return chooseStrategicMove({
     ...shared,
     turnProvider: callbacks.turnProvider,
@@ -2496,6 +2762,137 @@ function rankActionComparisonCandidates(candidates) {
   };
 }
 
+function captureR267ScenarioApplierState(scenario, roster) {
+  const ids = [...new Set((scenario?.engineTransitions || [])
+    .flatMap(rule => rule.applierIds || []).map(String))].sort();
+  return ids.flatMap(id => {
+    const unit = roster.find(row => String(row.id) === id);
+    return unit ? [{
+      id,
+      alive: unit.alive === true,
+      hp: Number.isFinite(unit.hp) ? unit.hp : null
+    }] : [];
+  });
+}
+
+function brandR267PreservedJudgmentSealOwners(scenario, roster) {
+  const allowed = new Set();
+  for (const rule of scenario?.engineTransitions || []) {
+    if (rule.mechanic !== 'Judgment Seal'
+        || rule.transition !== 'preserve_applier_action_clock_after_death') continue;
+    for (const applierId of rule.applierIds || []) {
+      const applier = roster.find(unit => String(unit.id) === String(applierId));
+      if (!applier || (applier.alive === true && applier.hp > 0)) continue;
+      const matching = roster.some(unit => (unit.effects || []).some(effect =>
+        effect?.source === 'Judgment Seal'
+          && effect.key === 'damage_taken'
+          && String(effect.applierId) === String(applierId)));
+      if (matching) allowed.add(String(applierId));
+    }
+  }
+  if (allowed.size) R267_PRESERVED_JUDGMENT_SEAL_OWNERS_BY_ROSTER.set(roster, allowed);
+  else R267_PRESERVED_JUDGMENT_SEAL_OWNERS_BY_ROSTER.delete(roster);
+  return allowed;
+}
+
+function applyR267ScenarioEngineTransitions({
+  scenario, beforeRoster, afterRoster, triggerEventId
+} = {}) {
+  const transitions = Array.isArray(scenario?.engineTransitions) ? scenario.engineTransitions : [];
+  if (!transitions.length) return [];
+  const events = [];
+  for (const [transitionIndex, rule] of transitions.entries()) {
+    const beforeById = new Map(beforeRoster.map(unit => [String(unit.id), unit]));
+    for (const applierIdValue of rule.applierIds || []) {
+      const applierId = String(applierIdValue);
+      const beforeApplier = beforeById.get(applierId);
+      const afterApplier = afterRoster.find(unit => String(unit.id) === applierId);
+      if (!beforeApplier || !afterApplier
+          || beforeApplier.alive !== true || !(beforeApplier.hp > 0)
+          || (afterApplier.alive === true && afterApplier.hp > 0)) continue;
+
+      const stateBeforeTransition = clone(afterRoster);
+      const plans = [];
+      const affectedRecipientIds = [];
+      let removedEffectCount = 0;
+      for (const recipient of afterRoster) {
+        const effectsDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effects');
+        if (!effectsDescriptor) continue;
+        if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) {
+          throw new TypeError('Judgment Seal hypothesis cannot inspect accessor-backed effects');
+        }
+        const effects = effectsDescriptor.value;
+        if (effects == null) continue;
+        if (!Array.isArray(effects)) {
+          throw new TypeError('Judgment Seal hypothesis requires an effects array');
+        }
+        const length = readR267ArrayOwnData(effects, 'length', 'Judgment Seal effects');
+        if (!Number.isSafeInteger(length) || length < 0) {
+          throw new TypeError('Judgment Seal hypothesis encountered a malformed effects length');
+        }
+        const nextEffects = [];
+        let affectedHere = 0;
+        for (let effectIndex = 0; effectIndex < length; effectIndex += 1) {
+          const effect = readR267ArrayOwnData(effects, String(effectIndex), 'Judgment Seal effects');
+          const source = readR267OwnData(effect, 'source', 'Judgment Seal effect', true);
+          const keyName = readR267OwnData(effect, 'key', 'Judgment Seal effect', true);
+          const ownerId = readR267OwnData(effect, 'applierId', 'Judgment Seal effect', true);
+          if (source !== 'Judgment Seal' || keyName !== 'damage_taken'
+              || ownerId == null || String(ownerId) !== applierId) {
+            nextEffects.push(effect);
+            continue;
+          }
+          const turns = readR267OwnData(effect, 'turns', 'Judgment Seal effect');
+          if (!Number.isSafeInteger(turns) || turns < 1) {
+            throw new TypeError('Judgment Seal hypothesis cannot process a malformed active effect clock');
+          }
+          affectedHere += 1;
+          if (rule.transition === 'preserve_applier_action_clock_after_death') {
+            nextEffects.push(effect);
+          } else {
+            removedEffectCount += 1;
+          }
+        }
+        if (affectedHere) {
+          affectedRecipientIds.push(String(recipient.id));
+          if (rule.transition === 'expire_on_applier_death') {
+            if (effectsDescriptor.writable !== true) {
+              throw new TypeError('Judgment Seal hypothesis requires a writable recipient effects field');
+            }
+            plans.push({ recipient, nextEffects });
+          }
+        }
+      }
+      // Commit only after every recipient/effect row was safely inspected.
+      for (const plan of plans) plan.recipient.effects = plan.nextEffects;
+      if (affectedRecipientIds.length) {
+        events.push({
+          eventId: `${triggerEventId}:judgment-seal-death:${transitionIndex}:${applierId}`,
+          type: 'mechanic_hypothesis_transition',
+          beforeStateHash: hashJson(stateBeforeTransition),
+          afterStateHash: hashJson(afterRoster),
+          stateBeforeSnapshot: stateBeforeTransition,
+          stateAfterSnapshot: clone(afterRoster),
+          mechanic: rule.mechanic,
+          transition: rule.transition,
+          schema: rule.schema,
+          evidenceClass: rule.evidenceClass,
+          hypothesisGroupId: rule.hypothesisGroupId,
+          hypothesisOptionId: rule.hypothesisOptionId,
+          assumption: rule.assumption,
+          evidenceRefs: rule.evidenceRefs.slice(),
+          triggerEventId,
+          applierId,
+          recipientIds: affectedRecipientIds,
+          removedEffectCount
+        });
+      }
+    }
+  }
+  brandR267PreservedJudgmentSealOwners(scenario, afterRoster);
+  return events;
+}
+
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
@@ -2507,6 +2904,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   const initiativeOrder = scenario.initiativeOrder.map(String);
   const chaosProviderAudit = [];
   const actorObservableSelectorAudit = [];
+  const searchTransitionAudit = [];
   const lifecycle = createScenarioNativeLifecycle({ scenario, arm, branchId, chaosEruptionInputsProvider,
     chaosRecoveryHealMultiplierProvider, providerAudit: chaosProviderAudit });
   let lastActorId = null;
@@ -2523,13 +2921,18 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     if (terminal.terminal) break;
     const actorId = currentActorId;
     const actor = findUnit(roster, actorId);
+    const afterActionScenarioTransition = scenario.engineTransitions?.length
+      ? (beforeRoster, afterRoster, triggerEventId) => applyR267ScenarioEngineTransitions({
+        scenario, beforeRoster, afterRoster, triggerEventId
+      })
+      : null;
     const actions = validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
       scenarioId: scenario.scenarioId,
       arm,
       ply: actionCount,
       phase: 'simulation',
       branchId: `${branchId}:simulation:ply:${actionCount}`
-    }));
+    }), { afterActionScenarioTransition });
     let action;
     if (actor.side === perspectiveSide && firstPolicyActionId == null && forcedRootActionKey != null) {
       if (String(actorId) !== String(forcedRootActorId)) {
@@ -2556,7 +2959,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
             actorObservablePolicy, ply: actionCount, selectorAudit: actorObservableSelectorAudit })
           : selectPerspectiveAction({ arm, roster, actorId, legalActions: actions, scenario, legalActionsProvider,
             opponentPolicy, perspectiveSide, searchPlies, nodeBudget, weights, branchId,
-            chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider }))
+            chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, searchTransitionAudit }))
         : pickOpponentAction(actions, { actorId, scenarioId: scenario.scenarioId, arm, ply: actionCount, randomSeed: scenario.randomSeed }, opponentPolicy,
           { roster, actorId, perspectiveSide: actor.side });
     }
@@ -2564,7 +2967,16 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     if (!selected) throw new Error(`policy selected unknown action ${action.actionId}`);
     if (actor.side === perspectiveSide && firstPolicyActionId == null) firstPolicyActionId = String(selected.actionId);
     const eventId = `${branchId}:event:${actionCount}`;
-    const resolved = resolveAction(roster, selected, eventId, traceEvents);
+    const resolved = resolveAction(roster, selected, eventId, traceEvents, {
+      afterActionScenarioTransition: scenario.engineTransitions?.length
+        ? (beforeRoster, afterRoster, triggerEventId) => applyR267ScenarioEngineTransitions({
+          scenario,
+          beforeRoster,
+          afterRoster,
+          triggerEventId
+        })
+        : null
+    });
     if (resolved.event?.chaosMarkTransition?.thresholdReached === true) {
       requireChaosProvidersForThresholdTransition(selected.actorId,
         chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider);
@@ -2636,6 +3048,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     initialAegisProtections: aegisRosterSnapshot(scenario.initialState),
     initialOwnerQueues: ownerQueueRosterSnapshot(scenario.initialState),
     events: traceEvents, chaosProviderAudit, actorObservableSelectorAudit,
+    ...(scenario.engineTransitions?.length ? { searchTransitionAudit } : {}),
     finalState: roster, finalOwnerQueues: ownerQueueRosterSnapshot(roster) } };
 }
 
@@ -3148,6 +3561,15 @@ function runCounterfactualActionComparison({
       task: 'counterfactual_legal_action_comparison',
       simulationVersion: SIMULATION_VERSION,
       syntheticOnly: [...syntheticFlags][0],
+      scenarioProvenance: validatedScenarios.map(scenario => ({
+        scenarioId: String(scenario.scenarioId),
+        sourceMatchId: String(scenario.sourceMatchId),
+        syntheticOnly: scenario.syntheticOnly,
+        sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
+        sourceEvidenceSha256: scenario.syntheticOnly ? null : scenario.sourceEvidenceSha256.toLowerCase(),
+        initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
+        engineTransitions: clone(scenario.engineTransitions || [])
+      })),
       informationMode,
       continuationPolicy: { id: continuationPolicy, version: policyVersion, configSha256: hashJson(baseConfig),
         actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
@@ -3325,7 +3747,8 @@ function runPairedCounterfactualSimulations({
         syntheticOnly: scenario.syntheticOnly,
         sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
         sourceEvidenceSha256: scenario.syntheticOnly ? null : scenario.sourceEvidenceSha256.toLowerCase(),
-        initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef
+        initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
+        engineTransitions: clone(scenario.engineTransitions || [])
       })),
       scope: 'caller_certified_catalog_attacks_including_full_meter_ultimates_with_native_plus25_resource_transition_and_bounded_Revive_Sanctified_Breach_native_actions_plus_R160_Meteor_BlackSky_queues_and_native_attack-driven_Chaos_mark_advancement_with_explicit-input_Eruption_Recovery_owner-start_resolution_and_prior_status_mark_shield_Aegis_lifecycles; synthetic action legality only',
       skillCatalog: {
@@ -3394,6 +3817,7 @@ module.exports = {
   preflightCatalogAttackAction,
   resolveAction,
   validateActionSet,
+  applyR267ScenarioEngineTransitions,
   validateNativeSupportAction,
   validateResourceTransition,
   validateTargetMarks,
