@@ -279,6 +279,11 @@ assert.ok(excludedSeal,
 assert.equal(excludedSeal.status, 'excluded_unresolved_terminal_outcome');
 assert.equal(excludedSeal.reasonCode, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
 assert.equal(excludedSeal.unresolvedScenarioIds.length, root010Row.sourceScenarioProvenance.length);
+assert.ok(root010Row.actions.length > 0,
+  'other terminally scoreable candidate actions remain available');
+assert.equal(root010Row.actions.some(action => action.actionId === excludedSeal.actionId), false,
+  'the unresolved Judgment Seal candidate must never enter the fitted action subset');
+assert.equal(root010Row.candidateOutcomeCoverage.globalOptimalActionLabelEligible, false);
 assert.equal(root010Row.terminalUtilityEvaluatorAgreement.unresolvedCount,
   excludedSeal.unresolvedScenarioIds.length);
 assert.equal(root010Row.terminalUtilityEvaluatorAgreement.allBranchesAgree, false);
