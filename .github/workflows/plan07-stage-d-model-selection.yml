@@ -137,8 +137,25 @@ jobs:
           echo "TRAINING_FILE=$TRAINING_FILE" >> "$GITHUB_ENV"
           echo "PREREG_FILE=$PREREG_FILE" >> "$GITHUB_ENV"
 
+      - name: Build the exact immutable R557 training source tree
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          TRAINING_HEAD_SHA: ${{ steps.training.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          TRAINING_SOURCE="$RUNNER_TEMP/r557-source-$TRAINING_HEAD_SHA"
+          git worktree add --detach "$TRAINING_SOURCE" "$TRAINING_HEAD_SHA"
+          cd "$TRAINING_SOURCE"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/refresh-source-manifests.js
+          npm run build:refresh
+          npm run build:verify
+          echo "VEYRA_SELECTION_SOURCE_ROOT=$TRAINING_SOURCE" >> "$GITHUB_ENV"
+
       - name: Freeze exact candidate manifest without generating roots
         if: ${{ github.event_name != 'pull_request' }}
+        env:
+          VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_model_selection.js \
@@ -158,6 +175,8 @@ jobs:
 
       - name: Reserve the one-shot attempt before generating any selection root
         if: ${{ github.event_name != 'pull_request' }}
+        env:
+          VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_model_selection.js \
@@ -188,6 +207,8 @@ jobs:
 
       - name: Execute only the frozen model-selection partition
         if: ${{ github.event_name != 'pull_request' }}
+        env:
+          VEYRA_SELECTION_SOURCE_ROOT: ${{ env.VEYRA_SELECTION_SOURCE_ROOT }}
         run: |
           set -euo pipefail
           node scripts/run_stage_d_model_selection.js \
