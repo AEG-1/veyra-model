@@ -968,7 +968,6 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           skillNames: ['Slash'],
           excludedSkills,
           unresolvedSkills: [],
-          declaredNativeActionNames,
           nativeActionNames,
           excludedNativeActions,
           unresolvedNativeActions: [],
