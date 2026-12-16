@@ -2185,14 +2185,17 @@ function tickFrostfireWhenDue(unit) {
     error.activeEffects = activeCount;
     throw error;
   }
-  if (counterSnapshots[0].remainingDamage > 0 && counterSnapshots[0].turnsRemaining > 0) {
-    // The legacy loop stops at the first inactive row, so only row zero can be
-    // written by this tick. Inactive historical entries need not be writable.
-    if (!counterSnapshots[0].remainingDamageWritable) {
-      throw frostfireCounterStateError(0, 'remainingDamage', 'not_writable');
+  const activeIndex = counterSnapshots.findIndex(row =>
+    row.turnsRemaining > 0 && row.remainingDamage > 0);
+  if (activeIndex >= 0) {
+    // Inactive rows are retained historical bookkeeping, not an ordering
+    // barrier. Preflight the one active target-scoped row wherever it appears.
+    const active = counterSnapshots[activeIndex];
+    if (!active.remainingDamageWritable) {
+      throw frostfireCounterStateError(activeIndex, 'remainingDamage', 'not_writable');
     }
-    if (!counterSnapshots[0].turnsRemainingWritable) {
-      throw frostfireCounterStateError(0, 'turnsRemaining', 'not_writable');
+    if (!active.turnsRemainingWritable) {
+      throw frostfireCounterStateError(activeIndex, 'turnsRemaining', 'not_writable');
     }
   }
 
@@ -2204,7 +2207,7 @@ function tickFrostfireWhenDue(unit) {
   const pendingTicks = [];
   for (let index = 0; index < records.length; index += 1) {
     const counters = counterSnapshots[index];
-    if (!(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) break;
+    if (!(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) continue;
     // Captured split: round the remaining integer total over remaining ticks,
     // carrying any rounding remainder forward (22,375 -> 11,188 + 11,187).
     const amount = counters.turnsRemaining === 1
@@ -2218,6 +2221,16 @@ function tickFrostfireWhenDue(unit) {
       counters, index, remainingDamage, turnsRemaining);
     updatedSnapshots[index] = { remainingDamage, turnsRemaining };
     pendingTicks.push({ index, amount, totalDamage: counters.totalDamage, turnsRemaining });
+  }
+
+  // Damage itself must be resolvable before consuming any Frostfire clock.
+  // applyDamage() performs this same shield-source preflight, but doing it only
+  // after the parent replacement would consume the scheduled tick if the
+  // target has two otherwise-valid positive shield sources with no captured
+  // absorption order. The parent/counters and Native owner-start marker must
+  // remain retryable on that failure.
+  if (pendingTicks.some(tick => tick.amount > 0)) {
+    assertShieldDamageResolvable(unit);
   }
 
   // Build and verify the retained parent replacement before the first HP
