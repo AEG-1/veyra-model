@@ -822,14 +822,90 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
         _wprFit: lock.budgets.wprFit
       });
       const modelRows = [];
-      for (const policyKey of Object.keys(cell.wpr || {}).sort()) {
-        const modelEntry = cell.wpr[policyKey];
-        if (!modelEntry || modelEntry.disposition !== 'trained_development_only_uncalibrated') continue;
-        validateTrainingModelRows(
-          cell, policyKey, modelEntry, checkedLockCell, manifestCell, Stack, providerIdentity,
-          rootInventory
-        );
-        modelRows.push({ policyKey, modelEntry });
+      const policyDispositions = [];
+      if (IS_R557_V4) {
+        const declaredPolicies = ['A', 'B'].map(role => ({
+          role,
+          identity: lockCell.policies?.[role]
+        }));
+        const expectedPolicyKeys = new Set();
+        for (const descriptor of declaredPolicies) {
+          const policy = descriptor.identity;
+          if (!isRecord(policy) || typeof policy.id !== 'string' || !policy.id.trim()
+              || typeof policy.version !== 'string' || !policy.version.trim()
+              || !/^[a-f0-9]{64}$/i.test(policy.configSha256 || '')) {
+            fail('R557.4 selection cell has an incomplete declared training policy identity: ' + key,
+              'R494_MODEL_SELECTION_POLICY_IDENTITY_INVALID');
+          }
+          const policyKey = `${policy.id}@${policy.version}:${policy.configSha256}`;
+          if (expectedPolicyKeys.has(policyKey)) {
+            fail('R557.4 selection cell repeats a policy identity: ' + key,
+              'R494_MODEL_SELECTION_POLICY_IDENTITY_DUPLICATE');
+          }
+          expectedPolicyKeys.add(policyKey);
+          const modelEntry = cell.wpr?.[policyKey];
+          if (!modelEntry) {
+            policyDispositions.push({
+              policyRole: descriptor.role,
+              policyKey,
+              policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+              disposition: 'NOT_RUN',
+              reasonCode: 'STAGE_D_POLICY_TRAINING_ENTRY_MISSING',
+              reason: 'The training receipt contains no WPR training entry for this preregistered policy.'
+            });
+            continue;
+          }
+          if (modelEntry.disposition === 'trained_development_only_uncalibrated') {
+            validateTrainingModelRows(
+              cell, policyKey, modelEntry, checkedLockCell, manifestCell, Stack, providerIdentity,
+              rootInventory
+            );
+            modelRows.push({ policyKey, modelEntry });
+            policyDispositions.push({
+              policyRole: descriptor.role,
+              policyKey,
+              policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+              disposition: 'READY_FOR_MODEL_SELECTION',
+              trainingRolloutCount: modelEntry.model.trainingRolloutCount,
+              trainingClusterCount: modelEntry.model.trainingInitialStateClusters.length,
+              trainingRowsSha256: modelEntry.model.trainingRowsSha256
+            });
+            continue;
+          }
+          if (modelEntry.disposition !== 'NOT_QUALIFIED' && modelEntry.disposition !== 'NOT_RUN') {
+            fail('R557.4 training receipt contains an unknown WPR policy disposition: ' + policyKey,
+              'R494_MODEL_SELECTION_POLICY_DISPOSITION_INVALID');
+          }
+          const blocker = isRecord(modelEntry.blocker) ? modelEntry.blocker : null;
+          policyDispositions.push({
+            policyRole: descriptor.role,
+            policyKey,
+            policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+            disposition: modelEntry.disposition,
+            blocker: blocker ? {
+              code: typeof blocker.code === 'string' ? blocker.code : null,
+              message: typeof blocker.message === 'string' ? blocker.message : null
+            } : null,
+            rolloutCount: Number.isSafeInteger(modelEntry.rolloutCount) ? modelEntry.rolloutCount : null,
+            decisiveCount: Number.isSafeInteger(modelEntry.decisiveCount) ? modelEntry.decisiveCount : null,
+            rootClusterCount: Number.isSafeInteger(modelEntry.rootClusterCount) ? modelEntry.rootClusterCount : null
+          });
+        }
+        for (const policyKey of Object.keys(cell.wpr || {})) {
+          if (!expectedPolicyKeys.has(policyKey)) {
+            fail('R557.4 training receipt contains a WPR entry outside the two preregistered policy identities: ' + policyKey,
+              'R494_MODEL_SELECTION_POLICY_KEY_MISMATCH');
+          }
+        }
+      } else {
+        for (const policyKey of Object.keys(cell.wpr || {}).sort()) {
+          const modelEntry = cell.wpr[policyKey];
+          if (!modelEntry || modelEntry.disposition !== 'trained_development_only_uncalibrated') continue;
+          validateTrainingModelRows(
+            cell, policyKey, modelEntry, checkedLockCell, manifestCell, Stack, providerIdentity
+          );
+          modelRows.push({ policyKey, modelEntry });
+        }
       }
       const policyGroups = [];
       for (const item of modelRows) {
@@ -909,6 +985,7 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
         disposition: policyGroups.length ? 'CANDIDATE_SET_FROZEN' : 'NOT_RUN_NO_TRAINED_WPR_MODELS',
         policyGroupCount: policyGroups.length,
         candidateCount: policyGroups.reduce((sum, group) => sum + group.descriptor.candidateCount, 0),
+        ...(IS_R557_V4 ? { policyDispositions } : {}),
         policyGroups: policyGroups.map(group => group.descriptor)
       });
     }
