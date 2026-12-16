@@ -6442,6 +6442,21 @@ async function main() {
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
 
+    // Isolate the source-present Poison negative controls from the independent
+    // Taunt event above; otherwise Taunt would correctly keep the overall
+    // mechanics set non-null even when Poison itself is already source-present.
+    const sourcePresentPoisonEvidence = {
+      ...capturedPoisonOptions.eventEvidence,
+      cursor: {
+        assessed: true, status: 'contiguous_response_batch_only',
+        sinceLogId: 13, lastLogId: 14, expectedLogCount: 1,
+        observedLogCount: 1, missingLogIds: []
+      },
+      logRows: capturedPoisonOptions.eventEvidence.logRows.filter(row => row.logId === 14),
+      effectObservations: capturedPoisonOptions.eventEvidence.effectObservations
+        .filter(row => row.logId === 14)
+    };
+
     // Source-present Poison fields, including malformed/null/accessor metadata,
     // suppress event-time duration hypotheses rather than allowing a patch to
     // overwrite observed state. The positive baseline above is genuinely absent.
@@ -6472,6 +6487,7 @@ async function main() {
       const sourcePresentHypotheses = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
         ...capturedPoisonOptions,
         currentRoster: sourcePresentRoster,
+        eventEvidence: sourcePresentPoisonEvidence,
         decisionModule: LiveHypothesisDecision
       });
       assert.equal(sourcePresentHypotheses, null,
