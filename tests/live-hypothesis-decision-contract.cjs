@@ -702,7 +702,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 
 // The stochastic mechanics entry point must reject unresolved legal outcomes
 // before invoking value-context, action-transition, or cooperative-yield code.
-async // Per-world candidate enumeration compares the union without pretending that
+// Per-world candidate enumeration compares the union without pretending that
 // a conditional candidate exists in worlds whose mechanics exclude it.
 {
   const [baselineA, baselineB] = legalActions;
