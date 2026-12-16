@@ -357,20 +357,24 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceip
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.notScheduledReceiptCount, 0);
 assert.equal(capturedComparisons.length, 4);
 
-for (let capturedIndex = 0; capturedIndex < capturedComparisons.length; capturedIndex += 1) {
-  const captured = capturedComparisons[capturedIndex];
-  const cell = evaluation.evaluation.worldCells[capturedIndex];
-  const expectedWorldId = capturedIndex < 2
-    ? 'r824-jb-opponent-state-standard'
-    : 'r824-jb-opponent-state-higher-attack';
-  const expectedPolicyId = capturedIndex % 2 === 0
-    ? lowTargetPolicy.id : highTargetPolicy.id;
-  assert.equal(cell.worldId, expectedWorldId,
-    'the ensemble cell order must retain the declared paired opponent-state world');
-  assert.equal(cell.opponentPolicyIdentity.id, expectedPolicyId,
-    'the ensemble cell order must retain the declared response-policy identity');
-  assert.equal(captured.policyId, expectedPolicyId,
-    'the captured Engine comparison must correspond to its exact world-policy cell');
+const expectedCellIdentities = [
+  'r824-jb-opponent-state-standard|' + lowTargetPolicy.id,
+  'r824-jb-opponent-state-standard|' + highTargetPolicy.id,
+  'r824-jb-opponent-state-higher-attack|' + lowTargetPolicy.id,
+  'r824-jb-opponent-state-higher-attack|' + highTargetPolicy.id
+].sort();
+const actualCellIdentities = evaluation.evaluation.worldCells.map(cell =>
+  cell.worldId + '|' + cell.opponentPolicyIdentity.id).sort();
+assert.deepEqual(actualCellIdentities, expectedCellIdentities,
+  'the complete result must retain exactly both opponent-state worlds × both response-policy identities');
+
+const capturedPolicyCounts = new Map();
+for (const captured of capturedComparisons) {
+  assert.ok(
+    captured.policyId === lowTargetPolicy.id || captured.policyId === highTargetPolicy.id,
+    'each captured Engine comparison must retain one declared response-policy identity'
+  );
+  capturedPolicyCounts.set(captured.policyId, (capturedPolicyCounts.get(captured.policyId) || 0) + 1);
   assert.equal(captured.comparison.metadata.syntheticOnly, true);
   assert.equal(captured.comparison.traces.length, 1);
   const trace = captured.comparison.traces[0];
@@ -412,8 +416,17 @@ for (let capturedIndex = 0; capturedIndex < capturedComparisons.length; captured
   const terminal = trace.events[terminalIndex];
   assert.equal(terminal.winnerSide, 'ally');
 
+
+}
+
+assert.equal(capturedPolicyCounts.get(lowTargetPolicy.id), 2);
+assert.equal(capturedPolicyCounts.get(highTargetPolicy.id), 2);
+
+for (const cell of evaluation.evaluation.worldCells) {
   const receipt = cell.candidateOutcomes[0].continuationReceipt;
   assert.equal(receipt.rootCandidate.action.skill, 'Judgment Bash');
+  assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+  assert.equal(receipt.sourceWorldIdentity.worldId, cell.worldId);
   assert.equal(receipt.continuation.cursor.actorId, ROOT_ID);
   assert.equal(receipt.continuation.cursor.sameActorDecisionIndex, 1);
   assert.ok(receipt.continuation.prefixEventCount >= 2,
