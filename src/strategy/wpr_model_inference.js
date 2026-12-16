@@ -12,7 +12,7 @@ const { assertSimulatorCreatedContinuationReceipt } = __require(
   'src/strategy/candidate_continuation_receipt_verifier.js'
 );
 const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
-  sourceSha256: '967cf947c91c84f1f59b79fe15ee4e626a8dd49f881a6787d18d75f1ac88f946'
+  sourceSha256: '6c12493688ed6026f6ed83b801e2ab140fd7d1f597af4b72c1a10e12bc189673'
 });
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
