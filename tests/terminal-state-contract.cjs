@@ -7,7 +7,28 @@ global.nativeRequire = require;
 global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
-const { evaluateTerminalState } = require('../src/core/terminal_state.js');
+const TerminalState = require('../src/core/terminal_state.js');
+const { evaluateTerminalState } = TerminalState;
+const terminalEvaluatorSource = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE;
+assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
+  'the maintained terminal evaluator exports an immutable implementation-source descriptor');
+assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
+  'evaluateTerminalState', 'readTerminalOwnData', 'schema',
+  'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
+].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
+assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
+assert.equal(terminalEvaluatorSource.terminalInputErrorRegistry, 'WeakSet',
+  'the descriptor binds the private branded-error registry semantics');
+for (const field of ['terminalInputError', 'readTerminalOwnData',
+  'snapshotTerminalCombatants', 'evaluateTerminalState']) {
+  assert.equal(typeof terminalEvaluatorSource[field], 'string');
+  assert.ok(terminalEvaluatorSource[field].length > 0);
+}
+assert.ok(terminalEvaluatorSource.terminalInputError.includes('TERMINAL_INPUT_ERRORS.add(error)'));
+assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('Object.getOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
+assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
+  'changes in own-data helpers must be represented in the source identity');
 const { createVacantSlot } = require('../src/core/roster_slots.js');
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 

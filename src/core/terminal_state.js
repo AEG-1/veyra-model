@@ -264,5 +264,14 @@ function evaluateTerminalState(input = {}) {
     aliveBySide
   };
 }
-module.exports = { evaluateTerminalState };
+const TERMINAL_STATE_EVALUATOR_SOURCE = Object.freeze({
+  schema: 'veyra.core.terminal_state_evaluator_source.v1',
+  terminalInputErrorRegistry: TERMINAL_INPUT_ERRORS.constructor.name,
+  terminalInputError: terminalInputError.toString(),
+  readTerminalOwnData: readTerminalOwnData.toString(),
+  snapshotTerminalCombatants: snapshotTerminalCombatants.toString(),
+  evaluateTerminalState: evaluateTerminalState.toString()
+});
+
+module.exports = { evaluateTerminalState, TERMINAL_STATE_EVALUATOR_SOURCE };
 
