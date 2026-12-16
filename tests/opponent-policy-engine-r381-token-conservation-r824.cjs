@@ -364,8 +364,8 @@ for (const cell of evaluation.evaluation.worldCells) {
     const after = event.stateAfterSnapshot.find(unit => String(unit.id) === RESPONDER_ID);
     assert.ok(before && after, 'every response must preserve its actor token snapshots');
     if (expectedSkill === 'Slash') {
-      assert.equal(event.tokenTransition, undefined,
-        'the zero-cost R381 choice must not apply a token transition');
+      assert.equal(event.tokenTransition, null,
+        'the zero-cost R381 choice must retain the Engine explicit no-transition value');
       assert.equal(after.tokens, before.tokens,
         'R381 must preserve the Engine token ledger when it chooses the canonical zero-cost action');
     } else {
