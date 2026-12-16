@@ -214,7 +214,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
         actionId: 'r824-heal-response:' + context.scenarioId + ':'
           + currentActorId + ':' + skillName + ':' + targetId,
         actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId,
-        ...(String(currentActorId) === HEALER_ID ? { cost: skill.cost } : {}), turnBonus: 1
+        ...(String(actor.side) === 'enemy' ? { cost: skill.cost } : {}), turnBonus: 1
       };
       if (skill.cost > 0) {
         action.tokenTransition = makeTokenTransition(actor, skill);
@@ -420,6 +420,27 @@ assert.equal(clericSelectorInput.candidates.filter(candidate => candidate.skill 
 const r381ProbeHandle = tokenConservationPolicy.createPolicy().selectAction(clericSelectorInput);
 assert.equal(clericSelectorInput.candidates.find(candidate => candidate.handle === r381ProbeHandle)?.skill,
   'Slash', 'R381 must select the zero-cost legal Slash over five-token Heal and higher-cost Power Slash');
+const companionOpponent = scenarios[0].initialState.find(unit =>
+  String(unit.side) === 'enemy' && String(unit.id) !== HEALER_ID);
+assert.ok(companionOpponent, 'the multi-actor response fixture must include a non-Cleric opponent');
+const companionPreflight = legalActionsProvider(
+  structuredClone(scenarios[0].initialState), String(companionOpponent.id),
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_r381_companion_response_preflight', ply: 1 }
+);
+const companionSelectorInput = StrategicObservation.buildActorObservableSelectorInput({
+  roster: structuredClone(scenarios[0].initialState),
+  actorId: String(companionOpponent.id),
+  legalActions: companionPreflight.actions,
+  perspectiveSide: 'enemy',
+  ply: 1
+});
+assert.ok(companionSelectorInput.candidates.length > 0);
+assert.ok(companionSelectorInput.candidates.every(candidate =>
+  candidate.cost === skillRules.getSkill(candidate.skill).cost),
+'R381 must receive an explicit canonical cost for every non-Cleric opponent response candidate');
+assert.equal(tokenConservationPolicy.createPolicy().selectAction(companionSelectorInput),
+  companionSelectorInput.candidates[0].handle,
+  'R381 must also accept the complete low-cost action set for a non-Cleric opponent');
 
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
