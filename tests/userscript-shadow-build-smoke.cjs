@@ -636,9 +636,14 @@ async function runScenario({
           roster: input.roster.map(unit => {
             // Explicit synthetic combat-profile/mechanic inputs for the
             // positive controlled fixture only; these are not R244 source claims.
-            const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
-            for (const field of ['chaosMarks', 'stunTurns', 'burnTurns',
-              'burnDamagePenaltyActive', 'burnActionPending']) delete sourceFieldStates[field];
+            const sourceFieldStates = {
+              ...(unit.sourceFieldStates || {}),
+              chaosMarks: 'number_zero',
+              stunTurns: 'number_zero',
+              burnTurns: 'number_zero',
+              burnDamagePenaltyActive: 'boolean_false',
+              burnActionPending: 'boolean_false'
+            };
             return {
               ...unit,
               sourceFieldStates,
