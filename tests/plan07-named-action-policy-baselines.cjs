@@ -383,10 +383,10 @@ const trackedGameAiDescriptor = {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
       expectedComparisonCount: 4,
-      comparisonsAttempted: 1,
+      comparisonsAttempted: 4,
       matchedCount: 0,
       rejectedCount: 0,
-      unresolvedCount: 1,
+      unresolvedCount: 4,
       disposition: 'root_quarantined_unresolved_outcome'
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
