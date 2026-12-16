@@ -1124,6 +1124,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(targetCalls, 0, 'invalid actor identity must fail before callbacks');
 
   const hostileRoster = baseRoster();
+  // Construct the expected coverage while every identity is still primitive.
+  // The fixture itself must not invoke the hostile ID conversion hook before
+  // the provider boundary under test.
+  const hostileCoverage = coverageFor(hostileRoster.roster, [hostileRoster.enemyId]);
   let rosterCoercions = 0;
   hostileRoster.roster[0].id = {
     [Symbol.toPrimitive]() { rosterCoercions += 1; return hostileRoster.actorId; }
@@ -1131,7 +1135,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assertCode(() => makeProvider({
     ...hostileRoster,
     targetSpec: { targetId: hostileRoster.enemyId },
-    coverage: coverageFor(hostileRoster.roster, [hostileRoster.enemyId])
+    coverage: hostileCoverage
   }), 'STRATEGY_ROSTER_ID_INVALID',
   'object roster IDs must be rejected before roster cloning');
   assert.equal(rosterCoercions, 0, 'invalid roster identity must not invoke coercion hooks');

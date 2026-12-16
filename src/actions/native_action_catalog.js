@@ -621,7 +621,8 @@ function normalizeNativeTargetIdentity(value, label, code = 'STRATEGY_TARGET_SPE
   fail(code, label + ' must be a nonempty primitive string or safe-integer numeric identity');
 }
 
-function validateNativeRosterIdentitiesBeforeClone(roster) {
+function validateNativeRosterIdentitiesBeforeClone(roster, options = {}) {
+  const requirePlainUnitRecords = options.requirePlainUnitRecords !== false;
   let isArray;
   try {
     isArray = Array.isArray(roster);
@@ -681,16 +682,42 @@ function validateNativeRosterIdentitiesBeforeClone(roster) {
     if (!unit || typeof unit !== 'object') {
       fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
     }
-    let unitIsArray;
-    let unitPrototype;
-    try {
-      unitIsArray = Array.isArray(unit);
-      if (!unitIsArray) unitPrototype = Object.getPrototypeOf(unit);
-    } catch (_) {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} record identity could not be inspected before cloning`);
-    }
-    if (unitIsArray || (unitPrototype !== Object.prototype && unitPrototype !== null)) {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a plain combatant record before cloning`);
+    if (requirePlainUnitRecords) {
+      let isPlainRecord = false;
+      try {
+        const unitIsArray = Array.isArray(unit);
+        if (!unitIsArray) {
+          const unitPrototype = Object.getPrototypeOf(unit);
+          if (unitPrototype === null) {
+            isPlainRecord = true;
+          } else {
+            // Accept ordinary records from another JavaScript realm (for
+            // example, an isolated userscript host) without accepting class
+            // instances or records with arbitrary custom prototypes. Compare
+            // the prototype's root and its own constructor/prototype pair,
+            // not this realm's Object.prototype identity.
+            const prototypeParent = Object.getPrototypeOf(unitPrototype);
+            const constructorDescriptor = Object.getOwnPropertyDescriptor(unitPrototype, 'constructor');
+            if (prototypeParent === null
+                && constructorDescriptor
+                && Object.prototype.hasOwnProperty.call(constructorDescriptor, 'value')
+                && typeof constructorDescriptor.value === 'function') {
+              const constructorPrototypeDescriptor = Object.getOwnPropertyDescriptor(
+                constructorDescriptor.value, 'prototype');
+              isPlainRecord = Boolean(constructorPrototypeDescriptor
+                && Object.prototype.hasOwnProperty.call(constructorPrototypeDescriptor, 'value')
+                && constructorPrototypeDescriptor.value === unitPrototype);
+            }
+          }
+        }
+      } catch (_) {
+        fail('STRATEGY_ROSTER_ID_INVALID',
+          `roster unit ${index} record identity could not be inspected before cloning`);
+      }
+      if (!isPlainRecord) {
+        fail('STRATEGY_ROSTER_ID_INVALID',
+          `roster unit ${index} must be a plain combatant record before cloning`);
+      }
     }
     let idDescriptor;
     try {
@@ -2381,8 +2408,13 @@ function createNativeLegalActionProvider({
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
-    validateNativeRosterIdentitiesBeforeClone(rosterInput);
+    // Validate primitive own-data identities before touching the optional
+    // Revive clock. Clock inspection may deliberately quarantine a malformed
+    // or hostile Proxy record into a detached plain snapshot; validate the
+    // resulting records strictly before structuredClone.
+    validateNativeRosterIdentitiesBeforeClone(rosterInput, { requirePlainUnitRecords: false });
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
+    validateNativeRosterIdentitiesBeforeClone(safeRosterInput);
     const roster = structuredClone(safeRosterInput);
     const byId = unitMap(roster);
     const actor = byId.get(actorId);
