@@ -164,10 +164,11 @@ function createCandidateContinuationTrainingRow({
     fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
   }
-  if (!same(domain.simulatorIdentity, validated.simulatorIdentity)
-      || domain.opponentPolicyIdentity.id !== validated.opponentPolicyIdentity.id
-      || domain.opponentPolicyIdentity.version !== validated.opponentPolicyIdentity.version
-      || domain.opponentPolicyIdentity.configSha256 !== validated.opponentPolicyIdentity.configSha256) {
+  const baseContract = domain.contract;
+  if (!same(baseContract.simulatorIdentity, validated.simulatorIdentity)
+      || baseContract.opponentPolicyId !== validated.opponentPolicyIdentity.id
+      || baseContract.opponentPolicyVersion !== validated.opponentPolicyIdentity.version
+      || baseContract.opponentPolicyConfigSha256 !== validated.opponentPolicyIdentity.configSha256) {
     fail('candidate-continuation receipt does not match the exact full-identity R419 v2 base population',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
   }
