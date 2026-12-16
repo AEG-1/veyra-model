@@ -406,8 +406,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
-  if (!Array.isArray(legalActions) || legalActions.length === 0) {
-    throw new TypeError('legalActions must be the nonempty baseline current-viewer candidate set');
+  if (!Array.isArray(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
+    throw new TypeError('legalActions must be the baseline current-viewer candidate array; an empty baseline is allowed only with a per-world provider');
   }
   if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
     throw new TypeError('candidateSetProvider must be a synchronous maintained current-viewer provider');
