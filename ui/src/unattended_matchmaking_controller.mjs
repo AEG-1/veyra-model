@@ -116,21 +116,40 @@ export function createUnattendedMatchmakingController({
     return true;
   }
 
+  function failScheduler() {
+    status = 'adapter_error';
+    lastErrorCode = 'MATCHMAKING_SCHEDULER_UNAVAILABLE';
+    enabled = false;
+    generation += 1;
+    cancelTimer();
+    inFlightGeneration = null;
+    for (const invocation of activeInvocationTimeouts) {
+      try { invocation.controller?.abort(); } catch (_) { /* generation invalidation remains authoritative */ }
+      try { invocation.resolve(Object.freeze({ kind: 'cancelled' })); } catch (_) {}
+    }
+    const controller = abortController;
+    abortController = null;
+    if (controller && controller.signal?.aborted !== true) {
+      try { controller.abort(); } catch (_) { /* scheduler remains unavailable */ }
+    }
+    publish();
+    return false;
+  }
+
   function schedule(expectedGeneration, delay = pollIntervalMs) {
     if (!enabled || generation !== expectedGeneration || timer != null) return false;
+    let scheduled;
     try {
-      timer = setTimeoutImpl(() => {
+      scheduled = setTimeoutImpl(() => {
         timer = null;
         void tick(expectedGeneration);
       }, delay);
-      return timer != null;
     } catch (_) {
-      status = 'adapter_error';
-      lastErrorCode = 'MATCHMAKING_SCHEDULER_UNAVAILABLE';
-      enabled = false;
-      publish();
-      return false;
+      return failScheduler();
     }
+    if (scheduled == null) return failScheduler();
+    timer = scheduled;
+    return true;
   }
 
   function makeRequestId() {
