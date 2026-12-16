@@ -738,7 +738,7 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
           || !same(row.initialStateSnapshot, root.initialStateSnapshot)
           || Stack.Learning.digest(row.initialStateSnapshot) !== stateHash
           || row.rootClusterManifestSha256 !== rootInventory.manifestSha256
-          || row.seedManifestSha256 !== lock.r557.seedManifestSha256
+          || row.seedManifestSha256 !== rootInventory.source.seedManifestSha256
           || row.rootGeneratorId !== rootInventory.source.rootGeneratorId
           || row.rootGeneratorVersion !== rootInventory.source.rootGeneratorVersion
           || row.rootGeneratorConfigSha256 !== rootInventory.source.rootGeneratorConfigSha256
