@@ -112,7 +112,7 @@
           shadowAvailable: false,
           shadowRunning: false,
           productionSubmissionEnabled: false,
-          activationAuthorized: false,
+          modelAccepted: false,
           requestSent: false
         });
       },

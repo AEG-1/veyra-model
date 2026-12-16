@@ -103,10 +103,9 @@ export function mountVeyraStatusPanel({
         return;
       }
       const productionAuthorized = current.productionSubmissionEnabled === true
-        && current.activationAuthorized === true;
+        && current.modelAccepted === true;
       const shadowAvailable = current.shadowAvailable === true
-        && current.productionSubmissionEnabled === false
-        && current.activationAuthorized === false;
+        && current.productionSubmissionEnabled === false;
       if (key === 'shadowStart') {
         const pageUserId = String(accountInput.value || '').trim();
         const myBattleSide = String(sideSelect.value || '').trim().toLowerCase();
@@ -141,7 +140,7 @@ export function mountVeyraStatusPanel({
       status: 'panel_status_unavailable',
       diagnosticCode: 'VEYRA_PANEL_STATUS_UNAVAILABLE',
       productionSubmissionEnabled: false,
-      activationAuthorized: false,
+      modelAccepted: false,
       killSwitchEngaged: null,
       requestSent: false,
       stopAvailable: typeof client.stop === 'function'
@@ -161,10 +160,9 @@ export function mountVeyraStatusPanel({
       // Policy metadata is informational and must not break the status panel.
     }
     const productionAuthorized = current.productionSubmissionEnabled === true
-      && current.activationAuthorized === true;
+      && current.modelAccepted === true;
     const shadowAvailable = current.shadowAvailable === true
-      && current.productionSubmissionEnabled === false
-      && current.activationAuthorized === false;
+      && current.productionSubmissionEnabled === false;
     buttons.start.disabled = !productionAuthorized;
     buttons.tick.disabled = !productionAuthorized;
     const validAccountPin = /^[A-Za-z0-9_-]{1,128}$/.test(String(accountInput.value || '').trim());
@@ -179,7 +177,7 @@ export function mountVeyraStatusPanel({
       mode: current.mode || (shadowAvailable ? 'shadow_available' : 'production'),
       shadowRunning,
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
-      activationAuthorized: current.activationAuthorized === true,
+      modelAccepted: current.modelAccepted === true,
       killSwitchEngaged: typeof current.killSwitchEngaged === 'boolean' ? current.killSwitchEngaged : null,
       requestSent: current.requestSent === true,
       localStateReadAgeMs: Number.isFinite(current.localStateReadAgeMs) ? current.localStateReadAgeMs : null,

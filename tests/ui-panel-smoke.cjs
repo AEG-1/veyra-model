@@ -35,7 +35,7 @@ const clearIntervalImpl = handle => {
   assert.equal(handle, refreshHandle);
   clearIntervalCalls++;
 };
-let status = { status:'locked', productionSubmissionEnabled:false, activationAuthorized:false, killSwitchEngaged:true, shadowAvailable:true };
+let status = { status:'locked', productionSubmissionEnabled:false, modelAccepted:false, killSwitchEngaged:true, shadowAvailable:true };
 const client = {
   getStatus:()=>{ statusReads++; return status; },
   getCompactPolicyInfo:()=>({id:'R455'}),
@@ -140,7 +140,7 @@ const turnCycleSummary = {
   realMatchQualified:false
 };
 status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRunning:true,
-  productionSubmissionEnabled:false,activationAuthorized:false,killSwitchEngaged:true,requestSent:false,
+  productionSubmissionEnabled:false,modelAccepted:false,killSwitchEngaged:true,requestSent:false,
   localStateReadAgeMs:175,
   stateReadAgeBasis:'local_elapsed_since_successfully_decoded_state_response',
   stateReadReconnectAttempts:3,
@@ -414,7 +414,7 @@ for (const privateValue of ['PRIVATE_ACCOUNT_DETAIL','private-match-id','private
 assert.equal(buttons['Start shadow'].disabled,true,'a running shadow session cannot start twice');
 assert.equal(buttons.Start.disabled,true);
 assert.equal(buttons['Run one decision'].disabled,true);
-status={status:'authorized fixture',productionSubmissionEnabled:true,activationAuthorized:true};
+status={status:'authorized fixture',productionSubmissionEnabled:true,modelAccepted:true};
 panel.refresh();
 assert.equal(buttons.Start.disabled,false);
 assert.equal(buttons['Run one decision'].disabled,false);
@@ -447,7 +447,7 @@ const recoveryClient = {
       shadowAvailable: true,
       shadowRunning: true,
       productionSubmissionEnabled: false,
-      activationAuthorized: false,
+      modelAccepted: false,
       killSwitchEngaged: true,
       requestSent: false
     };
@@ -515,7 +515,7 @@ assert.equal(recoveryPanel.destroy(), false);
       status: 'shadow_running',
       shadowAvailable: true,
       productionSubmissionEnabled: false,
-      activationAuthorized: false,
+      modelAccepted: false,
       lastResult: 1n
     }),
     stop() {}
@@ -543,7 +543,7 @@ assert.equal(recoveryPanel.destroy(), false);
       status: 'shadow_stopped',
       shadowAvailable: true,
       productionSubmissionEnabled: false,
-      activationAuthorized: false,
+      modelAccepted: false,
       killSwitchEngaged: true,
       requestSent: false
     })
@@ -577,7 +577,7 @@ assert.equal(recoveryPanel.destroy(), false);
         status: 'shadow_stopped',
         shadowAvailable: true,
         productionSubmissionEnabled: false,
-        activationAuthorized: false
+        modelAccepted: false
       })
     },
     documentRef: doc,

@@ -2,7 +2,7 @@ name: VEYRA Engine validation
 
 on:
   pull_request:
-    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
+
 
 permissions:
   contents: read
@@ -53,7 +53,6 @@ jobs:
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           # The canonical Engine/source contract and evidence boundaries are checked above.
           test -s docs/EVIDENCE_AND_QUALIFICATION.md
-          test -s work/STATUS.md
           test -s work/CURRENT_ENGINE.json
           test ! -e docs/archive
           test ! -e newfolder

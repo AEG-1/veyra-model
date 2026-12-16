@@ -374,7 +374,7 @@ async function main() {
     'the browser kernel constructs the shared R244/R385/R423/R447 provider');
   assert.equal(engineApi.productionSubmissionStatus.enabled,false);
   assert.equal(engineApi.production.submissionEnabled,false);
-  assert.equal(engineApi.production.activationAuthorized,false);
+  assert.equal(engineApi.production.modelAccepted,false);
 
   let contextCalls=0;
   let providerCalls=0;
@@ -865,7 +865,7 @@ async function main() {
   assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedSide'),false);
   assert.equal(Object.prototype.hasOwnProperty.call(errors[0] || {},'message'),false);
   assert.equal(host.getStatus().productionSubmissionEnabled,false);
-  assert.equal(host.getStatus().activationAuthorized,false);
+  assert.equal(host.getStatus().modelAccepted,false);
   assert.equal(host.stop(),true);
   assert.equal(host.getStatus().shadowRunning,false);
   assert.equal(host.getStatus().killSwitchEngaged,true,
@@ -1041,7 +1041,7 @@ async function main() {
   const timeoutKillSwitch = createTestKillSwitch();
   const timeoutEngineApi = {
     productionSubmissionStatus: { enabled: false, code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED' },
-    production: { submissionEnabled: false, activationAuthorized: false },
+    production: { submissionEnabled: false, modelAccepted: false },
     createCurrentViewerNativeLegalActionProvider() { return () => []; },
     createGameClientActionTransport() {
       return {
@@ -1092,7 +1092,7 @@ async function main() {
   assert.equal(serializedTimeoutStatus.includes('private-request-id'), false);
   assert.equal(serializedTimeoutStatus.includes('private-endpoint'), false);
   assert.equal(timeoutHost.getStatus().productionSubmissionEnabled, false);
-  assert.equal(timeoutHost.getStatus().activationAuthorized, false);
+  assert.equal(timeoutHost.getStatus().modelAccepted, false);
   timeoutHost.stop();
   assert.deepEqual(timeoutKillSwitch.calls, ['browser_shadow_stop'],
     'Stop engages the underlying R245 transport kill switch');
@@ -1185,7 +1185,7 @@ async function main() {
   assert.equal(Object.hasOwn(defaultBridgeActor, 'tokensMax'), false);
   const defaultBridgeStatus = defaultBridgeHost.getStatus();
   assert.equal(defaultBridgeStatus.productionSubmissionEnabled, false);
-  assert.equal(defaultBridgeStatus.activationAuthorized, false);
+  assert.equal(defaultBridgeStatus.modelAccepted, false);
   assert.equal(defaultBridgeStatus.requestSent, false);
   defaultBridgeHost.stop();
 
@@ -1196,7 +1196,7 @@ async function main() {
   let ownedLegalProviderCalls=0;
   const diagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
-    production:{submissionEnabled:false,activationAuthorized:false},
+    production:{submissionEnabled:false,modelAccepted:false},
     createCurrentViewerNativeLegalActionProvider() {
       ownedLegalProviderCalls+=1;
       return () => [];
@@ -1505,7 +1505,7 @@ async function main() {
   const coverageDiagnosticCallbacks = [];
   const coverageDiagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
-    production:{submissionEnabled:false,activationAuthorized:false},
+    production:{submissionEnabled:false,modelAccepted:false},
     createCurrentViewerNativeLegalActionProvider() { return () => []; },
     createGameClientActionTransport() {
       return {
@@ -1836,7 +1836,7 @@ async function main() {
   assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, null,
     'a successful read leaves no retry delay, even though normal polling continues');
   assert.equal(reconnectHost.getStatus().productionSubmissionEnabled, false);
-  assert.equal(reconnectHost.getStatus().activationAuthorized, false);
+  assert.equal(reconnectHost.getStatus().modelAccepted, false);
   assert.equal(reconnectHost.stop(), true);
   assert.equal(reconnectHostTimers.at(-1).cleared, true,
     'Stop cancels the next scheduled poll');
@@ -2316,7 +2316,7 @@ async function main() {
     assert.equal(submitGuardHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.equal(submitGuardErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.equal(submitGuardHost.getStatus().productionSubmissionEnabled, false);
-    assert.equal(submitGuardHost.getStatus().activationAuthorized, false);
+    assert.equal(submitGuardHost.getStatus().modelAccepted, false);
     assert.deepEqual(submitGuardKillSwitch.calls, ['browser_shadow_stop'],
       'route-change Stop engages the underlying transport kill switch');
     assert.equal(submitGuardHost.getStatus().killSwitchEngaged, true);

@@ -262,6 +262,570 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   return profiles.get(unitKey);
 }
 
+const TOKEN_ACTION_KINDS = new Set([
+  'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
+]);
+const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
+  'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
+]);
+const TOKEN_NONVALUE_OBSERVATION_STATUSES = new Set([
+  'absent', 'accessor', 'reflection_failure', 'explicit_null', 'malformed'
+]);
+const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
+  absent: 'absent',
+  accessor: 'accessor',
+  reflection_failure: 'unreadable',
+  explicit_null: 'null'
+});
+const TOKEN_MALFORMED_RAW_TYPES = new Set([
+  'number', 'string', 'boolean', 'array', 'object', 'function', 'symbol', 'bigint', 'undefined'
+]);
+
+function ownDataValue(record, key) {
+  if (!isRecord(record)) return { status: 'missing_container', value: undefined };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: undefined };
+  }
+  if (!descriptor) return { status: 'absent', value: undefined };
+  if (!own(descriptor, 'value')) return { status: 'accessor', value: undefined };
+  return { status: 'present', value: descriptor.value };
+}
+
+function normalizeObservedNonnegativeInteger(read) {
+  if (read.status !== 'present') {
+    return { status: read.status, rawValue: null, normalizedValue: null };
+  }
+  const value = read.value;
+  if (value === null) {
+    return { status: 'explicit_null', rawValue: null, normalizedValue: null };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return { status: 'malformed', rawValue: Number.isFinite(value) ? value : null, normalizedValue: null };
+    }
+    return {
+      status: value === 0 ? 'numeric_zero' : 'numeric_positive',
+      rawValue: value,
+      normalizedValue: value
+    };
+  }
+  if (typeof value === 'string') {
+    if (/^\d+$/.test(value.trim())) {
+      const normalizedValue = Number(value.trim());
+      if (Number.isSafeInteger(normalizedValue) && normalizedValue >= 0) {
+        return {
+          status: normalizedValue === 0 ? 'numeric_string_zero' : 'numeric_string_positive',
+          rawValue: value,
+          normalizedValue
+        };
+      }
+    }
+    return { status: 'malformed', rawValue: value, normalizedValue: null };
+  }
+  return {
+    status: 'malformed',
+    rawValue: typeof value === 'boolean' ? value : null,
+    normalizedValue: null
+  };
+}
+
+function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
+  const rawMapKeyRead = ownDataValue(unit, 'sourcePlayerMapKey');
+  const rawMapKey = rawMapKeyRead.status === 'present'
+    && typeof rawMapKeyRead.value === 'string' && rawMapKeyRead.value.trim()
+      ? rawMapKeyRead.value : null;
+  const fallbackSourcePath = sourceFamily === 'turns'
+    ? 'turns.d.units[unitIndex=' + String(unitIndex) + '].tok'
+    : rawMapKey == null
+      ? 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens'
+      : 'raw.d.state.teams.' + String(unit?.side ?? '') + '.players_by_num.' + rawMapKey + '.tokens';
+  const observationRead = ownDataValue(unit, 'tokenBalanceObservation');
+  if (observationRead.status === 'present' && isRecord(observationRead.value)) {
+    const source = observationRead.value;
+    const statusRead = ownDataValue(source, 'status');
+    const rawRead = ownDataValue(source, 'rawValue');
+    const rawTypeRead = ownDataValue(source, 'rawType');
+    const normalizedRead = ownDataValue(source, 'normalizedValue');
+    const pathRead = ownDataValue(source, 'sourcePath');
+    const tokensRead = ownDataValue(unit, 'tokens');
+    const status = statusRead.status === 'present' && typeof statusRead.value === 'string'
+      ? statusRead.value : 'malformed_observation_metadata';
+    const rawValueIsScalar = rawRead.status === 'present'
+      && (rawRead.value === null || ['string', 'number', 'boolean'].includes(typeof rawRead.value));
+    const rawValue = rawValueIsScalar ? rawRead.value : null;
+    const rawType = rawTypeRead.status === 'present' && typeof rawTypeRead.value === 'string'
+      ? rawTypeRead.value : null;
+    const candidateValue = normalizedRead.status === 'present'
+      && Number.isSafeInteger(normalizedRead.value) && normalizedRead.value >= 0
+      ? normalizedRead.value : null;
+    const normalizedIsNull = normalizedRead.status === 'present'
+      && normalizedRead.value === null;
+    const validStatusConsistent = status === 'numeric_zero'
+      ? rawType === 'number' && rawValue === 0 && candidateValue === 0
+      : status === 'numeric_positive'
+        ? rawType === 'number' && Number.isSafeInteger(rawValue)
+          && rawValue > 0 && candidateValue === rawValue
+        : status === 'numeric_string_zero'
+          ? rawType === 'string' && typeof rawValue === 'string'
+            && /^\d+$/.test(rawValue.trim()) && Number(rawValue.trim()) === 0
+            && candidateValue === 0
+          : status === 'numeric_string_positive'
+            ? rawType === 'string' && typeof rawValue === 'string'
+              && /^\d+$/.test(rawValue.trim())
+              && Number.isSafeInteger(Number(rawValue.trim()))
+              && Number(rawValue.trim()) > 0 && candidateValue === Number(rawValue.trim())
+            : false;
+    const knownNonvalueStatusConsistent = TOKEN_NONVALUE_OBSERVATION_STATUSES.has(status)
+      && normalizedIsNull
+      && (status === 'malformed'
+        ? TOKEN_MALFORMED_RAW_TYPES.has(rawType)
+        : rawType === TOKEN_NONVALUE_RAW_TYPES[status]
+          && rawValue === null);
+    const path = pathRead.status === 'present' && typeof pathRead.value === 'string'
+      ? pathRead.value : '';
+    const sourcePathMatches = sourceFamily === 'turns'
+      ? path === 'turns.d.units[' + String(unitIndex) + '].tok'
+      : rawMapKey != null
+        && path === 'raw.d.state.teams.' + String(unit?.side ?? '')
+          + '.players_by_num.' + rawMapKey + '.tokens';
+    const rawFieldMatches = tokensRead.status === 'present'
+      && rawValueIsScalar && Object.is(tokensRead.value, rawValue);
+    const metadataConsistent = (validStatusConsistent || knownNonvalueStatusConsistent)
+      && sourcePathMatches && rawFieldMatches;
+    return {
+      status: metadataConsistent ? status : 'malformed_observation_metadata',
+      rawValue: metadataConsistent ? rawValue : null,
+      rawType,
+      normalizedValue: metadataConsistent && validStatusConsistent ? candidateValue : null,
+      sourcePath: sourcePathMatches ? path : fallbackSourcePath,
+      sourceFamily,
+      snapshotIndex
+    };
+  }
+  const raw = ownDataValue(unit, 'tokens');
+  const normalized = normalizeObservedNonnegativeInteger(raw);
+  const rawType = raw.status === 'present'
+    ? raw.value === null ? 'null'
+      : Array.isArray(raw.value) ? 'array' : typeof raw.value
+    : raw.status === 'reflection_failure' ? 'unreadable' : raw.status;
+  return {
+    ...normalized,
+    rawType,
+    sourcePath: fallbackSourcePath,
+    sourceFamily,
+    snapshotIndex,
+    status: raw.status === 'present' ? normalized.status : raw.status
+  };
+}
+
+function tokenSnapshotRows(bundle) {
+  return [
+    ...(bundle.turnSnapshots || []).map((snapshot, index) => ({
+      sourceFamily: 'turns',
+      snapshotIndex: index,
+      observationId: snapshot.observationId ?? null,
+      matchId: snapshot.matchId,
+      turnNo: snapshot.turnNo ?? null,
+      capturedAtMs: snapshot.capturedAtMs ?? null,
+      lastLogId: null,
+      units: snapshot.units || [],
+      provenance: clone(snapshot.provenance || null)
+    })),
+    ...(bundle.rawSnapshots || []).map((snapshot, index) => ({
+      sourceFamily: 'raw',
+      snapshotIndex: index,
+      observationId: snapshot.kind ?? null,
+      matchId: snapshot.matchId,
+      turnNo: snapshot.turnNo ?? null,
+      capturedAtMs: snapshot.capturedAtMs ?? null,
+      lastLogId: snapshot.lastLogId ?? null,
+      units: snapshot.units || [],
+      provenance: clone(snapshot.provenance || null)
+    }))
+  ];
+}
+
+function actionLikeTokenLog(row) {
+  const details = isRecord(row?.details) ? row.details : null;
+  const detailKind = details?.kind == null ? null : String(details.kind);
+  const kind = String(detailKind || row?.kind || '');
+  const content = typeof row?.content === 'string' ? row.content
+    : typeof row?.text === 'string' ? row.text : '';
+  return TOKEN_ACTION_KINDS.has(kind)
+    || isRecord(details?.skill)
+    || /\b(?:used|cast)\b/i.test(content);
+}
+
+function observedActionTokenCost(row) {
+  const details = isRecord(row?.details) ? row.details : null;
+  const skillRead = ownDataValue(details, 'skill');
+  const skill = skillRead.status === 'present' && isRecord(skillRead.value)
+    ? skillRead.value : null;
+  const actorRead = ownDataValue(details, 'actor');
+  const actor = actorRead.status === 'present' && isRecord(actorRead.value)
+    ? actorRead.value : null;
+  const actorKeyRead = ownDataValue(actor, 'key');
+  const actorKey = actorKeyRead.status === 'present'
+    && (typeof actorKeyRead.value === 'string' || typeof actorKeyRead.value === 'number')
+    && String(actorKeyRead.value).trim() !== ''
+      ? String(actorKeyRead.value) : null;
+  const actorSideRead = ownDataValue(actor, 'side');
+  const actorSide = actorSideRead.status === 'present'
+    && ['ally', 'enemy'].includes(String(actorSideRead.value))
+      ? String(actorSideRead.value) : null;
+  const skillNameRead = ownDataValue(skill, 'name');
+  const skillName = skillNameRead.status === 'present'
+    && typeof skillNameRead.value === 'string' && skillNameRead.value.trim()
+      ? skillNameRead.value : null;
+  const costRead = ownDataValue(skill, 'cost');
+  const cost = normalizeObservedNonnegativeInteger(costRead);
+  return {
+    logId: Number(row.logId),
+    kind: row.kind ?? details?.kind ?? null,
+    actorKey,
+    actorSide,
+    actorBinding: actorKey == null ? 'actor_unresolved' : 'structured_event_actor_key',
+    skillName,
+    skillIdentityStatus: skillName == null ? 'missing_or_malformed' : 'observed_structured_skill_name',
+    observedTokenCost: cost.normalizedValue,
+    observedTokenCostStatus: cost.status,
+    rawObservedTokenCost: clone(cost.rawValue),
+    costSemantics: 'observed_skill_cost_field_not_proven_token_debit',
+    provenance: clone(row.provenance || [])
+  };
+}
+
+function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expectedActorSide) {
+  if (row.actorKey == null) {
+    return { status: 'actor_identity_key_missing', beforeSide: null, afterSide: null };
+  }
+  const unitKey = row.actorKey;
+  if (beforeIndex.ambiguous.has(unitKey) || afterIndex.ambiguous.has(unitKey)) {
+    return { status: 'actor_identity_ambiguous_in_snapshot_pair', beforeSide: null, afterSide: null };
+  }
+  const beforeEntry = beforeIndex.unique.get(unitKey);
+  const afterEntry = afterIndex.unique.get(unitKey);
+  if (!beforeEntry || !afterEntry) {
+    return { status: 'actor_identity_not_unique_in_snapshot_pair', beforeSide: null, afterSide: null };
+  }
+  const beforeSide = beforeEntry.unit?.side == null ? null : String(beforeEntry.unit.side);
+  const afterSide = afterEntry.unit?.side == null ? null : String(afterEntry.unit.side);
+  const sideMismatch = (beforeSide != null && afterSide != null && beforeSide !== afterSide)
+    || (row.actorSide != null
+      && ((beforeSide != null && beforeSide !== row.actorSide)
+        || (afterSide != null && afterSide !== row.actorSide)))
+    || (unitKey === row.reconciliationActorKey && expectedActorSide != null
+      && ((beforeSide != null && beforeSide !== expectedActorSide)
+        || (afterSide != null && afterSide !== expectedActorSide)));
+  return {
+    status: sideMismatch ? 'actor_side_identity_mismatch' : 'resolved_unique_snapshot_actor',
+    beforeSide,
+    afterSide,
+    beforeUnitIndex: beforeEntry.unitIndex,
+    afterUnitIndex: afterEntry.unitIndex
+  };
+}
+
+function actionIntervalForTokenTransition(bundle, before, after, actorKey, actorSide) {
+  const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
+  const conflicts = new Set((bundle.conflicts || []).map(item => Number(item.logId))
+    .filter(Number.isSafeInteger));
+  const beforeCursor = before.sourceFamily === 'raw' ? before.lastLogId : null;
+  const afterCursor = after.sourceFamily === 'raw' ? after.lastLogId : null;
+  let intervalRows = [];
+  let intervalStatus = 'timestamp_window_only_not_complete';
+  let intervalReason = 'raw_snapshot_cursor_pair_unavailable';
+  if (Number.isSafeInteger(beforeCursor) && beforeCursor >= 0
+      && Number.isSafeInteger(afterCursor) && afterCursor >= beforeCursor) {
+    const audit = bundle.cursorAudit || {};
+    const rangeSize = afterCursor - beforeCursor;
+    if (rangeSize > 250000) {
+      intervalReason = 'cursor_interval_exceeds_reconciliation_limit';
+    } else {
+      intervalRows = allRows.filter(row => Number.isSafeInteger(Number(row.logId))
+        && Number(row.logId) > beforeCursor && Number(row.logId) <= afterCursor)
+        .sort((left, right) => Number(left.logId) - Number(right.logId));
+      const expectedIds = Array.from({ length: rangeSize }, (_, index) => beforeCursor + index + 1);
+      const actualIds = intervalRows.map(row => Number(row.logId));
+      const exactIds = actualIds.length === expectedIds.length
+        && actualIds.every((id, index) => id === expectedIds[index]);
+      const intervalHasConflict = [...conflicts].some(id => id > beforeCursor && id <= afterCursor);
+      const strictHistory = audit.strictEventHistoryCertified === true
+        && audit.snapshotCursorsMonotonic === true
+        && audit.exactTerminalLogRange === true
+        && audit.contiguousLogRangeFromOne === true
+        && conflicts.size === 0;
+      if (exactIds && !intervalHasConflict && strictHistory) {
+        intervalStatus = 'cursor_interval_contiguous_and_source_certified';
+        intervalReason = null;
+      } else {
+        intervalStatus = 'cursor_interval_not_certified_complete';
+        intervalReason = intervalHasConflict ? 'conflicted_log_id_in_cursor_interval'
+          : !exactIds ? 'resolved_log_ids_do_not_cover_cursor_interval'
+            : 'strict_event_history_certificate_unavailable';
+      }
+    }
+  } else {
+    const beforeTime = before.capturedAtMs;
+    const afterTime = after.capturedAtMs;
+    if (Number.isFinite(beforeTime) && Number.isFinite(afterTime) && afterTime > beforeTime) {
+      intervalRows = allRows.filter(row => Number.isFinite(row.capturedAtMs)
+        && row.capturedAtMs > beforeTime && row.capturedAtMs <= afterTime)
+        .sort((left, right) => Number(left.logId) - Number(right.logId));
+    } else {
+      intervalReason = 'strict_capture_timestamp_window_unavailable';
+    }
+  }
+  const beforeActorIndex = indexSnapshotUnitsByKey(before.units);
+  const afterActorIndex = indexSnapshotUnitsByKey(after.units);
+  const actionRows = intervalRows.filter(actionLikeTokenLog).map(observedActionTokenCost)
+    .map(row => {
+      const resolution = resolveIntervalActionActorIdentity({
+        ...row,
+        reconciliationActorKey: actorKey
+      }, beforeActorIndex, afterActorIndex, actorSide);
+      return { ...row, actorIdentityStatus: resolution.status, actorIdentity: resolution };
+    });
+  const unresolvedActorRows = actionRows.filter(row =>
+    row.actorIdentityStatus !== 'resolved_unique_snapshot_actor');
+  const actorRows = actionRows.filter(row =>
+    row.actorIdentityStatus === 'resolved_unique_snapshot_actor' && row.actorKey === actorKey);
+  const actorSideMismatches = actionRows.filter(row =>
+    row.actorKey === actorKey && row.actorIdentityStatus === 'actor_side_identity_mismatch');
+  const actorSideIdentityMatches = actorSideMismatches.length === 0;
+  const allActionActorsResolved = unresolvedActorRows.length === 0;
+  const allActionCostsObserved = actionRows.every(row =>
+    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+  const actorActionCostsObserved = actorRows.every(row =>
+    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+  const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
+  const reportedSkillCostTotal = intervalComplete && allActionActorsResolved
+      && actorActionCostsObserved && actorSideIdentityMatches
+    ? actorRows.reduce((sum, row) => sum + row.observedTokenCost, 0)
+    : null;
+  return {
+    status: intervalComplete ? 'cursor_interval_observed'
+      : Number.isSafeInteger(beforeCursor) && Number.isSafeInteger(afterCursor)
+        && afterCursor >= beforeCursor && intervalRows.length
+        ? 'cursor_interval_rows_observed_not_complete'
+        : intervalRows.length ? 'timestamp_window_actions_observed_not_complete' : intervalStatus,
+    coverage: {
+      status: intervalStatus,
+      reasonCode: intervalReason,
+      beforeLogId: beforeCursor,
+      afterLogId: afterCursor,
+      observedRowCount: intervalRows.length,
+      observedActionCount: actionRows.length,
+      unresolvedActorActionCount: unresolvedActorRows.length,
+      allActionActorsResolved,
+      allActionCostsObserved,
+      actorActionCostsObserved,
+      actorSideIdentityMatches,
+      actorSideMismatchCount: actorSideMismatches.length
+    },
+    actionRows,
+    actorActionRows: actorRows,
+    reportedSkillCostTotal,
+    reportedSkillCostTotalStatus: reportedSkillCostTotal == null
+      ? 'not_established_from_complete_actor_action_interval'
+      : 'sum_of_observed_skill_cost_fields_not_proven_token_debit',
+    actorActionCostsObserved,
+    actorSideIdentityMatches
+  };
+}
+
+function indexSnapshotUnitsByKey(units) {
+  const occurrences = new Map();
+  for (const [unitIndex, unit] of units.entries()) {
+    const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
+    if (!key) continue;
+    const rows = occurrences.get(key) || [];
+    rows.push({ unit, unitIndex });
+    occurrences.set(key, rows);
+  }
+  const unique = new Map();
+  const ambiguous = new Map();
+  for (const [unitKey, rows] of occurrences.entries()) {
+    if (rows.length === 1) unique.set(unitKey, rows[0]);
+    else ambiguous.set(unitKey, rows);
+  }
+  return { unique, ambiguous };
+}
+
+function snapshotIdentityRows(rows) {
+  return rows.map(({ unit, unitIndex }) => ({
+    unitIndex,
+    side: unit?.side == null ? null : String(unit.side),
+    sourcePlayerMapKey: typeof unit?.sourcePlayerMapKey === 'string'
+      ? unit.sourcePlayerMapKey : null
+  }));
+}
+
+function buildTokenBalanceReconciliation(bundle) {
+  const snapshots = tokenSnapshotRows(bundle);
+  const byFamily = new Map();
+  for (const snapshot of snapshots) {
+    const list = byFamily.get(snapshot.sourceFamily) || [];
+    list.push(snapshot);
+    byFamily.set(snapshot.sourceFamily, list);
+  }
+  const transitions = [];
+  const pairGaps = [];
+  const actorIdentityAmbiguities = [];
+  let sourceSnapshotPairCount = 0;
+  let reconciledSnapshotPairCount = 0;
+  for (const [sourceFamily, rows] of byFamily.entries()) {
+    rows.sort((left, right) => {
+      const leftTime = Number.isFinite(left.capturedAtMs) ? left.capturedAtMs : Infinity;
+      const rightTime = Number.isFinite(right.capturedAtMs) ? right.capturedAtMs : Infinity;
+      return leftTime - rightTime || left.snapshotIndex - right.snapshotIndex;
+    });
+    for (let index = 1; index < rows.length; index += 1) {
+      const before = rows[index - 1];
+      const after = rows[index];
+      sourceSnapshotPairCount += 1;
+      const pairId = String(bundle.matchId) + ':' + sourceFamily + ':'
+        + String(before.snapshotIndex) + '->' + String(after.snapshotIndex);
+      if (!Number.isFinite(before.capturedAtMs) || !Number.isFinite(after.capturedAtMs)
+          || after.capturedAtMs <= before.capturedAtMs) {
+        pairGaps.push({
+          pairId, sourceFamily,
+          status: 'snapshot_chronology_not_established',
+          beforeCapturedAtMs: before.capturedAtMs,
+          afterCapturedAtMs: after.capturedAtMs
+        });
+        continue;
+      }
+      reconciledSnapshotPairCount += 1;
+      const beforeIndex = indexSnapshotUnitsByKey(before.units);
+      const afterIndex = indexSnapshotUnitsByKey(after.units);
+      const ambiguousKeys = new Set([
+        ...beforeIndex.ambiguous.keys(), ...afterIndex.ambiguous.keys()
+      ]);
+      for (const unitKey of [...ambiguousKeys].sort()) {
+        const beforeRows = beforeIndex.ambiguous.get(unitKey) || [];
+        const afterRows = afterIndex.ambiguous.get(unitKey) || [];
+        actorIdentityAmbiguities.push({
+          pairId,
+          sourceFamily,
+          unitKey,
+          status: 'duplicate_actor_key_within_snapshot',
+          before: {
+            occurrenceCount: beforeRows.length,
+            sourceRows: snapshotIdentityRows(beforeRows)
+          },
+          after: {
+            occurrenceCount: afterRows.length,
+            sourceRows: snapshotIdentityRows(afterRows)
+          },
+          balanceDeltaReported: false,
+          costAttributionReported: false
+        });
+      }
+      // A duplicated unit key is excluded only for that actor in this pair.
+      // Unique actors in the same snapshots remain independently reconcilable.
+      const beforeByKey = beforeIndex.unique;
+      const afterByKey = afterIndex.unique;
+      for (const [unitKey, beforeEntry] of beforeByKey.entries()) {
+        const afterEntry = afterByKey.get(unitKey);
+        if (!afterEntry) continue;
+        const beforeUnit = beforeEntry.unit;
+        const afterUnit = afterEntry.unit;
+        const beforeBalance = tokenObservationForUnit(
+          beforeUnit, sourceFamily, before.snapshotIndex, beforeEntry.unitIndex);
+        const afterBalance = tokenObservationForUnit(
+          afterUnit, sourceFamily, after.snapshotIndex, afterEntry.unitIndex);
+        const beforeValid = TOKEN_VALID_OBSERVATION_STATUSES.has(beforeBalance.status)
+          && Number.isSafeInteger(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
+        const afterValid = TOKEN_VALID_OBSERVATION_STATUSES.has(afterBalance.status)
+          && Number.isSafeInteger(afterBalance.normalizedValue) && afterBalance.normalizedValue >= 0;
+        const sideMatches = beforeUnit.side == null || afterUnit.side == null
+          || String(beforeUnit.side) === String(afterUnit.side);
+        const observedBalanceDelta = beforeValid && afterValid && sideMatches
+          ? afterBalance.normalizedValue - beforeBalance.normalizedValue : null;
+        const costEvidence = actionIntervalForTokenTransition(bundle, before, after, unitKey,
+          afterUnit.side ?? beforeUnit.side ?? null);
+        const netResidual = observedBalanceDelta != null && costEvidence.reportedSkillCostTotal != null
+          ? observedBalanceDelta + costEvidence.reportedSkillCostTotal : null;
+        transitions.push({
+          transitionId: pairId + ':' + unitKey,
+          matchId: String(bundle.matchId),
+          unitKey,
+          side: afterUnit.side ?? beforeUnit.side ?? null,
+          sourceFamily,
+          beforeSnapshot: {
+            observationId: before.observationId,
+            turnNo: before.turnNo,
+            capturedAtMs: before.capturedAtMs,
+            lastLogId: before.lastLogId,
+            provenance: clone(before.provenance)
+          },
+          afterSnapshot: {
+            observationId: after.observationId,
+            turnNo: after.turnNo,
+            capturedAtMs: after.capturedAtMs,
+            lastLogId: after.lastLogId,
+            provenance: clone(after.provenance)
+          },
+          beforeBalance,
+          afterBalance,
+          balanceStatus: !sideMatches ? 'actor_side_identity_mismatch'
+            : beforeValid && afterValid ? 'observed_balance_delta'
+              : !beforeValid ? 'before_balance_not_numeric_known'
+                : 'after_balance_not_numeric_known',
+          observedBalanceDelta,
+          costEvidence,
+          netResidualAfterObservedCosts: netResidual,
+          netResidualInterpretation: netResidual == null ? 'not_established'
+            : 'unattributed_residual_not_yet_refund_proc_or_gain',
+          sourceScope: 'historical_capture_snapshot_and_action_reconciliation_only_not_live_state',
+          decisionEligible: false
+        });
+      }
+    }
+  }
+  return {
+    schema: 'veyra.capture_token_balance_reconciliation.r430.v1',
+    status: 'observation_only',
+    transitions,
+    pairGaps,
+    actorIdentityAmbiguities,
+    counts: {
+      sourceSnapshots: snapshots.length,
+      sourceSnapshotPairs: sourceSnapshotPairCount,
+      reconciledSnapshotPairs: reconciledSnapshotPairCount,
+      rejectedSnapshotPairs: pairGaps.length,
+      actorTransitions: transitions.length,
+      actorIdentityAmbiguityCount: actorIdentityAmbiguities.length,
+      observedBalanceDeltas: transitions.filter(row => row.observedBalanceDelta != null).length,
+      costTotalsEstablished: transitions.filter(row => row.costEvidence.reportedSkillCostTotal != null).length,
+      residualsEstablished: transitions.filter(row => row.netResidualAfterObservedCosts != null).length
+    },
+    semantics: {
+      snapshotBalances: 'actor_bound_time_indexed_observations_only',
+      snapshotPairCounts: 'adjacent_time_valid_source_snapshot_pairs; actorTransitions_is_a_separate_unit_level_count',
+      duplicateActorKeys: 'a duplicated unitKey within either snapshot is reported and excluded for that actor only; other uniquely keyed actors remain reconcilable',
+      balanceDelta: 'after_balance_minus_before_balance',
+      reportedSkillCostTotal: 'sum_of_observed_skill_cost_fields_over_a_complete_cursor_certified_event_interval_not_proven_token_debit',
+      residual: 'balance_delta_plus_observed_skill_cost_total; unattributed_only_not_refund_proc_gain_regeneration_or_other_mechanic',
+      missingAndNull: 'absent_explicit_null_accessor_and_malformed_remain_distinct_not_zero',
+      timeScope: 'historical_capture_reconciliation_only_not_current_root_authority',
+      policyUse: 'not_decision_eligible_and_not_a_wpr_feature'
+    },
+    qualification: {
+      observationReconciliationOnly: true,
+      currentCombatantStateEstablished: false,
+      decisionEligible: false,
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      sourceAuthenticated: false
+    }
+  };
+}
+
 function projectSnapshotTicks(bundle) {
   const turnTicks = (bundle.turnSnapshots || []).map(snapshot => ({
     sourceFamily: 'turns',
@@ -405,6 +969,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
   }
 
   const snapshots = projectSnapshotTicks(bundle);
+  const tokenBalanceReconciliation = buildTokenBalanceReconciliation(bundle);
   return {
     schema: 'veyra.capture_tick_ledger.r430.v1',
     matchId,
@@ -412,6 +977,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
     sourceAdapter: 'R247_resolved_capture_observation_bundle',
     eventTicks,
     ...snapshots,
+    tokenBalanceReconciliation,
     unitProfiles,
     cursorGaps: clone(bundle.cursorAudit?.gapRanges ?? null),
     conflictedLogIds: [...conflictedLogIds].sort((a, b) => a - b),
@@ -422,6 +988,11 @@ function buildCaptureTickLedgerResearch430(bundle) {
         Object.values(profile.fields).some(field => field.validObservationCount > 0)).length,
       turnSnapshotTicks: snapshots.turnTicks.length,
       rawSnapshotTicks: snapshots.rawSnapshotTicks.length,
+      tokenSnapshotPairs: tokenBalanceReconciliation.counts.reconciledSnapshotPairs,
+      ambiguousTokenActorIdentities: tokenBalanceReconciliation.counts.actorIdentityAmbiguityCount,
+      observedTokenBalanceDeltas: tokenBalanceReconciliation.counts.observedBalanceDeltas,
+      tokenCostTotalsEstablished: tokenBalanceReconciliation.counts.costTotalsEstablished,
+      unattributedTokenResiduals: tokenBalanceReconciliation.counts.residualsEstablished,
       conflictedLogIds: conflictedLogIds.size
     },
     semantics: {
@@ -432,6 +1003,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
       malformedValues: 'preserved as anomalies; do not overwrite a confirmed regime',
       changedValues: 'a new regime becomes confirmed only after two consecutive identical valid observations; prior regimes remain in history',
       snapshots: 'turn and raw snapshots remain separate from event ticks and are never used to infer base combat stats',
+      tokenBalances: 'actor-bound before/after snapshot deltas remain historical observations; only strict cursor-certified intervals may report observed skill-cost totals, and residuals remain unattributed',
       manifestLoadout: 'historical reference only; formula tick regimes may confirm or contradict it; never promoted to live root',
       training: 'historical player actions and match outcomes are not policy labels or engine counterfactual outcomes'
     },
@@ -503,7 +1075,13 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
       inputRecordCount,
       eventTicks: ledgers.reduce((sum, ledger) => sum + ledger.counts.resolvedEventTicks, 0),
       unitProfiles: ledgers.reduce((sum, ledger) => sum + ledger.counts.unitProfiles, 0),
-      matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length
+      matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length,
+      tokenSnapshotPairs: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenSnapshotPairs || 0), 0),
+      ambiguousTokenActorIdentities: ledgers.reduce((sum, ledger) =>
+        sum + Number(ledger.counts.ambiguousTokenActorIdentities || 0), 0),
+      observedTokenBalanceDeltas: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.observedTokenBalanceDeltas || 0), 0),
+      tokenCostTotalsEstablished: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenCostTotalsEstablished || 0), 0),
+      unattributedTokenResiduals: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.unattributedTokenResiduals || 0), 0)
     },
     qualification: {
       observationReconciliationOnly: true,

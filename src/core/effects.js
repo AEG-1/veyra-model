@@ -2409,6 +2409,10 @@ function inspectWitchHuntSlotVacant(unit) {
   return readWitchHuntOptionalOwnData(unit, 'slotVacant') === true;
 }
 
+function inspectWitchHuntAlive(unit) {
+  return readWitchHuntOwnData(unit, 'alive').value;
+}
+
 function inspectWitchHuntParticipantState(unit) {
   const state = {
     id: readWitchHuntOwnData(unit, 'id').value,
@@ -2519,14 +2523,24 @@ function witchHuntOwnerTurn(owner, enemies) {
   if (enabledDescriptor.value !== true) return { events: [], marks: [] };
   if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
   const ownerSide = readWitchHuntOwnData(owner, 'side').value;
+  if (!['ally', 'enemy'].includes(ownerSide)) {
+    witchHuntFieldError('side', 'invalid_value');
+  }
   const ownerId = readWitchHuntOwnData(owner, 'id').value;
 
   const eligible = [];
   for (const target of enemies) {
     if (target == null) continue;
     const alive = readWitchHuntOwnData(target, 'alive').value;
+    if (alive !== true) continue;
     const side = readWitchHuntOwnData(target, 'side').value;
-    if (alive === true && side !== ownerSide) eligible.push(target);
+    // A side mismatch is not proof of an opposing participant when the
+    // source side itself is missing or malformed. Validate the identity
+    // before admitting the target to this all-enemy mark transaction.
+    if (!['ally', 'enemy'].includes(side)) {
+      witchHuntFieldError('side', 'invalid_value');
+    }
+    if (side !== ownerSide) eligible.push(target);
   }
 
   // Stage every counter and every threshold-hit precondition before the first
@@ -2583,14 +2597,64 @@ function clericPassive(defender, attacker, options) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
       'Cleric Passive requires explicit mirror and incomingDamage context');
   }
-  if (typeof options !== 'object' || Array.isArray(options)) {
+  let optionsAreArray;
+  try {
+    optionsAreArray = Array.isArray(options);
+  } catch (_reflectionError) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive context must be an inspectable object with own mirror and incomingDamage values');
+  }
+  if (typeof options !== 'object' || optionsAreArray) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive context must be an object with own mirror and incomingDamage values');
   }
+  const isInherited = field => {
+    // Avoid `field in options`: a Proxy has trap is caller-controlled code
+    // and must not run while checking an absent required context operand.
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(options);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} prototype must be inspectable`, field);
+    }
+    // Cycle detection alone does not bound a Proxy that synthesizes a fresh
+    // prototype object on each reflection. Cap descriptor traversal as well.
+    const MAX_PROTOTYPE_DEPTH = 64;
+    const visited = new Set();
+    while (prototype !== null) {
+      if (visited.has(prototype) || visited.size >= MAX_PROTOTYPE_DEPTH) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype chain must be inspectable`, field);
+      }
+      visited.add(prototype);
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype must be inspectable`, field);
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype must be inspectable`, field);
+      }
+    }
+    return false;
+  };
   const readOwnData = field => {
-    const descriptor = Object.getOwnPropertyDescriptor(options, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} must be an inspectable own data property`, field);
+    }
     if (!descriptor) {
-      if (field in options) {
+      if (isInherited(field)) {
         failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
           `Cleric Passive ${field} must be an own data property; inherited values are not accepted`, field);
       }
@@ -5790,7 +5854,7 @@ function stochasticProc(stream, procChance, effectName) { return trigger(stream,
 module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
-  inspectWitchHuntParticipantState,
+  inspectWitchHuntParticipantState, inspectWitchHuntAlive,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,

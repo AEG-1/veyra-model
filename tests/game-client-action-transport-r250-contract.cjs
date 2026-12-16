@@ -42,7 +42,9 @@ assert.equal(r459ControlSelfTest.checkCount, r459ControlSelfTest.passedCount);
 assert.ok(r459ControlSelfTest.checkCount >= 10,
   'the full R459 control suite must exercise the staged-safe controls');
 assert.equal(r459ControlSelfTest.productionSubmissionEnabled, false);
-assert.equal(r459ControlSelfTest.activationAuthorized, false);
+assert.equal(r459ControlSelfTest.modelAccepted, false);
+assert.equal(Object.hasOwn(r459ControlSelfTest, 'activationAuthorized'), false,
+  'the runtime self-test exposes model acceptance, not a second activation approval');
 
 // The token-rule detector consumes canonical skill/rider metadata only.
 // The two historical log fields are distinct: a boolean proc outcome is not a
@@ -2024,7 +2026,6 @@ async function main() {
   assert.equal(normalizedReversedMixedTypeMeIdentity.decision.isViewerTurn, false);
   assert.equal(normalizedReversedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
   assert.equal(normalizedReversedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
-
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {
@@ -5880,6 +5881,9 @@ async function main() {
       }
     }];
     let liveCandidateArray = null;
+    let liveBaselineCandidateArray = null;
+    let liveProviderCallCount = 0;
+    const liveProviderBindings = [];
     let liveSubmitCalls = 0;
     const liveResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5895,6 +5899,14 @@ async function main() {
         }),
       legalActionsProvider(roster, actorId, context) {
         liveCandidateArray = provider(roster, actorId, context);
+        if (liveProviderCallCount === 0) liveBaselineCandidateArray = liveCandidateArray;
+        liveProviderCallCount += 1;
+        liveProviderBindings.push({
+          decisionKey: liveCandidateArray._nativeDecisionMetadata.decisionKey,
+          providerId: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerId,
+          providerConfigSha256: liveCandidateArray._nativeDecisionMetadata.decisionBinding?.providerConfigSha256,
+          skillNames: liveCandidateArray._nativeDecisionMetadata.runtimeInventory.skillNames.slice()
+        });
         return liveCandidateArray;
       },
       hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
@@ -5923,7 +5935,17 @@ async function main() {
         }
       }
     });
-    assert.equal(liveResult.status, 'shadow_only');
+    assert.equal(liveResult.status, 'shadow_only', JSON.stringify({
+      analysisStatus: liveResult.decision.liveHypothesisAnalysisStatus,
+      selectionStatus: liveResult.decision.selectionStatus,
+      blockers: liveResult.decision.selectionBlockers,
+      candidateSetCoverage: liveResult.decision.liveHypothesisAnalysis?.candidateSetCoverage,
+      recommendation: liveResult.decision.liveHypothesisAnalysis?.recommendation,
+      candidateRows: liveResult.decision.liveHypothesisAnalysis?.rankedCandidates?.map(row => ({
+        handle: row.candidateHandle, status: row.status, worlds: row.worldCount,
+        availability: row.availability, contractStable: row.contractStable
+      }))
+    }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -5944,10 +5966,18 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
     assert.equal(liveResult.decision.chosenDecisionBasis,
-      'live_hypothesis_conditional_modeled_world_min_score');
+      'live_hypothesis_conditional_world_union_min_score');
     assert.equal(liveResult.decision.chosenScore, 0.4);
-    assert.strictEqual(liveResult.chosenAction, liveCandidateArray[2],
-      'conditional modeled-world choice maps back to the original verified candidate array');
+    assert.equal(liveProviderCallCount, 4,
+      'the maintained Native provider runs once for the baseline and independently for each of the three mechanics worlds');
+    assert.equal(new Set(liveProviderBindings.map(row => row.decisionKey)).size, 4,
+      'each Native enumeration receives a distinct decision binding rather than reusing the baseline echo');
+    assert.ok(liveProviderBindings.every(row => row.providerId === liveProviderBindings[0].providerId
+      && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
+      && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
+    'every mechanics world retains the exact same source-bound owner inventory and provider configuration');
+    assert.strictEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
+      'a robust common candidate maps back to the original verified baseline action');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
@@ -6043,8 +6073,9 @@ async function main() {
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
-        capturedPoisonLegalActions = provider(roster, actorId, context);
-        return capturedPoisonLegalActions;
+        const generated = provider(roster, actorId, context);
+        if (capturedPoisonLegalActions == null) capturedPoisonLegalActions = generated;
+        return generated;
       },
       hypothesisAnalysisProvider(options) {
         try {
@@ -6177,7 +6208,7 @@ async function main() {
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
-      'caller_verified_current_viewer_legal_action_set');
+      'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
@@ -7350,10 +7381,12 @@ async function main() {
     let capturedHypothesisSet = null;
     const hypothesisResolverTables = [];
     let rankedLegalActions = null;
+    let rootRankedLegalActions = null;
     const currentViewerProvider = currentGetRevive.provider;
     const observingLegalActionsProvider = (...args) => {
       providerResolverTable = args[3];
       rankedLegalActions = currentViewerProvider(...args);
+      if (rootRankedLegalActions == null) rootRankedLegalActions = rankedLegalActions;
       return rankedLegalActions;
     };
     Object.defineProperty(observingLegalActionsProvider, 'resolveActionResolvers', {
@@ -7465,9 +7498,10 @@ async function main() {
     assert.equal(rankedLegalActions.length, 5,
       'one independently supported Slash descriptor enumerates all five opposing recipients');
     assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
-    assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact independently supported current-viewer Slash candidate object');
-    assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.chosenAction, rootRankedLegalActions[0],
+      'when a common candidate exists in the root set, hypothesis ranking maps back to the exact independently supported root Native action object');
+    assert.equal(result.decision.chosenAction, rootRankedLegalActions[0],
+      'the decision record and returned result preserve the exact independently supported root Native action object');
     assert.equal(result.submission.requestSent, false);
   }
 
@@ -8809,15 +8843,15 @@ async function main() {
       }
     });
     assert.equal(chooseCalls, 1);
-    assert.equal(result.status, 'decision_abstained');
+    assert.equal(result.status, 'shadow_only',
+      'the closed release lock preserves a read-only Shadow result for unresolved policy outcomes');
     assert.equal(result.chosenAction, null);
     assert.equal(result.decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
-    assert.equal(result.submission.status, 'not_attempted');
-    assert.equal(result.submission.code, 'STRATEGY_UNRESOLVED_MECHANICS');
+    assert.equal(result.submission.status, 'disabled');
     assert.equal(result.submission.requestSent, false);
     assert.equal(submitCalls, 0);
-    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("result.status === 'decision_abstained'"),
-      'the polling shell must block repeated evaluation of an abstained current turn');
+    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("|| result.status === 'shadow_only'"),
+      'the polling shell must block repeated evaluation of a read-only Shadow turn');
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');

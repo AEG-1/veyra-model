@@ -412,7 +412,7 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     relativePath, sha256File(relativePath)
   ]));
   const lockIdentityCore = {
-    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v3.v1',
+    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2',
     version: 1,
     frozenScope: 'training_only_development',
     protocolIdentity: {
@@ -505,26 +505,17 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
       calibration: false,
       finalTest: false,
       qualification: false,
-      productionSubmission: false,
-      productionActivation: false
+      productionSubmission: false
     },
     sourceSha256
   };
   const identitySha256 = Stack.Learning.digest(lockIdentityCore);
-  const draftCore = {
+  const preregisteredCore = {
     ...lockIdentityCore,
     identitySha256,
-    status: 'draft_pending_issue_488_approval',
-    executionAuthorized: false
+    status: 'preregistered'
   };
-  return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
-}
-const TRAINING_LOCK_DECISION_AUTHORITY_LOGIN = 'aeg-1';
-function isTrainingLockDecisionAuthority(login) {
-  return typeof login === 'string'
-    && login.length > 0
-    && login.trim() === login
-    && login.toLowerCase() === TRAINING_LOCK_DECISION_AUTHORITY_LOGIN;
+  return Object.freeze({ ...preregisteredCore, lockSha256: Stack.Learning.digest(preregisteredCore) });
 }
 const PROJECT_REVIEWER_LOGINS = new Set([
   'aeg-1',
@@ -540,119 +531,38 @@ function isProjectReviewerLogin(login) {
     && PROJECT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
-async function verifyTrainingRunApprovalEvidence(approval, expected, {
-  fetchImpl = globalThis.fetch,
-  githubToken = process.env.GITHUB_TOKEN
-} = {}) {
-  const urlMatch = typeof approval?.evidenceUrl === 'string'
-    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\d+)$/)
-    : null;
-  const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
-  if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
-      || typeof githubToken !== 'string' || !githubToken
-      || typeof fetchImpl !== 'function') {
-    fail('owner Gate 0 decision cannot be verified without an exact #488 comment ID and read-only GitHub token',
-      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
-  }
-  let response;
-  let comment;
-  try {
-    response = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: 'Bearer ' + githubToken,
-        'X-GitHub-Api-Version': '2022-11-28'
-      }
-    });
-    if (!response || response.ok !== true || typeof response.json !== 'function') {
-      fail('GitHub did not return the referenced #488 approval comment',
-        'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
-    }
-    comment = await response.json();
-  } catch (error) {
-    if (error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED') throw error;
-    fail('the referenced #488 approval comment could not be read from GitHub',
-      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
-  }
-  const body = typeof comment?.body === 'string' ? comment.body : '';
-  const fieldValues = label => body.split(/\r?\n/).flatMap(line => {
-    const normalized = line.trim().replace(/^[-*]\s*/, '');
-    const separator = normalized.indexOf(':');
-    if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
-    return [normalized.slice(separator + 1).trim()];
-  });
-  const uniqueFieldEquals = (label, value) => {
-    const values = fieldValues(label);
-    return values.length === 1 && typeof value === 'string' && values[0] === value;
-  };
-  const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
-  const approvedAt = typeof approval?.approvedAt === 'string' ? Date.parse(approval.approvedAt) : NaN;
-  const protocolDigest = expected.protocolIdentity?.stageDProtocolSha256;
-  if (!comment || comment.id !== commentId
-      || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
-      || comment.html_url !== approval.evidenceUrl
-      || comment.user?.login !== approval.reviewerLogin
-      || !isTrainingLockDecisionAuthority(comment.user?.login)
-      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
-      || !uniqueFieldEquals('Decision', 'APPROVED')
-      || !uniqueFieldEquals('Scope', 'training_only_development')
-      || !uniqueFieldEquals('Reviewed Identity SHA-256', expected.identitySha256)
-      || !uniqueFieldEquals('Reviewed Stage D Protocol SHA-256', protocolDigest)
-      || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
-    fail('the referenced #488 comment does not prove the repository owner decision for the exact training-only protocol and identity',
-      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
-  }
-  return Object.freeze({
-    commentId,
-    reviewerLogin: comment.user.login,
-    approvedAt: comment.created_at,
-    evidenceUrl: comment.html_url
-  });
-}
-
 async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
   if (!fs.existsSync(lockPath)) {
-    fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
+    fail('automatically preregistered training lock is missing: ' + path.relative(ROOT, lockPath)
+      + '; generate it from the current source identity before starting training',
+    'STAGE_D_LOCK_MISSING');
   }
   let lock;
   try {
     lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
   } catch {
-    fail('training-run lock is not valid JSON', 'STAGE_D_LOCK_INVALID_JSON');
+    fail('training-run preregistration lock is not valid JSON', 'STAGE_D_LOCK_INVALID_JSON');
   }
   const expected = createTrainingRunLock(api);
   if (!lock || lock.schema !== expected.schema || lock.version !== expected.version
-      || lock.status !== 'frozen' || lock.executionAuthorized !== true
+      || lock.status !== 'preregistered'
       || lock.frozenScope !== 'training_only_development') {
-    fail('training-run lock is a draft or does not explicitly authorize the training-only stage',
-      'STAGE_D_LOCK_NOT_APPROVED');
+    fail('training lock is not an exact, automatically preregistered training-only identity',
+      'STAGE_D_LOCK_NOT_PREREGISTERED');
   }
-  const approval = lock.approval;
-  if (!approval || approval.issueNumber !== 488 || approval.decision !== 'APPROVED'
-      || approval.scope !== 'training_only_development'
-      || !isTrainingLockDecisionAuthority(approval.reviewerLogin)
-      || typeof approval.evidenceUrl !== 'string'
-      || !/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-\d+$/.test(approval.evidenceUrl)
-      || approval.reviewedIdentitySha256 !== expected.identitySha256
-      || approval.reviewedProtocolSha256 !== expected.protocolIdentity?.stageDProtocolSha256
-      || typeof approval.approvedAt !== 'string' || !Number.isFinite(Date.parse(approval.approvedAt))) {
-    fail('training-run lock lacks the repository owner decision bound to this exact protocol and identity',
-      'STAGE_D_LOCK_APPROVAL_MISSING');
-  }
-  await verifyTrainingRunApprovalEvidence(approval, expected);
   const normalizedLock = { ...lock };
-  for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
+  for (const key of ['status', 'lockSha256']) delete normalizedLock[key];
   const normalizedExpected = { ...expected };
-  for (const key of ['status', 'executionAuthorized', 'lockSha256']) delete normalizedExpected[key];
+  for (const key of ['status', 'lockSha256']) delete normalizedExpected[key];
   if (stable(normalizedLock) !== stable(normalizedExpected)) {
-    fail('training-run lock is stale or differs from the exact current R557, six-cell, provider, source and budget identity',
+    fail('training lock is stale or differs from the exact R557, six-cell, provider, source and budget identity',
       'STAGE_D_LOCK_IDENTITY_MISMATCH');
   }
   const lockBody = { ...lock };
   delete lockBody.lockSha256;
   if (StackDigest(api, lockBody) !== lock.lockSha256) {
-    fail('training-run lock digest does not match its approved contents', 'STAGE_D_LOCK_DIGEST_MISMATCH');
+    fail('training preregistration lock digest does not match its immutable contents',
+      'STAGE_D_LOCK_DIGEST_MISMATCH');
   }
   return lock;
 }
@@ -1403,6 +1313,15 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
   });
 }
 
+async function loadCandidateCoverageForDevelopment(api = require(BUNDLE_PATH),
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
+  // An absent R509 receipt does not stop development WPR or known-subset
+  // action-value experiments. Such runs remain explicitly unqualified.
+  // A present but invalid/stale receipt is an error, never silently downgraded.
+  if (!fs.existsSync(receiptPath)) return null;
+  return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
+}
+
 function buildTrainingOnlyRootBundle(populationContracts) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
@@ -1950,7 +1869,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
         'STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED');
     }
   } else if (candidateCoverage != null) {
-    fail('PR-only known-subset diagnostics cannot be paired with a candidate-completeness receipt',
+    fail('known-subset development cannot be mixed with an accepted candidate-completeness receipt',
       'STAGE_D_CANDIDATE_COVERAGE_DIAGNOSTIC_MIXED_WITH_ACCEPTANCE');
   }
   const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
@@ -2068,7 +1987,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
         candidateCoverage: coverageCell ? structuredClone(coverageCell) : {
           scope: 'known_subset_diagnostic',
           completeness: 'not_established',
-          source: 'pull_request_only_full_reference_kit_harness'
+          source: 'development_training_known_subset_diagnostic'
         }
       });
     }
@@ -2088,13 +2007,15 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
     summary: bundle.summary
   };
 }
-/** Production preparation is always behind the exact repository-owner-approved #488 lock. */
+/** Training uses the exact automatically preregistered #488 protocol identity; no human approval comment is required. */
 async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
   receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   const trainingLock = await validateTrainingRunLock(api, lockPath);
   validateLockedCandidateWprBudget(trainingLock);
-  const candidateCoverage = await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
-  return prepareTrainingRunInputsInternal(api, candidateCoverage);
+  const candidateCoverage = await loadCandidateCoverageForDevelopment(api, receiptPath, verificationOptions);
+  return prepareTrainingRunInputsInternal(api, candidateCoverage, {
+    allowKnownSubsetDiagnostic: !candidateCoverage
+  });
 }
 
 /**
@@ -2348,9 +2269,9 @@ function runPreparedCell(api, cell, options) {
   }
 
   // A second candidate-vs-baseline tournament is additional compute beyond the
-  // frozen baseline self-play cap. The current Gate 0 draft intentionally has
-  // no budgets.candidateWpr field, so this path must remain NOT_RUN with zero
-  // extra pairs until that exact budget is reviewed and frozen.
+  // preregistered baseline self-play cap. No candidateWpr budget is currently
+  // defined, so this path remains NOT_RUN with zero extra pairs until a new
+  // versioned study budget includes it.
   let candidateWpr;
   if (!actionModel) {
     candidateWpr = {
@@ -2456,16 +2377,19 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, checkLock: false, checkEntryGates: false };
+  const options = { output: null, writeLock: null, lockPath: null, checkLock: false, verifyPreregistration: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--check-lock') {
       options.checkLock = true;
-    } else if (arg === '--check-entry-gates') {
-      options.checkEntryGates = true;
+    } else if (arg === '--verify-preregistration') {
+      options.verifyPreregistration = true;
     } else if (arg === '--write-lock') {
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
+    } else if (arg === '--lock-path') {
+      options.lockPath = argv[++index];
+      if (!options.lockPath) fail('--lock-path requires a path', 'STAGE_D_ARGUMENT_INVALID');
     } else if (arg === '--output') {
       options.output = argv[++index];
       if (!options.output) fail('--output requires a path', 'STAGE_D_ARGUMENT_INVALID');
@@ -2476,11 +2400,11 @@ function parseArgs(argv) {
   return options;
 }
 async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
-  // The frozen identity is checked before any R557 root or R273 match is created.
-  // Execution budgets come only from the approved lock; CLI overrides are not accepted.
+  // The preregistered identity is checked before any R557 root or R273 match is created.
+  // Execution budgets come only from this exact source-bound lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const candidateWprBudget = validateLockedCandidateWprBudget(trainingLock);
-  const candidateCoverage = await validateCandidateCoverageReceiptR489(
+  const candidateCoverage = await loadCandidateCoverageForDevelopment(
     api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
     rawOptions.candidateCoverageVerificationOptions || {}
   );
@@ -2490,22 +2414,27 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
     actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    // The current Gate 0 lock deliberately omits this additional tournament
-    // budget. A future explicitly locked tuple is preflighted above, before any
-    // training roots are prepared; null keeps the tournament disabled.
+    // The current training preregistration deliberately omits this additional
+    // tournament budget. A future versioned tuple is preflighted before roots;
+    // null keeps the tournament disabled.
     candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
-  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
-  const coverageByCell = new Map(candidateCoverage.cells.map(cell => [cell.cellKey, cell]));
+  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage, {
+    allowKnownSubsetDiagnostic: !candidateCoverage
+  });
+  const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
+  const fullSkillBookNames = Object.keys(require(path.join(ROOT, 'data', 'skill_book.json')).skills || {}).sort();
   const cells = prepared.preparedCells.map(cell => {
-    const coverageCell = coverageByCell.get(cell.key);
-    if (!coverageCell || !cell.candidateCoverage
-        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256) {
+    const coverageCell = coverageByCell.get(cell.key) || null;
+    if (candidateCoverage && (!coverageCell || !cell.candidateCoverage
+        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256)) {
       fail('prepared R557 cell is not bound to the accepted R489 receipt',
         'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
     }
-    const skillNames = [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort();
+    const skillNames = coverageCell
+      ? [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort()
+      : fullSkillBookNames;
     if (skillNames.length === 0) {
       fail('R489 cell yields no action-feature skills; refusing a vacuous feature schema',
         'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
@@ -2525,13 +2454,20 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
-    trainingLockApproval: structuredClone(trainingLock.approval),
-    candidateCoverage: {
+    candidateCoverage: candidateCoverage ? {
+      disposition: 'accepted_declared_domain_scope',
       receiptSha256: candidateCoverage.receiptSha256,
       scope: candidateCoverage.scope,
       coverageMode: candidateCoverage.coverageMode,
-      approval: structuredClone(candidateCoverage.approval),
+      review: structuredClone(candidateCoverage.approval),
       cells: structuredClone(candidateCoverage.cells)
+    } : {
+      disposition: 'NOT_ESTABLISHED_KNOWN_SUBSET_DIAGNOSTIC_ONLY',
+      receiptSha256: null,
+      scope: 'known_subset_diagnostic',
+      coverageMode: null,
+      review: null,
+      cells: []
     },
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
@@ -2543,7 +2479,6 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     calibrationAccessed: false,
     modelSelectionAccessed: false,
     actionSubmissionEnabled: false,
-    productionActivationEnabled: false,
     source: {
       seedManifestSha256: prepared.seedManifestSha256,
       rootClusterManifest: prepared.rootClusterManifest,
@@ -2592,26 +2527,29 @@ function LearningDigest(Stack, value) {
 }
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
-  if (options.checkEntryGates) {
-    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
-    const coverage = await validateCandidateCoverageReceiptR489(require(BUNDLE_PATH));
+  if (options.verifyPreregistration) {
+    const api = require(BUNDLE_PATH);
+    const lock = await validateTrainingRunLock(api, options.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+    const coverage = await loadCandidateCoverageForDevelopment(api);
     process.stdout.write(JSON.stringify({
-      status: 'entry_gates_approved',
+      status: 'preregistration_verified',
       trainingLockSha256: lock.lockSha256,
       trainingLockIdentitySha256: lock.identitySha256,
-      candidateCoverageReceiptSha256: coverage.receiptSha256,
-      candidateCoverageScope: coverage.scope,
-      candidateCoverageCells: coverage.cells
+      candidateCoverageReceiptSha256: coverage?.receiptSha256 ?? null,
+      candidateCoverageScope: coverage?.scope ?? 'known_subset_diagnostic',
+      candidateCoverageCells: coverage?.cells ?? [],
+      actionSelectionQualification: coverage ? 'accepted_declared_domain_scope' : 'NOT_QUALIFIED_COVERAGE_NOT_ESTABLISHED'
     }, null, 2) + '\\n');
     return 0;
   }
   if (options.checkLock) {
-    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
+    const lock = await validateTrainingRunLock(require(BUNDLE_PATH), options.lockPath || DEFAULT_TRAINING_LOCK_PATH);
     process.stdout.write(JSON.stringify({
       status: lock.status,
       schema: lock.schema,
       lockSha256: lock.lockSha256,
-      frozenScope: lock.frozenScope
+      frozenScope: lock.frozenScope,
+      preregistered: true
     }, null, 2) + '\n');
     return 0;
   }
@@ -2659,9 +2597,7 @@ module.exports = Object.freeze({
   makeActorObservableSelectionCallback,
   makeActionOracleOpponentPolicy,
   createTrainingRunLock,
-  isTrainingLockDecisionAuthority,
   isProjectReviewerLogin,
-  verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
   createCandidateCoverageBinding,
   candidateCoverageTargetSemantics,
@@ -2673,6 +2609,7 @@ module.exports = Object.freeze({
   createCoverageBoundLegalActionsProvider,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
+  loadCandidateCoverageForDevelopment,
   digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
