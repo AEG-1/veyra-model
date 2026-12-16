@@ -236,6 +236,24 @@ function trainModel(
   }), error => error?.code === 'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID',
   'duplicate unresolved scenario records cannot be counted twice');
 
+  const partialScenarioRows = rows.map(row => ({
+    ...row,
+    excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
+      ...excluded,
+      unresolvedScenarioIds: [excluded.unresolvedScenarioIds[0]]
+    }))
+  }));
+  const partialScenarioModel = Learning.trainActionValueModel({
+    rows: partialScenarioRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(partialScenarioModel.excludedCandidateOutcomeCount, rows.length,
+    'one explicitly unresolved paired scenario is sufficient to exclude a candidate without fabricating the other outcome');
+
   const nonSkillRows = rows.map(row => ({
     ...row,
     excludedCandidateOutcomes: row.excludedCandidateOutcomes.map(excluded => ({
