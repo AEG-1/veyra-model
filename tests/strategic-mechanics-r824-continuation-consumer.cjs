@@ -594,7 +594,23 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   let candidateOutcomeCount = 0;
   const mechanicsWorlds = result.worldPolicyEvaluations.map((world, index) => {
     assert.equal(world.status, 'complete',
-      label + ' mechanics world ' + index + ' failed: ' + JSON.stringify(world.producerDiagnostics?.cells));
+      label + ' mechanics world ' + index + ' failed: ' + JSON.stringify({
+        matrix: world.matrix ? {
+          gridComplete: world.matrix.gridComplete,
+          receiptGridComplete: world.matrix.receiptGridComplete,
+          expectedCellCount: world.matrix.expectedCellCount,
+          completedCellCount: world.matrix.completedCellCount,
+          receiptCoverage: world.matrix.continuationReceiptCoverage,
+          candidates: world.matrix.candidates.map(candidate => ({
+            candidateIndex: candidate.candidateIndex,
+            complete: candidate.complete,
+            issuedReceiptCount: candidate.issuedReceiptCount,
+            expectedCellCount: candidate.expectedCellCount
+          }))
+        } : null,
+        workload: world.producerDiagnostics?.performance?.workload,
+        cells: world.producerDiagnostics?.cells
+      }));
     assert.equal(world.matrix.gridComplete, true);
     assert.equal(world.matrix.receiptGridComplete, true);
     assert.equal(world.matrix.expectedCellCount, expectedCellsPerMechanicsWorld);
