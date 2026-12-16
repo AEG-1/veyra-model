@@ -2913,6 +2913,10 @@ async function main() {
     transport: { submit: async () => { throw new Error('shadow test must never submit'); } }
   }), error => error && error.code === 'TEST_R420_CONTEXT_CAPTURED');
   assert.ok(observedProviderContext);
+  assert.ok(observedProviderContext.gameClientNormalizedState,
+    'the transport passes the exact pre-callback R244 normalized state into Native consumers');
+  assert.equal(Object.isFrozen(observedProviderContext.gameClientNormalizedState), true,
+    'the R244 state snapshot is recursively frozen before the page adapter callback');
   assert.equal(observedProviderContext.rootConstruction.matchId, '7001');
   assert.equal(observedProviderContext.rootConstruction.lastLogId, 12);
   assert.equal(observedProviderContext.rootConstruction.turnNo, 4);
@@ -3008,18 +3012,13 @@ async function main() {
             ...observedProviderContext,
             gameClientState: malformedState
           };
-          assert.throws(() => R420.resolveCurrentViewerSkillDescriptorBinding(
+          const sealedResolution = R420.resolveCurrentViewerSkillDescriptorBinding(
             malformedContext,
             observedProviderContext.gameClientActorId,
             'Slash'
-          ), error => {
-            assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
-            assert.equal(error.path, `me.skills[0].${field}`);
-            assert.equal(error.present, expectedPresent);
-            assert.equal(error.valueType, expectedType);
-            assert.equal(error.message.includes('private'), false);
-            return true;
-          }, `R420 resolve binding rejects ${kind} ${field} before reading it`);
+          );
+          assert.equal(sealedResolution.descriptor.id, 'live-skill-0',
+            'R420 resolve uses the pre-callback normalized skill row, not the later raw response replacement');
         }
         assert.equal(getterCalls, 0,
           `R420 ${entryPoint} must never invoke the ${kind} ${field} getter`);
@@ -3110,12 +3109,14 @@ async function main() {
     readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
   });
+  const duplicateRosterKeyContext = { ...targetContext };
+  delete duplicateRosterKeyContext.gameClientNormalizedState;
   let duplicateRosterKeyError;
   assert.throws(() => duplicateRosterKeyTargetProvider({
     roster: bridged.roster,
     actor: bridgedActor,
     skill: { name: 'Slash', kind: 'atk' },
-    context: targetContext
+    context: duplicateRosterKeyContext
   }), error => {
     duplicateRosterKeyError = error;
     return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
@@ -6698,7 +6699,7 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null, mutateAfterSnapshot = null) {
     const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
@@ -6767,6 +6768,7 @@ async function main() {
     const state = gameClientState.normalizeGameClientBattleState(parsedPayload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
     });
+    gameClientState.freezeNormalizedR244State(state);
     const root = {
       matchId: state.match.matchId,
       lastLogId: state.stream.lastLogId,
@@ -6778,6 +6780,7 @@ async function main() {
     const bridge = gameClientState.buildGameClientNativeEngineInput({
       payload: parsedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
+    if (typeof mutateAfterSnapshot === 'function') mutateAfterSnapshot(parsedPayload);
     const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
       ...root,
       pageUserId: 'u-1',
@@ -6787,6 +6790,7 @@ async function main() {
     const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const providerContext = {
       ...bridge.context,
+      gameClientNormalizedState: state,
       gameClientState: parsedPayload,
       gameClientBattleSide: 'ally',
       gameClientActorBattleKey: bridge.actorBattleKey,
@@ -7062,6 +7066,34 @@ async function main() {
       'the complete empty recipient projection remains separate from R489 candidate coverage');
     assert.equal(Object.hasOwn(emptyDisposition, 'reviveRecipientStateCoverage'), false,
       'the empty candidate set does not become an R489 prior-state coverage receipt');
+  }
+
+  {
+    const traps = { get: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0, has: 0 };
+    const replacementSkills = new Proxy([], {
+      get() { traps.get += 1; throw new Error('post-callback raw me.skills must not be read'); },
+      ownKeys() { traps.ownKeys += 1; throw new Error('post-callback raw me.skills ownKeys must not run'); },
+      getOwnPropertyDescriptor() {
+        traps.getOwnPropertyDescriptor += 1;
+        throw new Error('post-callback raw me.skills descriptors must not be read');
+      },
+      getPrototypeOf() {
+        traps.getPrototypeOf += 1;
+        throw new Error('post-callback raw me.skills prototype must not be read');
+      },
+      has() { traps.has += 1; throw new Error('post-callback raw me.skills has trap must not run'); }
+    });
+    const postCallbackMutation = currentGetReviveCase({}, [2], null, payload => {
+      Object.defineProperty(payload.me, 'skills', {
+        configurable: true, enumerable: true, writable: true, value: replacementSkills
+      });
+    });
+    assert.ok(postCallbackMutation.state.me.skills.some(skill => skill.name === 'Revive'));
+    assert.equal(Object.isFrozen(postCallbackMutation.state), true);
+    assert.equal(postCallbackMutation.legalActions.some(action => action.skill?.name === 'Revive'), true,
+      'the Native inventory/availability/target/envelope consumers use the original pre-callback R244 snapshot');
+    assert.deepEqual(traps, { get: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0, has: 0 },
+      'no Native consumer may inspect the callback-replaced raw me.skills graph');
   }
 
   const currentGetRevive = currentGetReviveCase();

@@ -623,7 +623,9 @@
     if (normalizedRawId !== String(row.id)) {
       mismatch('state.skillDescriptorId', row.id, rawId.present ? rawId.value : null);
     }
-    const currentMetadata = normalizeDescriptorMetadata(rawEntry.skill, rawEntry.index);
+    const currentMetadata = normalizedState
+      ? rawEntry.skill.descriptorMetadata
+      : normalizeDescriptorMetadata(rawEntry.skill, rawEntry.index);
     if (JSON.stringify(currentMetadata) !== JSON.stringify(row.descriptorMetadata)) {
       mismatch('state.skillDescriptorMetadata', JSON.stringify(row.descriptorMetadata), JSON.stringify(currentMetadata));
     }
