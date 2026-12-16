@@ -5500,22 +5500,34 @@ async function main() {
     // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
     // here solely to make the resolved Slash sibling scoreable; these values
     // are not part of the source response and are not candidate-evidence data.
-    const strategyRoster = bridge.roster.map(unit => ({
-      ...unit,
-      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
-      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
-      chaosMarks: 0,
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0,
-      critChance: 0,
-      retaliationCritChance: 0,
-      evadeChance: 0
-    }));
+    const strategyRoster = bridge.roster.map(unit => {
+      // Explicit synthetic test operands, not R244 source observations.
+      // Remove the R244 absent tags for the five values supplied here.
+      const sourceFieldStates = { ...(unit.sourceFieldStates || {}) };
+      for (const field of ['chaosMarks', 'stunTurns', 'burnTurns',
+        'burnDamagePenaltyActive', 'burnActionPending']) delete sourceFieldStates[field];
+      return {
+        ...unit,
+        sourceFieldStates,
+        shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+        resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+        chaosMarks: 0,
+        stunTurns: 0,
+        burnTurns: 0,
+        burnDamagePenaltyActive: false,
+        burnActionPending: false,
+        attackCore: 100,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 100,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
+        critChance: 0,
+        retaliationCritChance: 0,
+        evadeChance: 0
+      };
+    });
     let unresolvedHealResolverCalls = 0;
     const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
       state: { combatants: strategyRoster },
@@ -5540,6 +5552,12 @@ async function main() {
     assert.equal(rankedHeal.every(row => row.decisionScore === null
       && row.decisionBasis === 'unresolved_action_outcome'), true);
     assert.equal(rankedSlash.length, 5);
+    assert.equal(strategyRoster.every(unit =>
+      ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+        .every(field => Object.hasOwn(unit, field))
+        && ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+          .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
+      'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
     assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
       'the test proves abstention even when an independently legal sibling action is scoreable');
     assert.equal(mixedDecision.selectionBlockers.length, 5);
