@@ -1177,8 +1177,12 @@ function exerciseLegacyInstallMarkerBlocksDuplicateRuntime() {
       marker + ': duplicate detection never reads or calls a page-owned destroy property');
     assert.strictEqual(context[marker], previous,
       marker + ': the existing controller marker is preserved untouched');
-    assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
-      marker + ': a second runtime is not mounted beside the previous controller');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER__,
+      marker === '__VEYRA_SHADOW_CONTROLLER__' ? previous : undefined,
+      marker + ': the stable marker is preserved only when it was the pre-existing marker');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+      marker === '__VEYRA_SHADOW_CONTROLLER_R508__' ? previous : undefined,
+      marker + ': the compatibility alias is preserved only when it was the pre-existing marker');
     assert.equal(body.children.length, 0,
       marker + ': the blocked duplicate does not create a second panel or poller');
   }
