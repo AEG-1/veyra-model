@@ -80,18 +80,6 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
-// Keep the controlled side alive through a full initiative cycle so every
-// response-policy branch reaches a later decision for the same root actor.
-// These durable fixture combatants make receipt coverage deterministic; they
-// are not evidence about actual survivability or response behavior.
-const controlledAllies = baseScenario.initialState.filter(unit => unit.side === 'ally');
-assert.equal(controlledAllies.length, 5);
-for (const ally of controlledAllies) {
-  ally.hp = 1000000;
-  ally.maxHP = 1000000;
-  ally.alive = true;
-  ally.defenseCore = 10000;
-}
 
 function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
