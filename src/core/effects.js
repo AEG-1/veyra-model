@@ -5576,7 +5576,10 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   return { nextEffects, counterUpdates };
 }
 
-function advanceApplierAction(units, applierId) {
+function advanceApplierAction(units, applierId, { eligibleEffectRows = null } = {}) {
+  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof WeakSet)) {
+    throw new TypeError('eligibleEffectRows must be a WeakSet when supplied');
+  }
   const unitList = Array.from(units || []);
   const expired = [];
   const plans = [];
@@ -5649,7 +5652,12 @@ function advanceApplierAction(units, applierId) {
 
       const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
       const ownerId = applierField.value;
-      const advances = ownerId != null && String(ownerId) === applierKey;
+      // Native non-attack resolvers may create a new timed modifier during
+      // this action. Their caller can restrict advancement to the exact row
+      // objects present before resolver execution so a new grant keeps its
+      // full first-action duration.
+      const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
+      const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
       if (!advances) {
         nextEffects.push(effect);
         continue;
