@@ -124,7 +124,8 @@ assert.ok(agentInstructions.includes('**Hypothesis-driven candidates:**'));
 assert.ok(agentInstructions.includes('**Operational authority remains separate:**'));
 assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
 assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
-assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
+assert.ok(operatingPlan.includes('Hypothesis worlds may generate additional candidate actions and conditional legality/eligibility'),
+  'the Plan must permit inferred candidates to influence live decisions without mislabelling their evidence status');
 assert.ok(operatingPlan.includes('The sole owner decision is final model acceptance'));
 assert.ok(!operatingPlan.includes('No unattended matchmaking'));
 assert.ok(!operatingPlan.includes('After the user explicitly starts a match/run'));
