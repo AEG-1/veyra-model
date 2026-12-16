@@ -346,7 +346,7 @@ const seenAegisLogIds = new Set();
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
-        || row.effect === 'Judgment Seal'
+        || row.effect === 'Judgment Seal' || row.effect === 'Taunt'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -399,6 +399,22 @@ const seenAegisLogIds = new Set();
       recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
         'A same-response status event identifies a Judgment Seal candidate application and binds source actor, recipient, log cursor, and positive event-duration provenance. The event duration is not a remaining clock and does not prove the damage_taken modifier landed. The source-owned clock and applier-death expiry remain unresolved; no finite state patch or candidate is emitted.',
         sourceActorId, 'application_and_source_owned_clock_unresolved');
+      continue;
+    }
+    if (row.effect === 'Taunt') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string') return null;
+      const sourceActorId = nativeByBattleKey.get(row.actor.key);
+      const recipientId = nativeByBattleKey.get(row.target.key);
+      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic('Taunt', recipientId, row.logId,
+        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder; the row does not prove application outcome, caster/source-owned duration, taunt skip latch, target-priority behavior or expiry. No Taunt state patch, finite lifecycle hypothesis or action recommendation is emitted.',
+        sourceActorId, 'application_and_taunt_lifecycle_unresolved');
       continue;
     }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
