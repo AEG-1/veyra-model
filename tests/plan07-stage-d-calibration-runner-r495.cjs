@@ -439,70 +439,6 @@ assert.equal(tiedMetrics.rocAuc, 0.875,
 assert.equal(tiedMetrics.reliabilityBins.length, 10);
 assert.ok(tiedMetrics.ece >= 0 && tiedMetrics.ece <= 1);
 
-// R495's four-fold contract requires twelve training clusters per selected
-// candidate; the broader R557 five-cluster fit floor is not sufficient.
-{
-  const trainingClusters = training.source.rootClusterManifest.splitManifest.trainingClusters.slice();
-  const coverageStack = { Learning };
-  const makeRecord = clusters => ({
-    plan: { selectedCandidateId: 'candidate-coverage-test', trainingRootClusters: clusters.slice() },
-    trainingRollouts: clusters.map((cluster, index) => ({ initialStateCluster: cluster, row: index }))
-  });
-  assert.equal(Runner.validateTrainingCoverageForCalibration(
-    { records: [makeRecord(trainingClusters)] }, training, coverageStack), true);
-  for (const missingCount of [1, 2, 3]) {
-    const observed = trainingClusters.slice(missingCount);
-    assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-      { records: [makeRecord(observed)] }, training, coverageStack
-    ), error => error.code === 'R495_TRAINING_PARTITION_INVALID'
-      && error.message.includes('of 12 preregistered training root clusters'));
-  }
-  const duplicate = trainingClusters.slice();
-  duplicate[11] = duplicate[10];
-  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-    { records: [makeRecord(duplicate)] }, training, coverageStack
-  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
-  const foreign = trainingClusters.slice();
-  foreign[11] = 'model-selection-cluster';
-  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-    { records: [makeRecord(foreign)] }, training, coverageStack
-  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
-  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-    { records: [makeRecord(trainingClusters)], missing: true },
-    { source: { rootClusterManifest: { splitManifest: { trainingClusters: trainingClusters.slice(1) } } } },
-    coverageStack
-  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
-
-  const runnerSource = fs.readFileSync(path.join(__dirname, '..', 'scripts/run_stage_d_calibration_r495.js'), 'utf8');
-  const buildStart = runnerSource.indexOf('function buildCalibrationPlan(');
-  const validateStart = runnerSource.indexOf('function validateCalibrationPlan(', buildStart);
-  const builder = runnerSource.slice(buildStart, validateStart);
-  const preflightAt = builder.indexOf('validateTrainingCoverageForCalibration(selection, training, Stack);');
-  const planFreezeAt = builder.indexOf('const core =');
-  assert.ok(preflightAt >= 0 && planFreezeAt > preflightAt,
-    'coverage must be checked during plan pre-read, before immutable plan retention and reservation');
-}
-// The model metadata and the actual serialized rollout rows are independent
-// inputs to the 24-cluster binding; validate each side even when the other is complete.
-{
-  const trainingClusters = training.source.rootClusterManifest.splitManifest.trainingClusters.slice();
-  const coverageStack = { Learning };
-  const fullRows = trainingClusters.map((cluster, index) => ({ initialStateCluster: cluster, row: index }));
-  const shortRowsRecord = {
-    plan: { selectedCandidateId: 'rows-undercovered', trainingRootClusters: trainingClusters.slice() },
-    trainingRollouts: fullRows.slice(1)
-  };
-  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-    { records: [shortRowsRecord] }, training, coverageStack
-  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
-  const shortModelRecord = {
-    plan: { selectedCandidateId: 'model-undercovered', trainingRootClusters: trainingClusters.slice(1) },
-    trainingRollouts: fullRows
-  };
-  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
-    { records: [shortModelRecord] }, training, coverageStack
-  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
-}
 const parser = Runner.parseArgs([
   '--prepare-plan',
   '--training', 'training.json',
@@ -515,6 +451,193 @@ assert.equal(parser.preparePlan, true);
 assert.equal(parser.reserve, false);
 assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json']),
   error => error.code === 'R495_ARGUMENT_INVALID');
+
+// The WPR model's serialized training-root lineage must independently
+// agree with the preregistered root manifest. Model metadata is not a
+// substitute for validating the actual rollout rows below.
+{
+  const clusters = Array.from({ length: 12 }, (_, index) =>
+    'training-cluster-' + String(index).padStart(2, '0'));
+  const trainingFixture = {
+    source: { rootClusterManifest: { splitManifest: { trainingClusters: clusters } } }
+  };
+  const stack = { Learning: { digest } };
+  assert.deepEqual(
+    Runner.validateTrainingModelClusterCoverage({
+      plan: { trainingRootClusters: clusters.slice().reverse() }
+    }, trainingFixture, stack),
+    clusters.slice().sort()
+  );
+  assert.throws(() => Runner.validateTrainingModelClusterCoverage({
+    plan: { trainingRootClusters: clusters.slice(0, 9) }
+  }, trainingFixture, stack), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+  assert.throws(() => Runner.validateTrainingModelClusterCoverage({
+    plan: { trainingRootClusters: [...clusters.slice(0, 11), clusters[10]] }
+  }, trainingFixture, stack), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+}
+
+// Every selected policy's actual rollout rows must cover every exact
+// declared training cluster before the R495 plan can be frozen or reserved.
+// A 12-seed manifest is not evidence that all 12 clusters produced valid rows.
+{
+  const providerIdentity = {
+    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+    id: 'r495-preflight-test-provider',
+    version: '1',
+    configSha256: repeat('a'),
+    sourceSha256: repeat('b')
+  };
+  const policyIdentity = {
+    id: 'r495-preflight-test-policy',
+    version: '1',
+    configSha256: repeat('c')
+  };
+  const cell = {
+    populationId: 'engine_vs_defense_ai',
+    matchMode: '5v5',
+    populationContract: { sha256: repeat('d') }
+  };
+  const makeCoverageFixture = (clusterCount, rolloutCount = clusterCount) => {
+    const clusters = Array.from({ length: clusterCount }, (_, index) =>
+      'training-cluster-' + String(index).padStart(2, '0'));
+    const roots = clusters.map((clusterId, index) => {
+      const initialStateSnapshot = {
+        clusterId,
+        fixtureState: 'exact-training-root',
+        index
+      };
+      const sourceRootIdentitySha256 = digest({ clusterId, source: 'root-identity' });
+      const sourceRootReceiptSha256 = digest({ clusterId, source: 'root-receipt' });
+      const populationRootReceiptSha256 = digest({ clusterId, source: 'population-root-receipt' });
+      return {
+        clusterId,
+        initialStateSha256: digest(initialStateSnapshot),
+        sourceRootIdentitySha256,
+        sourceRootReceiptSha256,
+        populationRootReceiptSha256,
+        initialStateSnapshot
+      };
+    });
+    const rootByCluster = new Map(roots.map(row => [row.clusterId, row]));
+    const rows = clusters.slice(0, rolloutCount).map(clusterId => {
+      const root = rootByCluster.get(clusterId);
+      return {
+        policyId: policyIdentity.id,
+        policyVersion: policyIdentity.version,
+        policyConfigSha256: policyIdentity.configSha256,
+        populationId: cell.populationId,
+        matchMode: cell.matchMode,
+        populationContractSha256: cell.populationContract.sha256,
+        initialStateCluster: clusterId,
+        initialStateSha256: root.initialStateSha256,
+        sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+        sourceRootReceiptSha256: root.sourceRootReceiptSha256,
+        populationRootReceiptSha256: root.populationRootReceiptSha256,
+        initialStateSnapshot: structuredClone(root.initialStateSnapshot),
+        rolloutFeatureProviderIdentitySha256: digest(providerIdentity),
+        rolloutFeatureProviderIdentity: structuredClone(providerIdentity),
+        outcome: 'ally'
+      };
+    });
+    return {
+      training: {
+        source: {
+          rootClusterManifest: {
+            splitManifest: { trainingClusters: clusters },
+            cells: [{
+              populationId: cell.populationId,
+              matchMode: cell.matchMode,
+              roots: roots.map(({ initialStateSnapshot, ...root }) => root)
+            }]
+          }
+        }
+      },
+      rows
+    };
+  };
+  const coverageStack = {
+    Learning: {
+      digest,
+      validateRollout(row) {
+        assert.equal(row.policyId, policyIdentity.id);
+        assert.equal(row.rolloutFeatureProviderIdentitySha256, digest(providerIdentity));
+      }
+    }
+  };
+
+  const insufficient = makeCoverageFixture(12, 9);
+  assert.throws(() => Runner.validateTrainingRows(
+    insufficient.rows, insufficient.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID',
+  'nine valid policy clusters cannot pass a twelve-root manifest');
+
+  const exactFloor = makeCoverageFixture(12, 12);
+  const exactReport = Runner.validateTrainingRows(
+    exactFloor.rows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  );
+  assert.equal(exactReport.rootClusterCount, 12);
+  assert.deepEqual(exactReport.rootClusters, exactFloor.training.source.rootClusterManifest
+    .splitManifest.trainingClusters.slice().sort());
+
+  // The current R495 fold/split contract is exactly twelve training roots.
+  // A future expanded split needs a separately versioned fold contract; this
+  // runner must not accept 16 roots in one helper while later stages still
+  // require the locked 12 + 12 + 12 partitions / 24-cluster fold matrix.
+  const expanded = makeCoverageFixture(16, 16);
+  assert.throws(() => Runner.validateTrainingRows(
+    expanded.rows, expanded.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID',
+  'the current R495 protocol requires exactly twelve training clusters');
+
+  // Exact cluster counts are insufficient unless every row is bound to its
+  // own manifest root, receipt, snapshot and feature-provider identity.
+  const foreignClusterRows = structuredClone(exactFloor.rows);
+  foreignClusterRows[0].initialStateCluster = 'model-selection-cluster';
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignClusterRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a foreign cluster cannot satisfy the exact training partition');
+
+  const foreignReceiptRows = structuredClone(exactFloor.rows);
+  foreignReceiptRows[0].sourceRootReceiptSha256 = repeat('f');
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignReceiptRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a training rollout must reference the exact source-root receipt');
+
+  const mutatedSnapshotRows = structuredClone(exactFloor.rows);
+  mutatedSnapshotRows[0].initialStateSnapshot.fixtureState = 'mutated-root';
+  assert.throws(() => Runner.validateTrainingRows(
+    mutatedSnapshotRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_ROLLOUT_ROOT_HASH_MISMATCH',
+  'a training rollout snapshot must reproduce the exact root hash');
+
+  const foreignProviderRows = structuredClone(exactFloor.rows);
+  foreignProviderRows[0].rolloutFeatureProviderIdentity = {
+    ...foreignProviderRows[0].rolloutFeatureProviderIdentity,
+    id: 'unregistered-provider'
+  };
+  assert.throws(() => Runner.validateTrainingRows(
+    foreignProviderRows, exactFloor.training, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_ROLLOUT_PROVENANCE_MISMATCH',
+  'a training rollout must retain the preregistered feature-provider identity');
+
+  const duplicateManifest = structuredClone(exactFloor.training);
+  duplicateManifest.source.rootClusterManifest.cells[0].roots[11].clusterId =
+    duplicateManifest.source.rootClusterManifest.cells[0].roots[10].clusterId;
+  assert.throws(() => Runner.validateTrainingRows(
+    exactFloor.rows, duplicateManifest, cell, policyIdentity,
+    providerIdentity, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID',
+  'the cell root manifest must map every declared training cluster exactly once');
+}
 
 // Rebuilding the immutable R494 plan inside R495 must replay the
 // selectionRunnerCommit sealed into that plan, not the current calibration
@@ -571,6 +694,34 @@ assert.throws(() => Runner.parseArgs(['--execute', '--training', 'training.json'
   else process.env.GITHUB_SHA = originalGithubSha;
 }
 
+
+// The full per-policy preflight must run while constructing the immutable
+// plan, before the plan core is frozen for reservation; the exact-12 root
+// invariant is consistent with the four-fold 24-cluster calibration contract.
+{
+  const runnerSource = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts/run_stage_d_calibration_r495.js'), 'utf8');
+  const buildStart = runnerSource.indexOf('function buildCalibrationPlan(');
+  const validateStart = runnerSource.indexOf('function validateCalibrationPlan(', buildStart);
+  const builder = runnerSource.slice(buildStart, validateStart);
+  const coverageAt = builder.indexOf('validateSelectedTrainingCoverage(');
+  const freezeAt = builder.indexOf('const core =');
+  assert.ok(coverageAt >= 0 && freezeAt > coverageAt,
+    'all selected policy rows must be validated before immutable plan freeze and reservation');
+  assert.ok(builder.includes('trainingPolicyCoverage'),
+    'the frozen calibration plan must retain the digest-bound per-policy coverage report');
+  const validateRows = runnerSource.slice(
+    runnerSource.indexOf('function validateTrainingRows('),
+    runnerSource.indexOf('function validateTrainingModelClusterCoverage('));
+  const validateModels = runnerSource.slice(
+    runnerSource.indexOf('function validateTrainingModelClusterCoverage('),
+    runnerSource.indexOf('function validateSelectedTrainingCoverage('));
+  assert.ok(validateRows.includes('splitClusters.length !== 12'),
+    'current R495 exact split remains twelve training clusters');
+  assert.ok(validateModels.includes('declared.length !== 12'),
+    'current R495 model metadata remains bound to the exact twelve training clusters');
+}
+
 const workflowSource = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/plan07-stage-d-calibration.yml'), 'utf8');
 assert.ok(workflowSource.includes('git archive "$TRAINING_SHA" | tar -x -C "$SOURCE_ROOT"'));
 assert.ok(workflowSource.includes('test -s "$SOURCE_ROOT/training/opponents/engine_hybrid_policy_r377.js"'));
@@ -596,4 +747,4 @@ assert.ok(workflowSource.includes('The exact R557 training source does not match
 assert.equal(workflowSource.includes('LATEST_TRAINING_SHA'), false,
   'a newer unrelated main training run must not supersede the exact training source frozen by R494');
 
-process.stdout.write('R495 gated calibration runner contract passed (synthetic cross-fit only; no calibration or final-test roots generated).\\n');
+process.stdout.write('R495 gated calibration runner contract passed (synthetic cross-fit and calibration-root fixtures only; no trusted calibration or final-test roots generated).\\n');
