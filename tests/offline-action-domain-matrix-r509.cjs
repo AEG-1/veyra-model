@@ -54,6 +54,12 @@ assert.deepEqual(judgmentSolo.availability.resourceReadiness.scopes.map(scope =>
   [scope.resourceName, scope.mode, scope.researchId]), [
   ['Oath', '1v1', 'JUDGMENT-BASH-OATH-SOLO-ZERO-METER-READINESS-R188']
 ]);
+const judgmentSoloResourceScope = judgmentSolo.availability.resourceReadiness.scopes[0];
+assert.deepEqual(judgmentSoloResourceScope.supportedCurrentResourceValues, [0]);
+assert.equal(judgmentSoloResourceScope.explicitCurrentResourceRequired, true);
+assert.equal(judgmentSoloResourceScope.explicitResourceMaxRequired, true);
+assert.equal(judgmentSoloResourceScope.resourceMax, 100,
+  'R188 readiness scope is limited to explicit Oath=0 with an explicit 100-point maximum');
 assert.deepEqual(judgmentTeam.availability.resourceReadiness.scopes.map(scope =>
   [scope.resourceName, scope.mode, scope.researchId]), [
   ['Oath', '5v5', 'JUDGMENT-BASH-OATH-TEAM-OBSERVED-STATE-READINESS-R190']

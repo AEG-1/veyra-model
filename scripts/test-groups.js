@@ -74,6 +74,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/terminal-state-contract.cjs',
     'tests/game-client-action-transport-r250-contract.cjs',
     'tests/current-viewer-token-cost-evidence.cjs',
+    'tests/current-viewer-judgment-bash-solo-r552.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',
     'tests/opponent-runtime-state-belief-contract.cjs',
     'tests/deterministic-forecast-mechanic-state-contract.cjs',
