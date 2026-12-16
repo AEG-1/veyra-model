@@ -332,9 +332,9 @@ function normalizeObservedNonnegativeInteger(read) {
   };
 }
 
-function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
-  const sourcePath = sourceFamily === 'turns'
-    ? 'turns.d.units[unitKey=' + String(unit?.unitKey ?? '') + '].tok'
+function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
+  const fallbackSourcePath = sourceFamily === 'turns'
+    ? 'turns.d.units[unitIndex=' + String(unitIndex) + '].tok'
     : 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens';
   const observationRead = ownDataValue(unit, 'tokenBalanceObservation');
   if (observationRead.status === 'present' && isRecord(observationRead.value)) {
@@ -344,9 +344,12 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
     const rawTypeRead = ownDataValue(source, 'rawType');
     const normalizedRead = ownDataValue(source, 'normalizedValue');
     const pathRead = ownDataValue(source, 'sourcePath');
+    const tokensRead = ownDataValue(unit, 'tokens');
     const status = statusRead.status === 'present' && typeof statusRead.value === 'string'
       ? statusRead.value : 'malformed_observation_metadata';
-    const rawValue = rawRead.status === 'present' ? clone(rawRead.value) : null;
+    const rawValueIsScalar = rawRead.status === 'present'
+      && (rawRead.value === null || ['string', 'number', 'boolean'].includes(typeof rawRead.value));
+    const rawValue = rawValueIsScalar ? rawRead.value : null;
     const rawType = rawTypeRead.status === 'present' && typeof rawTypeRead.value === 'string'
       ? rawTypeRead.value : null;
     const candidateValue = normalizedRead.status === 'present'
@@ -361,11 +364,11 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
           && rawValue > 0 && candidateValue === rawValue
         : status === 'numeric_string_zero'
           ? rawType === 'string' && typeof rawValue === 'string'
-            && /^\\d+$/.test(rawValue.trim()) && Number(rawValue.trim()) === 0
+            && /^\d+$/.test(rawValue.trim()) && Number(rawValue.trim()) === 0
             && candidateValue === 0
           : status === 'numeric_string_positive'
             ? rawType === 'string' && typeof rawValue === 'string'
-              && /^\\d+$/.test(rawValue.trim())
+              && /^\d+$/.test(rawValue.trim())
               && Number.isSafeInteger(Number(rawValue.trim()))
               && Number(rawValue.trim()) > 0 && candidateValue === Number(rawValue.trim())
             : false;
@@ -375,14 +378,22 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
         ? TOKEN_MALFORMED_RAW_TYPES.has(rawType)
         : rawType === TOKEN_NONVALUE_RAW_TYPES[status]
           && rawValue === null);
-    const metadataConsistent = validStatusConsistent || knownNonvalueStatusConsistent;
+    const path = pathRead.status === 'present' && typeof pathRead.value === 'string'
+      ? pathRead.value : '';
+    const sourcePathMatches = sourceFamily === 'turns'
+      ? path === 'turns.d.units[' + String(unitIndex) + '].tok'
+      : /^raw\.d\.state\.teams\.(ally|enemy)\.players_by_num\.[^.]+\.tokens$/.test(path)
+        && path.startsWith('raw.d.state.teams.' + String(unit?.side ?? '') + '.');
+    const rawFieldMatches = tokensRead.status === 'present'
+      && rawValueIsScalar && Object.is(tokensRead.value, rawValue);
+    const metadataConsistent = (validStatusConsistent || knownNonvalueStatusConsistent)
+      && sourcePathMatches && rawFieldMatches;
     return {
       status: metadataConsistent ? status : 'malformed_observation_metadata',
-      rawValue,
+      rawValue: metadataConsistent ? rawValue : null,
       rawType,
-      normalizedValue: validStatusConsistent ? candidateValue : null,
-      sourcePath: pathRead.status === 'present' && typeof pathRead.value === 'string'
-        ? pathRead.value : sourcePath,
+      normalizedValue: metadataConsistent && validStatusConsistent ? candidateValue : null,
+      sourcePath: sourcePathMatches ? path : fallbackSourcePath,
       sourceFamily,
       snapshotIndex
     };
@@ -396,7 +407,7 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex) {
   return {
     ...normalized,
     rawType,
-    sourcePath,
+    sourcePath: fallbackSourcePath,
     sourceFamily,
     snapshotIndex,
     status: raw.status === 'present' ? normalized.status : raw.status
@@ -614,19 +625,23 @@ function buildTokenBalanceReconciliation(bundle) {
       reconciledSnapshotPairCount += 1;
       const beforeByKey = new Map();
       const afterByKey = new Map();
-      for (const unit of before.units) {
+      for (const [unitIndex, unit] of before.units.entries()) {
         const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
-        if (key && !beforeByKey.has(key)) beforeByKey.set(key, unit);
+        if (key && !beforeByKey.has(key)) beforeByKey.set(key, { unit, unitIndex });
       }
-      for (const unit of after.units) {
+      for (const [unitIndex, unit] of after.units.entries()) {
         const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
-        if (key && !afterByKey.has(key)) afterByKey.set(key, unit);
+        if (key && !afterByKey.has(key)) afterByKey.set(key, { unit, unitIndex });
       }
-      for (const [unitKey, beforeUnit] of beforeByKey.entries()) {
-        const afterUnit = afterByKey.get(unitKey);
-        if (!afterUnit) continue;
-        const beforeBalance = tokenObservationForUnit(beforeUnit, sourceFamily, before.snapshotIndex);
-        const afterBalance = tokenObservationForUnit(afterUnit, sourceFamily, after.snapshotIndex);
+      for (const [unitKey, beforeEntry] of beforeByKey.entries()) {
+        const afterEntry = afterByKey.get(unitKey);
+        if (!afterEntry) continue;
+        const beforeUnit = beforeEntry.unit;
+        const afterUnit = afterEntry.unit;
+        const beforeBalance = tokenObservationForUnit(
+          beforeUnit, sourceFamily, before.snapshotIndex, beforeEntry.unitIndex);
+        const afterBalance = tokenObservationForUnit(
+          afterUnit, sourceFamily, after.snapshotIndex, afterEntry.unitIndex);
         const beforeValid = TOKEN_VALID_OBSERVATION_STATUSES.has(beforeBalance.status)
           && Number.isSafeInteger(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
         const afterValid = TOKEN_VALID_OBSERVATION_STATUSES.has(afterBalance.status)

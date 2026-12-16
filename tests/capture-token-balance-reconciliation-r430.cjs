@@ -361,6 +361,44 @@ function build(records) {
   assert.equal(getterCalls, 0, 'raw snapshot token accessors must never execute');
 }
 
+// R430 verifies the R247 balance sidecar against the independently
+// normalized token field and the original source-family path. A changed
+// sidecar cannot replace the historical balance or point it at another team.
+{
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    rawSnapshot('final', 300, 0, { alpha: 37, bravo: 38 })
+  ], { matchId: '7001' });
+  const firstAlpha = bundle.rawSnapshots[0].units.find(unit => unit.unitKey === 'ally:1');
+  const firstBravo = bundle.rawSnapshots[0].units.find(unit => unit.unitKey === 'ally:2');
+  firstAlpha.tokenBalanceObservation = {
+    ...firstAlpha.tokenBalanceObservation,
+    rawValue: 500,
+    normalizedValue: 500
+  };
+  firstBravo.tokenBalanceObservation = {
+    ...firstBravo.tokenBalanceObservation,
+    sourcePath: 'raw.d.state.teams.enemy.players_by_num.1.tokens'
+  };
+  const ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  const bravo = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:2');
+  assert.equal(firstAlpha.tokens, 40);
+  assert.equal(alpha.beforeBalance.status, 'malformed_observation_metadata');
+  assert.equal(alpha.beforeBalance.normalizedValue, null);
+  assert.equal(alpha.observedBalanceDelta, null,
+    'the sidecar cannot override the raw value normalized by R247');
+  assert.equal(bravo.beforeBalance.status, 'malformed_observation_metadata');
+  assert.equal(bravo.beforeBalance.normalizedValue, null);
+  assert.equal(bravo.observedBalanceDelta, null,
+    'a sidecar path for a different team cannot be attributed to this actor');
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+  assert.equal(bravo.netResidualAfterObservedCosts, null);
+}
+
 // Missing/equal/non-monotonic capture timestamps do not create a balance delta.
 {
   const { ledger } = build([
