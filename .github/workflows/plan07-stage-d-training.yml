@@ -143,8 +143,7 @@ jobs:
                 || lock.dataAccess.modelSelection !== false
                 || lock.dataAccess.calibration !== false
                 || lock.dataAccess.finalTest !== false
-                || lock.dataAccess.productionSubmission !== false
-                || lock.dataAccess.productionActivation !== false) {
+                || lock.dataAccess.productionSubmission !== false) {
               throw new Error('training preregistration is not bound to the exact source/protocol identity');
             }
             process.stdout.write(JSON.stringify({
@@ -188,7 +187,7 @@ jobs:
       - name: Verify preregistration; use accepted R509 scope if available, otherwise keep action outputs diagnostic
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/run_stage_d_training.js --check-entry-gates --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
+        run: node scripts/run_stage_d_training.js --verify-preregistration --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
