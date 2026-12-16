@@ -49,6 +49,16 @@ function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
 function digest(value) {
   return crypto.createHash('sha256').update(stable(value), 'utf8').digest('hex');
 }
+function sealTrainingReceipt(receiptCore) {
+  // The stored artifact is JSON. Use the same canonical digest as the
+  // R494 consumer so omitted undefined object fields and null array slots
+  // reproduce after JSON.stringify/parse instead of hashing pre-serialization
+  // JavaScript-only values.
+  return {
+    ...receiptCore,
+    receiptSha256: trainingModules().Learning.digest(receiptCore)
+  };
+}
 function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -2514,7 +2524,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     },
     cells
   };
-  const receipt = { ...receiptCore, receiptSha256: digest(receiptCore) };
+  const receipt = sealTrainingReceipt(receiptCore);
   if (rawOptions.output) {
     const output = path.resolve(ROOT, rawOptions.output);
     fs.mkdirSync(path.dirname(output), { recursive: true });
@@ -2618,6 +2628,7 @@ module.exports = Object.freeze({
   validateCandidateCoverageReceiptR489,
   loadCandidateCoverageForDevelopment,
   digest,
+  sealTrainingReceipt,
   validatePrimaryActionTerminalTrace,
   projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
