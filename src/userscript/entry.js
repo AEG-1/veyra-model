@@ -186,7 +186,8 @@
             : !nowImpl ? 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE'
               : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
                 : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
-                  : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
+                  : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE'
+                    : !matchmakingApi ? 'VEYRA_BOOTSTRAP_MATCHMAKING_CONTROLLER_UNAVAILABLE' : null;
 
   if (bootstrapFailureCode) {
     try { showBootstrapFailure(bootstrapFailureCode); } catch (_) { /* best-effort static startup diagnostic */ }
