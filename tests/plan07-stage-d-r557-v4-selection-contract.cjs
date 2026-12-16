@@ -388,6 +388,33 @@ assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
   shortlistTraining, lock, underFloorGateShortlist, runtime
 ), error => error.code === 'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
 
+const wrongCandidateDescriptorShortlist = structuredClone(shortlist);
+const wrongCandidateDescriptorGroup = wrongCandidateDescriptorShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+wrongCandidateDescriptorGroup.candidates[0].descriptor.featureNamesSha256 =
+  runtime.Learning.digest('forged feature names identity');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, wrongCandidateDescriptorShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_DESCRIPTOR_DIGEST_MISMATCH');
+
+const mismatchedCandidateModelShortlist = structuredClone(shortlist);
+const mismatchedCandidateModelGroup = mismatchedCandidateModelShortlist.candidateGroups
+  .find(group => group.descriptor.cellKey === lineageCellKey
+    && group.descriptor.policyKey === lineagePolicyKey);
+mismatchedCandidateModelGroup.candidates[0].model.modelSha256 =
+  runtime.Learning.digest('different fitted model');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, mismatchedCandidateModelShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_MODEL_BINDING_MISMATCH');
+
+const forgedCandidateManifestShortlist = structuredClone(shortlist);
+forgedCandidateManifestShortlist.candidateManifestSha256 =
+  runtime.Learning.digest('forged candidate manifest');
+assert.throws(() => selectionRunner.buildR557V4PreselectionGate(
+  shortlistTraining, lock, forgedCandidateManifestShortlist, runtime
+), error => error.code === 'R494_PRESELECTION_GATE_CANDIDATE_MANIFEST_DIGEST_MISMATCH');
+
 const wrongClusterMapShortlist = structuredClone(shortlist);
 const wrongClusterMapPolicy = wrongClusterMapShortlist.cellSummaries
   .find(row => row.cellKey === lineageCellKey).policyDispositions
