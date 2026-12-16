@@ -199,6 +199,7 @@ function buildLiveMechanicsHypothesisSet({
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const latestAegisByRecipient = new Map();
+  const statusSensitivityByMechanicRecipient = new Map();
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -345,7 +346,7 @@ const seenAegisLogIds = new Set();
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
-        || row.effect === 'Judgment Seal'
+        || row.effect === 'Judgment Seal' || row.effect === 'Taunt'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -400,6 +401,22 @@ const seenAegisLogIds = new Set();
         sourceActorId, 'application_and_source_owned_clock_unresolved');
       continue;
     }
+    if (row.effect === 'Taunt') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string') return null;
+      const sourceActorId = nativeByBattleKey.get(row.actor.key);
+      const recipientId = nativeByBattleKey.get(row.target.key);
+      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic('Taunt', recipientId, row.logId,
+        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder; the row does not prove application outcome, caster/source-owned duration, taunt skip latch, target-priority behavior or expiry. No Taunt state patch, finite lifecycle hypothesis or action recommendation is emitted.',
+        sourceActorId, 'application_and_taunt_lifecycle_unresolved');
+      continue;
+    }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
@@ -436,6 +453,7 @@ const seenAegisLogIds = new Set();
     }
 
     let currentStatusStateKnown = false;
+    let statusPatchEligible = false;
     if (row.effect === 'Poison') {
       const turns = inspectProjectedOwnField(recipient, 'poisonTurns');
       const poisoned = inspectProjectedOwnField(recipient, 'poisoned');
@@ -447,6 +465,7 @@ const seenAegisLogIds = new Set();
       // The legacy boolean can establish inactive state, but "true" does not
       // identify the remaining clock and therefore cannot bound the worlds.
       currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
+      statusPatchEligible = !turns.present && !poisoned.present;
     } else {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
@@ -460,13 +479,123 @@ const seenAegisLogIds = new Set();
       // state. A partial source projection cannot be patched or scored as if
       // the missing partner were known.
       currentStatusStateKnown = stacks.present && turns.present;
+      // The live decision patch validator deliberately limits speculative
+      // Bleed clocks to 1..20 turns. Longer observed durations stay unmodeled;
+      // never clamp them into a falsely supported state.
+      statusPatchEligible = !stacks.present && !turns.present
+        && row.durationFullTurns <= 20;
     }
     if (currentStatusStateKnown) continue;
 
+    // Preserve every valid event for this mechanic/recipient, including rows
+    // that cannot be patched. A repeated or partially-known event set must
+    // suppress a single-row sensitivity rather than letting a later row vanish
+    // and making the first event look like the only possible refresh.
+    const sensitivityKey = JSON.stringify([row.effect, recipientId]);
+    let sensitivity = statusSensitivityByMechanicRecipient.get(sensitivityKey);
+    if (!sensitivity) {
+      sensitivity = {
+        mechanic: row.effect,
+        recipientId,
+        events: [],
+        patchEligible: true
+      };
+      statusSensitivityByMechanicRecipient.set(sensitivityKey, sensitivity);
+    }
+    sensitivity.events.push({
+      logId: row.logId,
+      sourceActorId: actorId,
+      durationFullTurns: row.durationFullTurns,
+      evidenceRef: liveRef(matchId, row.logId)
+    });
+    sensitivity.patchEligible = sensitivity.patchEligible && statusPatchEligible;
+
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
       row.effect === 'Poison'
-        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
-        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.');
+        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). The event duration is not a remaining clock; a prior longer clock and intervening owner-turn chronology remain unresolved. A bounded sensitivity is emitted only for one event with explicit absence of both source Poison fields.'
+        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. The event duration is not a remaining clock; a prior longer clock, stack count and intervening owner-turn chronology remain unresolved. Bounded sensitivities require one event, explicit absence of both source fields and a clock inside the supported patch range.',
+      actorId);
+  }
+
+  // One bounded option group is safe only for a single current-response event
+  // with explicit source absence. Multiple events may include refreshes, but
+  // their event order does not establish the exact retained duration/stack
+  // state. Keep them in unmodeled coverage rather than choosing an arbitrary
+  // max/min row. These are unweighted simulator sensitivities, never observed
+  // counters or claims of accepted candidate legality.
+  const statusHypothesisGroups = [];
+  for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
+    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef];
+    let options;
+    if (sensitivity.mechanic === 'Poison') {
+      options = [
+        {
+          id: 'expired-before-decision-cursor',
+          assumption: 'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['poisonTurns'],
+            op: 'set',
+            value: 0
+          }]
+        },
+        {
+          id: 'active-at-applied-duration',
+          assumption: 'Simulator alternative: Poison remains active at the event duration ('
+            + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['poisonTurns'],
+            op: 'set',
+            value: event.durationFullTurns
+          }]
+        }
+      ];
+    } else if (sensitivity.mechanic === 'Bleed') {
+      options = [{
+        id: 'expired-before-decision-cursor',
+        assumption: 'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs,
+        patches: [{
+          unitId: sensitivity.recipientId,
+          path: ['bleedStacks', 'bleedTurns'],
+          op: 'set',
+          value: { bleedStacks: 0, bleedTurns: 0 }
+        }]
+      }, ...[1, 2, 3].map(stacks => ({
+        id: 'active-' + stacks + '-stack-at-applied-duration',
+        assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
+          + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs,
+        patches: [{
+          unitId: sensitivity.recipientId,
+          path: ['bleedStacks', 'bleedTurns'],
+          op: 'set',
+          value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
+        }]
+      }))];
+    } else {
+      continue;
+    }
+    statusHypothesisGroups.push({
+      id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
+      rationale: 'A same-response status event binds source actor ' + event.sourceActorId
+        + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
+      evidenceRefs,
+      options
+    });
   }
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
@@ -568,7 +697,7 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups];
+  const hypothesisGroups = [...aegisHypothesisGroups, ...statusHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
@@ -588,10 +717,12 @@ const seenAegisLogIds = new Set();
  
 /**
  * Keep a bounded match-scoped Aegis evidence ledger for one auto-player
- * lifetime. Poison and Bleed application/refresh observations remain explicitly
- * unmodeled until a source-backed lifecycle reducer bounds their prior clocks.
- * Only typed identities/cursors survive in the Aegis session; no raw response
- * bodies, player names, account fields or full log content are retained.
+ * lifetime. Poison and Bleed application/refresh rows remain in unmodeled
+ * mechanic coverage even when a single event with explicit source absence
+ * yields bounded simulator sensitivity worlds; only a source-backed lifecycle
+ * reducer can establish the current clock and refresh chronology. Only typed
+ * identities/cursors survive in the Aegis session; no raw response bodies,
+ * player names, account fields or full log content are retained.
  */
 function createLiveMechanicsHypothesisSession({
   decisionModule,

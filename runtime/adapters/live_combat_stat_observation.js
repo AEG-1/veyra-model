@@ -524,8 +524,12 @@ const MECHANIC_STATE_FIELDS = Object.freeze([
   { field: 'stunTurns', valueType: 'nonnegative_safe_integer' },
   { field: 'burnTurns', valueType: 'nonnegative_safe_integer' },
   { field: 'burnDamagePenaltyActive', valueType: 'boolean' },
-  { field: 'burnActionPending', valueType: 'boolean' }
+  { field: 'burnActionPending', valueType: 'boolean' },
+  { field: 'tauntTurnsRemaining', valueType: 'nonnegative_safe_integer', maxValue: 2 },
+  { field: 'tauntSkipNextOwnerEnd', valueType: 'boolean' },
+  { field: 'tauntSource', valueType: 'nullable_taunt_source' }
 ]);
+const TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
@@ -714,7 +718,10 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
     ? typeof rawValue === 'boolean'
     : spec.valueType === 'nonnegative_finite_number'
       ? typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0
-      : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
+      : spec.valueType === 'nullable_taunt_source'
+        ? rawValue === null || (typeof rawValue === 'string' && TAUNT_SOURCE_VALUES.has(rawValue))
+        : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0
+          && (spec.maxValue == null || rawValue <= spec.maxValue);
   if (!typeValid) {
     return {
       ...base,
@@ -722,8 +729,12 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
         : rawValue === undefined ? 'malformed_explicit_undefined'
           : captured.state === 'non_finite_number' ? 'malformed_non_finite_number'
             : spec.valueType === 'boolean' ? 'malformed_boolean_value'
-              : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
-                : 'malformed_numeric_value'
+              : spec.valueType === 'nullable_taunt_source' ? 'malformed_enum_value'
+                : typeof rawValue === 'number' && spec.maxValue != null
+                  && Number.isSafeInteger(rawValue) && rawValue > spec.maxValue
+                  ? 'malformed_safe_integer_out_of_range'
+                  : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
+                    : 'malformed_numeric_value'
     };
   }
 
@@ -732,7 +743,9 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
     value: rawValue,
     knownness: spec.valueType === 'boolean'
       ? rawValue ? 'observed_boolean_true' : 'observed_boolean_false'
-      : rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive',
+      : spec.valueType === 'nullable_taunt_source'
+        ? rawValue === null ? 'observed_explicit_null' : 'observed_enum_value'
+        : rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive',
     evidenceClass: 'observed_context'
   };
 }

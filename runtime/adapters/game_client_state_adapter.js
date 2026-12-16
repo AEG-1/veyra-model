@@ -22,8 +22,10 @@ const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
 const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns',
-  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
+const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
@@ -1548,6 +1550,9 @@ function buildGameClientNativeEngineInput({
       const mechanicStateSources = Object.fromEntries(
         ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
           .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
+      const tauntStateSources = Object.fromEntries(
+        ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
@@ -1572,6 +1577,9 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
       for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
+        sourceFieldStates[field] = snapshot.state;
+      }
+      for (const [field, snapshot] of Object.entries(tauntStateSources)) {
         sourceFieldStates[field] = snapshot.state;
       }
       sourceFieldStates.alive = unit.aliveSourceState;
@@ -1619,6 +1627,26 @@ function buildGameClientNativeEngineInput({
       }
       for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
         if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
+      }
+      // Taunt's clock, fresh-owner-end latch and source are one Engine state.
+      // A partial or malformed page projection must not be completed with the
+      // Engine's per-field defaults; retain its exact sourceFieldStates above,
+      // but copy the tuple only when all three own-data values form a valid state.
+      const tauntTurns = tauntStateSources.tauntTurnsRemaining.value;
+      const tauntSkip = tauntStateSources.tauntSkipNextOwnerEnd.value;
+      const tauntSource = tauntStateSources.tauntSource.value;
+      const tauntTupleComplete = Object.values(tauntStateSources)
+        .every(snapshot => snapshot.hasOwnDataValue === true);
+      const tauntTupleValid = tauntTupleComplete
+        && Number.isSafeInteger(tauntTurns) && tauntTurns >= 0 && tauntTurns <= 2
+        && typeof tauntSkip === 'boolean'
+        && (tauntTurns === 0
+          ? tauntSkip === false && tauntSource === null
+          : NATIVE_TAUNT_SOURCES.has(tauntSource));
+      if (tauntTupleValid) {
+        nativeUnit.tauntTurnsRemaining = tauntTurns;
+        nativeUnit.tauntSkipNextOwnerEnd = tauntSkip;
+        nativeUnit.tauntSource = tauntSource;
       }
 
       // Match R245's established page-class comparison exactly. Do not use

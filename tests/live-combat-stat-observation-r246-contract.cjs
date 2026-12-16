@@ -656,28 +656,35 @@ function makePayload(formula, kind = 'attack') {
     stunTurns: { value: 0, enumerable: true },
     burnTurns: { value: 0, enumerable: true },
     burnDamagePenaltyActive: { value: false, enumerable: true },
-    burnActionPending: { value: true, enumerable: true }
+    burnActionPending: { value: true, enumerable: true },
+    tauntTurnsRemaining: { value: 1, enumerable: true },
+    tauntSkipNextOwnerEnd: { value: false, enumerable: true },
+    tauntSource: { value: 'Taunt', enumerable: true }
   });
   const enemy = source.teams.enemy.players_by_num['1'];
   const prototype = Object.create(Object.getPrototypeOf(enemy));
   let inheritedGetterCalls = 0;
   Object.defineProperties(prototype, {
     chaosMarks: { configurable: true, enumerable: true, value: 8 },
-    burnTurns: { configurable: true, enumerable: true, get() { inheritedGetterCalls += 1; return 4; } }
+    burnTurns: { configurable: true, enumerable: true, get() { inheritedGetterCalls += 1; return 4; } },
+    tauntTurnsRemaining: { configurable: true, enumerable: true, value: 1 }
   });
   Object.setPrototypeOf(enemy, prototype);
   enemy.stunTurns = -1;
   enemy.burnDamagePenaltyActive = 'false';
+  enemy.tauntSource = null;
   const batch = extractLiveCombatStatObservationsResearch246(source);
   const rows = new Map(batch.rosterState.map(row => [row.unitKey, row]));
   const allyState = rows.get('synthetic-actor').mechanicStateObservations;
   assert.deepEqual(allyState.map(row => row.field), [
-    'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+    'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+    'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
   ]);
-  assert.deepEqual(allyState.map(row => row.value), [0, 0, 0, false, true]);
+  assert.deepEqual(allyState.map(row => row.value), [0, 0, 0, false, true, 1, false, 'Taunt']);
   assert.deepEqual(allyState.map(row => row.knownness), [
     'observed_numeric_zero', 'observed_numeric_zero', 'observed_numeric_zero',
-    'observed_boolean_false', 'observed_boolean_true'
+    'observed_boolean_false', 'observed_boolean_true',
+    'observed_numeric_positive', 'observed_boolean_false', 'observed_enum_value'
   ]);
   assert.ok(allyState.every(row => row.sourcePath.startsWith('teams.ally.players_by_num.1.')
     && row.matchId === 90210 && row.turnNo === 17 && row.observedAtLogId === 1
@@ -693,7 +700,33 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(byField.get('burnDamagePenaltyActive').knownness, 'malformed_boolean_value');
   assert.equal(byField.get('burnDamagePenaltyActive').value, null);
   assert.equal(byField.get('burnActionPending').knownness, 'absent');
+  assert.equal(byField.get('tauntTurnsRemaining').knownness, 'inherited');
+  assert.equal(byField.get('tauntTurnsRemaining').value, null);
+  assert.equal(byField.get('tauntSource').knownness, 'observed_explicit_null');
+  assert.equal(byField.get('tauntSource').sourceFieldState, 'null');
   assert.equal(inheritedGetterCalls, 0);
+}
+
+// Taunt clocks are bounded by the Engine state machine, the fresh latch is
+// strictly boolean, and the nullable source is a closed source enum.
+{
+  const source = makePayload({});
+  const ally = source.teams.ally.players_by_num['1'];
+  Object.defineProperties(ally, {
+    tauntTurnsRemaining: { value: 3, enumerable: true },
+    tauntSkipNextOwnerEnd: { value: 'false', enumerable: true },
+    tauntSource: { value: 'Unrecognized Source', enumerable: true }
+  });
+  const rows = new Map(extractLiveCombatStatObservationsResearch246(source).rosterState
+    .map(row => [row.unitKey, row]));
+  const fields = new Map(rows.get('synthetic-actor').mechanicStateObservations
+    .map(row => [row.field, row]));
+  assert.equal(fields.get('tauntTurnsRemaining').knownness, 'malformed_safe_integer_out_of_range');
+  assert.equal(fields.get('tauntTurnsRemaining').value, null);
+  assert.equal(fields.get('tauntSkipNextOwnerEnd').knownness, 'malformed_boolean_value');
+  assert.equal(fields.get('tauntSkipNextOwnerEnd').value, null);
+  assert.equal(fields.get('tauntSource').knownness, 'malformed_enum_value');
+  assert.equal(fields.get('tauntSource').value, null);
 }
 
 // Own status accessors fail closed; their getters are never invoked.

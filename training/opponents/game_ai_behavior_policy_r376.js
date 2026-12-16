@@ -447,7 +447,8 @@ function snapshotTargetPublicState(unit) {
     const value = descriptor.value;
     if (field === 'stunTurns' || field === 'tauntTurnsRemaining') {
       if (!mechanicCountersEligible) continue;
-      const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+      const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+        && (field !== 'tauntTurnsRemaining' || value <= 2);
       snapshot[field + 'Known'] = known;
       if (known) snapshot[field] = value;
     } else if (field === 'hp' || field === 'maxHP') {
