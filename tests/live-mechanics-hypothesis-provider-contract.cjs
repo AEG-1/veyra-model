@@ -57,14 +57,163 @@ const input = {
 const set = buildLiveMechanicsHypothesisSet(input);
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
-assert.equal(set.coverage.hypothesisGroupCount, 1);
-assert.equal(set.coverage.generatedScenarioCount, 3);
+assert.equal(set.coverage.hypothesisGroupCount, 2);
+assert.equal(set.coverage.generatedScenarioCount, 6);
 assert.equal(set.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly), true);
 assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
   .map(link => link.actionsRemaining)),
-[[], [1], [2]]);
+[[], [], [1], [1], [2], [2]]);
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
+
+// observedProtectorActions is derived only by the stateful session across
+// contiguous cursors; it is not an R246 source field. A caller-supplied value
+// on an ordinary recognized row must not collapse the duration alternatives.
+const forgedObservedActionsEvidence = structuredClone(eventEvidence);
+forgedObservedActionsEvidence.supportObservations =
+  eventEvidence.supportObservations.map(row => ({
+    ...row,
+    observedProtectorActions: 2
+  }));
+const forgedObservedActionsSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  eventEvidence: forgedObservedActionsEvidence
+});
+assert.equal(forgedObservedActionsSet.coverage.hypothesisGroupCount, 2);
+assert.equal(forgedObservedActionsSet.coverage.generatedScenarioCount, 6,
+  'an ordinary R246 row cannot use a forged action count to erase the Aegis duration or independent allocation group');
+const forgedObservedDurations = [...new Set(forgedObservedActionsSet.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
+    .map(link => link.actionsRemaining).join(',')
+))].sort();
+assert.deepEqual(forgedObservedDurations, ['', '1', '2'],
+  'ordinary source rows retain all unconsumed, one-action and two-action duration alternatives');
+
+// A session must persist only the descriptor-validated identity snapshot. The
+// caller's nested Proxies report valid own-data descriptors but return a
+// different cursor, participant pair and skill through ordinary [[Get]].
+{
+  let rowGetCalls = 0;
+  let actorGetCalls = 0;
+  let targetGetCalls = 0;
+  let skillGetCalls = 0;
+  const actor = new Proxy({ key: 'ally:1', side: 'ally' }, {
+    get(target, property, receiver) {
+      if (property === 'key') {
+        actorGetCalls += 1;
+        return 'ally:3';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const target = new Proxy({ key: 'ally:2', side: 'ally' }, {
+    get(target, property, receiver) {
+      if (property === 'key') {
+        targetGetCalls += 1;
+        return 'ally:3';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const skill = new Proxy({ name: 'Aegis Intervention' }, {
+    get(target, property, receiver) {
+      if (property === 'name') {
+        skillGetCalls += 1;
+        return 'Blessed Recovery';
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const observedRow = new Proxy({
+    logId: 41, actor, target, skill,
+    temporalScope: 'event_outcome_raw_detail_requires_type_specific_projection',
+    formulaFieldsPresent: ['applied', 'effect']
+  }, {
+    get(target, property, receiver) {
+      if (['logId', 'actor', 'target', 'skill'].includes(property)) {
+        rowGetCalls += 1;
+        if (property === 'logId') return 42;
+        if (property === 'actor') return new Proxy({ key: 'ally:3', side: 'ally' }, {});
+        if (property === 'target') return new Proxy({ key: 'ally:3', side: 'ally' }, {});
+        if (property === 'skill') return { name: 'Blessed Recovery' };
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const captured = [];
+  const session = createLiveMechanicsHypothesisSession({
+    decisionModule: {
+      buildLiveHypothesisSet(options) {
+        captured.push(options);
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    }
+  });
+  const result = session({
+    ...input,
+    eventEvidence: { ...eventEvidence, supportObservations: [observedRow] }
+  });
+  assert.equal(result.coverage.generatedScenarioCount, 6,
+    'the validated Aegis observation still produces the complete conditional world set');
+  assert.equal(session.getStatus().activeRecipientCount, 1);
+  assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
+    'the original observation and nested fields must never be read through ordinary [[Get]]');
+  assert.equal(captured.length, 1);
+  const persistedGroup = captured[0].hypothesisGroups.find(group =>
+    group.id === 'aegis-recipient-warrior-2-41');
+  assert.ok(persistedGroup,
+    'the session must retain the descriptor-validated protector/recipient pair');
+  assert.deepEqual(persistedGroup.evidenceRefs, ['live-response:7001:log:41'],
+    'the session must retain the log cursor accepted by descriptor validation');
+  assert.equal(persistedGroup.options.every(option => option.patches.every(patch =>
+    patch.unitId === 'warrior-2')), true,
+  'the session must retain the recipient mapped from the validated target key');
+  const retainedProtection = persistedGroup.options.find(option =>
+    option.id === 'protector-action-duration-1').patches[0].value[0];
+  assert.equal(retainedProtection.protectorId, 'paladin-1',
+    'the session must retain the protector mapped from the validated actor key');
+
+  // A second contiguous response must consume the retained relation, not
+  // revisit the original caller-owned proxy graph or silently replace its
+  // protector, recipient or event cursor.
+  const nextResponse = session({
+    ...input,
+    eventEvidence: {
+      ...eventEvidence,
+      cursor: {
+        sinceLogId: 41,
+        lastLogId: 42,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [],
+      attackObservations: [],
+      supportObservations: [],
+      effectObservations: []
+    }
+  });
+  assert.equal(nextResponse.coverage.generatedScenarioCount, 6,
+    'the next contiguous response retains both allocation and lifecycle alternatives');
+  assert.equal(session.getStatus().activeRecipientCount, 1,
+    'the session retains the validated Aegis protector/recipient relation across responses');
+  assert.equal(captured.length, 2,
+    'the next response reaches the decision builder with the retained validated relation');
+  const nextGroup = captured[1].hypothesisGroups.find(group =>
+    group.id === 'aegis-recipient-warrior-2-41');
+  assert.ok(nextGroup,
+    'the next response must retain the exact validated recipient/event identity');
+  assert.deepEqual(nextGroup.evidenceRefs, ['live-response:7001:log:41'],
+    'the retained event cursor must remain the originally validated log ID');
+  assert.equal(nextGroup.options.every(option => option.patches.every(patch =>
+    patch.unitId === 'warrior-2')), true,
+  'the retained recipient must not be replaced by an ordinary-get value');
+  const nextProtection = nextGroup.options.find(option =>
+    option.id === 'protector-action-duration-1').patches[0].value[0];
+  assert.equal(nextProtection.protectorId, 'paladin-1',
+    'the retained protector must remain the descriptor-validated actor');
+  assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
+    'neither response may execute ordinary getters on the original observation graph');
+
+}
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
 
@@ -77,9 +226,9 @@ const aegisLedgers = set.scenarios.map(scenario => {
   return effects.validateAegisProtectionState(recipient)
     .map(link => [link.actionsRemaining, link.sacredOathExtended]);
 });
-assert.deepEqual(aegisLedgers, [[], [[1, false]], [[2, true]]]);
+assert.deepEqual(aegisLedgers, [[], [], [[1, false]], [[1, false]], [[2, true]], [[2, true]]]);
 const extendedAegisRecipient = effects.makeCombatant({
-  ...set.scenarios[2].initialState.find(unit => unit.id === 'warrior-2'),
+  ...set.scenarios[4].initialState.find(unit => unit.id === 'warrior-2'),
   maxHP: 100
 });
 const extendedAegisWorld = [extendedAegisRecipient];
@@ -120,9 +269,9 @@ const sameProtectorRefresh = buildLiveMechanicsHypothesisSet({
   nativeIdToBattleKey: secondProtectorMap,
   eventEvidence: sameProtectorRefreshEvidence
 });
-assert.equal(sameProtectorRefresh.coverage.hypothesisGroupCount, 1,
+assert.equal(sameProtectorRefresh.coverage.hypothesisGroupCount, 2,
   'a same-protector refresh retains one recipient group');
-assert.equal(sameProtectorRefresh.coverage.generatedScenarioCount, 3,
+assert.equal(sameProtectorRefresh.coverage.generatedScenarioCount, 6,
   'a same-protector refresh does not create a replacement ambiguity');
 
 const twoProtectorSameResponseEvidence = {
@@ -287,6 +436,47 @@ assert.equal(sameResponseBuilderCalls, 0,
   }
 }
 
+// An active, source-present link is not overwritten or converted into duration
+// alternatives, but its independently unresolved allocation rule still receives
+// the two probability-free overkill policies.
+const explicitActive = structuredClone(roster);
+explicitActive[1].aegisProtections = [{
+  protectorId: 'paladin-1',
+  actionsRemaining: 1,
+  sacredOathExtended: false,
+  source: 'Aegis Intervention'
+}];
+const activeLedgerSet = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: explicitActive
+});
+assert.equal(activeLedgerSet.coverage.hypothesisGroupCount, 1,
+  'a source-present active matching Aegis link emits only the allocation group');
+assert.equal(activeLedgerSet.coverage.generatedScenarioCount, 2);
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.hypothesisTrace.map(row => row.groupId)),
+[['aegis-redirect-overkill-allocation'], ['aegis-redirect-overkill-allocation']],
+'no lifecycle duration hypothesis is added when the current ledger is already known');
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections),
+[explicitActive[1].aegisProtections, explicitActive[1].aegisProtections],
+'the exact active source-present ledger is preserved in both allocation worlds');
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.hypothesisTrace[0].optionId).sort(),
+['cap_each_participant_at_available_hp', 'redistribute_overflow_to_other_participant'].sort());
+assert.equal(activeLedgerSet.scenarios.every(scenario =>
+  scenario.hypothesisTrace[0].evidenceClass === 'simulator_assumption'), true);
+
+const malformedActive = structuredClone(roster);
+malformedActive[1].aegisProtections = [{
+  protectorId: 'paladin-1',
+  actionsRemaining: 3,
+  sacredOathExtended: false,
+  source: 'Aegis Intervention'
+}];
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: malformedActive
+}), null, 'malformed source-present Aegis links fail closed');
+
 const explicitEmpty = structuredClone(roster);
 explicitEmpty[1].aegisProtections = [];
 assert.equal(buildLiveMechanicsHypothesisSet({
@@ -324,7 +514,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       }
     }
   });
-  assert.equal(foreignProtectorSession(input).coverage.generatedScenarioCount, 3);
+  assert.equal(foreignProtectorSession(input).coverage.generatedScenarioCount, 6);
   assert.equal(builderCalls, 1);
   const foreignProtectorBatch = {
     ...eventEvidence,
@@ -384,7 +574,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const refreshSession = createLiveMechanicsHypothesisSession({
     decisionModule: LiveHypothesisDecision
   });
-  assert.equal(refreshSession(input).coverage.generatedScenarioCount, 3);
+  assert.equal(refreshSession(input).coverage.generatedScenarioCount, 6);
   const refreshBatch = {
     ...eventEvidence,
     turnNo: 5,
@@ -397,7 +587,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   };
   assert.equal(refreshSession({
     ...input, turnNo: 5, eventEvidence: refreshBatch
-  }).coverage.generatedScenarioCount, 3);
+  }).coverage.generatedScenarioCount, 6);
   assert.equal(refreshSession.getStatus().coverageComplete, true,
     'a valid same-protector refresh does not latch an incomplete-coverage error');
   const afterRefreshProtectorAction = {
@@ -412,7 +602,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   };
   assert.equal(refreshSession({
     ...input, turnNo: 6, eventEvidence: afterRefreshProtectorAction
-  }).coverage.generatedScenarioCount, 2,
+  }).coverage.generatedScenarioCount, 4,
   "the refreshed pair's clock starts from the same-protector refresh event");
 }
 
@@ -425,7 +615,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     decisionModule: LiveHypothesisDecision
   });
   const first = session(input);
-  assert.equal(first.coverage.generatedScenarioCount, 3);
+  assert.equal(first.coverage.generatedScenarioCount, 6);
   assert.equal(session.getStatus().activeRecipientCount, 1);
 
   const otherActorBatch = structuredClone(eventEvidence);
@@ -444,13 +634,156 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     turnNo: 5,
     eventEvidence: otherActorBatch
   });
-  assert.equal(unchanged.coverage.generatedScenarioCount, 3,
+  assert.equal(unchanged.coverage.generatedScenarioCount, 6,
     'another ally acting does not consume the logged protector-owned action clock');
 
-  const ambiguousSession = createLiveMechanicsHypothesisSession({
-    decisionModule: LiveHypothesisDecision
-  });
-  ambiguousSession(input);
+  function assertRetainedActionCoverageFailure(batch, label) {
+    let builderCalls = 0;
+    const guardedSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    guardedSession(input);
+    assert.throws(() => guardedSession({
+      ...input, turnNo: 5, eventEvidence: batch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_action_observation_unresolved',
+    label + ': incomplete/ambiguous action rows must fail the retained Aegis session closed');
+    assert.equal(guardedSession.getStatus().activeRecipientCount, 1,
+      label + ': the unresolved relation must remain retained');
+    assert.equal(guardedSession.getStatus().lastCursor, 41,
+      label + ': the last verified cursor must not advance');
+    assert.equal(guardedSession.getStatus().coverageComplete, false);
+    assert.equal(guardedSession.getStatus().coverageFailure, 'aegis_action_observation_unresolved');
+    assert.equal(builderCalls, 1,
+      label + ': no hypothesis builder may run after an unattributed action row');
+  }
+
+  // A new Aegis event starts its own action interval. An action before
+  // that event cannot consume its clock, and an incomplete pre-event action
+  // projection must not make the later relation look unresolved.
+  {
+    let capturedOptions = null;
+    const laterRelationSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          capturedOptions = options;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    const laterAegisBatch = {
+      ...structuredClone(eventEvidence),
+      turnNo: 4,
+      cursor: {
+        sinceLogId: 41, lastLogId: 44,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [
+        { logId: 42, kind: 'attack', hasDetails: true, hasFormula: true },
+        { logId: 43, kind: 'attack', hasDetails: true, hasFormula: false },
+        { logId: 44, kind: 'support', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [{
+        logId: 42,
+        actor: { key: 'ally:1', side: 'ally' },
+        skill: { name: 'Slash' }
+      }],
+      supportObservations: [{
+        ...eventEvidence.supportObservations[0],
+        logId: 44
+      }]
+    };
+    const laterRelation = laterRelationSession({
+      ...input,
+      eventEvidence: laterAegisBatch
+    });
+    assert.equal(laterRelation.coverage.generatedScenarioCount, 6,
+      'pre-cast action evidence, including an unprojected attack, cannot reduce or invalidate the later Aegis relation');
+    assert.equal(laterRelationSession.getStatus().lastCursor, 44,
+      'the verified cursor advances after the new relation interval reconciles');
+    const laterDurationGroup = capturedOptions.hypothesisGroups.find(group =>
+      group.id === 'aegis-recipient-warrior-2-44');
+    assert.ok(laterDurationGroup, 'the later Aegis event must retain its own event cursor');
+    assert.deepEqual(laterDurationGroup.options.map(option => option.id), [
+      'no-active-protection-at-current-cursor',
+      'protector-action-duration-1',
+      'protector-action-duration-2'
+    ], 'an action before this Aegis event must not consume its duration clock');
+  }
+
+  // Two recognized Aegis casts can share a batch with an unattributed
+  // attack between them. The first recipient's source-present empty ledger
+  // supersedes its lifecycle clock; the pre-second-cast attack is outside the
+  // later recipient's interval and must not suppress that later relation.
+  {
+    const twoCastRoster = structuredClone(roster);
+    twoCastRoster[1].aegisProtections = [];
+    twoCastRoster.push({
+      id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true
+    });
+    const twoCastMapping = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3'
+    };
+    let twoCastBuilderCalls = 0;
+    let twoCastOptions = null;
+    const twoCastSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          twoCastBuilderCalls += 1;
+          twoCastOptions = options;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    const firstCast = {
+      ...eventEvidence.supportObservations[0],
+      logId: 41
+    };
+    const secondCast = {
+      ...eventEvidence.supportObservations[0],
+      logId: 43,
+      target: { key: 'ally:3', side: 'ally' }
+    };
+    const twoCastEvidence = {
+      ...eventEvidence,
+      cursor: {
+        sinceLogId: 40, lastLogId: 43,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [
+        { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+        { logId: 42, kind: 'attack', hasDetails: true, hasFormula: false },
+        { logId: 43, kind: 'support', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [],
+      supportObservations: [firstCast, secondCast]
+    };
+    const twoCastSet = twoCastSession({
+      ...input,
+      currentRoster: twoCastRoster,
+      nativeIdToBattleKey: twoCastMapping,
+      eventEvidence: twoCastEvidence
+    });
+    assert.equal(twoCastBuilderCalls, 1);
+    assert.equal(twoCastSet.coverage.hypothesisGroupCount, 2);
+    assert.equal(twoCastSet.coverage.generatedScenarioCount, 6,
+      'the pre-second-cast unattributed attack must not suppress the later recipient interval');
+    const groupIds = twoCastOptions.hypothesisGroups.map(group => group.id);
+    assert.ok(groupIds.includes('aegis-recipient-warrior-3-43'),
+      'the second cast creates the later recipient relation');
+    assert.equal(groupIds.includes('aegis-recipient-warrior-2-41'), false,
+      'the first cast is superseded by its source-present empty protection ledger');
+    assert.equal(twoCastSet.scenarios.every(scenario =>
+      scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections.length === 0), true,
+    'an explicit empty ledger stays empty and does not create an active relation');
+  }
+
   const conflictingBatch = structuredClone(otherActorBatch);
   conflictingBatch.attackObservations = [{
     logId: 42, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
@@ -459,11 +792,75 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     logId: 42, actor: { key: 'ally:2', side: 'ally' }, target: { key: 'ally:1', side: 'ally' },
     skill: { name: 'Blessed Recovery' }
   }];
-  const ambiguousResult = ambiguousSession({
-    ...input, turnNo: 5, eventEvidence: conflictingBatch
+  assertRetainedActionCoverageFailure(conflictingBatch,
+    'two different actor/skill observations for one action log ID');
+
+  const formulaLessAttackBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'attack', hasDetails: true, hasFormula: false }],
+    attackObservations: [],
+    supportObservations: []
+  };
+  assertRetainedActionCoverageFailure(formulaLessAttackBatch,
+    'an attack log with details but no formula/attack observation');
+
+  const contradictoryAttackProjection = {
+    ...formulaLessAttackBatch,
+    attackObservations: [{
+      logId: 42,
+      actor: { key: 'ally:1', side: 'ally' },
+      skill: { name: 'Slash' }
+    }]
+  };
+  assertRetainedActionCoverageFailure(contradictoryAttackProjection,
+    'a synthesized attack observation contradicting the source hasFormula=false flag');
+
+  // R246 groups support-family subtypes under one typed support-observation
+  // collection; the source log retains the original subtype. A formula-less
+  // heal with an attributable actor and skill is still countable.
+  const healActionSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
   });
-  assert.equal(ambiguousResult.coverage.generatedScenarioCount, 3,
-    'conflicting actor/skill rows for one log ID are not attributed to the protector');
+  healActionSession(input);
+  const attributedHealBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'heal', hasDetails: true, hasFormula: false }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42,
+      actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'ally:2', side: 'ally' },
+      skill: { name: 'Blessed Recovery' }
+    }]
+  };
+  const afterAttributedHeal = healActionSession({
+    ...input, turnNo: 5, eventEvidence: attributedHealBatch
+  });
+  assert.equal(afterAttributedHeal.coverage.generatedScenarioCount, 4,
+    'an attributed R246 heal subkind counts as a protector action even when its formula is absent');
+
+  const noDetailsSupportBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'support', hasDetails: false, hasFormula: false }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42, actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'ally:2', side: 'ally' }, skill: { name: 'Blessed Recovery' }
+    }]
+  };
+  assertRetainedActionCoverageFailure(noDetailsSupportBatch,
+    'a synthetic support projection without source details');
+
+  const incompleteSupportBatch = {
+    ...otherActorBatch,
+    logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42, actor: null, target: null, skill: { name: null }
+    }]
+  };
+  assertRetainedActionCoverageFailure(incompleteSupportBatch,
+    'a support observation with nullable actor and skill identity');
 
   const protectorActionBatch = structuredClone(otherActorBatch);
   protectorActionBatch.turnNo = 6;
@@ -480,7 +877,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     turnNo: 6,
     eventEvidence: protectorActionBatch
   });
-  assert.equal(afterProtectorAction.coverage.generatedScenarioCount, 2,
+  assert.equal(afterProtectorAction.coverage.generatedScenarioCount, 4,
     'the first subsequent protector action reduces [0,1,2] to [0,1] remaining alternatives');
   assert.equal(afterProtectorAction.scenarios.some(row =>
     row.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
@@ -517,14 +914,14 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       },
       maxLogSpan: 2
     });
-    assert.equal(spanSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(spanSession(input).coverage.generatedScenarioCount, 6);
     assert.equal(spanSession({
       ...input, turnNo: 5, eventEvidence: otherActorBatch
-    }).coverage.generatedScenarioCount, 3,
+    }).coverage.generatedScenarioCount, 6,
     'another actor-owned action does not advance the protector clock');
     assert.equal(spanSession({
       ...input, turnNo: 6, eventEvidence: protectorActionBatch
-    }).coverage.generatedScenarioCount, 2,
+    }).coverage.generatedScenarioCount, 4,
     'one observed protector-owned action narrows the retained alternatives to two');
     const beyondSpanBatch = structuredClone(otherActorBatch);
     beyondSpanBatch.turnNo = 7;
@@ -549,7 +946,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
   session.reset();
   const restart = session(input);
-  assert.equal(restart.coverage.generatedScenarioCount, 3);
+  assert.equal(restart.coverage.generatedScenarioCount, 6);
   session.reset();
   assert.equal(session.getStatus().matchId, null);
   assert.equal(session.getStatus().activeRecipientCount, 0);
@@ -645,7 +1042,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
         }
       }
     });
-    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 6);
     assert.equal(builderCalls, 1);
     const invalidSameOwnerBatch = structuredClone(otherActorBatch);
     invalidSameOwnerBatch.cursor.status = 'response_batch_has_cursor_gaps';
@@ -674,7 +1071,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     evidenceSession.reset();
     assert.equal(evidenceSession.getStatus().activeRecipientCount, 0);
     assert.equal(evidenceSession.getStatus().coverageComplete, true);
-    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 3,
+    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 6,
       'an explicit reset is the intentional recovery boundary');
     assert.equal(builderCalls, 2);
   }
@@ -692,7 +1089,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
         }
       }
     });
-    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 6);
     assert.equal(builderCalls, 1);
     const duplicateBattleKeyMap = {
       'paladin-1': 'ally:1',
@@ -723,7 +1120,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
     mappingSession.reset();
     assert.equal(mappingSession.getStatus().coverageComplete, true);
-    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 6);
     assert.equal(builderCalls, 2);
   }
 
@@ -1366,8 +1763,8 @@ const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
   currentRoster: magicKnightRoster,
   eventEvidence: runicPlusAegisEvidence
 });
-assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 1);
-assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 3);
+assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 2);
+assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 6);
 assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
 assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
   ['Runic Momentum']);
@@ -1387,7 +1784,7 @@ const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossH
   }
 });
 assert.equal(runicPlusAegisDecision.candidateSetUnchangedAcrossWorlds, true);
-assert.equal(runicPlusAegisDecision.worldCount, 3);
+assert.equal(runicPlusAegisDecision.worldCount, 6);
 assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
 assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
 assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
@@ -1583,16 +1980,17 @@ for (const configure of [
         }
       }
     });
-    assert.deepEqual(builderCalls, [4],
-      'the complete four-recipient Aegis set reaches the global scenario-count guard');
+    assert.deepEqual(builderCalls, [5],
+      'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the global scenario-count guard');
     assert.equal(oversizedAegisSet, null,
       '81 complete worlds are refused rather than truncating one eligible Aegis recipient');
   }
 
   // Six unresolved Aegis recipients (three on each side) each have two
-  // remaining-clock alternatives after one protector-owned action. The full
-  // set is exactly 64 worlds; the default five-recipient session bound must
-  // withhold ranking rather than evicting one recipient and scoring 32.
+  // remaining-clock alternatives after one protector-owned action. The global
+  // two-policy allocation axis would produce 128 worlds; the default
+  // five-recipient session bound withholds ranking before any prefix or
+  // selected-recipient subset can be scored.
   {
     const sixRecipientRoster = [
       { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
@@ -1653,9 +2051,8 @@ for (const configure of [
       eventEvidence: sixRecipientEvidence,
       decisionModule: LiveHypothesisDecision
     });
-    assert.equal(fullSixRecipientSet.coverage.hypothesisGroupCount, 6);
-    assert.equal(fullSixRecipientSet.coverage.generatedScenarioCount, 64,
-      'six recipients with two alternatives each form the complete 64-world boundary');
+    assert.equal(fullSixRecipientSet, null,
+      'six recipient groups plus the separate two-option overkill policy exceed the 64-world bound; no truncated prefix is returned');
     let builderCalls = 0;
     const sixRecipientSession = createLiveMechanicsHypothesisSession({
       decisionModule: {
@@ -1706,14 +2103,22 @@ for (const configure of [
     ...input,
     eventEvidence: combinedEvidence
   });
-  assert.equal(combined.coverage.hypothesisGroupCount, 3,
+  assert.equal(combined.coverage.hypothesisGroupCount, 4,
     'Aegis, Poison and Bleed remain independent source-linked hypothesis groups');
-  assert.equal(combined.coverage.generatedScenarioCount, 24,
-    'three Aegis worlds cross with two Poison and four atomic Bleed alternatives');
+  assert.equal(combined.coverage.generatedScenarioCount, 48,
+    'three Aegis duration worlds cross with two allocation policies, two Poison and four Bleed alternatives');
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   const combinedOptionCoverage = combined.coverage.optionCoverageByGroup;
-  assert.equal(Object.keys(combinedOptionCoverage).length, 3);
+  const combinedAllocationGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId === 'aegis-redirect-overkill-allocation');
+  assert.ok(combinedAllocationGroup, 'the allocation ambiguity remains a distinct fourth group');
+  assert.deepEqual(combinedAllocationGroup[1], [
+    'cap_each_participant_at_available_hp', 'redistribute_overflow_to_other_participant'
+  ]);
+  assert.equal(combined.coverage.probabilitiesAssigned, false,
+    'the four-group product remains unweighted simulator assumptions');
+  assert.equal(Object.keys(combinedOptionCoverage).length, 4);
   const combinedPoisonGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
     groupId.startsWith('poison-recipient-warrior-2-log-42'));
   const combinedBleedGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
@@ -1797,7 +2202,7 @@ for (const configure of [
     ...input,
     eventEvidence: repeatedEvidence
   });
-  assert.equal(repeated.coverage.hypothesisGroupCount, 1,
+  assert.equal(repeated.coverage.hypothesisGroupCount, 2,
     'the independently observed Aegis event remains rankable beside repeated Poison rows');
   assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [42, 43]);
 }
