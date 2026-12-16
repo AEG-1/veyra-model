@@ -1,0 +1,216 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const repositoryRoot = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(repositoryRoot, id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+
+const baselineState = [
+  {
+    id: 'actor', side: 'ally', position: 1,
+    hp: 40, maxHP: 100, alive: true, poisonTurns: 0
+  },
+  {
+    id: 'recipient', side: 'ally', position: 2,
+    hp: 70, maxHP: 100, alive: true, poisonTurns: 0
+  },
+  {
+    id: 'enemy', side: 'enemy', position: 1,
+    hp: 80, maxHP: 100, alive: true
+  }
+];
+const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82501,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState,
+  sourceCursor: {
+    sinceLogId: 40,
+    lastLogId: 41,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [{
+    id: 'enemy-poison-clock',
+    rationale: 'The current response cursor does not expose the enemy poison duration.',
+    evidenceRefs: ['live-response:82501:log:41'],
+    options: [
+      {
+        id: 'no-poison',
+        assumption: 'No poison duration remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0
+        }]
+      },
+      {
+        id: 'one-turn',
+        assumption: 'One poison turn remains.',
+        evidenceClass: 'cross_source_inference',
+        patches: [{
+          unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1
+        }]
+      },
+      {
+        id: 'three-turns',
+        assumption: 'Three poison turns remain.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 3
+        }]
+      }
+    ]
+  }]
+});
+assert.equal(hypothesisSet.coverage.truncated, false);
+assert.equal(hypothesisSet.coverage.generatedScenarioCount, 3);
+assert.equal(hypothesisSet.hiddenStateSet.complete, false);
+assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+const healActor = {
+  actionId: 'heal-actor',
+  actorId: 'actor',
+  skill: { name: 'Heal' },
+  targetId: 'actor',
+  kind: 'heal'
+};
+const healRecipient = {
+  actionId: 'heal-recipient',
+  actorId: 'actor',
+  skill: { name: 'Heal' },
+  targetId: 'recipient',
+  kind: 'heal'
+};
+const legalActions = [healActor, healRecipient];
+const providerCalls = [];
+const result = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions,
+  candidateSetProvider({ scenario, worldIndex }) {
+    providerCalls.push({ worldIndex, optionId: scenario.hypothesisTrace[0].optionId });
+    const actions = scenario.hypothesisTrace[0].optionId === 'no-poison'
+      ? [healActor]
+      : scenario.hypothesisTrace[0].optionId === 'one-turn'
+        ? [healActor, healRecipient]
+        : [healRecipient];
+    return { legalActions: actions, complete: true };
+  },
+  policyOptions: {
+    weights: { poisonTurnPenalty: 0.1 },
+    actionResolvers: {
+      Heal({ state, action }) {
+        const afterState = structuredClone(state);
+        const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+        assert.ok(target, 'the maintained StrategicPolicy resolver receives the world target');
+        const amount = target.id === 'actor' ? 20 : 10;
+        target.hp = Math.min(target.maxHP, target.hp + amount);
+        target.alive = target.hp > 0;
+        return { afterState };
+      }
+    }
+  }
+});
+
+assert.equal(result.schema, Consumer.RESULT_SCHEMA);
+assert.equal(result.status, 'conditional_mechanics_hypothesis_analysis');
+assert.equal(result.policy.modelVersion, 'strategic_move_policy_v4_public_value_boundary');
+assert.equal(result.policy.evaluator, 'material_heuristic_v2_reference');
+assert.equal(result.policy.evaluatorQualification, 'heuristic_reference_only_not_win_probability');
+assert.deepEqual(result.policy.luckSampling, {
+  status: 'disabled_for_world_comparison',
+  samples: 0
+});
+assert.equal(result.probabilitiesAssigned, false);
+assert.equal(result.liveSubmissionAuthorized, false);
+assert.equal(result.ranking.status, 'conditional_live_analysis');
+assert.equal(result.ranking.candidateSetSource, 'source_bound_native_provider_per_mechanics_world');
+assert.equal(result.ranking.candidateSetCoverage.complete, true);
+assert.equal(result.ranking.candidateSetCoverage.variesAcrossWorlds, true);
+assert.deepEqual(providerCalls, [
+  { worldIndex: 0, optionId: 'no-poison' },
+  { worldIndex: 1, optionId: 'one-turn' },
+  { worldIndex: 2, optionId: 'three-turns' }
+]);
+
+assert.equal(result.worldPolicyEvaluations.length, 3);
+assert.deepEqual(result.worldPolicyEvaluations.map(row => row.candidateCount), [1, 2, 1]);
+assert.deepEqual(result.worldPolicyEvaluations.map(row => row.scoreableCandidateCount), [1, 2, 1]);
+assert.ok(result.worldPolicyEvaluations.every(row =>
+  row.status === 'scored'
+    && row.modelVersion === 'strategic_move_policy_v4_public_value_boundary'
+    && row.evaluatorQualification === 'heuristic_reference_only_not_win_probability'
+    && row.candidateScores.length > 0));
+
+const actorHeal = result.ranking.rankedCandidates.find(row =>
+  row.availability.presentWorldIndexes.join(',') === '0,1');
+const recipientHeal = result.ranking.rankedCandidates.find(row =>
+  row.availability.presentWorldIndexes.join(',') === '1,2');
+assert.ok(actorHeal);
+assert.ok(recipientHeal);
+assert.equal(actorHeal.availability.presentWorldCount, 2);
+assert.equal(recipientHeal.availability.presentWorldCount, 2);
+assert.deepEqual(actorHeal.availabilityByWorld.map(row => row.status),
+  ['available', 'available', 'not_available']);
+assert.deepEqual(recipientHeal.availabilityByWorld.map(row => row.status),
+  ['not_available', 'available', 'available']);
+assert.equal(result.ranking.recommendation.status, 'withheld_world_specific_candidate_availability');
+assert.equal(result.ranking.recommendation.candidateHandle, null);
+assert.equal(result.ranking.recommendation.liveSubmissionAuthorized, false);
+
+// The same action is rescored against each cloned mechanics world. The
+// reference heuristic sees the hypothesized enemy poison duration, while the
+// world-specific action set and candidate identity remain independently bound.
+const actorWorldZero = result.worldPolicyEvaluations[0].candidateScores.find(row =>
+  row.candidateHandle === actorHeal.candidateHandle);
+const actorWorldOne = result.worldPolicyEvaluations[1].candidateScores.find(row =>
+  row.candidateHandle === actorHeal.candidateHandle);
+assert.ok(actorWorldZero && actorWorldOne);
+assert.equal(actorWorldZero.rankingEligible, true);
+assert.equal(actorWorldOne.rankingEligible, true);
+assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) - 0.1) < 1e-9,
+  'one hypothesized enemy poison turn changes the same candidate score by the configured reference penalty');
+assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
+  'world scoring never mutates the observed baseline roster');
+
+// The adapter intentionally refuses probability models, legacy full-state
+// evaluator callbacks, caller-supplied history hooks and stochastic search.
+// Those require separate source, privacy and qualification contracts.
+for (const unsupported of [
+  { stateEvaluator() { return 1; } },
+  { outcomeEvaluator: { id: 'unqualified', version: 'v0', evaluate() { return 0.5; } } },
+  { actionValueModel: { kind: 'test' } },
+  { valueContextProvider() { return null; } },
+  { luckSamples: 512 }
+]) {
+  assert.throws(() => Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet,
+    actorId: 'actor',
+    legalActions,
+    policyOptions: unsupported
+  }), error => error.code === 'STRATEGIC_HYPOTHESIS_POLICY_OPTION_UNSUPPORTED');
+}
+let accessorCalled = false;
+const accessorOptions = {};
+Object.defineProperty(accessorOptions, 'stateEvaluator', {
+  enumerable: true,
+  get() {
+    accessorCalled = true;
+    throw new Error('policy option accessors must never run');
+  }
+});
+assert.throws(() => Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions,
+  policyOptions: accessorOptions
+}), /enumerable own data properties only/);
+assert.equal(accessorCalled, false);
+
+console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
