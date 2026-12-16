@@ -110,6 +110,24 @@ assert.throws(() => normalizeR550TargetCoveragePartition({
 error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID',
 'R550 must compare full roster identities element-by-element, not by a delimiter-joined string');
 
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [
+    { targetId: 'a', targetIds: [], targetCount: 1 },
+    { targetId: 'b|c', targetIds: [], targetCount: 1 }
+  ],
+  disposition: {
+    targetCoverage: {
+      evaluatedUnitIds: ['a|b', 'c'],
+      eligibleUnitIds: ['a|b', 'c'],
+      excludedUnits: []
+    }
+  },
+  rosterIds: ['a|b', 'c']
+}), error => error?.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
+'R550 must compare emitted candidate target IDs element-by-element, not by a delimiter-joined string');
+
+
 
 // Heal's descriptor-bound R501 target source must survive the R550 bridge
 // only when its source target coverage partitions the complete roster and
