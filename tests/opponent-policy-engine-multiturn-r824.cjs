@@ -2837,14 +2837,12 @@ assert.ok(r381StrategicConsumerResult.worldPolicyEvaluations.every(world =>
         && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
   'the maintained Strategic Move consumer must score only complete R381 candidate × state × policy receipt grids');
 
-// R382/R383 are also exercised through the full multi-turn producer. The
-// current source capture exposes team effect summaries but no source-bound
-// numeric stunTurns counter. Engine combatants initialize stunTurns to zero,
-// so this stack fixture covers the no-active-Stun baseline only; that default
-// is not evidence that the source observed an explicit zero. Direct selector
-// contracts separately cover absent, malformed, accessor-backed, inherited,
-// non-enumerable and explicit own-data status inputs. All cells still use the
-// same verified own root candidates.
+// R382/R383 are exercised through the full multi-turn producer with
+// explicit test-only active public stun counters. This validates that the
+// actor-observation projection carries known status into the real response
+// selector; it does not claim source-authenticated Stun application or timing.
+// Direct selector contracts separately cover absent, malformed,
+// accessor-backed, inherited, non-enumerable and explicit own-data inputs.
 const r382Worlds = r381Worlds.map(world => ({
   ...world,
   scenario: {
@@ -2859,6 +2857,14 @@ for (const world of r382Worlds) {
   const lowHealthAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
   lowHealthAlly.hp = 100;
   lowHealthAlly.maxHP = 1000000;
+  lowHealthAlly.stunTurns = 0;
+
+  const firstStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-3');
+  firstStunnedAlly.hp = 220000;
+  firstStunnedAlly.stunTurns = 2;
+  const lowerHealthStunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-4');
+  lowerHealthStunnedAlly.hp = 180000;
+  lowerHealthStunnedAlly.stunTurns = 3;
 }
 const r382ProviderIdentity = r381ProviderIdentity;
 const r382RootPreflight = runner.runCounterfactualActionComparison({
@@ -2979,35 +2985,55 @@ assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
       && row.completedPlies >= 2 && row.continuationReceipt)),
   'R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
 assert.equal(r382CapturedRuns.length, 6);
+const r382ExpectedFirstTargets = new Map([
+  [r382TargetControl.id, 'ally-paladin-2'],
+  [r382StatusFocus.id, 'ally-paladin-4'],
+  [r383StatusAvoidance.id, 'ally-paladin-2']
+]);
 for (const cell of r382EngineComparison.evaluation.worldCells) {
-  if (cell.opponentPolicyIdentity.id !== r383StatusAvoidance.id) continue;
+  const expectedTargetId = r382ExpectedFirstTargets.get(cell.opponentPolicyIdentity.id);
+  assert.ok(expectedTargetId,
+    'R382/R383 consumer must retain the paired R376 and status-policy identities');
+
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
   const run = r382CapturedRuns.find(row =>
     row.scenarioId === scenario.scenarioId
       && row.policyId === cell.opponentPolicyIdentity.id);
-  const controlCell = r382EngineComparison.evaluation.worldCells.find(row =>
-    row.worldId === cell.worldId
-      && row.opponentPolicyIdentity.id === r382TargetControl.id);
-  const controlRun = r382CapturedRuns.find(row =>
-    row.scenarioId === scenario.scenarioId
-      && row.policyId === r382TargetControl.id);
-  assert.ok(run && controlCell && controlRun,
-    'each R383 world-policy cell must retain a same-world R376 control comparison');
-  assert.equal(run.comparison.traces.length, controlRun.comparison.traces.length,
-    'R383 and R376 must compare the same verified root candidate branches');
-  for (let index = 0; index < run.comparison.traces.length; index += 1) {
-    const trace = run.comparison.traces[index];
-    const controlTrace = controlRun.comparison.traces[index];
+  assert.ok(run, 'each R382/R383 world-policy cell must retain its exact Engine comparison');
+  assert.equal(run.comparison.traces.length, r382PreparedRootCandidates.length,
+    'each status-policy comparison must preserve every exact root-candidate branch');
+
+  for (const trace of run.comparison.traces) {
     const firstEnemyAttack = trace.events.find(event =>
       event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
         && event.targetId != null);
-    const controlFirstEnemyAttack = controlTrace.events.find(event =>
-      event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
-        && event.targetId != null);
-    assert.ok(firstEnemyAttack && controlFirstEnemyAttack,
-      'R383 and its paired R376 control must execute the designated legal response');
-    assert.equal(firstEnemyAttack.targetId, controlFirstEnemyAttack.targetId,
-      'without a known active public stun, R383 must reduce to the R376 target choice for the same world and root candidate');
+    assert.ok(firstEnemyAttack,
+      'every R382/R383 branch must execute the designated legal opponent response');
+
+    assert.equal(firstEnemyAttack.targetId, expectedTargetId,
+      cell.opponentPolicyIdentity.id + ' must select from the current known-status candidate subset');
+    const targetBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === expectedTargetId);
+    assert.ok(targetBefore, 'the selected target must be present in the exact pre-action roster snapshot');
+
+    const firstStunnedBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === 'ally-paladin-3');
+    const lowerHealthStunnedBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === 'ally-paladin-4');
+    const lowHealthUnstunnedBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === 'ally-paladin-2');
+    assert.equal(firstStunnedBefore?.stunTurns, 2);
+    assert.equal(lowerHealthStunnedBefore?.stunTurns, 3);
+    assert.equal(lowHealthUnstunnedBefore?.stunTurns, 0,
+      'the R376 low-HP alternative must remain explicitly known as unstunned');
+
+    if (cell.opponentPolicyIdentity.id === r382StatusFocus.id) {
+      assert.equal(targetBefore.stunTurns, 3,
+        'R382 must first restrict to known-active stunned legal targets, then apply st_low within that subset');
+    } else {
+      assert.equal(targetBefore.stunTurns, 0,
+        cell.opponentPolicyIdentity.id + ' must select the lowest-HP legal target after excluding known-active stuns');
+    }
   }
 }
 const r382ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
