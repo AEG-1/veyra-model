@@ -391,7 +391,8 @@ const trackedGameAiDescriptor = {
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
-    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 1);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 4,
+      'the run summary counts unresolved candidate/scenario comparisons, not just unresolved candidates');
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
