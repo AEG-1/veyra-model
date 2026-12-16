@@ -1060,10 +1060,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(legal.length, 0,
     'the actual R244 current-viewer provider must exclude the unaffordable Fireball');
   const metadata = legal._nativeDecisionMetadata;
-  assert.ok(metadata.runtimeSkillInventoryEvidence.includes(
+  assert.ok(metadata.runtimeInventory.evidence.includes(
     'server-returned pvp_battle_state.php me.skills'),
   'the decision must be bound to the same-response R244 current-viewer inventory');
-  assert.deepEqual(metadata.enumeratedDecisionSkillNames, ['Fireball']);
+  assert.deepEqual(metadata.runtimeInventory.candidateSkillNames, ['Fireball']);
   const disposition = metadata.skillDispositionReport.find(row => row.skillName === 'Fireball');
   assert.ok(disposition);
   assert.equal(disposition.reasonCode, 'token_affordability_blocked');
