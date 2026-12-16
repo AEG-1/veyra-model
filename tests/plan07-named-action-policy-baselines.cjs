@@ -475,6 +475,10 @@ const trackedGameAiDescriptor = {
       'r273-oracle-slash'
     ]);
     assert.equal(partialRow.candidateOutcomesComplete, true);
+    assert.deepEqual(partialRow.enumeratedCandidateIdentities, [
+      { actionId: 'r273-oracle-slash', skillName: 'Slash' },
+      { actionId: 'r273-oracle-judgment-bash', skillName: 'Judgment Bash' }
+    ], 'the generator preserves exact skill/action identities for scored and excluded candidates');
     assert.equal(partialRow.candidateOutcomeScope,
       'complete_terminal_pairs_for_emitted_candidates_only');
     assert.deepEqual(partialRow.candidateOutcomeCoverage, {
