@@ -907,15 +907,27 @@ function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
     error.code = code;
     throw error;
   };
-  if (rankedAction?.outcomeKnown === false || terminalEvent?.outcomeKnown === false) {
-    reject('primary action terminal outcome is explicitly unresolved',
+  // The terminal trace shape is validated before outcome knownness is
+  // interpreted. An ordinary/missing last event cannot be downgraded into
+  // an excluded "unknown outcome" candidate.
+  if (!terminalEvent || terminalEvent.type !== 'terminal') {
+    reject('the last branch event must be a structurally valid terminal event');
+  }
+  if (terminalEvent.outcomeKnown === false) {
+    if (rankedAction?.outcomeKnown === true) {
+      reject('ranked action claims a known outcome while its bound terminal event is unresolved');
+    }
+    reject('primary terminal trace event explicitly marks its outcome unresolved',
       'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
   }
-  if (!terminalEvent || terminalEvent.type !== 'terminal' || terminalEvent.outcomeKnown !== true
+  if (terminalEvent.outcomeKnown !== true
       || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
       || typeof terminalEvent.draw !== 'boolean'
       || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')) {
-    reject('primary terminal trace event does not carry a complete known winnerSide/draw/outcomeKnown tuple');
+    reject('primary terminal trace event does not carry a complete winnerSide/draw/outcomeKnown tuple');
+  }
+  if (rankedAction?.outcomeKnown === false) {
+    reject('ranked action marks outcome unknown while its bound terminal event is complete');
   }
   if (!rankedAction || !['ally', 'enemy', 'draw'].includes(rankedAction.winnerSide)
       || rankedAction.winnerSide !== terminalEvent.winnerSide) {
@@ -1104,19 +1116,23 @@ function generateActionValueRows({
               throw error;
             }
             terminalEvent = trace.events[trace.events.length - 1];
-            // Preserve the terminal contract's unresolved outcome as unresolved
-            // before attempting to interpret a numeric utility. In particular,
-            // a null winner with draw:null is not a draw/0.5 observation.
-            if (row.outcomeKnown === false || terminalEvent?.outcomeKnown === false
-                || (terminalEvent?.winnerSide == null && terminalEvent?.draw !== true)) {
-              const error = new Error(`terminal outcome is unresolved for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
-              error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+            // A candidate can be excluded for unknown outcome only after its
+            // final event is proven to be the branch's actual terminal event.
+            // Missing/non-terminal events and mismatched branch/final-state
+            // identity remain root-level trace errors.
+            if (!terminalEvent || terminalEvent.type !== 'terminal'
+                || (terminalEvent.branchId != null && terminalEvent.branchId !== trace.branchId)) {
+              const error = new Error(`last branch event is missing, non-terminal or bound to a different branch for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
               throw error;
             }
-            // R173's rankedActions is a ranking summary; the complete primary
-            // outcome tuple is retained on its bound terminal trace event.
-            // Validate that event and cross-check the ranked summary rather than
-            // requiring duplicated draw/outcomeKnown fields on the summary row.
+            const terminalFinalStateSha256 = getCounterfactual().hashJson(trace.finalState);
+            if (!terminalEvent.finalStateHash || terminalEvent.finalStateHash !== row.finalStateHash
+                || terminalFinalStateSha256 !== row.finalStateHash) {
+              const error = new Error(`terminal event does not bind to the actual branch final state for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
             const primaryOutcome = projectPrimaryActionTerminalOutcome(row, terminalEvent);
             if (!Number.isFinite(row.terminalUtility)) {
               const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
