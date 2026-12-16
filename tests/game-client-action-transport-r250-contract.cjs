@@ -6012,7 +6012,7 @@ async function main() {
     // unresolved refresh/owner-turn mechanics, so ranking remains conditional
     // and no live submission is authorized.
     const livePayload = structuredClone(payload);
-    livePayload.last_log_id = 14;
+    livePayload.last_log_id = 16;
     livePayload.new_logs = [{
       id: 13,
       datetime: 'current-response-aegis-event',
@@ -6033,6 +6033,26 @@ async function main() {
         skill: { name: 'Poison' },
         formula: { effect: 'Poison', duration_full_turns: 2 }
       }
+    }, {
+      id: 15,
+      datetime: 'current-response-bleed-refresh',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Bleed' },
+        formula: { effect: 'Bleed', duration_full_turns: 2 }
+      }
+    }, {
+      id: 16,
+      datetime: 'current-response-burn-refresh',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Burn' },
+        formula: { effect: 'Burn', duration_full_turns: 2 }
+      }
     }];
     let liveCandidateArray = null;
     let liveBaselineCandidateArray = null;
@@ -6044,7 +6064,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 14,
+      lastLogId: 16,
       sinceLogId: 12,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
@@ -6101,12 +6121,12 @@ async function main() {
       }))
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 12,
-      'three Aegis clock alternatives cross with two unweighted allocation policies and two bounded Poison duration sensitivities');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
+      'the real R250 consumer evaluates the complete 3 × 2 × 2 × 4 × 5 Aegis/Poison/Bleed/Burn product');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
-    assert.equal(Object.keys(liveScenarioGroups).length, 3,
-      'the complete response hypothesis set must retain Aegis lifecycle, Aegis allocation and Poison groups');
+    assert.equal(Object.keys(liveScenarioGroups).length, 5,
+      'the complete response hypothesis set retains both Aegis dimensions and each of Poison, Bleed and Burn');
     const aegisAllocationGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
       groupId === 'aegis-redirect-overkill-allocation');
     assert.ok(aegisAllocationGroup,
@@ -6122,6 +6142,25 @@ async function main() {
       'expired-before-decision-cursor',
       'active-at-applied-duration'
     ], 'the full Cartesian world set must cover both Poison alternatives');
+    const bleedGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
+      groupId.startsWith('bleed-recipient-game-client:ally:2-log-15'));
+    assert.ok(bleedGroup, 'the Bleed event must produce its own source-linked sensitivity group');
+    assert.deepEqual(bleedGroup[1], [
+      'expired-before-decision-cursor',
+      'active-1-stack-at-applied-duration',
+      'active-2-stack-at-applied-duration',
+      'active-3-stack-at-applied-duration'
+    ]);
+    const burnGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
+      groupId.startsWith('burn-recipient-game-client:ally:2-log-16'));
+    assert.ok(burnGroup, 'the Burn event must produce its own source-linked atomic tuple sensitivity group');
+    assert.deepEqual(burnGroup[1], [
+      'expired-before-decision-cursor',
+      'active-at-applied-duration',
+      'one-recipient-owner-turn-already-consumed',
+      'final-action-penalty-pending',
+      'outgoing-penalty-cleansed-clock-remains'
+    ]);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
@@ -9129,24 +9168,47 @@ async function main() {
       assert.equal(JSON.stringify(burnEvent).includes(secret), false,
         'the Burn event projection must not retain ' + secret);
     }
-    assert.equal(capturedBurnHypothesisSet.coverage.hypothesisGroupCount, 0);
-    assert.equal(capturedBurnHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedBurnHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedBurnHypothesisSet.coverage.generatedScenarioCount, 5,
+      'one explicit-absence Burn event creates the complete five-world sensitivity set');
+    assert.equal(capturedBurnHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedBurnHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.equal(capturedBurnHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+    const burnGroup = Object.entries(capturedBurnHypothesisSet.coverage.optionCoverageByGroup)
+      .find(([groupId]) => groupId.startsWith('burn-recipient-game-client:enemy:1-log-13'));
+    assert.ok(burnGroup, 'the real transport event must produce a source-bound Burn hypothesis group');
+    assert.deepEqual(burnGroup[1], [
+      'expired-before-decision-cursor',
+      'active-at-applied-duration',
+      'one-recipient-owner-turn-already-consumed',
+      'final-action-penalty-pending',
+      'outgoing-penalty-cleansed-clock-remains'
+    ]);
     assert.deepEqual(capturedBurnHypothesisSet.coverage.unmodeledMechanics.map(row => [
       row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
     ]), [[
       'Burn', 'game-client:enemy:1', 'unbounded_application_or_refresh_clock', [13],
       ['live-response:7001:log:13']
-    ]], 'the actual transport callback must classify Burn as unmodeled, not as a finite world');
+    ]], 'the alternatives remain explicitly unmodeled simulator sensitivities, not corroborated mechanics');
     assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedBurnHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(result.decision.liveHypothesisAnalysis.worldCount, 5,
+      'the actual transport consumer must score all five complete Burn worlds');
+    assert.equal(result.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true,
+      'Burn lifecycle alternatives cannot mutate the authenticated candidate set');
     assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+      'conditional_candidate_with_unmodeled_mechanics');
+    assert.ok(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle,
+      'the read-only diagnostic may expose the best candidate across the enumerated Burn worlds');
+    assert.equal(result.decision.liveHypothesisAnalysis.liveSubmissionAuthorized, false);
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
     assert.equal(result.submission.requestSent, false);
     assert.equal(result.submission.status, 'disabled');
     assert.equal(submitCalls, 0);
   }
+
+
+
 
   // Judgment Seal has two separate same-response evidence shapes:
   // a typed status-event row with event duration, and an attack/skill row

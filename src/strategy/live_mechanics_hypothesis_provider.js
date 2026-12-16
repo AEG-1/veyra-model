@@ -622,18 +622,6 @@ const seenAegisLogIds = new Set();
       return null;
     }
 
-    if (row.effect === 'Burn') {
-      // The maintained R244 browser roster bridge does not bind Burn's full
-      // clock/latch tuple (burnTurns, burnDamagePenaltyActive,
-      // burnActionPending). Burn refresh preserves max(existing, applied)
-      // duration, so this event cannot bound the prior clock or latch state.
-      // Preserve the actor/recipient/cursor-bound event as unmodeled evidence;
-      // do not manufacture a finite Burn world from its application duration.
-      recordUnmodeledMechanic('Burn', recipientId, row.logId,
-        'The Engine applies Burn with max(existing burnTurns, applied duration) and updates burnDamagePenaltyActive/burnActionPending together. The current R244 response projection does not bind all three Burn state fields, so this application/refresh cannot bound the prior clock or latch state; no finite counterfactual range is emitted.');
-      continue;
-    }
-
     let currentStatusStateKnown = false;
     let statusPatchEligible = false;
     if (row.effect === 'Poison') {
@@ -648,7 +636,7 @@ const seenAegisLogIds = new Set();
       // identify the remaining clock and therefore cannot bound the worlds.
       currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
       statusPatchEligible = !turns.present && !poisoned.present;
-    } else {
+    } else if (row.effect === 'Bleed') {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
       if (!stacks.valid || !turns.valid) return null;
@@ -666,6 +654,28 @@ const seenAegisLogIds = new Set();
       // never clamp them into a falsely supported state.
       statusPatchEligible = !stacks.present && !turns.present
         && row.durationFullTurns <= 20;
+    } else {
+      const turns = inspectProjectedOwnField(recipient, 'burnTurns');
+      const penalty = inspectProjectedOwnField(recipient, 'burnDamagePenaltyActive');
+      const pending = inspectProjectedOwnField(recipient, 'burnActionPending');
+      if (!turns.valid || !penalty.valid || !pending.valid) return null;
+      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (penalty.present && typeof penalty.value !== 'boolean') return null;
+      if (pending.present && typeof pending.value !== 'boolean') return null;
+      // Validate every relationship that is decidable from the fields
+      // actually observed. A partial tuple remains unknown unless its
+      // observed members already contradict the Engine lifecycle invariant.
+      const pendingContradictsObservedClock = pending.present && pending.value
+        && turns.present
+        && (turns.value > 1
+          || (turns.value === 1 && penalty.present && penalty.value !== true)
+          || (turns.value === 0 && penalty.present && penalty.value !== false));
+      if ((turns.present && penalty.present && turns.value === 0 && penalty.value)
+          || pendingContradictsObservedClock) {
+        return null;
+      }
+      currentStatusStateKnown = turns.present && penalty.present && pending.present;
+      statusPatchEligible = !turns.present && !penalty.present && !pending.present;
     }
     if (currentStatusStateKnown) continue;
 
@@ -695,7 +705,9 @@ const seenAegisLogIds = new Set();
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
       row.effect === 'Poison'
         ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). The event duration is not a remaining clock; a prior longer clock and intervening owner-turn chronology remain unresolved. A bounded sensitivity is emitted only for one event with explicit absence of both source Poison fields.'
-        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. The event duration is not a remaining clock; a prior longer clock, stack count and intervening owner-turn chronology remain unresolved. Bounded sensitivities require one event, explicit absence of both source fields and a clock inside the supported patch range.',
+        : row.effect === 'Bleed'
+          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. The event duration is not a remaining clock; a prior longer clock, stack count and intervening owner-turn chronology remain unresolved. Bounded sensitivities require one event, explicit absence of both source fields and a clock inside the supported patch range.'
+          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. The event duration is not a current remaining clock. Bounded alternatives require one event and explicit absence of all three R244 Burn tuple fields; repeated refresh chronology remains unresolved.',
       actorId);
   }
 
@@ -768,6 +780,57 @@ const seenAegisLogIds = new Set();
           value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
         }]
       }))];
+    } else if (sensitivity.mechanic === 'Burn') {
+      const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
+        unitId: sensitivity.recipientId,
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns, burnDamagePenaltyActive, burnActionPending }
+      });
+      options = [
+        {
+          id: 'expired-before-decision-cursor',
+          assumption: 'Simulator alternative: the observed Burn application/refresh has expired by the current decision snapshot.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [burnPatch(0, false, false)]
+        },
+        {
+          id: 'active-at-applied-duration',
+          assumption: 'Simulator alternative: Burn remains active at the event duration ('
+            + event.durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [burnPatch(event.durationFullTurns, true, false)]
+        },
+        ...(event.durationFullTurns > 1 ? [{
+          id: 'one-recipient-owner-turn-already-consumed',
+          assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
+            + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [burnPatch(event.durationFullTurns - 1, true, false)]
+        }] : []),
+        {
+          id: 'final-action-penalty-pending',
+          assumption: 'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [burnPatch(1, true, true)]
+        },
+        {
+          id: 'outgoing-penalty-cleansed-clock-remains',
+          assumption: 'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock remains at the event duration.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [burnPatch(event.durationFullTurns, false, false)]
+        }
+      ];
     } else {
       continue;
     }
@@ -893,7 +956,7 @@ const seenAegisLogIds = new Set();
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
-    maxScenarioCount: 64
+    maxScenarioCount: 256
   });
 }
  

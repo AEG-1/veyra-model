@@ -93,13 +93,19 @@ function normalizePolicyOptions(policyOptions) {
   return { actionResolvers, weights };
 }
 
-function scorePolicyWorld({ initialState, actorId, legalActions, actionResolvers, weights }) {
+function scorePolicyWorld({
+  initialState, actorId, legalActions, actionResolvers, weights, hypothesisScenario
+}) {
   const decision = PolicyRuntime.chooseMechanicsMove({
     state: { combatants: initialState },
     actorId,
     legalActions,
     actionResolvers,
     weights,
+    // This exact sanitized scenario carries the private Engine-assumption
+    // capability issued by LiveHypothesis. Do not clone or reconstruct it:
+    // StrategicPolicy validates its identity before applying Aegis allocation.
+    hypothesisScenario,
     // The runtime owns the mechanic-state knownness gate and preserves the
     // original source candidate after deterministic scoring.
     luckSamples: 0,
@@ -286,7 +292,8 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         actorId,
         legalActions: worldActions,
         actionResolvers: normalized.actionResolvers,
-        weights: normalized.weights
+        weights: normalized.weights,
+        hypothesisScenario: scenario
       });
       const diagnostic = worldDiagnostics[worldIndex];
       const eligibleCount = scored.candidateScores.filter(row => row.rankingEligible).length;
