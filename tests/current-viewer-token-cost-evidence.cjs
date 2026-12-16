@@ -14,6 +14,8 @@ const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
+const CurrentViewerNativeLegalActionProvider =
+  __require('src/actions/current_viewer_native_legal_action_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -918,7 +920,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 // Response.json(), and that parser-produced response object is passed directly
 
 // into the same R244 adapter that invokes the R420 descriptor snapshot.
-// The fixed-cost gate must cite only the tracked skill-cost cohort. Proc and
+// The fixed-cost gate cites the canonical skill book and tracked named-cost cohort. Proc and
 // refund lifecycle mechanics remain separate and are not claimed by this gate.
 {
   let downstreamProviderCalls = 0;
@@ -967,6 +969,78 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   }
   assert.equal(downstreamProviderCalls, 0,
     'token affordability must be decided before availability and action-envelope callbacks');
+}
+
+// Exercise the same affordability boundary through the maintained R244
+// current-viewer factory. The R244 inventory capability is built from the same
+// response snapshot, while the Native catalog must still reject Fireball
+// before invoking the R385/R423/R447 callbacks.
+{
+  const payload = battlePayload('Fireball', 6);
+  payload.me.tokens = 0;
+  payload.teams.ally.players_by_num['1'].tokens = 0;
+  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Mage';
+  payload.teams.ally.players_by_num['1'].role = 'Mage';
+
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    normalizedState: normalized
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.ok(actor);
+  assert.equal(actor.class, 'Mage');
+  assert.equal(actor.tokens, 0);
+
+  let downstreamProviderCalls = 0;
+  const provider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider({
+    catalog: {
+      kits: { Mage: ['Fireball'] },
+      skills: { Fireball: { kind: 'atk', cost: 6, ult: false } }
+    },
+    availabilityProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('current-viewer unaffordable Fireball must stop before R385 availability');
+    },
+    actionEnvelopeProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('current-viewer unaffordable Fireball must stop before R447 envelope resolution');
+    }
+  });
+  const context = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.equal(legal.length, 0,
+    'the actual R244 current-viewer provider must exclude the unaffordable Fireball');
+  const metadata = legal._nativeDecisionMetadata;
+  assert.ok(metadata.runtimeSkillInventoryEvidence.includes(
+    'server-returned pvp_battle_state.php me.skills'),
+  'the decision must be bound to the same-response R244 current-viewer inventory');
+  assert.deepEqual(metadata.enumeratedDecisionSkillNames, ['Fireball']);
+  const disposition = metadata.skillDispositionReport.find(row => row.skillName === 'Fireball');
+  assert.ok(disposition);
+  assert.equal(disposition.reasonCode, 'token_affordability_blocked');
+  assert.equal(disposition.evidence.tokenReadiness.currentTokens, 0);
+  assert.equal(disposition.evidence.tokenReadiness.requiredTokens, 6);
+  assert.deepEqual(disposition.evidence.tokenReadiness.evidence, [
+    'data/skill_book.json',
+    'data/skill_cost_reference_2026-11-06.json'
+  ]);
+  assert.equal(downstreamProviderCalls, 0,
+    'R244 current-viewer affordability must block before R385/R423/R447 providers');
 }
 
 (async () => {
