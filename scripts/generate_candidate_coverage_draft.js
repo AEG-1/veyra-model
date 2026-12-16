@@ -121,8 +121,8 @@ function providerReferences(domain, mode, binding) {
       ...lockedReference(binding, 'provider',
         'scripts/candidate_coverage_bridge.js', domain.domainId),
       contractId: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN',
-      sourceRef: lineReference('scripts/candidate_coverage_bridge.js', "fail('active Heal requires the provider-emitted complete target partition');"),
-      evidenceClass: 'offline_R550_candidate_target_partition_unresolved'
+      sourceRef: lineReference('scripts/candidate_coverage_bridge.js', 'function buildR550NativeTargetCoverage'),
+      evidenceClass: 'offline_R550_candidate_partition_requires_a_hashed_target_type_manifest'
     });
     references.push({
       ...lockedReference(binding, 'provider',
