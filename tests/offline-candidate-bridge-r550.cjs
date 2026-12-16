@@ -102,11 +102,22 @@ for (const malformed of malformedTargetPartitions) {
 }
 assert.throws(() => normalizeR550TargetCoveragePartition({
   // Both sorted arrays collapse to "a|b|c" under a delimiter join even
-  // though the actual roster identities are different.
+  // though the actual evaluated roster identities are different.
   evaluatedUnitIds: ['a|b', 'c'],
   eligibleUnitIds: ['a|b'],
   excludedUnits: [{ unitId: 'c', reason: 'excluded', evidence: 'synthetic fixture' }]
-}, ['a', 'b|c'], 'delimiter collision fixture'),
+}, ['a', 'b|c'], 'evaluated-roster delimiter collision fixture'),
+error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID'
+  && error.message.includes('evaluatedUnitIds do not equal the complete R511 roster'),
+'R550 must compare the complete evaluated roster element-by-element');
+
+assert.throws(() => normalizeR550TargetCoveragePartition({
+  // The evaluated roster is exact, but these eligible/excluded identities
+  // collapse to the same delimiter-joined string as that roster.
+  evaluatedUnitIds: ['a', 'b|c'],
+  eligibleUnitIds: ['a|b'],
+  excludedUnits: [{ unitId: 'c', reason: 'excluded', evidence: 'synthetic fixture' }]
+}, ['a', 'b|c'], 'eligible/excluded partition delimiter collision fixture'),
 error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID'
   && error.message.includes('eligible and excluded identities do not partition the evaluated roster'),
 'R550 must compare the eligible/excluded identity partition element-by-element before subset checks');
