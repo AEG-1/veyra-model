@@ -476,6 +476,7 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
       units.push({
         unitKey: unit.key == null ? null : String(unit.key),
         side,
+        sourcePlayerMapKey: String(slot),
         slot: unit.slot ?? Number(slot),
         name: unit.username ?? null,
         role: unit.role ?? null,

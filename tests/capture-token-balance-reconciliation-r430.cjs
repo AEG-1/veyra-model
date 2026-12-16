@@ -399,6 +399,31 @@ function build(records) {
   assert.equal(bravo.netResidualAfterObservedCosts, null);
 }
 
+// A raw sidecar naming another player in the same team is also invalid, even
+// when both players currently have the same balance and the projected numeric
+// value therefore cannot reveal the wrong slot by itself.
+{
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    rawSnapshot('final', 300, 0, { alpha: 37, bravo: 38 })
+  ], { matchId: '7001' });
+  const firstAlpha = bundle.rawSnapshots[0].units.find(unit => unit.unitKey === 'ally:1');
+  assert.equal(firstAlpha.sourcePlayerMapKey, '1');
+  firstAlpha.tokenBalanceObservation = {
+    ...firstAlpha.tokenBalanceObservation,
+    sourcePath: 'raw.d.state.teams.ally.players_by_num.2.tokens'
+  };
+  const ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(row =>
+    row.sourceFamily === 'raw' && row.unitKey === 'ally:1');
+  assert.equal(alpha.beforeBalance.status, 'malformed_observation_metadata');
+  assert.equal(alpha.beforeBalance.normalizedValue, null);
+  assert.equal(alpha.observedBalanceDelta, null,
+    'same-team, same-value slot substitution cannot forge the actor provenance');
+  assert.equal(alpha.netResidualAfterObservedCosts, null);
+}
+
 // Missing/equal/non-monotonic capture timestamps do not create a balance delta.
 {
   const { ledger } = build([

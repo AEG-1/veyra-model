@@ -333,9 +333,15 @@ function normalizeObservedNonnegativeInteger(read) {
 }
 
 function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
+  const rawMapKeyRead = ownDataValue(unit, 'sourcePlayerMapKey');
+  const rawMapKey = rawMapKeyRead.status === 'present'
+    && typeof rawMapKeyRead.value === 'string' && rawMapKeyRead.value.trim()
+      ? rawMapKeyRead.value : null;
   const fallbackSourcePath = sourceFamily === 'turns'
     ? 'turns.d.units[unitIndex=' + String(unitIndex) + '].tok'
-    : 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens';
+    : rawMapKey == null
+      ? 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens'
+      : 'raw.d.state.teams.' + String(unit?.side ?? '') + '.players_by_num.' + rawMapKey + '.tokens';
   const observationRead = ownDataValue(unit, 'tokenBalanceObservation');
   if (observationRead.status === 'present' && isRecord(observationRead.value)) {
     const source = observationRead.value;
@@ -382,8 +388,9 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
       ? pathRead.value : '';
     const sourcePathMatches = sourceFamily === 'turns'
       ? path === 'turns.d.units[' + String(unitIndex) + '].tok'
-      : /^raw\.d\.state\.teams\.(ally|enemy)\.players_by_num\.[^.]+\.tokens$/.test(path)
-        && path.startsWith('raw.d.state.teams.' + String(unit?.side ?? '') + '.');
+      : rawMapKey != null
+        && path === 'raw.d.state.teams.' + String(unit?.side ?? '')
+          + '.players_by_num.' + rawMapKey + '.tokens';
     const rawFieldMatches = tokensRead.status === 'present'
       && rawValueIsScalar && Object.is(tokensRead.value, rawValue);
     const metadataConsistent = (validStatusConsistent || knownNonvalueStatusConsistent)
