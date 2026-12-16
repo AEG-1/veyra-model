@@ -136,16 +136,20 @@ assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id ==
   assert.equal(session.getStatus().activeRecipientCount, 1);
   assert.equal(rowGetCalls + actorGetCalls + targetGetCalls + skillGetCalls, 0,
     'the original observation and nested fields must never be read through ordinary [[Get]]');
-  const persisted = captured[0].eventEvidence.supportObservations;
-  assert.equal(persisted.length, 1);
-  assert.equal(persisted[0].logId, 41,
+  assert.equal(captured.length, 1);
+  const persistedGroup = captured[0].hypothesisGroups.find(group =>
+    group.id === 'aegis-recipient-warrior-2-41');
+  assert.ok(persistedGroup,
+    'the session must retain the descriptor-validated protector/recipient pair');
+  assert.deepEqual(persistedGroup.evidenceRefs, ['live-response:7001:log:41'],
     'the session must retain the log cursor accepted by descriptor validation');
-  assert.equal(persisted[0].actor.key, 'ally:1',
-    'the session must retain the protector key accepted by descriptor validation');
-  assert.equal(persisted[0].target.key, 'ally:2',
-    'the session must retain the recipient key accepted by descriptor validation');
-  assert.equal(persisted[0].skill.name, 'Aegis Intervention',
-    'the session must retain the skill identity accepted by descriptor validation');
+  assert.equal(persistedGroup.options.every(option => option.patches.every(patch =>
+    patch.unitId === 'warrior-2')), true,
+  'the session must retain the recipient mapped from the validated target key');
+  const retainedProtection = persistedGroup.options.find(option =>
+    option.id === 'protector-action-duration-1').patches[0].value[0];
+  assert.equal(retainedProtection.protectorId, 'paladin-1',
+    'the session must retain the protector mapped from the validated actor key');
 }
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
