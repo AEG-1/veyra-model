@@ -330,6 +330,34 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   assert.equal(target.witchMarks, 3);
 }
 
+// A dead native target is rejected using only its own alive descriptor;
+// its irrelevant side accessor is never invoked before the target disposition.
+{
+  const owner = makeZealOwner('witch-native-dead-target-side-accessor-owner');
+  const target = makeTarget('witch-native-dead-target-side-accessor', {
+    hp: 0, witchMarks: 3
+  });
+  let sideGetterCalls = 0;
+  Object.defineProperty(target, 'side', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      sideGetterCalls += 1;
+      throw new Error('dead target side must not be inspected');
+    }
+  });
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED'
+      && error.field === 'alive' && error.reason === 'invalid_value');
+  assert.equal(sideGetterCalls, 0);
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.alive, false);
+  assert.equal(target.hp, 0);
+  assert.equal(target.witchMarks, 3);
+}
+
 // An inherited slotVacant getter is rejected in the native roster filter,
 // before class, HP, Zeal or any owner-start effect is touched.
 {

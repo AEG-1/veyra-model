@@ -2409,6 +2409,10 @@ function inspectWitchHuntSlotVacant(unit) {
   return readWitchHuntOptionalOwnData(unit, 'slotVacant') === true;
 }
 
+function inspectWitchHuntAlive(unit) {
+  return readWitchHuntOwnData(unit, 'alive').value;
+}
+
 function inspectWitchHuntParticipantState(unit) {
   const state = {
     id: readWitchHuntOwnData(unit, 'id').value,
@@ -5850,7 +5854,7 @@ function stochasticProc(stream, procChance, effectName) { return trigger(stream,
 module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
-  inspectWitchHuntParticipantState,
+  inspectWitchHuntParticipantState, inspectWitchHuntAlive,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
