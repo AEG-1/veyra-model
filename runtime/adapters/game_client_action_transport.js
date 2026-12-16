@@ -1025,6 +1025,23 @@ function randomRequestId(cryptoImpl) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function normalizeCsrfToken(value) {
+  if (typeof value !== 'string') return null;
+  const token = value.trim();
+  return /^[0-9a-f]+$/i.test(token) ? token : null;
+}
+
+function readOwnPageCsrfToken() {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(globalThis, 'PVP_ACTION_CSRF');
+  } catch {
+    return null;
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+  return normalizeCsrfToken(descriptor.value);
+}
+
 function parseCsrfToken(html) {
   const match = /PVP_ACTION_CSRF\s*=\s*["']([0-9a-fA-F]+)["']/.exec(String(html || ''));
   if (!match) fail('GAME_CLIENT_ACTION_CSRF_NOT_FOUND', 'PVP_ACTION_CSRF token was not present in the battle page HTML');
@@ -1225,17 +1242,21 @@ function createGameClientActionTransport({
       if (typeof csrfProvider === 'function') {
         const supplied = await csrfProvider({ matchId: matchKey, signal });
         throwIfRequestDeadlineExpired(signal);
-        if (supplied != null && String(supplied).trim()) {
-          const token = String(supplied).trim();
-          csrfByMatch.set(matchKey, token);
-          return token;
+        // Credential admission accepts primitive strings only. Never coerce
+        // page/provider objects: String() can execute caller-controlled hooks.
+        const suppliedToken = normalizeCsrfToken(supplied);
+        if (suppliedToken !== null) {
+          csrfByMatch.set(matchKey, suppliedToken);
+          return suppliedToken;
         }
       }
-      // The legacy page exposes the same per-match token as a page-global.
-      // In a browser `globalThis` is the page window; tests inject csrfProvider.
-      if (typeof globalThis.PVP_ACTION_CSRF === 'string' && /^[0-9a-f]+$/i.test(globalThis.PVP_ACTION_CSRF)) {
-        csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
-        return globalThis.PVP_ACTION_CSRF;
+      // Read the shared page token without invoking a page-defined getter.
+      // Accessor-backed, inherited, malformed or uninspectable values are
+      // unavailable and fall through to the bounded same-origin page GET.
+      const pageToken = readOwnPageCsrfToken();
+      if (pageToken !== null) {
+        csrfByMatch.set(matchKey, pageToken);
+        return pageToken;
       }
       const response = await fetchNoRedirect(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
