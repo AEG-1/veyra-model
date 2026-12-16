@@ -401,6 +401,8 @@ assert.throws(() => Learning.validateActionValueModel({
   'changing the fixed comparison ceiling invalidates the model digest');
 
 const legacyActionModel = { ...model };
+delete legacyActionModel.incompleteCandidateOutcomeRowCount;
+delete legacyActionModel.excludedCandidateOutcomeCount;
 delete legacyActionModel.trainerOptions;
 delete legacyActionModel.rankingTrainerOptions;
 delete legacyActionModel.rankingPairBudget;
@@ -435,6 +437,8 @@ assert.equal(
   'adding the optional trainer metadata does not change model inference'
 );
 const priorMetadataActionModel = { ...model };
+delete priorMetadataActionModel.incompleteCandidateOutcomeRowCount;
+delete priorMetadataActionModel.excludedCandidateOutcomeCount;
 delete priorMetadataActionModel.rankingTrainerOptions;
 delete priorMetadataActionModel.rankingPairBudget;
 // A legacy v6 model may have the earlier ridge trainer options and unbound
