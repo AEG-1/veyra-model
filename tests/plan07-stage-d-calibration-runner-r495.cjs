@@ -439,6 +439,49 @@ assert.equal(tiedMetrics.rocAuc, 0.875,
 assert.equal(tiedMetrics.reliabilityBins.length, 10);
 assert.ok(tiedMetrics.ece >= 0 && tiedMetrics.ece <= 1);
 
+// R495's four-fold contract requires twelve training clusters per selected
+// candidate; the broader R557 five-cluster fit floor is not sufficient.
+{
+  const trainingClusters = training.source.rootClusterManifest.splitManifest.trainingClusters.slice();
+  const coverageStack = { Learning };
+  const makeRecord = clusters => ({
+    plan: { selectedCandidateId: 'candidate-coverage-test', trainingRootClusters: clusters.slice() },
+    trainingRollouts: clusters.map((cluster, index) => ({ initialStateCluster: cluster, row: index }))
+  });
+  assert.equal(Runner.validateTrainingCoverageForCalibration(
+    { records: [makeRecord(trainingClusters)] }, training, coverageStack), true);
+  for (const missingCount of [1, 2, 3]) {
+    const observed = trainingClusters.slice(missingCount);
+    assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+      { records: [makeRecord(observed)] }, training, coverageStack
+    ), error => error.code === 'R495_TRAINING_PARTITION_INVALID'
+      && error.message.includes('of 12 preregistered training root clusters'));
+  }
+  const duplicate = trainingClusters.slice();
+  duplicate[11] = duplicate[10];
+  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+    { records: [makeRecord(duplicate)] }, training, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+  const foreign = trainingClusters.slice();
+  foreign[11] = 'model-selection-cluster';
+  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+    { records: [makeRecord(foreign)] }, training, coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+  assert.throws(() => Runner.validateTrainingCoverageForCalibration(
+    { records: [makeRecord(trainingClusters)], missing: true },
+    { source: { rootClusterManifest: { splitManifest: { trainingClusters: trainingClusters.slice(1) } } } },
+    coverageStack
+  ), error => error.code === 'R495_TRAINING_PARTITION_INVALID');
+
+  const runnerSource = fs.readFileSync(path.join(__dirname, '..', 'scripts/run_stage_d_calibration_r495.js'), 'utf8');
+  const buildStart = runnerSource.indexOf('function buildCalibrationPlan(');
+  const validateStart = runnerSource.indexOf('function validateCalibrationPlan(', buildStart);
+  const builder = runnerSource.slice(buildStart, validateStart);
+  const preflightAt = builder.indexOf('validateTrainingCoverageForCalibration(selection, training, Stack);');
+  const planFreezeAt = builder.indexOf('const core =');
+  assert.ok(preflightAt >= 0 && planFreezeAt > preflightAt,
+    'coverage must be checked during plan pre-read, before immutable plan retention and reservation');
+}
 const parser = Runner.parseArgs([
   '--prepare-plan',
   '--training', 'training.json',
