@@ -138,7 +138,18 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       'loadCandidateCoverageForDevelopment(',
       'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ]);
-  const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
+  const candidateWprBudgetSection = section(
+    lock, 'candidateWpr: {', '},\n      actionValue:', 'R274 Gate 0 candidate-WPR budget'
+  );
+  const candidateWprBudgetFrozen = [
+    'maxPairs: 12',
+    'maxPlies: 160',
+    'maxMatches: 24',
+    'maxRolloutRowsPerPolicy: 3840',
+    'maxRolloutRowsTotal: 7680',
+    'maxWprFits: 1',
+    "wprTrainerOptionsRef: 'wprFit'"
+  ].every(marker => candidateWprBudgetSection.includes(marker));
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
   const selectionPlan = section(modelSelectionRunner,
