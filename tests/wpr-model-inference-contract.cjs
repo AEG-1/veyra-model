@@ -485,6 +485,25 @@ assert.equal(matrix.perWorld.length, 2);
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
 
+// A single fully enumerated state/policy cell remains a valid conditional
+// forecast. The output must not imply world likelihoods or a weighted result.
+const knownSubsetMatrix = inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: [worldA],
+  opponentPolicies: [opponentA],
+  predictions: [predictionRows[0]]
+});
+assert.equal(knownSubsetMatrix.status, 'complete_conditional_world_matrix');
+assert.equal(knownSubsetMatrix.expectedCellCount, 1);
+assert.equal(knownSubsetMatrix.completedCellCount, 1);
+assert.equal(knownSubsetMatrix.stateWorldCount, 1);
+assert.equal(knownSubsetMatrix.opponentPolicyCount, 1);
+assert.equal(knownSubsetMatrix.probabilitiesAssigned, false);
+assert.equal(knownSubsetMatrix.worldLikelihoodsAssigned, false);
+assert.equal(knownSubsetMatrix.weightedProbability, null);
+assert.equal(knownSubsetMatrix.predictions.length, 1);
+assert.equal(knownSubsetMatrix.liveSubmissionAuthorized, false);
+
 // The feature payload itself must be bound to the declared state world
 // and exclusive decision point, not merely accompanied by side metadata.
 assert.throws(() => evaluatorA.evaluate({
