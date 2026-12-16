@@ -1247,7 +1247,8 @@ function generateActionValueRows({
         terminal: true,
         candidateSetComplete: candidateSet.candidateSetComplete,
         candidateSetScope: candidateSet.candidateSetScope,
-        globalOptimalActionLabelEligible: candidateSet.candidateSetComplete,
+        globalOptimalActionLabelEligible: candidateSet.candidateSetComplete
+          && excludedCandidateOutcomes.length === 0,
         // This boolean covers only candidates emitted in this row. The full
         // enumerated set can still be partial and unresolved outcomes remain
         // separately counted/excluded below.
