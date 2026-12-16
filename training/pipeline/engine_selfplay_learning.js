@@ -172,12 +172,14 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
     if (!excluded || Object.keys(excluded).sort().join('|')
           !== 'actionId|reasonCode|skillName|status|unresolvedScenarioIds'
         || typeof excluded.actionId !== 'string' || !excluded.actionId.trim()
-        || typeof excluded.skillName !== 'string' || !excluded.skillName.trim()
+        || !(excluded.skillName === null
+          || (typeof excluded.skillName === 'string' && excluded.skillName.trim()))
         || excluded.status !== 'excluded_unresolved_terminal_outcome'
         || excluded.reasonCode !== 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
         || scoredActionIds.has(excluded.actionId) || excludedActionIds.has(excluded.actionId)
         || !Array.isArray(excluded.unresolvedScenarioIds)
-        || excluded.unresolvedScenarioIds.length !== reference.length) {
+        || excluded.unresolvedScenarioIds.length === 0
+        || excluded.unresolvedScenarioIds.length > reference.length) {
       fail('excluded candidate outcome record is malformed, duplicated, incomplete, or overlaps a scored action',
         'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
     }
@@ -192,10 +194,6 @@ function validateActionState(row, featureNames, candidateSetMode = 'complete_cat
           'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
       }
       unresolvedIds.add(entry.scenarioId);
-    }
-    if (stable([...unresolvedIds].sort()) !== stable(reference)) {
-      fail('every excluded candidate must carry an unresolved receipt for every paired scenario',
-        'SELFPLAY_CANDIDATE_OUTCOME_EXCLUSIONS_INVALID');
     }
   }
   if (excludedOutcomes.length > 0
