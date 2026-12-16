@@ -386,21 +386,26 @@ const trackedGameAiDescriptor = {
     assert.equal(simultaneous.rows.length, 0,
       'simultaneous elimination is not silently accepted as a draw');
     assert.equal(simultaneous.blocked.length, 1);
-    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+    // This fixture starts with both combatants already defeated, so there is
+    // no root decision or candidate branch whose terminal outcome can be
+    // excluded locally. The action oracle must block before comparison. The
+    // direct simulator contract above separately verifies simultaneous
+    // elimination is an unresolved terminal outcome, never a confirmed draw.
+    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_BLOCKED');
     assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
-      expectedComparisonCount: 4,
-      comparisonsAttempted: 4,
+      expectedComparisonCount: 0,
+      comparisonsAttempted: 0,
       matchedCount: 0,
       rejectedCount: 0,
-      unresolvedCount: 4,
-      disposition: 'root_quarantined_unresolved_outcome'
+      unresolvedCount: 0,
+      disposition: 'root_quarantined_before_terminal_utility_comparison'
     });
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
     assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
-    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 4,
-      'the run summary counts unresolved candidate/scenario comparisons, not just unresolved candidates');
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 0,
+      'pre-decision root blocks do not count as candidate/scenario terminal outcomes');
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
