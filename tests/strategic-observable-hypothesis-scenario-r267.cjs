@@ -880,6 +880,27 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     });
   }
 
+  {
+    const probe = structuredClone(baseline);
+    const oversizedRows = Array.from({ length: 11 }, (_, index) => ({
+      ...baseline.initialState[index % baseline.initialState.length],
+      id: 'r267-oversized-roster-' + index
+    }));
+    let elementDescriptorReads = 0;
+    probe.initialState = new Proxy(oversizedRows, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key !== 'length') elementDescriptorReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(
+      () => buildBurnProvenanceProbe(probe, 'oversized-roster-length'),
+      /requires an own-data roster length from 1 through 10 before cloning/
+    );
+    assert.equal(elementDescriptorReads, 0,
+      'the preclone roster bound must reject before enumerating element descriptors');
+  }
+
   for (const [field, value] of [
     ['burnTurns', 2],
     ['burnDamagePenaltyActive', true],
