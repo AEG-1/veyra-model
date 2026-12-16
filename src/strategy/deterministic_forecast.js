@@ -314,12 +314,7 @@ function resolveDeterministicAttackPreview({
   }
   const effectiveLuck = effectiveLuckInputs(attacker, defender, sk);
   validateProbability(effectiveLuck.defenderEvadeChanceEffective, 'effective defender evade chance');
-  const graph = cloneRosterGraph({ attacker, defender, combatants });
-  // The deterministic engine mutates combatants as it applies one action. Work
-  // exclusively on clones so callers can safely evaluate many alternatives.
-  graph.attacker.critChance = 0;
-  graph.defender.retaliationCritChance = 0;
-  graph.defender.evadeChance = 0;
+  let graph;
 
   const deterministicProcs = [];
   const engineResolutionProcs = [];
@@ -350,6 +345,14 @@ function resolveDeterministicAttackPreview({
   const forcedCrit = Boolean((sk.riders || {}).forceCrit);
   let result;
   try {
+    // Keep snapshot construction inside the same typed-unavailable boundary as
+    // the Engine call. A Proxy can fail before resolveAttack is reached.
+    graph = cloneRosterGraph({ attacker, defender, combatants });
+    // The deterministic engine mutates combatants as it applies one action.
+    // Work exclusively on clones so callers can safely evaluate many alternatives.
+    graph.attacker.critChance = 0;
+    graph.defender.retaliationCritChance = 0;
+    graph.defender.evadeChance = 0;
     result = resolveAttack({
       attacker: graph.attacker,
       defender: graph.defender,
@@ -381,7 +384,7 @@ function resolveDeterministicAttackPreview({
         reason: error.reason || 'unknown',
         unitRole
       },
-      scope: graph.combatants ? 'caller_supplied_roster' : 'attacker_defender_pair_only',
+      scope: Array.isArray(combatants) ? 'caller_supplied_roster' : 'attacker_defender_pair_only',
       deterministic: {
         status: 'unavailable',
         rankingEligible: false,
