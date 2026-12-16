@@ -5,7 +5,7 @@
 // combat kernel for attacks and insists on explicit token/resource ledgers.
 // It deliberately does not import the legacy 2.9.21 damage or turn simulator.
 
-const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/engine.js");
+const { resolveAttack, collectProcResolutionUncertainty, snapshotRiderOutcomes } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
@@ -782,7 +782,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
-    const riderOutcomes = readNativeActionRiderOutcomes(action);
+    // Snapshot the entire caller-owned graph once at the Native boundary.
+    // The exact Engine-branded value drives both Aegis participant selection
+    // and resolveAttack(), which will reuse it without reflecting the caller.
+    const riderOutcomes = snapshotRiderOutcomes(readNativeActionRiderOutcomes(action));
     const detachedRoster = structuredClone(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
