@@ -467,6 +467,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   if (rows.length !== 1) {
     return { status: 'unresolved_provider_disposition', ...provenance };
   }
+  const row = rows[0];
   const targetIds = Array.isArray(action?.targetIds)
     ? action.targetIds.map(String) : [];
   const targetId = action?.targetId == null
