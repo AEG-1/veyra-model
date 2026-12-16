@@ -297,6 +297,11 @@
       "type": "js"
     },
     {
+      "id": "src/strategy/strategic_hypothesis_policy_consumer.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/strategy/strategic_observable_counterfactual.js",
       "oldId": "src/strategy/strategic_observable_counterfactual_research267.js",
       "type": "js"
