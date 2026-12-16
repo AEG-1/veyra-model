@@ -3,6 +3,7 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
@@ -12,6 +13,7 @@ const { createGameClientActionTransport } = require('../runtime/adapters/game_cl
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -916,6 +918,54 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 // Response.json(), and that parser-produced response object is passed directly
 
 // into the same R244 adapter that invokes the R420 descriptor snapshot.
+// The fixed-cost gate must cite only the tracked skill-cost cohort. Proc and
+// refund lifecycle mechanics remain separate and are not claimed by this gate.
+{
+  let downstreamProviderCalls = 0;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: {
+      kits: { Mage: ['Fireball'] },
+      skills: { Fireball: { kind: 'atk', cost: 6, ult: false } }
+    },
+    availabilityProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before availability');
+    },
+    actionEnvelopeProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before action-envelope resolution');
+    }
+  });
+  const legal = provider([
+    {
+      id: 'token-evidence-actor', side: 'ally', class: 'Mage',
+      alive: true, hp: 100, tokens: 0, tokensMax: 40, stunTurns: 0
+    },
+    {
+      id: 'token-evidence-target', side: 'enemy', class: 'Warrior',
+      alive: true, hp: 100, tokens: 40, tokensMax: 40, stunTurns: 0
+    }
+  ], 'token-evidence-actor', {});
+  assert.equal(Array.isArray(legal), true);
+  assert.equal(legal.length, 0,
+    'the unaffordable action must not enter the legal candidate set');
+  const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
+    row.skillName === 'Fireball');
+  assert.ok(disposition, 'the excluded action retains its explicit disposition');
+  assert.equal(disposition.status, 'excluded');
+  assert.equal(disposition.reasonCode, 'token_affordability_blocked');
+  assert.equal(disposition.evidence.tokenReadiness.requiredTokens, 6);
+  assert.equal(disposition.evidence.tokenReadiness.currentTokens, 0);
+  const evidence = disposition.evidence.tokenReadiness.evidence;
+  assert.deepEqual(evidence, ['data/skill_cost_reference_2026-11-06.json']);
+  for (const relativePath of evidence) {
+    assert.equal(fs.existsSync(path.resolve(__dirname, '..', relativePath)), true,
+      relativePath + ' must exist in the tracked repository');
+  }
+  assert.equal(downstreamProviderCalls, 0,
+    'token affordability must be decided before availability and action-envelope callbacks');
+}
+
 (async () => {
   const livePayload = battlePayload('Slash', 5);
   livePayload.me.skills[0].advanced_effect_json = [{
