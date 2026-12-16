@@ -289,7 +289,13 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         weights: normalized.weights
       });
       const diagnostic = worldDiagnostics[worldIndex];
-      diagnostic.status = 'scored';
+      diagnostic.status = scored.decision.evaluatorQualification === POLICY_QUALIFICATION
+        ? 'scored'
+        : scored.decision.selectionStatus === 'abstain_incomplete_mechanic_state'
+          ? 'abstained_incomplete_mechanic_state'
+          : scored.decision.selectionStatus === 'abstain_incomplete_engine_input'
+            ? 'abstained_incomplete_engine_input'
+            : 'abstained_unresolved_action_outcome';
       diagnostic.modelVersion = scored.decision.modelVersion;
       diagnostic.scope = scored.decision.scope;
       diagnostic.evaluator = scored.decision.evaluator;
@@ -323,15 +329,22 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       candidateScores
     };
   });
-  const firstScoredWorld = worldPolicyEvaluations.find(row => row.status === 'scored') || null;
+  const firstPolicyWorld = worldPolicyEvaluations.find(row => row.modelVersion) || null;
+  const firstQualifiedWorld = worldPolicyEvaluations.find(row =>
+    row.evaluatorQualification === POLICY_QUALIFICATION) || null;
   return {
     schema: RESULT_SCHEMA,
     status: 'conditional_mechanics_hypothesis_analysis',
     policy: {
-      modelVersion: firstScoredWorld?.modelVersion || null,
-      scope: firstScoredWorld?.scope || 'not_scored',
-      evaluator: firstScoredWorld?.evaluator || 'material_heuristic_v2_reference',
-      evaluatorQualification: POLICY_QUALIFICATION,
+      modelVersion: firstPolicyWorld?.modelVersion || null,
+      scope: firstPolicyWorld?.scope || 'not_scored',
+      evaluator: firstQualifiedWorld?.evaluator || null,
+      evaluatorQualification: firstQualifiedWorld?.evaluatorQualification || null,
+      requiredEvaluatorQualification: POLICY_QUALIFICATION,
+      qualifiedWorldCount: worldPolicyEvaluations.filter(row =>
+        row.evaluatorQualification === POLICY_QUALIFICATION).length,
+      abstainedWorldCount: worldPolicyEvaluations.filter(row =>
+        row.status.startsWith('abstained_')).length,
       weights: { ...normalized.weights },
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
