@@ -11,6 +11,7 @@ const Runner = global.__require('src/strategy/strategic_counterfactual_runner.js
 const Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
 const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
 
 const actorId = 'ally-paladin-1';
 const rootSkill = 'Slash';
@@ -94,12 +95,11 @@ assert.ok(baseScenario.initialState.every(unit =>
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
 
-function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTargetId = null } = {}) {
+function createLegalActionsProvider({ additionalRootSkillTargetId = null, markUnresolvedTargetId = null } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
   assert.ok(declaredSkillNames.includes(rootSkill));
   assert.ok(declaredSkillNames.includes(responseSkill));
-  const excludedTargets = new Set(excludedTargetIds);
   const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
     skillName,
     status: 'excluded',
@@ -118,39 +118,76 @@ function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTarg
         && unit.hp > 0)
       .map(unit => String(unit.id))
       .sort();
-    const eligibleTargetIds = allLivingTargetIds.filter(id => !excludedTargets.has(id));
+    const eligibleTargetIds = allLivingTargetIds;
     const eligibleSet = new Set(eligibleTargetIds);
     const excludedUnits = roster
       .filter(unit => !eligibleSet.has(String(unit.id)))
       .map(unit => ({
         unitId: String(unit.id),
-        reasonCode: excludedTargets.has(String(unit.id))
-          ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE' : 'TEST_TARGET_NOT_LIVING',
-        reason: excludedTargets.has(String(unit.id))
-          ? 'A synthetic mechanics alternative excludes this target from the supported candidate subset.'
-          : 'The target is defeated, vacant or on the same side.',
+        reasonCode: 'TEST_TARGET_NOT_LIVING',
+        reason: 'The target is defeated, vacant or on the same side.',
         evidence: FIXTURE_EVIDENCE
       }));
-    const actionSkill = String(currentActorId) === actorId ? rootSkill : responseSkill;
+    const isRootActor = String(currentActorId) === actorId;
+    const actionSkill = isRootActor ? rootSkill : responseSkill;
+    const availableSkillNames = new Set([actionSkill]);
+    const powerSlashTargetAvailable = isRootActor
+      && additionalRootSkillTargetId != null
+      && eligibleSet.has(String(additionalRootSkillTargetId));
+    if (powerSlashTargetAvailable) availableSkillNames.add('Power Slash');
     const excludedSkills = declaredSkillNames
-      .filter(skillName => skillName !== actionSkill)
+      .filter(skillName => !availableSkillNames.has(skillName))
       .map(skillName => ({
         skillName,
         status: 'excluded',
-        reasonCode: 'test_fixture_inventory_exclusion',
-        reason: 'This actor fixture exposes only its selected synthetic attack slot.',
+        reasonCode: isRootActor && skillName === 'Power Slash'
+          && additionalRootSkillTargetId == null
+          ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
+          : 'test_fixture_inventory_exclusion',
+        reason: isRootActor && skillName === 'Power Slash'
+          && additionalRootSkillTargetId == null
+          ? 'This synthetic mechanics world withholds the optional root Power Slash candidate.'
+          : 'This actor fixture exposes only its selected synthetic attack slot.',
         evidence: FIXTURE_EVIDENCE
       }));
-    const actions = eligibleTargetIds.map(targetId => ({
-      actionId: 'r824-joined-root:' + String(currentActorId) + ':' + actionSkill + ':' + targetId,
-      actorId: String(currentActorId),
-      skill: actionSkill,
-      kind: 'atk',
-      targetId,
-      turnBonus: 1,
-      ...(actionSkill === responseSkill ? {
+    const actions = eligibleTargetIds.map(targetId => {
+      const cost = SkillRules.getSkill(actionSkill).cost;
+      return {
+        actionId: 'r824-joined-root:' + String(currentActorId) + ':' + actionSkill + ':' + targetId,
+        actorId: String(currentActorId),
+        skill: actionSkill,
+        kind: 'atk',
+        targetId,
+        turnBonus: 1,
+        ...(cost > 0 ? {
+          tokenTransition: {
+            cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          },
+          tokenTransitionEvidence: FIXTURE_EVIDENCE
+        } : {}),
+        ...(targetId === markUnresolvedTargetId && actionSkill === rootSkill ? {
+          outcomeStatus: 'unresolved',
+          outcomeReasonCode: 'TEST_UNRESOLVED_ROOT_OUTCOME',
+          outcomeUnresolvedInputs: ['fixture.testMechanicsOutcome']
+        } : {})
+      };
+    });
+    if (powerSlashTargetAvailable) {
+      const cost = SkillRules.getSkill('Power Slash').cost;
+      actions.push({
+        actionId: 'r824-joined-root:' + actorId + ':Power Slash:' + String(additionalRootSkillTargetId),
+        actorId,
+        skill: 'Power Slash',
+        kind: 'atk',
+        targetId: String(additionalRootSkillTargetId),
+        turnBonus: 1,
         tokenTransition: {
-          cost: 5,
+          cost,
           gain: 0,
           max: actor.tokensMax,
           costPhase: 'after_action',
@@ -158,13 +195,8 @@ function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTarg
           gainOnlyIfActorAlive: true
         },
         tokenTransitionEvidence: FIXTURE_EVIDENCE
-      } : {}),
-      ...(targetId === markUnresolvedTargetId && actionSkill === rootSkill ? {
-        outcomeStatus: 'unresolved',
-        outcomeReasonCode: 'TEST_UNRESOLVED_ROOT_OUTCOME',
-        outcomeUnresolvedInputs: ['fixture.testMechanicsOutcome']
-      } : {})
-    }));
+      });
+    }
     return {
       complete: true,
       evidence: FIXTURE_EVIDENCE,
@@ -173,7 +205,7 @@ function createLegalActionsProvider({ excludedTargetIds = [], markUnresolvedTarg
         eligibleTargetIds,
         excludedUnits,
         declaredSkillNames,
-        skillNames: [actionSkill],
+        skillNames: [...availableSkillNames],
         excludedSkills,
         unresolvedSkills: [],
         declaredNativeActionNames,
@@ -224,19 +256,19 @@ const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
     status: 'contiguous_response_batch_only'
   },
   hypothesisGroups: [{
-    id: 'mechanics-supported-target-set',
-    rationale: 'A synthetic mechanics alternative changes the supported owner-target candidate subset.',
+    id: 'mechanics-root-skill-candidate-set',
+    rationale: 'A synthetic mechanics alternative changes the controlled root\'s available skill candidates while preserving the complete opponent target roster.',
     evidenceRefs: ['fixture://r824/mechanics-candidate-union'],
     options: [
       {
-        id: 'three-targets',
-        assumption: 'The two non-responder opponents remain in this supported owner target set.',
+        id: 'power-slash-available',
+        assumption: 'The controlled root receives an additional Power Slash candidate against enemy-paladin-3.',
         evidenceClass: 'simulator_assumption',
         patches: []
       },
       {
-        id: 'two-targets',
-        assumption: 'The third target is additionally excluded by this synthetic mechanics-world candidate gate.',
+        id: 'power-slash-unavailable',
+        assumption: 'The alternate mechanics world withholds that optional Power Slash candidate while retaining every Slash target.',
         evidenceClass: 'simulator_assumption',
         patches: []
       }
@@ -249,9 +281,9 @@ assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
 
 function rolloutContextProvider({ initialState, scenario, worldIndex }) {
   const optionId = scenario.hypothesisTrace[0]?.optionId;
-  const excludedTargetIds = optionId === 'two-targets'
-    ? ['enemy-paladin-3'] : [];
-  const legalActionsProvider = createLegalActionsProvider({ excludedTargetIds });
+  const additionalRootSkillTargetId = optionId === 'power-slash-available'
+    ? 'enemy-paladin-3' : null;
+  const legalActionsProvider = createLegalActionsProvider({ additionalRootSkillTargetId });
   const stateWorlds = [];
   for (let stateIndex = 0; stateIndex < 2; stateIndex += 1) {
     const worldState = structuredClone(initialState);
@@ -400,10 +432,14 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
     Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
 }
 
-const candidateTargetId = row => JSON.parse(row.executionKey)[2];
-const omittedCandidate = result.ranking.rankedCandidates.find(row =>
-  candidateTargetId(row) === 'enemy-paladin-3');
-assert.ok(omittedCandidate, 'the mechanics candidate union must retain a candidate present in only one mechanics world');
+const candidateIdentityParts = row => JSON.parse(row.executionKey);
+const candidateTargetId = row => candidateIdentityParts(row)[2];
+const omittedCandidate = result.ranking.rankedCandidates.find(row => {
+  const identity = candidateIdentityParts(row);
+  return identity[1] === 'Power Slash' && identity[2] === 'enemy-paladin-3';
+});
+assert.ok(omittedCandidate,
+  'the mechanics candidate union must retain the root-only Power Slash candidate present in one mechanics world');
 assert.equal(omittedCandidate.availabilityByWorld.length, 2);
 assert.equal(omittedCandidate.availabilityByWorld[0].status, 'available');
 assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.legalityStatus,
@@ -411,14 +447,16 @@ assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.legali
 assert.equal(omittedCandidate.availabilityByWorld[0].candidateDisposition.targetDisposition.status, 'eligible');
 assert.equal(omittedCandidate.availabilityByWorld[1].status, 'not_available');
 assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.status, 'not_available');
-assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
-assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.skillStatus, 'excluded');
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.reasonCode,
   'TEST_MECHANICS_WORLD_CANDIDATE_GATE');
+assert.equal(omittedCandidate.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'eligible',
+  'the candidate difference is a root skill gate; the opponent target remains available');
 assert.equal(omittedCandidate.worstCaseScore, null,
   'a world-specific candidate cannot receive an all-world maximin score');
 
 const commonCandidate = result.ranking.rankedCandidates.find(row =>
-  candidateTargetId(row) === 'enemy-paladin-1');
+  candidateIdentityParts(row)[1] === 'Slash' && candidateTargetId(row) === 'enemy-paladin-1');
 assert.ok(commonCandidate);
 assert.equal(commonCandidate.availability.presentWorldCount, 2);
 assert.ok(commonCandidate.worldCount >= 2);
