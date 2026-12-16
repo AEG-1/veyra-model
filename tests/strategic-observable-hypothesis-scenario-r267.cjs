@@ -1601,4 +1601,312 @@ assert.equal(baseline.initialState[0].side, 'ally',
     'conditional_live_candidate_in_incomplete_hypothesis_set');
 }
 
+
+
+// Plan 07: every mechanics world may derive its own Native candidate set.
+// Keep the union and per-world availability visible; a candidate absent from a
+// world is not scoreable there and cannot become a robust recommendation.
+{
+  const actorId = 'paladin-1';
+  const makeRoster = () => structuredClone(baseline.initialState);
+  const worldSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'per-world-candidate-union',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'per-world-candidate-union',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://per-world-candidate-union']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      {
+        scenarioId: 'world-a',
+        initialState: makeRoster(),
+        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-a', assumption: 'candidate B is available', evidenceClass: 'simulator_assumption' }]
+      },
+      {
+        scenarioId: 'world-b',
+        initialState: makeRoster(),
+        hypothesisTrace: [{ groupId: 'candidate-rule', optionId: 'world-b', assumption: 'candidate C is available instead of B', evidenceClass: 'simulator_assumption' }]
+      }
+    ]
+  };
+  const candidateA = { actorId, skill: { name: 'Slash', cost: 1 }, targetId: 'enemy-1', actionId: 'world-a-slash' };
+  const candidateB = { actorId, skill: { name: 'Venom Rend', cost: 2 }, targetId: 'enemy-1', actionId: 'world-a-venom' };
+  const candidateC = { actorId, skill: { name: 'Poison Bloom', cost: 2 }, targetId: 'enemy-2', actionId: 'world-b-poison' };
+  const scoredCandidateWorlds = [];
+  const union = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateA, candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 0
+          ? [candidateA, candidateB]
+          : [candidateA, candidateC],
+        complete: true
+      };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      scoredCandidateWorlds.push(legalActions.map(LiveHypothesisDecision.candidateExecutionIdentity));
+      const scores = worldIndex === 0
+        ? new Map([[LiveHypothesisDecision.candidateExecutionIdentity(candidateA), 10],
+          [LiveHypothesisDecision.candidateExecutionIdentity(candidateB), 8]])
+        : new Map([[LiveHypothesisDecision.candidateExecutionIdentity(candidateA), 7],
+          [LiveHypothesisDecision.candidateExecutionIdentity(candidateC), 6]]);
+      return {
+        rankedActions: legalActions.map(action => ({
+          action,
+          decisionScore: scores.get(LiveHypothesisDecision.candidateExecutionIdentity(action))
+        }))
+      };
+    }
+  });
+  assert.equal(union.candidateSetSource, 'source_bound_native_provider_per_mechanics_world');
+  assert.equal(union.candidateSetUnchangedAcrossWorlds, false);
+  assert.equal(union.candidateSetCoverage.complete, true);
+  assert.equal(union.candidateSetCoverage.variesAcrossWorlds, true);
+  assert.equal(scoredCandidateWorlds.length, 2);
+  assert.deepEqual(scoredCandidateWorlds[0], [
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateA),
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateB)
+  ]);
+  assert.deepEqual(scoredCandidateWorlds[1], [
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateA),
+    LiveHypothesisDecision.candidateExecutionIdentity(candidateC)
+  ]);
+  assert.equal(union.rankedCandidates.length, 3,
+    'the union contains candidates contributed by either mechanics world');
+  const candidateARow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateA));
+  const candidateBRow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateB));
+  const candidateCRow = union.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(candidateC));
+  assert.equal(candidateARow.status, 'ranked');
+  assert.equal(candidateARow.availability.presentWorldCount, 2);
+  assert.equal(candidateARow.worstCaseScore, 7);
+  assert.equal(candidateBRow.status, 'conditionally_available_or_unscored');
+  assert.deepEqual(candidateBRow.availability.absentWorldIndexes, [1]);
+  assert.equal(candidateBRow.worstCaseScore, null);
+  assert.equal(candidateCRow.status, 'conditionally_available_or_unscored');
+  assert.deepEqual(candidateCRow.availability.absentWorldIndexes, [0]);
+  assert.equal(candidateCRow.worstCaseScore, null);
+  assert.equal(union.recommendation.candidateHandle, 'candidate:0',
+    'the unique common candidate is robustly best even though alternative candidates differ by world');
+  assert.equal(union.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(union.probabilitiesAssigned, false);
+
+  const incompleteUnion = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateA, candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 0 ? [candidateA, candidateB] : [candidateA, candidateC],
+        complete: worldIndex === 0
+      };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      const scores = worldIndex === 0 ? [10, 8] : [7, 6];
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: scores[index]
+      })) };
+    }
+  });
+  assert.equal(incompleteUnion.candidateSetCoverage.complete, false);
+  assert.equal(incompleteUnion.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
+  assert.equal(incompleteUnion.recommendation.candidateHandle, null,
+    'an incomplete per-world enumeration must never produce a robust choice');
+
+  const noCommonCandidateUnion = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: worldSet,
+    actorId,
+    legalActions: [candidateB],
+    candidateSetProvider({ worldIndex }) {
+      return { legalActions: worldIndex === 0 ? [candidateB] : [candidateC], complete: true };
+    },
+    scoreScenario({ legalActions, worldIndex }) {
+      return { rankedActions: legalActions.map(action => ({
+        action, decisionScore: worldIndex === 0 ? 10 : 9
+      })) };
+    }
+  });
+  assert.equal(noCommonCandidateUnion.recommendation.status, 'withheld_world_specific_candidate_availability');
+  assert.equal(noCommonCandidateUnion.recommendation.candidateHandle, null,
+    'no candidate may be selected when the union has no candidate present in every plausible world');
+}
+
+
+// Per-world Native receipts keep actionable eligibility and excluded-target
+// reasons attached to the candidate union rather than reducing absence to false.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'venom', skill: { name: 'Venom Rend' }, targetId: 'enemy-1' }
+  ];
+  const dispositionSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'per-world-disposition',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'per-world-disposition',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://per-world-disposition']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'eligible-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'excluded-world', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const nativeMetadata = worldIndex => ({
+    skillDispositionReport: [
+      {
+        skillName: 'Slash',
+        status: 'legal_candidates',
+        reasonCode: null,
+        targetCoverage: {
+          eligibleUnitIds: ['enemy-1'],
+          excludedUnits: []
+        }
+      },
+      {
+        skillName: 'Venom Rend',
+        status: worldIndex === 0 ? 'legal_candidates' : 'excluded',
+        reasonCode: worldIndex === 0 ? null : 'TARGET_EXCLUDED_BY_MECHANICS',
+        reason: worldIndex === 0 ? null : 'world-specific target restriction',
+        unresolvedGates: [],
+        targetCoverage: {
+          eligibleUnitIds: worldIndex === 0 ? ['enemy-1'] : [],
+          excludedUnits: worldIndex === 0 ? [] : [{
+            unitId: 'enemy-1',
+            reasonCode: 'TARGET_EXCLUDED_BY_MECHANICS',
+            reason: 'world-specific target restriction'
+          }]
+        }
+      }
+    ]
+  });
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: dispositionSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider({ worldIndex }) {
+      const legalActions = worldIndex === 0 ? actions : [actions[0]];
+      return { legalActions, complete: true, metadata: nativeMetadata(worldIndex) };
+    },
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.9 : 0.5
+      })) };
+    }
+  });
+  const venom = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[1]));
+  assert.ok(venom);
+  assert.equal(venom.availabilityByWorld[0].status, 'available');
+  assert.equal(venom.availabilityByWorld[0].candidateDisposition.legalityStatus,
+    'verified_current_viewer_provider');
+  assert.equal(venom.availabilityByWorld[1].status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.status, 'not_available');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.status, 'excluded');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.targetDisposition.reasonCode,
+    'TARGET_EXCLUDED_BY_MECHANICS');
+  assert.equal(venom.availabilityByWorld[1].candidateDisposition.skillStatus, 'excluded');
+}
+
+// A candidate can be enumerated and legal in a world while the Engine outcome
+// is not rankable because a required mechanic input is unknown. Keep its
+// availability and diagnostic row; never turn a null score into a numeric rank.
+{
+  const actorId = 'paladin-1';
+  const actions = [
+    { actorId, actionId: 'slash', skill: { name: 'Slash' }, targetId: 'enemy-1' },
+    { actorId, actionId: 'shield', skill: { name: 'Shield Ward' }, targetId: 'ally-2' }
+  ];
+  const unscorableSet = {
+    schema: 'veyra.live_mechanics_hypothesis_set.v1',
+    hypothesisSetId: 'engine-unscorable',
+    hiddenStateSet: {
+      schema: 'veyra.research.hidden_state_completion_set.r267.v1',
+      setId: 'engine-unscorable',
+      complete: false,
+      probabilitiesAssigned: false,
+      evidenceRefs: ['fixture://engine-unscorable']
+    },
+    coverage: {
+      generatedScenarioCount: 2,
+      theoreticalScenarioCount: 2,
+      truncated: false,
+      optionCoverageComplete: true,
+      mechanicCoverageComplete: true,
+      probabilitiesAssigned: false,
+      unmodeledMechanics: []
+    },
+    scenarios: [
+      { scenarioId: 'world-0', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] },
+      { scenarioId: 'world-1', initialState: structuredClone(baseline.initialState), hypothesisTrace: [] }
+    ]
+  };
+  const result = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: unscorableSet,
+    actorId,
+    legalActions: actions,
+    candidateSetProvider: () => ({ legalActions: actions, complete: true }),
+    scoreScenario({ legalActions, worldIndex }) {
+      return {
+        rankedActions: legalActions.map((action, index) => {
+          const unscorable = worldIndex === 1 && index === 0;
+          return {
+            action,
+            rankingEligible: !unscorable,
+            decisionScore: unscorable ? null : (index === 0 ? 0.8 : 0.4),
+            ...(unscorable ? {
+              decisionBasis: 'incomplete_mechanic_state_abstention',
+              procResolutionUncertainty: ['target.poisonTurns']
+            } : {})
+          };
+        })
+      };
+    }
+  });
+  const slash = result.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesisDecision.candidateExecutionIdentity(actions[0]));
+  assert.equal(slash.status, 'outcome_unresolved');
+  assert.equal(slash.availability.presentWorldCount, 2);
+  assert.equal(slash.availabilityByWorld[0].status, 'available');
+  assert.equal(slash.availabilityByWorld[1].status, 'outcome_unresolved');
+  assert.equal(slash.availabilityByWorld[1].reasonCode, 'incomplete_mechanic_state_abstention');
+  assert.deepEqual(slash.availabilityByWorld[1].unresolvedInputs, ['target.poisonTurns']);
+  assert.equal(slash.worldCount, 1,
+    'the Engine-unscorable world is not counted as a finite score');
+  assert.equal(slash.worstCaseScore, null);
+  assert.equal(result.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.liveSubmissionAuthorized, false);
+}
+
+
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
