@@ -1712,7 +1712,7 @@ function buildTrustedR558PublicStateWinFeatures(observation) {
       controlledActorCount++;
     }
     if (row.evidenceClass !== 'observed_context'
-        || row.temporalScope !== 'current_same_response_roster'
+        || row.temporalScope !== 'current_decision_state'
         || row.sourcePath !== 'teams.' + sourceSide + '.players_by_num.' + slot + '.' + sourceField) {
       fail('public WPR rows must retain their exact same-response roster source path and temporal scope',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
