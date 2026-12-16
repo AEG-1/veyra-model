@@ -5559,7 +5559,22 @@ async function main() {
           .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
       'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
     assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
-      'the test proves abstention even when an independently legal sibling action is scoreable');
+      'the test proves abstention even when an independently legal sibling action is scoreable; '
+      + JSON.stringify({
+        selectionStatus: mixedDecision.selectionStatus,
+        blockers: mixedDecision.selectionBlockers,
+        slashRows: rankedSlash.map(row => ({
+          decisionScore: row.decisionScore,
+          decisionBasis: row.decisionBasis,
+          inputValidation: row.inputValidation,
+          deterministic: row.deterministic
+        })),
+        mechanicState: strategyRoster.map(unit => ({
+          id: unit.id,
+          values: ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+            .map(field => [field, unit[field], unit.sourceFieldStates?.[field]])
+        }))
+      }));
     assert.equal(mixedDecision.selectionBlockers.length, 5);
     assert.equal(unresolvedHealResolverCalls, 0);
 

@@ -1270,7 +1270,19 @@ async function runScenario({
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
     assert.equal(result?.selectedAction.status, 'selected',
-      'the maintained R455 decision policy selected a generated candidate');
+      'the maintained R455 decision policy selected a generated candidate; '
+      + JSON.stringify({
+        selectedAction: result?.selectedAction,
+        selectionStatus: result?.selectionStatus,
+        decisionSelectionStatus: result?.decision?.selectionStatus,
+        blockers: result?.decision?.selectionBlockers,
+        validation: result?.decision?.rankedActions?.map(row => ({
+          decisionScore: row.decisionScore,
+          inputValidation: row.inputValidation,
+          decisionBasis: row.decisionBasis
+        })),
+        surfacedError: installed.getStatus().lastError
+      }));
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'production submission remains disabled after the successful shadow decision');
   } else if (expectedStatus === 'actor_identity_blocked') {
