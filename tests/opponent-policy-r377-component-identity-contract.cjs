@@ -885,7 +885,23 @@ function compose(enginePolicy, gameManagedPolicy) {
   assert.equal(evaluation.evaluation.worldCells.length, 6);
   assert.equal(capturedComparisons.length, 6);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
+  assert.equal(
+    evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    12,
+    'all 12 R377/R376/R378 continuation receipts must issue: '
+      + JSON.stringify({
+        coverage: evaluation.evaluation.continuationReceiptCoverage,
+        cells: evaluation.evaluation.worldCells.map(cell => ({
+          worldId: cell.worldId,
+          policyId: cell.opponentPolicyIdentity.id,
+          candidateOutcomes: cell.candidateOutcomes.map(row => ({
+            candidateHandle: row.candidateHandle,
+            status: row.continuationReceiptStatus,
+            unavailableReason: row.continuationReceiptUnavailableReason
+          }))
+        }))
+      })
+  );
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
