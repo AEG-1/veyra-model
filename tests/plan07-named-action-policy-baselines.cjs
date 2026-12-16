@@ -203,6 +203,7 @@ const trackedGameAiDescriptor = {
     runCounterfactualActionComparison({ scenarios, actorObservablePolicyId, actorObservablePolicyVersion,
       actorObservablePolicyConfigHash }) {
       const traces = [];
+      const rows = [];
       const decisions = scenarios.map(scenario => {
         const rankedActions = [
           { actionKey: 'r273-oracle-slash', candidateIndex: 0 },
@@ -230,6 +231,7 @@ const trackedGameAiDescriptor = {
             branchId,
             finalState: structuredClone(finalState),
             events: [{
+              eventId: branchId + ':terminal',
               type: 'terminal',
               finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
                 ? 'f'.repeat(64) : finalStateHash,
@@ -237,6 +239,11 @@ const trackedGameAiDescriptor = {
               draw: eventDraw,
               outcomeKnown: eventOutcomeKnown
             }]
+          });
+          rows.push({
+            branchId,
+            terminalEventId: branchId + ':terminal',
+            finalStateHash
           });
           const rankedRow = {
             ...candidate,
@@ -287,7 +294,8 @@ const trackedGameAiDescriptor = {
           }
         },
         decisions,
-        traces
+        traces,
+        rows
       };
     }
   };
