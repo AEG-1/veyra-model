@@ -638,6 +638,13 @@ function makeActorProfile(profile = {}) {
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
   }
+  const reviveTargetRule = profile.reviveTargetRule == null
+    ? 'first_legal' : String(profile.reviveTargetRule);
+  if (!['first_legal', 'highest_max_hp'].includes(reviveTargetRule)) {
+    const error = new TypeError(`unsupported reviveTargetRule: ${reviveTargetRule}`);
+    error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
+    throw error;
+  }
   return {
     rotationSlots: slots,
     skipIfEffectActive: skip,
@@ -648,6 +655,7 @@ function makeActorProfile(profile = {}) {
     targetPosterior,
     targetLast: profile.targetLast == null ? null : String(profile.targetLast),
     supportTargetRule,
+    reviveTargetRule,
     rotationInference: profile.rotationInference || null,
     status: profile.rotationInference ? 'inferred_rotation_profile' : (slots && slots.length ? 'explicit_user_rotation' : 'unresolved_rotation')
   };
@@ -721,6 +729,7 @@ function applySupportTargetPreference(profile, input, selected) {
     throw error;
   }
   const byRef = new Map();
+  const publicByRef = new Map();
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('support triage requires unique structural observation references');
@@ -728,6 +737,9 @@ function applySupportTargetPreference(profile, input, selected) {
       throw error;
     }
     byRef.set(unit.ref, unit);
+    if (unit.side === 'self') {
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+    }
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
@@ -748,7 +760,7 @@ function applySupportTargetPreference(profile, input, selected) {
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
     const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
     const target = byRef.get(targetRef);
-    const health = target?.public;
+    const health = publicByRef.get(targetRef);
     const hp = health?.hp;
     const maxHP = health?.maxHP;
     if (!handleMatch || !handleBoundToCurrentSet
@@ -772,6 +784,124 @@ function applySupportTargetPreference(profile, input, selected) {
     };
   });
   ranked.sort((left, right) => left.healthFraction - right.healthFraction
+    || left.slot - right.slot
+    || left.index - right.index);
+  return ranked[0].candidate;
+}
+// Native support targeting consumes allied public state. Detach the exact
+// scalar fields through own data descriptors so accessors, inherited values
+// and throwing proxies cannot execute caller code or masquerade as known HP.
+function snapshotSupportRecipientPublicState(unit) {
+  let wrapperDescriptor;
+  try {
+    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!wrapperDescriptor
+      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
+    return null;
+  }
+
+  const publicSource = wrapperDescriptor.value;
+  let isArray;
+  try {
+    isArray = Array.isArray(publicSource);
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
+
+  const snapshot = Object.create(null);
+  for (const field of ['alive', 'hp', 'maxHP']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(publicSource, field);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    snapshot[field] = descriptor.value;
+  }
+  return snapshot;
+}
+function applyReviveTargetPreference(profile, input, selected) {
+  if (!selected || String(selected.kind).toLowerCase() !== 'revive'
+      || profile.reviveTargetRule === 'first_legal') return selected;
+  if (profile.reviveTargetRule !== 'highest_max_hp') {
+    const error = new TypeError('unsupported revive target rule in normalized actor profile');
+    error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
+    throw error;
+  }
+
+  const units = input?.observation?.units;
+  if (!Array.isArray(units)) {
+    const error = new TypeError('Revive triage requires the actor-observable unit projection');
+    error.code = 'R376_REVIVE_TARGET_OBSERVATION_INVALID';
+    throw error;
+  }
+  const byRef = new Map();
+  const publicByRef = new Map();
+  for (const unit of units) {
+    if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
+      const error = new TypeError('Revive triage requires unique structural observation references');
+      error.code = 'R376_REVIVE_TARGET_OBSERVATION_INVALID';
+      throw error;
+    }
+    byRef.set(unit.ref, unit);
+    if (unit.side === 'self') {
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+    }
+  }
+
+  const rows = input.candidates.filter(row => row?.skill === selected.skill
+    && String(row.kind).toLowerCase() === 'revive');
+  if (!rows.length) {
+    const error = new Error('selected Revive action has no current legal recipient candidates');
+    error.code = 'R376_REVIVE_TARGET_CANDIDATES_MISSING';
+    throw error;
+  }
+
+  const ranked = rows.map(row => {
+    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
+      && candidateIndex >= 0 && candidateIndex < input.candidates.length
+      && input.candidates[candidateIndex] === row;
+    const targetRef = String(row.target || '');
+    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
+    const target = byRef.get(targetRef);
+    const publicState = publicByRef.get(targetRef);
+    const hp = publicState?.hp;
+    const maxHP = publicState?.maxHP;
+    if (!handleMatch || !handleBoundToCurrentSet
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self'
+        || !isRecord(publicState) || publicState.alive !== false
+        || typeof hp !== 'number' || !Number.isFinite(hp) || hp !== 0
+        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
+      const error = new TypeError(
+        'Revive candidate must bind to a defeated same-side public HP/maxHP observation'
+      );
+      error.code = 'R376_REVIVE_TARGET_OBSERVATION_INVALID';
+      error.candidateHandle = row?.handle ?? null;
+      error.targetRef = row?.target ?? null;
+      throw error;
+    }
+    return {
+      candidate: row,
+      maxHP,
+      slot: targetSlot,
+      index: candidateIndex
+    };
+  });
+  // The catalogued Revive transition restores fixed fractions of maxHP as
+  // both health and shield. This explicit simulator alternative therefore
+  // maximizes those immediate quantities; it is not a claim about the live
+  // game's or historical timeout AI's actual recipient-selection rule.
+  ranked.sort((left, right) => right.maxHP - left.maxHP
     || left.slot - right.slot
     || left.index - right.index);
   return ranked[0].candidate;
@@ -1123,10 +1253,11 @@ function createGameAiBehaviorPolicy(options = {}) {
       if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
       const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
       const supportTargeted = applySupportTargetPreference(profile, input, targeted);
-      advanceProfile(profile, supportTargeted, chosen.slotIndex);
-      return supportTargeted.handle;
+      const reviveTargeted = applyReviveTargetPreference(profile, input, supportTargeted);
+      advanceProfile(profile, reviveTargeted, chosen.slotIndex);
+      return reviveTargeted.handle;
     } catch (error) {
-      // Invalid support observations/candidate identities must not consume an
+      // Invalid target observations/candidate identities must not consume an
       // actor's rotation slot, sticky target or even create a partial actor row.
       if (hadProfile) states.set(actorRef, profileBefore);
       else states.delete(actorRef);
@@ -1180,6 +1311,10 @@ function createGameAiBehaviorPolicy(options = {}) {
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
+        defaultReviveTargetRule: normalizedDefault.reviveTargetRule,
+        actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
+          .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
+        reviveTargetRuleQualification: 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
       };
     }
