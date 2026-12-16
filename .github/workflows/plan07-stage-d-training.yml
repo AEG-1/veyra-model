@@ -11,6 +11,7 @@ on:
       - dist/veyra-headless-runtime-r508.cjs
       - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
+      - tests/supported-subset-1v1-wpr-integration.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
@@ -52,6 +53,7 @@ on:
       - dist/veyra-headless-runtime-r508.cjs
       - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
+      - tests/supported-subset-1v1-wpr-integration.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
