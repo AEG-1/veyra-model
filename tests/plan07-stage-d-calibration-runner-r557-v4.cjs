@@ -101,8 +101,13 @@ const lockedProviderIdentityFields = {
 const lockedProviderIdentity = Runner.providerIdentityFromLock({
   providers: { rolloutFeatures: lockedProviderIdentityFields }
 });
-assert.equal(Runner.validateRegisteredFeatureProvider(Stack, lockedProviderIdentity),
-  registeredProvider, 'matching registered provider identity must be admitted');
+const validatedProvider = Runner.validateRegisteredFeatureProvider(Stack, lockedProviderIdentity);
+assert.deepEqual({
+  id: validatedProvider.id,
+  version: validatedProvider.version,
+  configSha256: validatedProvider.configSha256,
+  sourceSha256: validatedProvider.sourceSha256
+}, lockedProviderIdentity, 'matching registered provider identity must be admitted');
 for (const [field, value] of Object.entries({
   id: 'unregistered-provider',
   version: 'tampered-version',
