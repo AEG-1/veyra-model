@@ -44,6 +44,7 @@ async function main() {
     getStartContext() { return null; },
     fetchImpl: async () => { throw new Error('no live request is permitted in this test'); },
     AbortControllerImpl: AbortController,
+    reflectApplyImpl: Reflect.apply,
     URLCtor: URL,
     URLSearchParamsCtor: URLSearchParams,
     setTimeoutImpl(callback, delay) {
