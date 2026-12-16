@@ -26,6 +26,12 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 const ContinuationFeatures = require('../src/strategy/candidate_continuation_feature_provider.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
+const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
+const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
+const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
+const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
+const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 
 // Training-row admission relies on a statically registered, exact-source
 // feature provider. Exercise the production resolver (not a test-injected
@@ -131,6 +137,263 @@ assert.throws(() => CandidateContinuationRows.validateCandidateContinuationTrain
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
 'candidate-continuation row admission rejects a tampered full-identity base-population digest');
 
+
+// Issue an authentic same-process R824 synthetic receipt and pass it through
+// the maintained row builder. The receipt must be refused at the explicit
+// synthetic-evidence boundary; a caller-shaped receipt is not sufficient.
+// Positive row creation remains reserved for source-materialized #823 worlds.
+const R824_FIXTURE_EVIDENCE =
+  'TEST-ONLY synthetic R824 fixture; not source legality, source-world identity or WPR training evidence';
+const R824_ROOT_ACTOR_ID = 'ally-paladin-1';
+const R824_ROOT_SKILL = 'Slash';
+const R824_RESPONSE_SKILL = 'Judgment Bash';
+function makeR824FixtureFighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
+  const unit = headlessApi.effects.makeCombatant({
+    id, side, class: 'Paladin', position, hp, maxHP: Math.max(100, hp),
+    shield: 0, tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+    resource: 100, resourceMax: 100, armorPenBuff: 0, critChance: 0,
+    critMultiplier: 1, retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, attackCore: 10000, attackEquipment,
+    petAttackContribution: 0, defenseCore, defenseEquipment: 0,
+    petDefenseContribution: 0, petDefenseRaw: 0
+  });
+  unit.position = position;
+  return unit;
+}
+function makeR824SyntheticScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
+  const initialState = [];
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = 'ally-paladin-' + position;
+    const enemyId = 'enemy-paladin-' + position;
+    const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
+    const enemyHp = position === 1 ? 5000
+      : position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+    const enemyDefenseCore = position <= 3 ? 12500 : 5;
+    initialState.push(makeR824FixtureFighter(allyId, 'ally', position, 0, allyHp));
+    initialState.push(makeR824FixtureFighter(
+      enemyId, 'enemy', position, enemyAttackEquipment, enemyHp, enemyDefenseCore
+    ));
+    initiativeOrder.push(allyId, enemyId);
+  }
+  return {
+    scenarioId,
+    sourceMatchId: 'r419-synthetic-source-match-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 82401 + enemyAttackEquipment + enemyHpOffset,
+    initialActorId: R824_ROOT_ACTOR_ID,
+    initiativeOrder,
+    initialStateCluster: 'r419-synthetic-cluster',
+    syntheticOnly: true,
+    initialState
+  };
+}
+const r824SyntheticScenarios = [
+  makeR824SyntheticScenario('r419-r824-standard', 0, 0),
+  makeR824SyntheticScenario('r419-r824-heavy', 350, 75)
+];
+const declaredAttackSkills = R173Runner.listCatalogAttackSkills('Paladin');
+const declaredNativeSkills = R173Runner.listCatalogNativeActionSkills('Paladin');
+assert.ok(declaredAttackSkills.includes(R824_ROOT_SKILL));
+assert.ok(declaredAttackSkills.includes(R824_RESPONSE_SKILL));
+const excludedNativeSkills = declaredNativeSkills.map(skillName => ({
+  skillName,
+  status: 'excluded',
+  reasonCode: 'R419_SYNTHETIC_FIXTURE_NATIVE_ACTION_EXCLUSION',
+  reason: 'The focused receipt fixture exercises an exact attack-only candidate contract.',
+  evidence: R824_FIXTURE_EVIDENCE
+}));
+function r824SyntheticLegalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('R419 synthetic R824 fixture received an unknown actor');
+  const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
+    && unit.side !== actor.side && unit.alive === true && unit.hp > 0)
+    .map(unit => String(unit.id)).sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const actionSkill = String(currentActorId) === R824_ROOT_ACTOR_ID
+    ? R824_ROOT_SKILL : R824_RESPONSE_SKILL;
+  const excludedSkills = declaredAttackSkills.filter(skillName => skillName !== actionSkill)
+    .map(skillName => ({
+      skillName, status: 'excluded',
+      reasonCode: 'R419_SYNTHETIC_FIXTURE_SKILL_SCOPE',
+      reason: 'Each synthetic actor receives one explicit attack slot.',
+      evidence: R824_FIXTURE_EVIDENCE
+    }));
+  const actions = eligibleTargetIds.map(targetId => ({
+    actionId: 'r419-r824:' + String(currentActorId) + ':' + targetId,
+    actorId: String(currentActorId),
+    skill: actionSkill,
+    kind: 'atk',
+    targetId,
+    turnBonus: 1
+  }));
+  return {
+    complete: true,
+    evidence: R824_FIXTURE_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits: roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+        unitId: String(unit.id),
+        reason: 'same_side_or_defeated',
+        evidence: R824_FIXTURE_EVIDENCE
+      })),
+      declaredSkillNames: declaredAttackSkills,
+      skillNames: [actionSkill],
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames: declaredNativeSkills,
+      nativeActionNames: [],
+      excludedNativeActions: structuredClone(excludedNativeSkills),
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+const r824RootProvided = r824SyntheticLegalActionsProvider(
+  structuredClone(r824SyntheticScenarios[0].initialState),
+  R824_ROOT_ACTOR_ID,
+  { scenarioId: r824SyntheticScenarios[0].scenarioId, phase: 'r419_root_preflight' }
+);
+const r824RootActions = R173Runner.validateActionSet(
+  r824SyntheticScenarios[0].initialState, R824_ROOT_ACTOR_ID, r824RootProvided
+);
+assert.ok(r824RootActions.length >= 1);
+assert.ok(r824RootActions.every(action => action.skill === R824_ROOT_SKILL));
+const r824DecisionPoint = {
+  schema: R824Ensemble.DECISION_POINT_SCHEMA,
+  actorId: R824_ROOT_ACTOR_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: R173Runner.hashJson(r824SyntheticScenarios[0].initialState),
+  candidateSetSha256: R173Runner.hashJson(r824RootActions),
+  candidateCount: r824RootActions.length
+};
+const r824BeliefProviderIdentity = {
+  id: 'r419-synthetic-r824-belief',
+  version: '1.0.0',
+  configSha256: '5'.repeat(64),
+  sourceSha256: '6'.repeat(64)
+};
+const r824LegalActionProviderIdentity = {
+  id: 'r419-synthetic-r824-legal-actions',
+  version: '1.0.0',
+  configSha256: R173Runner.hashJson({
+    schema: 'r419.synthetic.legal_actions.v1', evidence: R824_FIXTURE_EVIDENCE
+  })
+};
+function createR824FixturePolicy(id, seed, targetType) {
+  return R824Ensemble.createR376OpponentPolicyDescriptor({
+    id, version: 'r376-r419-synthetic-receipt-v1', seed,
+    defaultProfile: { rotationSlots: [R824_RESPONSE_SKILL], targetType }
+  });
+}
+const r824OpponentPolicies = [
+  createR824FixturePolicy('r419-synthetic-opponent-low', 82461, 'st_low'),
+  createR824FixturePolicy('r419-synthetic-opponent-high', 82462, 'st_high')
+];
+const r824ContinuationPolicy = createR824FixturePolicy(
+  'r419-synthetic-controlled-continuation', 82463, 'st_low'
+);
+const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
+  worlds: r824SyntheticScenarios.map((scenario, index) => ({
+    worldId: 'r419-synthetic-world-' + index,
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r419/r824/world/' + index,
+    evidenceSha256: (index === 0 ? '7' : '8').repeat(64)
+  })),
+  opponentPolicies: r824OpponentPolicies,
+  legalActionsProvider: r824SyntheticLegalActionsProvider,
+  verifiedRootLegalActions: r824RootActions,
+  verifiedRootCandidateSetSha256: r824DecisionPoint.candidateSetSha256,
+  legalActionProviderIdentity: r824LegalActionProviderIdentity,
+  beliefProviderIdentity: r824BeliefProviderIdentity,
+  decisionPointIdentity: r824DecisionPoint,
+  worldInventory: { complete: false },
+  continuationPolicy: 'actor_observable_policy',
+  actorObservableContinuationPolicy: r824ContinuationPolicy,
+  perspectiveSide: 'ally',
+  searchPlies: 4,
+  nodeBudget: 1500,
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+const authenticSyntheticContinuationReceipt =
+  r824SyntheticResult.evaluation.worldCells.flatMap(cell => cell.candidateOutcomes)
+    .map(row => row.continuationReceipt).find(Boolean);
+assert.ok(authenticSyntheticContinuationReceipt,
+  'the maintained R824 simulator fixture must issue a same-actor continuation receipt');
+assert.equal(authenticSyntheticContinuationReceipt.syntheticOnly, true);
+assert.equal(R824Ensemble.isSimulatorCreatedContinuationReceipt(authenticSyntheticContinuationReceipt), true);
+
+const r824ContinuationIdentity =
+  authenticSyntheticContinuationReceipt.rolloutConfiguration.continuationPolicyIdentity;
+const r824OpponentIdentity = authenticSyntheticContinuationReceipt.opponentPolicyIdentity;
+const r824SimulatorIdentity = authenticSyntheticContinuationReceipt.simulatorIdentity;
+const r824BasePopulation = R419Population.validatePopulationDomain({
+  schema: 'veyra.wpr.population_domain.r419.v2',
+  populationId: 'engine_vs_defense_ai',
+  matchMode: '5v5',
+  sourceKind: 'engine_simulator',
+  labelSource: 'engine_terminal_outcome',
+  seedProtocol: 'deterministic_no_luck',
+  policyId: r824ContinuationIdentity.id,
+  policyVersion: r824ContinuationIdentity.version,
+  policyConfigSha256: r824ContinuationIdentity.configSha256,
+  simulatorVersion: r824SimulatorIdentity.version,
+  simulatorIdentity: r824SimulatorIdentity,
+  simulatorIdentitySha256: sha256Hex(stable(r824SimulatorIdentity)),
+  opponentPolicyId: r824OpponentIdentity.id,
+  opponentPolicyVersion: r824OpponentIdentity.version,
+  opponentPolicyConfigSha256: r824OpponentIdentity.configSha256,
+  teammatePolicyId: null,
+  teammatePolicyVersion: null,
+  teammatePolicyConfigSha256: null,
+  controllerCounts: {
+    ally: { engine: 5, gameAi: 0, player: 0 },
+    enemy: { engine: 0, gameAi: 5, player: 0 }
+  },
+  startingAliveCounts: { ally: 2, enemy: 3 }
+});
+const r824ReceiptPopulation = R419Population.validateCandidateContinuationPopulationContract({
+  schema: 'veyra.wpr.candidate_continuation_population.r419.v3',
+  target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+  labelSource: 'r824_same_process_simulator_terminal_state_outcome',
+  drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+  receiptSchema: authenticSyntheticContinuationReceipt.schema,
+  rootActionSemantics: 'exogenous_verified_candidate_not_policy_selected',
+  targetPolicySemantics: 'controlled_actor_continuation_policy_after_root_action',
+  policyIdentitySource: 'r824_rollout_configuration.continuationPolicyIdentity',
+  basePopulationContract: r824BasePopulation.contract,
+  basePopulationContractSha256: r824BasePopulation.sha256,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames,
+  utilityEvaluatorIdentity: authenticSyntheticContinuationReceipt.utilityEvaluatorIdentity,
+  rolloutConfigurationSha256: authenticSyntheticContinuationReceipt.rolloutConfigurationSha256,
+  minimumIndependentMatchClusters: 5
+});
+assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: authenticSyntheticContinuationReceipt,
+  expectedBindings: {},
+  receiptValidator: R824Ensemble.validateSimulatorCreatedContinuationReceipt,
+  populationContract: r824ReceiptPopulation.contract,
+  featureProvider: registeredContinuationProvider.provider,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
+'authentic same-process R824 receipts remain ineligible when their world is synthetic');
 
 const featureNames = ['signal'];
 
