@@ -969,6 +969,10 @@ function snapshotGameAiPolicyOptions(options) {
         || !Object.hasOwn(descriptor, 'value')) {
       invalid('R376 policy option ' + key + ' must be an enumerable own-data property');
     }
+    if (key === 'seed' && descriptor.value !== null
+        && !['number', 'string', 'boolean'].includes(typeof descriptor.value)) {
+      invalid('R376 policy seed must be a primitive number, string or boolean');
+    }
     snapshot[key] = descriptor.value;
   }
   return snapshot;

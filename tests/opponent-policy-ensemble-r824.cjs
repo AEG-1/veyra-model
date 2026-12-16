@@ -426,6 +426,23 @@ assert.doesNotThrow(() => GameAI.createGameAiBehaviorPolicy(proxiedPolicyOptions
 assert.equal(topLevelOptionsGetTrapCalls, 0,
   'R376 top-level option processing must not invoke a Proxy get trap');
 
+let seedCoercionGetterCalls = 0;
+const objectSeed = {};
+Object.defineProperty(objectSeed, 'valueOf', {
+  enumerable: true,
+  get() {
+    seedCoercionGetterCalls += 1;
+    return () => 82401;
+  }
+});
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r824-r376-object-seed',
+  seed: objectSeed
+}), error => error?.code === 'R376_POLICY_OPTIONS_INVALID',
+'R376 must reject object-valued seeds before numeric coercion');
+assert.equal(seedCoercionGetterCalls, 0,
+  'R376 must not execute user-controlled seed coercion hooks');
+
 const revokedPolicyOptions = Proxy.revocable({}, {});
 revokedPolicyOptions.revoke();
 assert.throws(() => GameAI.createGameAiBehaviorPolicy(revokedPolicyOptions.proxy),
