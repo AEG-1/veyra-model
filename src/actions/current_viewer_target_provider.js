@@ -5,6 +5,7 @@ const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 
 const { sha256Hex } = __require('src/core/sha256.js');
 const { skillBook } = __require('src/core/skill_rules.js');
+const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2';
 
@@ -170,13 +171,41 @@ function createCurrentViewerR244TargetProviderR423({
       });
     }
     const side = context.gameClientBattleSide;
-    const normalized = normalizeGameClientBattleState(context.gameClientState, {
-      myBattleSide: side,
-      pageUserId: context.gameClientPageUserId,
-      allyLayout: context.gameClientAllyLayout,
-      enemyLayout: context.gameClientEnemyLayout,
-      isSoloBattle: context.gameClientIsSoloBattle
-    });
+    const normalizedSnapshot = context.gameClientNormalizedState;
+    let normalized;
+    let inventorySkillRows;
+    if (normalizedSnapshot) {
+      const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedSnapshot);
+      const inventoryObservation = gameClientState.readNormalizedR244SkillInventoryObservation(normalizedSnapshot);
+      if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
+          || !inventoryObservation || !Object.isFrozen(inventoryObservation)
+          || !Object.isFrozen(inventoryObservation.skills)
+          || inventoryObservation.source !== 'r244_normalized_me_skills'
+          || inventoryObservation.sourcePath !== 'me.skills'
+          || inventoryObservation.matchId !== normalizedSnapshot.match?.matchId
+          || inventoryObservation.turnNo !== normalizedSnapshot.match?.turnNo
+          || inventoryObservation.lastLogId !== normalizedSnapshot.stream?.lastLogId
+          || inventoryObservation.actorUnitKey !== normalizedSnapshot.turn?.key
+          || inventoryObservation.actorSide !== normalizedSnapshot.turn?.side
+          || inventoryObservation.pageUserId !== normalizedSnapshot.me?.userId) {
+        throw Object.assign(new Error('R423 requires the normalizer-issued pre-callback R244 state and inventory capabilities'), {
+          code: 'R423_TARGET_R244_SNAPSHOT_MISSING'
+        });
+      }
+      normalized = normalizedSnapshot;
+      inventorySkillRows = inventoryObservation.skills;
+    } else {
+      // Compatibility for direct/offline callers. The maintained transport
+      // supplies the exact normalizer-issued pre-callback state instead.
+      normalized = normalizeGameClientBattleState(context.gameClientState, {
+        myBattleSide: side,
+        pageUserId: context.gameClientPageUserId,
+        allyLayout: context.gameClientAllyLayout,
+        enemyLayout: context.gameClientEnemyLayout,
+        isSoloBattle: context.gameClientIsSoloBattle
+      });
+      inventorySkillRows = normalized.me.skills;
+    }
     const actorId = String(actor.id);
     const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
     if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
@@ -208,7 +237,7 @@ function createCurrentViewerR244TargetProviderR423({
       });
     }
     const descriptor = resolvedDescriptor.descriptor;
-    const liveSkills = normalized.me.skills.filter(row => row.name === skill.name);
+    const liveSkills = inventorySkillRows.filter(row => row.name === skill.name);
     if (liveSkills.length !== 1 || String(liveSkills[0].id) !== String(descriptor.id)
         || String(liveSkills[0].targetType ?? '') !== String(descriptor.targetType ?? '')) {
       throw Object.assign(new Error(`R423 descriptor identity is not unique/current for ${skill.name}`), {

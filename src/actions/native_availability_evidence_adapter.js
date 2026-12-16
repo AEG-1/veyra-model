@@ -178,8 +178,11 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   const side = context.gameClientBattleSide;
   const payload = context.gameClientState;
-  if (!['ally', 'enemy'].includes(side) || !isRecord(payload)) {
-    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING', 'current-viewer state payload and explicit ally/enemy side are required');
+  const normalizedSnapshot = context.gameClientNormalizedState;
+  if (!['ally', 'enemy'].includes(side)
+      || (!isRecord(payload) && (!normalizedSnapshot || typeof normalizedSnapshot !== 'object'))) {
+    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
+      'current-viewer state payload or normalizer-issued R244 snapshot and explicit ally/enemy side are required');
   }
   const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
   if (String(context.gameClientActorId ?? '') !== actorId
@@ -193,17 +196,38 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
     });
   }
   const hasBoundDescriptor = currentViewerSkillDescriptor != null;
-  // When R420 has supplied the detached descriptor, validate actor/turn state
-  // without re-reading me.skills. Its raw page rows may be Proxies whose own
-  // descriptors change after R420 captured the authoritative snapshot.
-  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
-    myBattleSide: side,
-    pageUserId: context.gameClientPageUserId,
-    allyLayout: context.gameClientAllyLayout,
-    enemyLayout: context.gameClientEnemyLayout,
-    isSoloBattle: context.gameClientIsSoloBattle,
-    includeSkillInventory: !hasBoundDescriptor
-  });
+  let normalized;
+  let inventoryObservation = null;
+  if (normalizedSnapshot) {
+    const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedSnapshot);
+    inventoryObservation = gameClientState.readNormalizedR244SkillInventoryObservation(normalizedSnapshot);
+    if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
+        || !inventoryObservation || !Object.isFrozen(inventoryObservation)
+        || !Object.isFrozen(inventoryObservation.skills)
+        || inventoryObservation.source !== 'r244_normalized_me_skills'
+        || inventoryObservation.sourcePath !== 'me.skills'
+        || inventoryObservation.matchId !== normalizedSnapshot.match?.matchId
+        || inventoryObservation.turnNo !== normalizedSnapshot.match?.turnNo
+        || inventoryObservation.lastLogId !== normalizedSnapshot.stream?.lastLogId
+        || inventoryObservation.actorUnitKey !== normalizedSnapshot.turn?.key
+        || inventoryObservation.actorSide !== normalizedSnapshot.turn?.side
+        || inventoryObservation.pageUserId !== normalizedSnapshot.me?.userId) {
+      fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
+        'R385 requires the normalizer-issued pre-callback R244 current-viewer and inventory capabilities');
+    }
+    normalized = normalizedSnapshot;
+  } else {
+    // Compatibility for direct/offline consumers. The maintained transport
+    // always supplies the pre-callback normalizer-issued snapshot.
+    normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      myBattleSide: side,
+      pageUserId: context.gameClientPageUserId,
+      allyLayout: context.gameClientAllyLayout,
+      enemyLayout: context.gameClientEnemyLayout,
+      isSoloBattle: context.gameClientIsSoloBattle,
+      includeSkillInventory: !hasBoundDescriptor
+    });
+  }
   if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
       || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
       || String(normalized.me.userId) !== String(context.gameClientActorUserId)
@@ -232,10 +256,12 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   // Compatibility path for direct R385 consumers that do not run through the
   // native catalog/R420 callback. It remains limited to same-response own data.
-  if (!Array.isArray(payload.me?.skills)) {
+  const rawRows = inventoryObservation
+    ? inventoryObservation.skills
+    : (Array.isArray(payload?.me?.skills) ? payload.me.skills : null);
+  if (!Array.isArray(rawRows)) {
     fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'same-response me.skills must be an explicit array');
   }
-  const rawRows = payload.me.skills;
   const matching = rawRows.filter(row => isRecord(row) && String(row.name ?? '') === String(skill.name));
   if (matching.length !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_NOT_UNIQUE', `expected exactly one same-response skill descriptor for ${skill.name}`, {
