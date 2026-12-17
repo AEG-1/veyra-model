@@ -3225,7 +3225,6 @@ function runOpponentPolicyEnsemble({
   // any still-pending work to the tail after the attempt below.
   const retryKeys = cursorState.pendingCellKeys.slice(0, retryCapacity);
   const retryPairs = retryKeys.map(key => schedulePairByKey.get(key));
-  const selectedRetryKeys = new Set(retryKeys);
   const remainingPendingKeys = cursorState.pendingCellKeys.slice(retryPairs.length);
   // Execute fresh cells before retries so aggregate branch capacity cannot
   // be consumed entirely by a repeatedly failing pending cell.
