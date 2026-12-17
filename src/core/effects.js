@@ -1323,6 +1323,56 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
   return turns;
 }
 
+function assertPoisonCombatantTarget(unit) {
+  let isArray;
+  try {
+    isArray = Array.isArray(unit);
+  } catch (_reflectionError) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison status type inspection failed',
+      { field: 'unit', reason: 'reflection_failure' });
+  }
+  if (!unit || typeof unit !== 'object' || isArray) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison status requires a combatant object');
+  }
+
+  let vacantDescriptor;
+  try {
+    vacantDescriptor = Object.getOwnPropertyDescriptor(unit, 'slotVacant');
+  } catch (_reflectionError) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison slotVacant descriptor inspection failed',
+      { field: 'slotVacant', reason: 'reflection_failure' });
+  }
+  if (!vacantDescriptor) {
+    let inherited;
+    try {
+      inherited = 'slotVacant' in unit;
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison slotVacant inherited-property inspection failed',
+        { field: 'slotVacant', reason: 'reflection_failure' });
+    }
+    if (inherited) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison slotVacant must not be inherited',
+        { field: 'slotVacant', reason: 'inherited_property' });
+    }
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(vacantDescriptor, 'value')) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison slotVacant must be an own data property',
+      { field: 'slotVacant', reason: 'accessor' });
+  }
+  if (vacantDescriptor.value === true) {
+    const error = new Error('Poison cannot target a vacant initiative slot');
+    error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
+    throw error;
+  }
+}
+
 function isPoisonActive(unit) {
   const status = inspectPoisonStatus(unit);
   return status.hasTurnCounter ? status.turns > 0
@@ -1510,7 +1560,7 @@ function applySkillHeal(target, options = undefined) {
 }
 
 function addPoison(target, turns = 3) {
-  assertRealCombatantTarget(target, 'Poison');
+  assertPoisonCombatantTarget(target);
   if (!Number.isSafeInteger(turns) || turns < 1) {
     throw new TypeError('Poison duration must be a positive safe integer number of owner turns');
   }
