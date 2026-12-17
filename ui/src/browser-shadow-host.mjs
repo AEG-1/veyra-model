@@ -45,6 +45,13 @@ const HOST_DATE_NOW = Date.now;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
 const HOST_URL = globalThis.URL;
 const HOST_URL_SEARCH_PARAMS = globalThis.URLSearchParams;
+const HOST_FETCH = globalThis.fetch;
+const HOST_LOCATION = globalThis.location;
+const HOST_ABORT_CONTROLLER = globalThis.AbortController;
+const HOST_SET_TIMEOUT = globalThis.setTimeout;
+const HOST_CLEAR_TIMEOUT = globalThis.clearTimeout;
+const HOST_PERFORMANCE = globalThis.performance;
+const HOST_PERFORMANCE_NOW = HOST_PERFORMANCE?.now;
 const HOST_URL_SEARCH_PARAMS_GET_ALL = HOST_URL_SEARCH_PARAMS?.prototype?.getAll;
 const HOST_URL_SEARCH_PARAMS_FOR_EACH = HOST_URL_SEARCH_PARAMS?.prototype?.forEach;
 const HOST_URL_GETTERS = (() => {
@@ -262,8 +269,8 @@ function browserRunStoppedError() {
 export function createSameOriginStateFetch({
   pageHref,
   matchId,
-  fetchImpl = globalThis.fetch,
-  URLCtor = globalThis.URL
+  fetchImpl = HOST_FETCH,
+  URLCtor = HOST_URL
 } = {}) {
   const expectedMatchId = positiveMatchId(matchId);
   if (!expectedMatchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'matchId must be a positive safe integer');
@@ -705,16 +712,17 @@ function normalizeStartContext(value) {
 export function createVeyraBrowserShadowHost({
   engineApi,
   getStartContext,
-  locationRef = globalThis.location,
-  fetchImpl = globalThis.fetch,
-  AbortControllerImpl = globalThis.AbortController,
+  locationRef = HOST_LOCATION,
+  fetchImpl = HOST_FETCH,
+  AbortControllerImpl = HOST_ABORT_CONTROLLER,
   reflectApplyImpl = null,
-  URLCtor = globalThis.URL,
-  URLSearchParamsCtor = globalThis.URLSearchParams,
+  URLCtor = HOST_URL,
+  URLSearchParamsCtor = HOST_URL_SEARCH_PARAMS,
   pollIntervalMs = 650,
-  setTimeoutImpl = globalThis.setTimeout,
-  clearTimeoutImpl = globalThis.clearTimeout,
-  nowImpl = () => globalThis.performance?.now?.() ?? hostApply(HOST_DATE_NOW, Date, []),
+  setTimeoutImpl = HOST_SET_TIMEOUT,
+  clearTimeoutImpl = HOST_CLEAR_TIMEOUT,
+  nowImpl = () => typeof HOST_PERFORMANCE_NOW === 'function'
+    ? hostApply(HOST_PERFORMANCE_NOW, HOST_PERFORMANCE, []) : hostApply(HOST_DATE_NOW, Date, []),
   onResult = () => {},
   onError = () => {},
   matchmakingApi = null,
