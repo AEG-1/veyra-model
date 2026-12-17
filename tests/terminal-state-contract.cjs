@@ -13,19 +13,32 @@ const terminalEvaluatorSource = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE;
 assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
   'the maintained terminal evaluator exports an immutable implementation-source descriptor');
 assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
-  'evaluateTerminalState', 'readTerminalOwnData', 'schema',
-  'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
+  'capturedIntrinsics', 'evaluateTerminalState', 'readTerminalOwnData', 'schema',
+  'snapshotTerminalCombatants', 'terminalHasOwn', 'terminalInputError',
+  'terminalInputErrorRegistry', 'terminalInputRegistryAdd', 'terminalInputRegistryHas'
 ].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
 assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
 assert.equal(terminalEvaluatorSource.terminalInputErrorRegistry, 'WeakSet',
   'the descriptor binds the private branded-error registry semantics');
-for (const field of ['terminalInputError', 'readTerminalOwnData',
+for (const field of ['terminalHasOwn', 'terminalInputRegistryHas',
+  'terminalInputRegistryAdd', 'terminalInputError', 'readTerminalOwnData',
   'snapshotTerminalCombatants', 'evaluateTerminalState']) {
   assert.equal(typeof terminalEvaluatorSource[field], 'string');
   assert.ok(terminalEvaluatorSource[field].length > 0);
 }
-assert.ok(terminalEvaluatorSource.terminalInputError.includes('TERMINAL_INPUT_ERRORS.add(error)'));
-assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('Object.getOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.terminalHasOwn.includes('TERMINAL_INTRINSICS.ReflectApply'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryHas.includes('TERMINAL_INTRINSICS.WeakSetHas'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryAdd.includes('TERMINAL_INTRINSICS.WeakSetAdd'));
+assert.ok(terminalEvaluatorSource.terminalInputError.includes('terminalInputRegistryAdd(error)'));
+assert.ok(Object.isFrozen(terminalEvaluatorSource.capturedIntrinsics));
+assert.deepEqual(terminalEvaluatorSource.capturedIntrinsics, [
+  'Array', 'ArrayIsArray', 'ArrayPrototype', 'NumberIsFinite', 'NumberIsSafeInteger',
+  'ObjectCreate', 'ObjectDefineProperty', 'ObjectGetOwnPropertyDescriptor',
+  'ObjectGetPrototypeOf', 'ObjectIs', 'ObjectPrototype', 'ObjectPrototypeHasOwnProperty',
+  'ReflectApply', 'String', 'StringTrim', 'TypeError', 'WeakSet', 'WeakSetAdd', 'WeakSetHas'
+].sort());
+assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('TERMINAL_INTRINSICS.StringTrim'));
 assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
 assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
   'changes in own-data helpers must be represented in the source identity');
@@ -203,6 +216,117 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'duplicate IDs must still fail closed while Array and Set methods are poisoned');
   assert.equal(failure && failure.field, 'id');
 }
+
+// A same-realm descriptor trap can replace global constructors and the
+// WeakSet/Reflect/Object methods used by error normalization. The terminal
+// boundary must still return its branded native input error.
+{
+  const NativeTypeError = globalThis.TypeError;
+  const NativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const NativeDefineProperty = Object.defineProperty;
+  const NativeGetPrototypeOf = Object.getPrototypeOf;
+  const NativeHasOwnProperty = Object.prototype.hasOwnProperty;
+  const NativeWeakSetHas = WeakSet.prototype.has;
+  const NativeWeakSetAdd = WeakSet.prototype.add;
+  const NativeReflectApply = Reflect.apply;
+  let poisonCalls = 0;
+  let trapReached = false;
+  const poison = function terminalPagePoison() {
+    poisonCalls += 1;
+    throw new NativeTypeError('a poisoned terminal intrinsic was called');
+  };
+  const input = new Proxy({
+    combatants: activeRoster,
+    matchEnded: false
+  }, {
+    getPrototypeOf(target) {
+      globalThis.TypeError = poison;
+      Object.getOwnPropertyDescriptor = poison;
+      Object.defineProperty = poison;
+      Object.getPrototypeOf = poison;
+      Object.prototype.hasOwnProperty = poison;
+      WeakSet.prototype.has = poison;
+      WeakSet.prototype.add = poison;
+      Reflect.apply = poison;
+      return NativeGetPrototypeOf(target);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'matchEnded') {
+        trapReached = true;
+        throw new NativeTypeError('descriptor trap rejected matchEnded');
+      }
+      return NativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  let failure = null;
+  try {
+    evaluateTerminalState(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    globalThis.TypeError = NativeTypeError;
+    Object.getOwnPropertyDescriptor = NativeGetOwnPropertyDescriptor;
+    Object.defineProperty = NativeDefineProperty;
+    Object.getPrototypeOf = NativeGetPrototypeOf;
+    Object.prototype.hasOwnProperty = NativeHasOwnProperty;
+    WeakSet.prototype.has = NativeWeakSetHas;
+    WeakSet.prototype.add = NativeWeakSetAdd;
+    Reflect.apply = NativeReflectApply;
+  }
+  assert.equal(trapReached, true,
+    'the Proxy must mutate the realm after terminal reflection starts');
+  assert.equal(poisonCalls, 0,
+    'error normalization must not dispatch any replaced constructor/registry/reflection intrinsic');
+  assert.ok(failure instanceof NativeTypeError,
+    'the reported validation failure must retain the module-captured native TypeError');
+  assert.equal(failure.code, 'ENGINE_TERMINAL_INPUT_INVALID',
+    'descriptor failure must retain the stable terminal input error code');
+}
+
+
+// Caller-owned roster reflection may execute before the ID validity pass.
+// Capture String.prototype.trim so a Proxy cannot rewrite the meaning of a
+// previously read actor ID before it is checked.
+{
+  const NativeTrim = String.prototype.trim;
+  const NativeError = Error;
+  let poisonCalls = 0;
+  const poisonTrim = function terminalPoisonTrim() {
+    poisonCalls += 1;
+    throw new NativeError('poisoned String.prototype.trim was called');
+  };
+  const makeRow = (id, side) => new Proxy({
+    id, side, alive: true, hp: 10
+  }, {
+    getPrototypeOf(target) {
+      String.prototype.trim = poisonTrim;
+      return Object.getPrototypeOf(target);
+    }
+  });
+  let outcome = null;
+  let failure = null;
+  try {
+    outcome = evaluateTerminalState({
+      combatants: [
+        makeRow('fixture-ally', 'ally'),
+        makeRow('fixture-enemy', 'enemy')
+      ]
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    String.prototype.trim = NativeTrim;
+  }
+  assert.equal(poisonCalls, 0,
+    'terminal ID validation must not dispatch a String.prototype.trim replaced by a source Proxy');
+  assert.equal(failure, null,
+    'poisoned page trim must not disrupt otherwise valid terminal roster attribution');
+  assert.deepEqual(outcome, {
+    terminal: false, reason: null, winnerSide: null, draw: false,
+    aliveBySide: { ally: 1, enemy: 1 }
+  });
+}
+
 
 const enemyElimination = evaluateTerminalState({
   combatants: [
