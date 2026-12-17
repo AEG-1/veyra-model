@@ -1494,7 +1494,13 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   let malformedInstallPoisonCompleted = 0;
   let malformedInstallPoisonFailure = null;
   let malformedDescriptorTrapCalls = 0;
-  const malformedContext = new Proxy(context, {
+  const malformedContextInput = {
+    ...context,
+    decisionCursor: { ...context.decisionCursor, turnNo: 4 }
+  };
+  assert.equal(malformedContextInput.decisionCursor.turnNo, 4,
+    'the malformed context must bind the same response turn as its trusted hypothesis set');
+  const malformedContext = new Proxy(malformedContextInput, {
     ownKeys(target) {
       malformedOwnKeysCalls += 1;
       malformedInstallPoisonCalls += 1;
