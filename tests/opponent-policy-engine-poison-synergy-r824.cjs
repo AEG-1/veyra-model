@@ -145,7 +145,7 @@ const targetRows = [
     'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality');
   const poisonPreference = policy.describe().poisonedTargetSynergyPreference;
   assert.match(poisonPreference, /all_current_legal_targets_have_consistent_public_poison_state/);
-  assert.match(poisonPreference, /target_specific_poison_damage_rider/);
+  assert.match(poisonPreference, /target_specific_poison_damage_or_lifesteal_rule/);
   assert.match(poisonPreference, /crit_only_poison_rider/);
   assert.match(poisonPreference, /known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects/);
 
@@ -214,6 +214,102 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
   const input = makeInput(skillName, targetRows, actorClass);
   assertSelectedLegalTarget(policy, input, 'candidate:1',
     skillName + ' must use the canonical poisoned-target rider to prefer the poisoned legal target');
+}
+
+// Final Sentence's target-specific Engine special case doubles its lifesteal
+// rate against a poisoned selected defender (20% vs 10% of damage dealt). It
+// has no dedicated poisoned-target rider field, so this is covered separately
+// from the catalog-rider families above.
+{
+  const input = makeInput('Final Sentence', targetRows, 'Inquisitor');
+  const policy = makeR384Policy('Final Sentence', 'Inquisitor').policy;
+  assertSelectedLegalTarget(policy, input, 'candidate:1',
+    'R384 must prefer a known-poisoned target for Final Sentence because its Engine lifesteal rate doubles');
+
+  function resolveFinalSentence(poisoned, seed) {
+    const attacker = api.effects.makeCombatant({
+      id: 'r384-final-sentence-actor-' + seed,
+      side: 'ally',
+      class: 'Inquisitor',
+      position: 1,
+      hp: 50000,
+      maxHP: 100000,
+      shield: 0,
+      attackCore: 1000,
+      attackEquipment: 0,
+      defenseCore: 100,
+      defenseEquipment: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: 'Zeal',
+      resource: 100,
+      resourceMax: 100
+    });
+    const defender = api.effects.makeCombatant({
+      id: 'r384-final-sentence-target-' + seed,
+      side: 'enemy',
+      class: 'Warrior',
+      position: 1,
+      hp: 100000,
+      maxHP: 100000,
+      shield: 0,
+      attackCore: 100,
+      attackEquipment: 0,
+      defenseCore: 0,
+      defenseEquipment: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: 'Oath',
+      resource: 100,
+      resourceMax: 100
+    });
+    defender.poisonTurns = poisoned ? 2 : 0;
+    defender.poisoned = poisoned;
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Final Sentence' },
+      eventKey: 'r384-final-sentence-' + seed,
+      rng: new api.triggers.RandomStream(seed),
+      resourceTransition: {
+        gain: 25,
+        max: 100,
+        consumeAtMax: false,
+        gainOnlyIfAlive: true
+      },
+      riderOutcomes: {},
+      procConfig: [],
+      combatants: [attacker, defender]
+    });
+    return result;
+  }
+
+  const cleanResult = resolveFinalSentence(false, 38441);
+  const poisonedResult = resolveFinalSentence(true, 38442);
+  const cleanLifesteal = cleanResult.riderEvents.find(event =>
+    event.source === 'Final Sentence lifesteal'
+  );
+  const poisonedLifesteal = poisonedResult.riderEvents.find(event =>
+    event.source === 'Final Sentence lifesteal'
+  );
+  assert.ok(cleanLifesteal && poisonedLifesteal,
+    'the Engine must execute Final Sentence lifesteal against both target states');
+  assert.ok(cleanResult.damage.target.dealt > 0 && poisonedResult.damage.target.dealt > 0,
+    'both Final Sentence Engine fixtures must deal positive primary damage');
+  assert.ok(Math.abs(cleanLifesteal.input / cleanResult.damage.target.dealt - 0.10) < 1e-9,
+    'an unpoisoned target must use the Engine Final Sentence 10% lifesteal rate');
+  assert.ok(Math.abs(poisonedLifesteal.input / poisonedResult.damage.target.dealt - 0.20) < 1e-9,
+    'a poisoned target must use the Engine Final Sentence 20% lifesteal rate');
 }
 
 // Black Sky Volley has an all-opponent Rain multiplier, not a selected-target
@@ -767,5 +863,5 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 }
 
 console.log(
-  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage and supported crit-only Poison riders prefer only consistently known poisoned targets; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
+  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage, Final Sentence poisoned-target lifesteal, and supported crit-only Poison riders prefer only consistently known poisoned targets; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
 );
