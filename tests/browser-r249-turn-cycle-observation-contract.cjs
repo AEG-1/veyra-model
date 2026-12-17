@@ -205,8 +205,25 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
     }
   });
 
-  assert.equal(host.startShadow(), true);
-  const observation = await waitForObservation(host);
+  // Exercise the installed host's real R249 callback while the page realm
+  // keeps Array iteration poisoned. This reaches the sanitized turn-cycle
+  // summary, not just the ordinary userscript bootstrap.
+  const originalArrayIterator = Array.prototype[Symbol.iterator];
+  let observation = null;
+  let failure = null;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page Array iterator remained poisoned during R439 host observation');
+    };
+    assert.equal(host.startShadow(), true);
+    observation = await waitForObservation(host);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalArrayIterator;
+  }
+  assert.equal(failure, null,
+    'the installed host summarizes an accepted R439 turn cycle without consuming the page Array iterator');
   assert.equal(observation?.status, 'accepted');
   assert.equal(observation.accepted, true);
   assert.equal(observation.observedOwnerTurnCount, 1);
