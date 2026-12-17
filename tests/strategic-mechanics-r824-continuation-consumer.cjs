@@ -1450,8 +1450,50 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
       'the exact original intrinsic descriptor must be restored for ' + String(row.key));
   }
+ may also make the descriptor operation itself throw after
+  // poisoning globals. Its catch path must revalidate before inspecting or
+  // constructing an exception through the page's modified constructors.
+  poisonCalls = 0;
+  poisonInstalled = false;
+  contextProviderCalls = 0;
+  let malformedFailure = null;
+  const malformedContext = new Proxy(context, {
+    ownKeys() {
+      installPoison();
+      return ['worlds', 'worlds'];
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return malformedContext;
+      }
+    });
+  } catch (error) {
+    malformedFailure = error;
+  } finally {
+    restorePoison();
+  }
+  assert.equal(poisonInstalled, true,
+    'the malformed-ownKeys trap must poison intrinsics before the descriptor operation throws');
+  assert.equal(malformedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the descriptor-read catch path must revalidate before returning its own TypeError');
+  assert.equal(poisonCalls, 0,
+    'the descriptor-read catch path must not invoke a poisoned String or error constructor');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0);
+  assert.equal(policyFactoryCalls, 0);
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the malformed Proxy path must restore the exact intrinsic descriptor for ' + String(row.key));
+  }
   assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, '0'), originalArrayIndexZero,
-    'the inherited numeric Array descriptor must be restored exactly');
+    'the malformed Proxy path must restore the inherited numeric Array descriptor exactly');
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
