@@ -1100,7 +1100,21 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const unitList = Array.from(units || []);
+  const sourceUnits = units || [];
+  const unitList = [];
+  if (Array.isArray(sourceUnits)) {
+    // Native may call this after a caller Proxy has replaced the page's
+    // Array.prototype[Symbol.iterator]. Arrays are internalized by index so
+    // action-clock advancement does not consume that page-owned iterator.
+    for (let unitIndex = 0; unitIndex < sourceUnits.length; unitIndex += 1) {
+      unitList[unitIndex] = sourceUnits[unitIndex];
+    }
+  } else {
+    const materializedUnits = Array.from(sourceUnits);
+    for (let unitIndex = 0; unitIndex < materializedUnits.length; unitIndex += 1) {
+      unitList[unitIndex] = materializedUnits[unitIndex];
+    }
+  }
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -6889,10 +6903,17 @@ function advanceApplierAction(units, applierId, {
   // resolveAttack() runs this consumer once on its detached preview graph
   // before committing the real exchange, so malformed persisted timers fail
   // before live participant mutation as well.
-  for (const plan of plans) {
-    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      update.effect.turns = update.nextTurns;
+    }
   }
-  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    plan.unit.effects = plan.nextEffects;
+  }
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
@@ -6906,9 +6927,13 @@ function advanceApplierAction(units, applierId, {
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
     // unrelated teammate/enemy to share the private Aegis capability.
-    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
-      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-    })));
+    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+    for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
+      const link = aegisExpired[aegisIndex];
+      expired.push({
+        targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
+      });
+    }
   }
   return expired;
 }
