@@ -136,6 +136,89 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(secondRaw.partyArmorPenTurns, 1);
 }
 
+// A recipient Proxy can poison ambient Object/Reflect descriptor operations
+// after the first own-id inspection. The Party AP transaction must continue
+// using the trusted captured methods, perform real destination writes, and
+// verify the real descriptors rather than a caller-forged descriptor view.
+{
+  const firstRaw = makeUnit('applier');
+  const secondRaw = makeUnit('recipient');
+  const originals = {
+    getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+    defineProperty: Object.defineProperty,
+    hasOwnProperty: Object.prototype.hasOwnProperty,
+    isExtensible: Object.isExtensible,
+    is: Object.is,
+    entries: Object.entries,
+    keys: Object.keys,
+    arrayIsArray: Array.isArray,
+    numberIsFinite: Number.isFinite,
+    numberIsSafeInteger: Number.isSafeInteger,
+    reflectDefineProperty: Reflect.defineProperty,
+    reflectDeleteProperty: Reflect.deleteProperty
+  };
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const first = new Proxy(firstRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = function () {
+          throw new Error('poisoned Object.getOwnPropertyDescriptor');
+        };
+        Object.defineProperty = function () {
+          throw new Error('poisoned Object.defineProperty');
+        };
+        Object.prototype.hasOwnProperty = function () { return false; };
+        Object.isExtensible = function () { return false; };
+        Object.is = function () { return false; };
+        Object.entries = function () { throw new Error('poisoned Object.entries'); };
+        Object.keys = function () { throw new Error('poisoned Object.keys'); };
+        Array.isArray = function () { throw new Error('poisoned Array.isArray'); };
+        Number.isFinite = function () { throw new Error('poisoned Number.isFinite'); };
+        Number.isSafeInteger = function () { throw new Error('poisoned Number.isSafeInteger'); };
+        Reflect.defineProperty = function () { return false; };
+        Reflect.deleteProperty = function () { return false; };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    result = applyPartyGrant([first, secondRaw]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwnPropertyDescriptor;
+    Object.defineProperty = originals.defineProperty;
+    Object.prototype.hasOwnProperty = originals.hasOwnProperty;
+    Object.isExtensible = originals.isExtensible;
+    Object.is = originals.is;
+    Object.entries = originals.entries;
+    Object.keys = originals.keys;
+    Array.isArray = originals.arrayIsArray;
+    Number.isFinite = originals.numberIsFinite;
+    Number.isSafeInteger = originals.numberIsSafeInteger;
+    Reflect.defineProperty = originals.reflectDefineProperty;
+    Reflect.deleteProperty = originals.reflectDeleteProperty;
+  }
+
+  assert.equal(poisoned, true,
+    'the first recipient ID Proxy trap must poison ambient descriptor and comparison methods');
+  assert.equal(failure, null,
+    'captured descriptor methods must complete a valid Party AP grant despite shared prototype poisoning');
+  assert.deepEqual(result.targets, ['applier', 'recipient']);
+  for (const unit of [firstRaw, secondRaw]) {
+    assert.equal(unit.partyArmorPenBuff, 0.10);
+    assert.equal(unit.partyArmorPenTurns, 1);
+    assert.equal(unit.partyArmorPenApplierId, 'applier');
+    assert.equal(unit.armorPenBuff, 0.13);
+  }
+  assert.equal(firstRaw.partyArmorPenSkipNextOwnerEnd, true);
+  assert.equal(secondRaw.partyArmorPenSkipNextOwnerEnd, false);
+}
+
 // A Proxy may report success for a no-op write on a later recipient. The
 // entire recipient batch must be restored before returning a write failure.
 {
