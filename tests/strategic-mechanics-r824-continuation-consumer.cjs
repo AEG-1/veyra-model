@@ -1266,4 +1266,179 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     'an unavailable native action must not borrow the opposing attack target partition');
 }
 
+// A same-realm context Proxy can poison the shared built-ins from its
+// ownKeys/getOwnPropertyDescriptor trap. The public R824 consumer must fail
+// closed before candidate-provider/policy callbacks or per-world coverage can
+// observe a result computed under those replaced methods.
+{
+  let contextProviderCalls = 0;
+  let legalActionProviderCalls = 0;
+  let policyFactoryCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalDeleteProperty = Reflect.deleteProperty;
+  const protectedSlots = [
+    [Array.prototype, Symbol.iterator],
+    [Array.prototype, 'push'],
+    [Array.prototype, 'map'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'find'],
+    [Array.prototype, 'includes'],
+    [Array.prototype, 'some'],
+    [Array.prototype, 'every'],
+    [Map.prototype, 'get'],
+    [Map.prototype, 'set'],
+    [Map.prototype, 'has'],
+    [Set.prototype, 'add'],
+    [Set.prototype, 'has'],
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'getOwnPropertyDescriptors'],
+    [Object, 'create'],
+    [Object, 'defineProperty'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Reflect, 'ownKeys'],
+    [Number, 'isSafeInteger'],
+    [Number, 'isFinite']
+  ];
+  const originals = new Array(protectedSlots.length);
+  for (let index = 0; index < protectedSlots.length; index += 1) {
+    originals[index] = {
+      target: protectedSlots[index][0],
+      key: protectedSlots[index][1],
+      descriptor: originalGetOwnPropertyDescriptor(
+        protectedSlots[index][0], protectedSlots[index][1]
+      )
+    };
+  }
+  const installPoison = () => {
+    const throwPoison = function () {
+      throw new Error('poisoned same-realm intrinsic must not reach R824 evaluation');
+    };
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      if (row.key === Symbol.iterator || row.key === 'push' || row.key === 'map'
+          || row.key === 'filter' || row.key === 'find' || row.key === 'includes'
+          || row.key === 'some' || row.key === 'every'
+          || row.key === 'get' || row.key === 'set' || row.key === 'has'
+          || row.key === 'add' || row.key === 'getOwnPropertyDescriptor'
+          || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
+          || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
+          || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite') {
+        originalDefineProperty(row.target, row.key, {
+          configurable: true,
+          enumerable: row.descriptor?.enumerable ?? false,
+          writable: true,
+          value: throwPoison
+        });
+      }
+    }
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      get() { throwPoison(); },
+      set() { throwPoison(); }
+    });
+    poisonInstalled = true;
+  };
+  const restorePoison = () => {
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      if (row.descriptor) originalDefineProperty(row.target, row.key, row.descriptor);
+      else originalDeleteProperty(row.target, row.key);
+    }
+    originalDeleteProperty(Array.prototype, '0');
+  };
+  const context = {
+    worlds: [0, 1].map(stateIndex => ({
+      worldId: 'r824-intrinsic-guard-world-' + stateIndex,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/intrinsic-guard/' + stateIndex,
+      evidenceSha256: DIGEST(stateIndex === 0 ? 'a' : 'b'),
+      scenario: {
+        scenarioId: 'r824-intrinsic-guard-scenario-' + stateIndex,
+        sourceMatchId: 'r824-intrinsic-guard-match-' + stateIndex,
+        sourceMatchStartedAtMs: 100,
+        sourceMatchFinalAtMs: 3000,
+        scenarioStartedAtMs: 110,
+        randomSeed: 82490 + stateIndex,
+        initialActorId: actorId,
+        initiativeOrder: clericScenario.initiativeOrder.slice(),
+        initialStateCluster: 'r824-intrinsic-guard-cluster',
+        syntheticOnly: true,
+        initialState: structuredClone(clericScenario.initialState)
+      }
+    })),
+    opponentPolicies: [
+      {
+        id: 'r824-intrinsic-guard-low', version: '1', configSha256: DIGEST('c'),
+        createPolicy() { policyFactoryCalls += 1; return lowTargetPolicy.createPolicy(); }
+      },
+      {
+        id: 'r824-intrinsic-guard-high', version: '1', configSha256: DIGEST('d'),
+        createPolicy() { policyFactoryCalls += 1; return highTargetPolicy.createPolicy(); }
+      }
+    ],
+    legalActionsProvider() {
+      legalActionProviderCalls += 1;
+      return createClericHealProvider(false)({ state: clericScenario.initialState });
+    },
+    legalActionProviderIdentity: {
+      id: 'r824-intrinsic-guard-provider', version: '1', configSha256: DIGEST('e')
+    },
+    beliefProviderIdentity: {
+      id: 'r824-intrinsic-guard-beliefs', version: '1',
+      configSha256: DIGEST('f'), sourceSha256: DIGEST('9')
+    },
+    worldInventory: { complete: false },
+    decisionCursor: { turnNo: 7, actionIndex: 0, eventOrder: 0 },
+    rolloutOptions: {
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 1024
+    }
+  };
+  const hostileContext = new Proxy(context, {
+    ownKeys(target) {
+      installPoison();
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet: clericHypothesisSet,
+      actorId,
+      baselineLegalActions: clericBaselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return hostileContext;
+      }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    restorePoison();
+  }
+  assert.equal(poisonInstalled, true,
+    'the public mechanics-world context ownKeys trap must install poisoned intrinsics');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the R824 continuation consumer must reject a context whose descriptor trap changed shared intrinsics');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0,
+    'no legal-action candidate provider may run after a hostile context snapshot');
+  assert.equal(policyFactoryCalls, 0,
+    'no opponent policy factory may run after a hostile context snapshot');
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact original intrinsic descriptor must be restored for ' + String(row.key));
+  }
+  assert.equal(originalGetOwnPropertyDescriptor(Array.prototype, '0'), undefined,
+    'the inherited numeric Array setter must be removed exactly');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
