@@ -2193,10 +2193,47 @@ async function runGameClientEngineTurn({
           const executionKey = candidateRow?.executionKey;
           const worldAction = typeof executionKey === 'string'
             ? worldCandidateActionsByExecution.get(executionKey) : null;
-          if (!candidateRow || candidateRow.status !== 'ranked' || !worldAction
-              || candidateRow.contractStable !== true
-              || candidateRow.availability?.presentWorldCount !== rankedAnalysis.worldCount) {
-            throw new TypeError('live hypothesis recommendation did not resolve to one stable candidate present in every mechanics world');
+          const selectedConditionalAvailability = recommendation.conditionalAvailability || null;
+          const isConditionalWorldSubsetRecommendation = Boolean(
+            selectedConditionalAvailability
+            && ['conditional_live_candidate_world_subset', 'conditional_candidate_with_unmodeled_mechanics']
+              .includes(recommendation.status)
+          );
+          const sameIndexes = (left, right) => Array.isArray(left) && Array.isArray(right)
+            && left.length === right.length
+            && left.every((value, index) => value === right[index]);
+          const conditionalScore = recommendation.conditionalMinimumScore
+            ?? recommendation.conditionalModeledScore;
+          const conditionalCandidateValid = isConditionalWorldSubsetRecommendation
+            && candidateRow?.status === 'conditionally_available_or_unscored'
+            && candidateRow.conditionalRankingEligible === true
+            && candidateRow.uniquelyBestInEveryAvailableWorld === true
+            && candidateRow.absentWorldsHaveNoAlternatives === true
+            && candidateRow.contractStable === true
+            && Number.isSafeInteger(candidateRow.worldCount)
+            && candidateRow.worldCount === candidateRow.availability?.presentWorldCount
+            && candidateRow.availability?.presentWorldCount > 0
+            && candidateRow.availability.presentWorldCount < rankedAnalysis.worldCount
+            && candidateRow.availability.totalWorldCount === rankedAnalysis.worldCount
+            && candidateRow.conditionalMinimumScore === conditionalScore
+            && selectedConditionalAvailability.scope
+              === 'only_worlds_where_native_provider_returned_candidate'
+            && selectedConditionalAvailability.presentWorldCount
+              === candidateRow.availability.presentWorldCount
+            && selectedConditionalAvailability.totalWorldCount
+              === candidateRow.availability.totalWorldCount
+            && selectedConditionalAvailability.uniquelyBestInEveryAvailableWorld === true
+            && selectedConditionalAvailability.absentWorldsHaveNoAlternatives === true
+            && sameIndexes(selectedConditionalAvailability.presentWorldIndexes,
+              candidateRow.availability.presentWorldIndexes)
+            && sameIndexes(selectedConditionalAvailability.absentWorldIndexes,
+              candidateRow.availability.absentWorldIndexes)
+            && Number.isFinite(conditionalScore);
+          const universalCandidateValid = candidateRow?.status === 'ranked'
+            && candidateRow.contractStable === true
+            && candidateRow.availability?.presentWorldCount === rankedAnalysis.worldCount;
+          if (!candidateRow || (!universalCandidateValid && !conditionalCandidateValid) || !worldAction) {
+            throw new TypeError('live hypothesis recommendation did not resolve to a stable Native candidate with either universal availability or the exact guarded conditional-availability receipt');
           }
           const baselineAction = legalActions.find(action =>
             LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
@@ -2217,13 +2254,17 @@ async function runGameClientEngineTurn({
           decision = {
             ...decision,
             chosenAction: chosen,
-            chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
-              ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
+            chosenScore: isConditionalWorldSubsetRecommendation
+              ? conditionalScore
+              : recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+                ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
             selectionStatus: 'selected_hypothesis_world_union_candidate',
             selectionBlockers: [],
-            chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
-              ? 'live_hypothesis_conditional_world_union_min_score'
-              : 'live_hypothesis_world_union_robust_min_score',
+            chosenDecisionBasis: isConditionalWorldSubsetRecommendation
+              ? 'live_hypothesis_conditional_world_subset_min_score'
+              : recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+                ? 'live_hypothesis_conditional_world_union_min_score'
+                : 'live_hypothesis_world_union_robust_min_score',
             chosenCandidateAvailability: candidateRow.availability,
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
