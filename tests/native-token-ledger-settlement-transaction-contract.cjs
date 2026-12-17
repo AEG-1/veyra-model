@@ -1050,6 +1050,39 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 
 
  
+// A revoked roster Proxy throws from Array.isArray before the combatant
+// snapshot can inspect its dense own-data shape. Normalize that failure at the
+// Native transition boundary before any resolver or transaction can execute.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const revoked = Proxy.revocable(roster, {});
+  revoked.revoke();
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(revoked.proxy, action(), {
+      rng: new RandomStream(761),
+      eventKey: 'native-token-revoked-roster-proxy'
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID');
+  assert.equal(failure?.field, 'roster');
+  assert.equal(failure?.reason, 'reflection_failure');
+  assert.ok(failure?.cause instanceof TypeError,
+    'the revoked-roster reflection failure remains available as a cause');
+  assert.equal(resolverCalls, 0,
+    'a revoked roster Proxy must never reach the action resolver');
+  assert.deepEqual(roster, before,
+    'a revoked roster Proxy must not mutate tokens, resources, HP or roster state');
+}
+
 // A revoked top-level action Proxy throws from Array.isArray before ownKeys
 // or property descriptors can be inspected. The Native boundary must normalize
 // that reflection failure and leave the resolver and transaction state untouched.
