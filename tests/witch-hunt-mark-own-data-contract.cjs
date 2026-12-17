@@ -585,6 +585,7 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   const owner = makeOwner();
   const first = makeTarget('witch-mark-slot-valid-first', { witchMarks: 2 });
   const second = makeTarget('witch-mark-slot-inherited-getter', { witchMarks: 9 });
+  delete second.slotVacant;
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(second));
   Object.defineProperty(prototype, 'slotVacant', {
