@@ -218,7 +218,8 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       descriptor: canonical?.descriptor || null,
       nextValue
     });
-    for (const entry of captured) {
+    for (let entryIndex = 0; entryIndex < captured.length; entryIndex += 1) {
+      const entry = captured[entryIndex];
       if (entry.key !== canonicalKey) {
         operations.push({ key: entry.key, descriptor: entry.descriptor, nextValue });
       }
@@ -229,7 +230,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
 
   // Validate every destination before the first write. A non-writable alias
   // discovered late must not leave the canonical resource partially updated.
-  for (const { key, descriptor, nextValue } of operations) {
+  for (let operationIndex = 0; operationIndex < operations.length; operationIndex += 1) {
+    const operation = operations[operationIndex];
+    const key = operation.key;
+    const descriptor = operation.descriptor;
+    const nextValue = operation.nextValue;
     if (descriptor && !descriptor.configurable && !descriptor.writable
         && !Object.is(descriptor.value, nextValue)) {
       throw new TypeError(`Combatant ${key} resource field is not writable`);
@@ -246,7 +251,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       throw new TypeError('Combatant resource fields cannot be created on a non-extensible record');
     }
   }
-  for (const { key, descriptor, nextValue } of operations) {
+  for (let operationIndex = 0; operationIndex < operations.length; operationIndex += 1) {
+    const operation = operations[operationIndex];
+    const key = operation.key;
+    const descriptor = operation.descriptor;
+    const nextValue = operation.nextValue;
     Object.defineProperty(unit, key, descriptor
       ? { ...descriptor, value: nextValue }
       : { value: nextValue, writable: true, enumerable: true, configurable: true });
