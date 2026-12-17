@@ -336,11 +336,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
       present = false;
     }
 
-    const validMechanicState = observedState === 'number_zero' || observedState === 'number_positive'
+    const validRuntimeState = observedState === 'number_zero' || observedState === 'number_positive'
       || observedState === 'boolean_true' || observedState === 'boolean_false'
       || (field === 'tauntSource'
         && (observedState === 'null' || observedState === 'nonempty_string'));
-    if (present && validMechanicState) {
+    if (present && validRuntimeState) {
       Object.defineProperty(safeUnit, field, {
         configurable: true, enumerable: true, writable: true, value
       });
