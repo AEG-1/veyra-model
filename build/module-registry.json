@@ -424,8 +424,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 173333,
-      "sha256": "f10d2839f27b81903b1d97b60aa871ea9e70180d40b49038c763a6ca75b4aa48"
+      "bytes": 174722,
+      "sha256": "c56c3cfb7417601072a227d4cb68b969c321900f37a6dcdc290b54543353edb2"
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
@@ -557,8 +557,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 68801,
-      "sha256": "0c2b06f49b2e533e2c45c60477213c1c918fce2d949a56d19b109803f3b07b6c"
+      "bytes": 81236,
+      "sha256": "6d78c73163e97861b73f17f29ac8635abbd5117e836701f76c60f5d0969c73ec"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",
