@@ -18,14 +18,22 @@ const POLICY_SEED = 38401;
 const BASELINE_VERSION = 'r376-poison-synergy-control-v1';
 const DIGEST = value => String(value).repeat(64);
 
-function makeInput(skillName, targetRows, actorClass = 'Assassin', actorCritChance = 0.25, actorEffects = []) {
+function makeInput(
+  skillName,
+  targetRows,
+  actorClass = 'Assassin',
+  actorCritChance = 0.25,
+  actorEffects = [],
+  actorHp = 1000,
+  actorMaxHP = 1000
+) {
   const roster = [{
     id: OWNER_ID,
     side: 'ally',
     class: actorClass,
     position: 1,
-    hp: 1000,
-    maxHP: 1000,
+    hp: actorHp,
+    maxHP: actorMaxHP,
     alive: true,
     tokens: 100,
     tokensMax: 100,
@@ -221,10 +229,32 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
 // has no dedicated poisoned-target rider field, so this is covered separately
 // from the catalog-rider families above.
 {
-  const input = makeInput('Final Sentence', targetRows, 'Inquisitor');
+  const fullHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+    0.25, [], 1000, 1000);
+  const woundedInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+    0.25, [], 500, 1000);
   const policy = makeR384Policy('Final Sentence', 'Inquisitor').policy;
-  assertSelectedLegalTarget(policy, input, 'candidate:1',
-    'R384 must prefer a known-poisoned target for Final Sentence because its Engine lifesteal rate doubles');
+  assertSelectedLegalTarget(policy, fullHealthInput, 'candidate:0',
+    'a full-health Final Sentence actor has no marginal lifesteal headroom and must retain baseline target choice');
+  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
+    woundedInput, 'candidate:1',
+    'a wounded Final Sentence actor must prefer the known-poisoned target because its Engine lifesteal rate doubles');
+
+  const missingHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+    0.25, [], 500, 1000);
+  const missingActor = missingHealthInput.observation.units.find(unit => unit.side === 'self');
+  delete missingActor.public.maxHP;
+  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
+    missingHealthInput, 'candidate:0',
+    'missing actor maxHP must not be treated as lifesteal headroom');
+
+  const malformedHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+    0.25, [], 500, 1000);
+  const malformedActor = malformedHealthInput.observation.units.find(unit => unit.side === 'self');
+  malformedActor.public.hp = '500';
+  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
+    malformedHealthInput, 'candidate:0',
+    'malformed actor hp must not be treated as lifesteal headroom');
 
   function resolveFinalSentence(poisoned, seed) {
     const attacker = api.effects.makeCombatant({
