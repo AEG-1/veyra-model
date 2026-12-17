@@ -1728,12 +1728,11 @@ const judgmentSealCompetingStatusEvidence = {
     { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
   ],
   effectObservations: [{
-    matchId: 7001,
+    ...poisonObservation,
     logId: 43,
-    source: 'pvp_battle_state.php',
-    kind: 'status',
-    effect: 'Judgment Seal',
-    temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    effect: 'Judgment Seal'
   }]
 };
 const competingSealStatus = buildLiveMechanicsHypothesisSet({
