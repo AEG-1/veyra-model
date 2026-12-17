@@ -402,12 +402,25 @@ function projectEffects(effects) {
 // field was not projected by the accepted R244 adapter. In that case the
 // runtime's initialized zero must not be promoted into a known actor feature.
 // Simulator-owned worlds omit this ledger and retain their fully modeled value.
-const PARTY_ARMOR_PEN_SOURCE_MARKERS = Object.freeze({
-  partyArmorPenTurns: Object.freeze(['number_zero', 'number_positive']),
-  partyArmorPenBuff: Object.freeze(['number_zero', 'number_positive']),
-  partyArmorPenApplierId: Object.freeze(['null', 'nonempty_string']),
-  partyArmorPenSkipNextOwnerEnd: Object.freeze(['boolean_false', 'boolean_true'])
-});
+const PARTY_ARMOR_PEN_SOURCE_MARKER_FIELDS = Object.freeze([
+  'partyArmorPenTurns',
+  'partyArmorPenBuff',
+  'partyArmorPenApplierId',
+  'partyArmorPenSkipNextOwnerEnd'
+]);
+
+function isPartyArmorPenSourceMarker(field, value) {
+  if (field === 'partyArmorPenTurns' || field === 'partyArmorPenBuff') {
+    return value === 'number_zero' || value === 'number_positive';
+  }
+  if (field === 'partyArmorPenApplierId') {
+    return value === 'null' || value === 'nonempty_string';
+  }
+  if (field === 'partyArmorPenSkipNextOwnerEnd') {
+    return value === 'boolean_false' || value === 'boolean_true';
+  }
+  return false;
+}
 
 function hasCompletePartyArmorPenSourceState(unit) {
   const originalSourceStatus = ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(unit);
@@ -424,7 +437,7 @@ function hasCompletePartyArmorPenSourceState(unit) {
       || !isRecord(sourceDescriptor.value)) return false;
 
   const sourceStates = sourceDescriptor.value;
-  const markerFields = Object.keys(PARTY_ARMOR_PEN_SOURCE_MARKERS);
+  const markerFields = PARTY_ARMOR_PEN_SOURCE_MARKER_FIELDS;
   for (let markerIndex = 0; markerIndex < markerFields.length; markerIndex += 1) {
     const field = markerFields[markerIndex];
     let fieldDescriptor;
@@ -435,7 +448,7 @@ function hasCompletePartyArmorPenSourceState(unit) {
     }
     if (!fieldDescriptor || !fieldDescriptor.enumerable
         || !Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
-        || !PARTY_ARMOR_PEN_SOURCE_MARKERS[field].includes(fieldDescriptor.value)) {
+        || !isPartyArmorPenSourceMarker(field, fieldDescriptor.value)) {
       return false;
     }
   }
