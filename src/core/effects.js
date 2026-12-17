@@ -8,6 +8,19 @@
 const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
+const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
+function effectsWriteArrayIndex(array, index, value) {
+  EFFECTS_OBJECT_DEFINE_PROPERTY(array, String(index), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return value;
+}
+
+function effectsAppendArrayValue(array, value) {
+  effectsWriteArrayIndex(array, array.length, value);
+  return array;
+}
 
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (operation === 'Poison') {
@@ -706,7 +719,7 @@ function cloneAegisProtectionLinks(ledger) {
     };
     const sourceDescriptor = Object.getOwnPropertyDescriptor(link, 'source');
     if (sourceDescriptor) clone.source = sourceDescriptor.value;
-    clones.push(clone);
+    effectsAppendArrayValue(clones, clone);
   }
   return clones;
 }
@@ -1112,7 +1125,7 @@ function advanceAegisProtectionAction(units, protectorId) {
   if (EFFECTS_ARRAY_IS_ARRAY(units)) {
     unitList = [];
     for (let index = 0; index < units.length; index += 1) {
-      unitList[index] = units[index];
+      effectsWriteArrayIndex(unitList, index, units[index]);
     }
   } else {
     unitList = EFFECTS_ARRAY_FROM(units || []);
@@ -1165,14 +1178,18 @@ function advanceAegisProtectionAction(units, protectorId) {
             && (typeof recipientIdDescriptor.value === 'string'
               || typeof recipientIdDescriptor.value === 'number')
             ? String(recipientIdDescriptor.value) : null;
-          expired.push({ recipientId, protectorId: protectorKey, source: 'Aegis Intervention' });
+          effectsAppendArrayValue(expired, { recipientId, protectorId: protectorKey, source: 'Aegis Intervention' });
         }
       } else if (link.actionsRemaining === 0) {
         changed = true;
       }
     }
-    const retained = links.filter(link => link.actionsRemaining > 0);
-    if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
+    const retained = [];
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
+      if (link.actionsRemaining > 0) effectsAppendArrayValue(retained, link);
+    }
+    if (changed) effectsAppendArrayValue(pendingWrites, prepareAegisProtectionStateWrite(recipient, retained));
   }
   for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
     pendingWrites[writeIndex].validate();
