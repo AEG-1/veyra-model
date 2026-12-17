@@ -588,19 +588,23 @@ function explicitRequestLogCursor(value) {
   return Number(value);
 }
 
-const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = new Set([
+const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUS_VALUES = Object.freeze([
   'outcome_unknown_requires_fresh_state',
   'already_accepted_this_turn',
   'server_rejected_this_turn',
   'reconciliation_blocked'
 ]);
-const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = new Set([
-  ...AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES,
-  'accepted',
-  'ambiguous',
-  'rejected',
-  'already_pending'
-]);
+const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = setFromIndexedValues(
+  AUTO_PLAYER_LEDGER_RECONCILIATION_STATUS_VALUES
+);
+const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = setFromIndexedValues(
+  concatIndexedArrays(AUTO_PLAYER_LEDGER_RECONCILIATION_STATUS_VALUES, [
+    'accepted',
+    'ambiguous',
+    'rejected',
+    'already_pending'
+  ])
+);
 
 function resolveGameClientAutoPlayerCursor({
   requestedSinceLogId,
