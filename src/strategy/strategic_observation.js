@@ -384,7 +384,11 @@ function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_
   if (ACTOR_OBSERVATION_ARRAY_IS_ARRAY(value)) return 'nonempty_array';
   if (typeof value === 'object') return 'nonempty_object';
   return 'malformed_type';
-}function actorObservableSourceStateDescriptors(unitDescriptors) {
+}// Retain source-ledger origin separately from synthesized mechanic annotations.
+// This identity metadata is private to the projection and never enters the model input.
+const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
+
+function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
   if (!descriptor || !actorObservationHasOwn(descriptor, 'value')) {
     return { status: descriptor ? 'accessor' : 'absent', fields: ACTOR_OBSERVATION_OBJECT_CREATE(null) };
