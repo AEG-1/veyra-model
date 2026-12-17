@@ -22,6 +22,8 @@ const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const EFFECTS_ERROR_CONSTRUCTOR = Error;
 const EFFECTS_TYPE_ERROR_CONSTRUCTOR = TypeError;
+const EFFECTS_STRING_CONSTRUCTOR = String;
+const EFFECTS_STRING_TRIM = String.prototype.trim;
 const EFFECTS_OBJECT_IS = Object.is;
 const EFFECTS_REFLECT_SET = Reflect.set;
 const EFFECTS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
@@ -1160,7 +1162,7 @@ function validateAegisProtectionState(recipient) {
 
   const seen = new EFFECTS_SET_CONSTRUCTOR();
   for (let index = 0; index < ledger.length; index += 1) {
-    const slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, String(index));
+    const slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, EFFECTS_STRING_CONSTRUCTOR(index));
     if (!slotDescriptor || !effectsHasOwnProperty(slotDescriptor, 'value')) {
       throw aegisProtectionStateError(recipient, index,
         'aegisProtections[' + index + '] must be an own data element');
@@ -1173,7 +1175,8 @@ function validateAegisProtectionState(recipient) {
     const protectorValue = readOwnAegisLinkField(link, 'protectorId', index);
     const actionsRemaining = readOwnAegisLinkField(link, 'actionsRemaining', index);
     const sacredOathExtended = readOwnAegisLinkField(link, 'sacredOathExtended', index);
-    if (!((typeof protectorValue === 'string' && protectorValue.trim() !== '')
+    if (!((typeof protectorValue === 'string'
+          && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, protectorValue, []).length > 0)
         || (typeof protectorValue === 'number' && EFFECTS_NUMBER_IS_FINITE(protectorValue))
         || typeof protectorValue === 'bigint')) {
       throw aegisProtectionStateError(recipient, index,
@@ -1195,7 +1198,7 @@ function validateAegisProtectionState(recipient) {
       throw aegisProtectionStateError(recipient, index,
         'aegisProtections[' + index + '].source must not be inherited');
     }
-    const protectorId = String(protectorValue);
+    const protectorId = EFFECTS_STRING_CONSTRUCTOR(protectorValue);
     if (effectsSetHas(seen, protectorId)) {
       const error = new Error('duplicate Aegis link from protector ' + protectorId);
       error.code = 'STRATEGY_AEGIS_STATE_DUPLICATE_LINK';
@@ -1237,6 +1240,10 @@ function createEngineOwnedAegisProtectionLedger(ledger) {
   EFFECTS_OBJECT_FREEZE(owned);
   effectsWeakSetAdd(ENGINE_OWNED_AEGIS_LEDGERS, owned);
   return owned;
+}
+
+function isEngineOwnedAegisProtectionLedger(ledger) {
+  return effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger);
 }
 
 function aegisProtectionLinksMatch(left, right) {
@@ -7981,7 +7988,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
