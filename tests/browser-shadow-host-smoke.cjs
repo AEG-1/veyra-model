@@ -177,6 +177,7 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
   requestUrl.searchParams.set('match_id', '7001');
   requestUrl.searchParams.set('since_log_id', '12');
   requestUrl.searchParams.set('fresh', '1');
+  const stateRequestHref = requestUrl.href;
 
   // Build a context whose required match identity is inherited. The host
   // must reject it using its captured descriptor/prototype operations.
@@ -278,7 +279,7 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
         };
       }
     });
-    response = await guardedFetch(requestUrl.href, { method: 'GET' });
+    response = await guardedFetch(stateRequestHref, { method: 'GET' });
 
     const noOpEngineApi = {
       createGameClientActionTransport() { throw new Error('inherited context must reject before transport construction'); },
@@ -314,7 +315,7 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
   assert.equal(response?.ok, true);
   assert.equal(fetchCalls, 1,
     'captured URL and query operations preserve one valid same-origin GET');
-  assert.equal(fetchUrl, requestUrl.href);
+  assert.equal(fetchUrl, stateRequestHref);
   assert.equal(fetchMethod, 'GET');
   assert.equal(hostStartResult, false,
     'captured descriptor/prototype operations reject inherited match identity without throwing');
