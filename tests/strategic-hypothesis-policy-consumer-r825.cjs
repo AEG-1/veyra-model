@@ -1821,6 +1821,25 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.deepEqual(decision.selectionBlockers[0].unresolvedInputs, [
     'enemy.attackCore', 'enemy.currentDamageReduction'
   ]);
+
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: {
+      combatants: [
+        materialUnit('actor', 'ally'),
+        materialUnit('enemy', 'enemy')
+      ]
+    },
+    actorId: 'actor',
+    legalActions: [{
+      actorId: 'actor',
+      skill: 'Slash',
+      targetId: 'enemy',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'TEST_DUPLICATE_MECHANICS_INPUTS',
+      outcomeUnresolvedInputs: ['enemy.attackCore', 'enemy.attackCore'],
+      outcomeEvidence: 'Duplicate unresolved input identity must be rejected.'
+    }]
+  }), /complete unresolved-outcome reason, input list and evidence/);
 }
 
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
