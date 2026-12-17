@@ -20,7 +20,8 @@ const roster = [
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
     resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
     chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
-    attackCore: 17,
+    attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
     username: secretValues[0], futureModelInput: secretValues[1],
     staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
   },
@@ -29,7 +30,8 @@ const roster = [
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
     resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0,
     chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
-    attackCore: 9999,
+    attackCore: 9999, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
     username: secretValues[0], futureModelInput: secretValues[1],
     hiddenSkillInventory: [secretValues[5]], privateProfile: { secret: secretValues[0] }
   }
