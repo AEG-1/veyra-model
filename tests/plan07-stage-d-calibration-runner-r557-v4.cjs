@@ -358,8 +358,8 @@ assert.throws(() => RootSource.validateR557V4SelectionReceipt(badSelectionDigest
   error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
   'selection receipt integrity is independently validated before it can be authorized');
 assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', badSelectionDigest),
-  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
-  'a tampered selection receipt must fail its digest check before the calibration authorization gate');
+  error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+  'a tampered receipt cannot bypass the source-issued calibration authorization capability');
 const crossPartitionSelection = {
   ...selectionReceipt,
   calibrationPartitionAccessed: true
