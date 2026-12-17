@@ -1743,7 +1743,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   });
 
   let topLevelGetterCalls = 0;
-  const topLevelAccessorProvider = make(envelope => {
+  assert.throws(() => make(envelope => {
     const ledger = envelope.tokenTransition;
     delete envelope.tokenTransition;
     Object.defineProperty(envelope, 'tokenTransition', {
@@ -1755,14 +1755,12 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       }
     });
     return envelope;
-  });
-  assert.throws(() => topLevelAccessorProvider(fixture.roster, fixture.actorId),
-    error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  }), error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
   assert.equal(topLevelGetterCalls, 0,
     'top-level tokenTransition getter must be rejected by descriptor inspection without execution');
 
   let nestedGetterCalls = 0;
-  const nestedAccessorProvider = make(envelope => {
+  assert.throws(() => make(envelope => {
     Object.defineProperty(envelope.tokenTransition, 'cost', {
       enumerable: true,
       configurable: true,
@@ -1772,14 +1770,12 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       }
     });
     return envelope;
-  });
-  assert.throws(() => nestedAccessorProvider(fixture.roster, fixture.actorId),
-    error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  }), error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
   assert.equal(nestedGetterCalls, 0,
     'nested tokenTransition field getter must be rejected without execution');
 
   let proxyGetCalls = 0;
-  const proxyLedgerProvider = make(envelope => {
+  const accepted = make(envelope => {
     const ledger = envelope.tokenTransition;
     envelope.tokenTransition = new Proxy(ledger, {
       get(target, key, receiver) {
@@ -1789,7 +1785,6 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     });
     return envelope;
   });
-  const accepted = proxyLedgerProvider(fixture.roster, fixture.actorId);
   assert.equal(proxyGetCalls, 0,
     'the ledger descriptor snapshot must not use ordinary Proxy [[Get]] property access');
   assert.equal(accepted.length, 1);
