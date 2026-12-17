@@ -10,8 +10,9 @@ const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } =
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
-  'resourceMax', 'damageDealt', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
-  'burnTurns', 'stunTurns', 'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
+  'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
+  'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
 ]);
 
 const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
