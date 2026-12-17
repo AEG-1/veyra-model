@@ -411,6 +411,7 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, 
   assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'throwing Stun ownKeys trap');
   assert.equal(getterCalls, 0,
     'bounded descriptor fallback must not invoke the Stun accessor');
+}
 {
   const fixture = makeStunPreflightFixture('stun-proxy-uncloneable');
   const targetProxy = new Proxy(fixture.target, {});
