@@ -562,6 +562,39 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
 }
 
+// An inherited vacancy marker must be found by a bounded descriptor walk,
+// not the Proxy [[HasProperty]] trap, which can conceal inherited state.
+{
+  const target = makeTarget('poison-inherited-vacancy-has-trap', {
+    poisonTurns: 0, poisoned: false
+  });
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(target, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    has(inner, field) {
+      if (field === 'slotVacant') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, field);
+    }
+  });
+  let failure;
+  try { api.effects.addPoison(proxy, 1); } catch (error) { failure = error; }
+  assert.equal(failure?.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'inherited_property',
+    'an inherited slotVacant marker must reject Poison even when Proxy [[HasProperty]] lies');
+  assert.equal(hasCalls, 0,
+    'Poison vacancy validation must traverse own descriptors instead of dispatching Proxy [[HasProperty]]');
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.poisoned, false);
+}
+
 // Descriptor traps execute before Poison failures are constructed. Replacing
 // page-global constructors from that trap must not replace Engine diagnostics.
 {
