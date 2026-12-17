@@ -311,9 +311,9 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
   // the actual prototype chain through descriptors instead. Only own values
   // are ever materialized; any inherited field the adapter may consume makes
   // the whole log graph invalid, regardless of the prototype's realm.
-  const inheritedFields = new Set(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+  const inheritedFields = setFromIndexedValues(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
     !Object.prototype.hasOwnProperty.call(descriptors, field)));
-  const prototypeSeen = new Set([value]);
+  const prototypeSeen = setFromIndexedValues([value]);
   let prototypeDepth = 0;
   while (prototype !== null) {
     if (prototypeSeen.has(prototype) || prototypeDepth >= 128) {
@@ -684,7 +684,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     prototype = null;
   }
 
-  const seen = new Set([rawUnit]);
+  const seen = setFromIndexedValues([rawUnit]);
   let depth = 0;
   while (!prototypeFailure && prototype !== null) {
     if (seen.has(prototype) || depth >= 128) {
@@ -1055,7 +1055,7 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
     expected += 1;
   }
   const inRangeIds = logIds.filter(id => id > since && id <= lastLogId);
-  const observedInRange = new Set(inRangeIds).size;
+  const observedInRange = setFromIndexedValues(inRangeIds).size;
   const contiguous = missingLogIds.length === 0 && observedInRange === expectedLogCount;
   return {
     assessed: true,
