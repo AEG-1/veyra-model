@@ -2662,6 +2662,9 @@ function createCandidateContinuationReceipt({
       continuationState, decisionPoint.actorId, supplied
     );
   } catch (error) {
+    // A caller-intrinsic integrity failure invalidates the whole consumer
+    // invocation; it is not an ordinary missing continuation candidate set.
+    if (error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw error;
     return {
       receipt: null,
       unavailableReason: 'CONTINUATION_LEGAL_ACTIONS_UNAVAILABLE:'
