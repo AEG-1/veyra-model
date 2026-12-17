@@ -780,7 +780,7 @@ function snapshotAttackModifiers(modifiers) {
 }
 
 const ATTACKER_PROBE_FIELDS = Object.freeze([
-  'id', 'side', 'alive', 'slotVacant', 'chaosMarks',
+  'id', 'side', 'alive', 'slotVacant', 'chaosMarks', 'armorPenBuff',
   'class', 'advanced_class_name', 'advancedClassName', 'role',
   'advanced_resource_name', 'advancedResourceName',
   'resource', 'advancedResource', 'advanced_resource',
@@ -989,6 +989,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
+  if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
+    attackCombatantSnapshotFailure('armorPenBuff', 'invalid_value', attackerProbe.id);
+  }
   procConfig = snapshotStatusProcConfig(procConfig);
   const inspectStunCounter = unit => {
     let descriptor;
@@ -1593,7 +1597,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     skillName: sk.name,
     backStabBase: attackerRead.backStabPenetration || 0,
     poisoned: isPoisonActive(defender),
-    armorPenBuff: (attackerRead.armorPenBuff || 0) + (attackModifiers.armorPenBuff || 0)
+    armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attackerRead, 'armor_penetration')
   });
   const defenderPetRaw = (defender.petDefenseRaw != null
