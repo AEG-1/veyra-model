@@ -755,8 +755,14 @@ const pullRequestJob = selectionWorkflow.slice(pullRequestJobStart, executeJobSt
 const executeJob = selectionWorkflow.slice(executeJobStart);
 
 assert.match(selectionWorkflow,
-  /concurrency:\s*\n\s+group:\s*veyra-r557-v4-model-selection-once\s*\n\s+cancel-in-progress:\s*false/,
-  'only one global selection attempt may execute at a time');
+  /concurrency:\s*\n\s+group:\s*\$\{\{[^}]*github\.event_name\s*==\s*'pull_request'[^}]*github\.event\.pull_request\.number[^}]*veyra-r557-v4-model-selection-once\s*\}\}\s*\n\s+cancel-in-progress:\s*false/,
+  'read-only PR checks are isolated per PR while trusted model selection retains one global one-shot group');
+assert.match(selectionWorkflow,
+  /format\('veyra-r557-v4-model-selection-pr-\{0\}',\s*github\.event\.pull_request\.number\)/,
+  'parallel PR validation uses the PR number and cannot cancel a different PR validation run');
+assert.match(selectionWorkflow,
+  /\|\|\s*'veyra-r557-v4-model-selection-once'/,
+  'non-PR execution keeps the single globally serialized one-shot key');
 assert.match(selectionWorkflow,
   /workflow_run:\s*\n\s+workflows:\s*\[\s*"VEYRA preregistered model training and evaluation"\s*\]\s*\n\s+types:\s*\[completed\]\s*\n\s+branches:\s*\[main\]/,
   'automatic execution must be driven only by a completed main training workflow');
