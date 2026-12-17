@@ -409,12 +409,16 @@ function normalizeUnit(unit, index) {
     value => typeof value === 'boolean');
   const burnActionPending = readOptionalOwnRuntimeState(unit, 'burnActionPending',
     value => typeof value === 'boolean');
-  if (burnTurnsState.known && burnDamagePenaltyActive.known && burnActionPending.known) {
-    const validPendingBurnTuple = (burnTurns === 0 && burnDamagePenaltyActive.value === false)
-      || (burnTurns === 1 && burnDamagePenaltyActive.value === true);
-    if ((burnTurns === 0 && burnDamagePenaltyActive.value === true)
-        || (burnActionPending.value === true && !validPendingBurnTuple)) {
-      runtimeStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+  if (burnTurnsState.known && burnDamagePenaltyActive.known) {
+    if (burnTurns === 0 && burnDamagePenaltyActive.value === true) {
+      runtimeStateFailure('burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+    }
+    if (burnActionPending.known) {
+      const validPendingBurnTuple = (burnTurns === 0 && burnDamagePenaltyActive.value === false)
+        || (burnTurns === 1 && burnDamagePenaltyActive.value === true);
+      if (burnActionPending.value === true && !validPendingBurnTuple) {
+        runtimeStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+      }
     }
   }
   const tauntTurnsRemaining = readOptionalOwnRuntimeState(unit, 'tauntTurnsRemaining',
