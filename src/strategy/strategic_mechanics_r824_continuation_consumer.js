@@ -261,6 +261,27 @@ function invokeR824CallerCallback(callback, receiver, args) {
   return result;
 }
 
+function r824ArrayWrite(array, index, value) {
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(array, `${index}`, {
+    value, enumerable: true, configurable: true, writable: true
+  });
+}
+function r824ArrayCopy(values, mapValue = null) {
+  if (!Array.isArray(values)) return [];
+  const output = new R824_CAPTURED_ARRAY(values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    r824ArrayWrite(output, index, mapValue ? mapValue(values[index], index) : values[index]);
+  }
+  return output;
+}
+function r824ArrayContains(values, expected) {
+  if (!Array.isArray(values)) return false;
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === expected) return true;
+  }
+  return false;
+}
+
 function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   assertR824CallerIntrinsicsIntact();
   if (!value || typeof value !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(value)) {
@@ -361,13 +382,16 @@ function denseArray(value, label, minimumLength = 0) {
 
 function identityRecord(value, label, fields) {
   const identity = ownDataRecord(value, label, new Set(fields), fields);
-  for (const field of fields) {
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
     if (typeof identity[field] !== 'string' || !identity[field].trim()) {
       throw new R824_CAPTURED_TYPE_ERROR(label + '.' + field + ' must be a nonempty string');
     }
   }
-  for (const field of fields.filter(name => name.toLowerCase().includes('sha256'))) {
-    if (!/^[a-f0-9]{64}$/i.test(identity[field])) {
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field.toLowerCase().indexOf('sha256') >= 0
+        && !/^[a-f0-9]{64}$/i.test(identity[field])) {
       throw new R824_CAPTURED_TYPE_ERROR(label + '.' + field + ' must be a SHA-256 digest');
     }
   }
@@ -400,7 +424,7 @@ function normalizeDecisionPointIdentity(value) {
   ]);
   if (point.schema !== Ensemble.DECISION_POINT_SCHEMA
       || typeof point.actorId !== 'string' || !point.actorId.trim()
-      || !['ally', 'enemy'].includes(point.side)
+      || (point.side !== 'ally' && point.side !== 'enemy')
       || !/^[a-f0-9]{64}$/i.test(point.rootStateSha256)
       || !/^[a-f0-9]{64}$/i.test(point.candidateSetSha256)
       || !Number.isSafeInteger(point.candidateCount)
@@ -521,22 +545,28 @@ function normalizeContext(value, label) {
     'worlds', 'opponentPolicies', 'legalActionsProvider',
     'legalActionProviderIdentity', 'beliefProviderIdentity', 'decisionCursor'
   ]);
-  const worlds = denseArray(context.worlds, label + '.worlds', 2)
-    .map((world, index) => snapshotPlainDataTree(world, label + '.worlds[' + index + ']'));
-  const policies = denseArray(context.opponentPolicies, label + '.opponentPolicies', 2)
-    .map((policy, index) => {
-      const descriptor = ownDataRecord(policy, label + '.opponentPolicies[' + index + ']',
-        new Set(['id', 'version', 'configSha256', 'createPolicy']),
-        ['id', 'version', 'configSha256', 'createPolicy']);
-      if (typeof descriptor.createPolicy !== 'function') {
-        throw new R824_CAPTURED_TYPE_ERROR(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
-      }
-      descriptor.createPolicy = guardedPolicyFactory(
-        descriptor.createPolicy,
-        label + '.opponentPolicies[' + index + ']'
-      );
-      return descriptor;
-    });
+  const suppliedWorlds = denseArray(context.worlds, label + '.worlds', 2);
+  const worlds = new R824_CAPTURED_ARRAY(suppliedWorlds.length);
+  for (let index = 0; index < suppliedWorlds.length; index += 1) {
+    r824ArrayWrite(worlds, index,
+      snapshotPlainDataTree(suppliedWorlds[index], label + '.worlds[' + index + ']'));
+  }
+  const suppliedPolicies = denseArray(context.opponentPolicies, label + '.opponentPolicies', 2);
+  const policies = new R824_CAPTURED_ARRAY(suppliedPolicies.length);
+  for (let index = 0; index < suppliedPolicies.length; index += 1) {
+    const policy = suppliedPolicies[index];
+    const descriptor = ownDataRecord(policy, label + '.opponentPolicies[' + index + ']',
+      new Set(['id', 'version', 'configSha256', 'createPolicy']),
+      ['id', 'version', 'configSha256', 'createPolicy']);
+    if (typeof descriptor.createPolicy !== 'function') {
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
+    }
+    descriptor.createPolicy = guardedPolicyFactory(
+      descriptor.createPolicy,
+      label + '.opponentPolicies[' + index + ']'
+    );
+    r824ArrayWrite(policies, index, descriptor);
+  }
   if (typeof context.legalActionsProvider !== 'function') {
     throw new R824_CAPTURED_TYPE_ERROR(label + '.legalActionsProvider must be a synchronous Engine candidate provider');
   }
@@ -752,28 +782,48 @@ function guardedChaosEvidenceProvider(provider, label) {
 }
 
 function ownSideDigest(roster, side) {
-  if (!Array.isArray(roster)) throw new R824_CAPTURED_TYPE_ERROR('world scenario initialState must be an array');
-  return Runner.hashJson(roster.filter(unit => unit && unit.side === side));
+  if (!Array.isArray(roster)) {
+    throw new R824_CAPTURED_TYPE_ERROR('world scenario initialState must be an array');
+  }
+  const ownSide = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (unit && unit.side === side) r824ArrayWrite(ownSide, ownSide.length, unit);
+  }
+  return Runner.hashJson(ownSide);
 }
 
 function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
-  const actor = initialState.find(unit => String(unit?.id) === actorId);
-  if (!actor || !['ally', 'enemy'].includes(actor.side)) {
+  let actor = null;
+  for (let index = 0; index < initialState.length; index += 1) {
+    const unit = initialState[index];
+    if (String(unit?.id) === actorId) { actor = unit; break; }
+  }
+  if (!actor || (actor.side !== 'ally' && actor.side !== 'enemy')) {
     throw new R824_CAPTURED_TYPE_ERROR(label + ' mechanics world must contain the controlled actor on a recognized side');
   }
   const ownDigest = ownSideDigest(initialState, actor.side);
   const seenWorldIds = new Set();
-  for (const [index, world] of stateWorlds.entries()) {
+  for (let index = 0; index < stateWorlds.length; index += 1) {
+    const world = stateWorlds[index];
     if (!world || typeof world !== 'object' || Array.isArray(world) || !world.scenario) {
       throw new R824_CAPTURED_TYPE_ERROR(label + '.worlds[' + index + '] must contain a materialized Engine scenario');
     }
     const scenario = world.scenario;
+    let worldActor = null;
+    const scenarioState = scenario.initialState;
+    if (Array.isArray(scenarioState)) {
+      for (let stateIndex = 0; stateIndex < scenarioState.length; stateIndex += 1) {
+        const unit = scenarioState[stateIndex];
+        if (String(unit?.id) === actorId) { worldActor = unit; break; }
+      }
+    }
     if (String(scenario.initialActorId) !== actorId
-        || String(scenario.initialState?.find(unit => String(unit?.id) === actorId)?.side) !== actor.side) {
+        || String(worldActor?.side) !== actor.side) {
       fail('STRATEGIC_R824_MECHANICS_ROOT_ACTOR_MISMATCH',
         label + '.worlds[' + index + '] changes the controlled root actor or side');
     }
-    if (ownSideDigest(scenario.initialState, actor.side) !== ownDigest) {
+    if (ownSideDigest(scenarioState, actor.side) !== ownDigest) {
       fail('STRATEGIC_R824_CONTROLLED_SIDE_STATE_MISMATCH',
         label + '.worlds[' + index + '] does not start from the same fresh controlled-side state');
     }
@@ -788,106 +838,180 @@ function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
 
 function candidateDispositionMetadata(preflight) {
   const coverage = preflight.legalActionSet.coverage || {};
-  const availableSkillNames = new Set(Array.isArray(coverage.skillNames) ? coverage.skillNames : []);
-  const excludedBySkill = new Map((Array.isArray(coverage.excludedSkills)
-    ? coverage.excludedSkills : []).map(row => [String(row?.skillName ?? ''), row]));
-  const eligibleUnitIds = Array.isArray(coverage.eligibleTargetIds)
-    ? coverage.eligibleTargetIds.map(String) : [];
-  const excludedUnits = Array.isArray(coverage.excludedUnits)
-    ? coverage.excludedUnits.map(row => ({
+  const availableSkillNames = new Set();
+  const suppliedAvailableSkills = Array.isArray(coverage.skillNames) ? coverage.skillNames : [];
+  for (let index = 0; index < suppliedAvailableSkills.length; index += 1) {
+    availableSkillNames.add(suppliedAvailableSkills[index]);
+  }
+  const excludedBySkill = new Map();
+  const suppliedExcludedSkills = Array.isArray(coverage.excludedSkills) ? coverage.excludedSkills : [];
+  for (let index = 0; index < suppliedExcludedSkills.length; index += 1) {
+    const row = suppliedExcludedSkills[index];
+    excludedBySkill.set(String(row?.skillName ?? ''), row);
+  }
+  const suppliedEligibleUnitIds = Array.isArray(coverage.eligibleTargetIds) ? coverage.eligibleTargetIds : [];
+  const eligibleUnitIds = new R824_CAPTURED_ARRAY(suppliedEligibleUnitIds.length);
+  for (let index = 0; index < suppliedEligibleUnitIds.length; index += 1) {
+    r824ArrayWrite(eligibleUnitIds, index, String(suppliedEligibleUnitIds[index]));
+  }
+  const suppliedExcludedUnits = Array.isArray(coverage.excludedUnits) ? coverage.excludedUnits : [];
+  const excludedUnits = new R824_CAPTURED_ARRAY(suppliedExcludedUnits.length);
+  for (let index = 0; index < suppliedExcludedUnits.length; index += 1) {
+    const row = suppliedExcludedUnits[index];
+    r824ArrayWrite(excludedUnits, index, {
       unitId: String(row?.unitId ?? ''),
       reason: row?.reason ?? null,
       reasonCode: row?.reasonCode ?? null
-    })) : [];
-  const declaredSkillNames = Array.isArray(coverage.declaredSkillNames)
-    ? coverage.declaredSkillNames : [];
-  const skillDispositionReport = declaredSkillNames.map(skillName => {
+    });
+  }
+  const declaredSkillNames = Array.isArray(coverage.declaredSkillNames) ? coverage.declaredSkillNames : [];
+  const skillDispositionReport = new R824_CAPTURED_ARRAY(declaredSkillNames.length);
+  for (let index = 0; index < declaredSkillNames.length; index += 1) {
+    const skillName = declaredSkillNames[index];
     const excluded = excludedBySkill.get(String(skillName));
-    return {
+    const unresolvedGates = Array.isArray(excluded?.unresolvedGates)
+      ? r824ArrayCopy(excluded.unresolvedGates) : [];
+    const excludedUnitCopies = new R824_CAPTURED_ARRAY(excludedUnits.length);
+    for (let unitIndex = 0; unitIndex < excludedUnits.length; unitIndex += 1) {
+      r824ArrayWrite(excludedUnitCopies, unitIndex, { ...excludedUnits[unitIndex] });
+    }
+    r824ArrayWrite(skillDispositionReport, index, {
       skillName: String(skillName),
       status: availableSkillNames.has(skillName) ? 'available' : (excluded?.status ?? 'excluded'),
       reasonCode: availableSkillNames.has(skillName) ? null : (excluded?.reasonCode ?? null),
       reason: availableSkillNames.has(skillName) ? null : (excluded?.reason ?? null),
-      unresolvedGates: Array.isArray(excluded?.unresolvedGates)
-        ? excluded.unresolvedGates.slice() : [],
-      targetCoverage: {
-        eligibleUnitIds: eligibleUnitIds.slice(),
-        excludedUnits: excludedUnits.map(row => ({ ...row }))
-      }
-    };
-  });
+      unresolvedGates,
+      targetCoverage: { eligibleUnitIds: r824ArrayCopy(eligibleUnitIds), excludedUnits: excludedUnitCopies }
+    });
+  }
 
   // Native actions have a different target domain from attack candidates:
   // Heal targets living allies, Revive targets defeated allies, and party
   // support actions can have no single target. Never reuse the attack
   // eligibleTargetIds/excludedUnits partition for these actions.
-  const rootActor = Array.isArray(preflight.decisionState)
-    ? preflight.decisionState.find(unit => String(unit.id) === String(preflight.actorId))
-    : null;
+  let rootActor = null;
+  if (Array.isArray(preflight.decisionState)) {
+    for (let index = 0; index < preflight.decisionState.length; index += 1) {
+      const unit = preflight.decisionState[index];
+      if (String(unit.id) === String(preflight.actorId)) { rootActor = unit; break; }
+    }
+  }
   const declaredNativeActionNames = Array.isArray(coverage.declaredNativeActionNames)
     ? coverage.declaredNativeActionNames
     : rootActor && typeof rootActor.class === 'string'
       ? Runner.listCatalogNativeActionSkills(rootActor.class) : [];
-  const availableNativeActionNames = new Set(Array.isArray(coverage.nativeActionNames)
-    ? coverage.nativeActionNames : []);
-  const excludedNativeBySkill = new Map((Array.isArray(coverage.excludedNativeActions)
-    ? coverage.excludedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
-  const unresolvedNativeBySkill = new Map((Array.isArray(coverage.unresolvedNativeActions)
-    ? coverage.unresolvedNativeActions : []).map(row => [String(row?.skillName ?? ''), row]));
-  const nativeTargetCoverageBySkill = new Map((Array.isArray(coverage.nativeActionTargetCoverage)
-    ? coverage.nativeActionTargetCoverage : []).map(row => [String(row?.skillName ?? ''), row]));
+  const declaredNativeActionSet = new Set();
+  for (let index = 0; index < declaredNativeActionNames.length; index += 1) {
+    declaredNativeActionSet.add(declaredNativeActionNames[index]);
+  }
+  const availableNativeActionNames = new Set();
+  const suppliedNativeActionNames = Array.isArray(coverage.nativeActionNames) ? coverage.nativeActionNames : [];
+  for (let index = 0; index < suppliedNativeActionNames.length; index += 1) {
+    availableNativeActionNames.add(suppliedNativeActionNames[index]);
+  }
+  const excludedNativeBySkill = new Map();
+  const suppliedExcludedNative = Array.isArray(coverage.excludedNativeActions) ? coverage.excludedNativeActions : [];
+  for (let index = 0; index < suppliedExcludedNative.length; index += 1) {
+    const row = suppliedExcludedNative[index];
+    excludedNativeBySkill.set(String(row?.skillName ?? ''), row);
+  }
+  const unresolvedNativeBySkill = new Map();
+  const suppliedUnresolvedNative = Array.isArray(coverage.unresolvedNativeActions) ? coverage.unresolvedNativeActions : [];
+  for (let index = 0; index < suppliedUnresolvedNative.length; index += 1) {
+    const row = suppliedUnresolvedNative[index];
+    unresolvedNativeBySkill.set(String(row?.skillName ?? ''), row);
+  }
+  const nativeTargetCoverageBySkill = new Map();
+  const suppliedNativeTargetCoverage = Array.isArray(coverage.nativeActionTargetCoverage)
+    ? coverage.nativeActionTargetCoverage : [];
+  for (let index = 0; index < suppliedNativeTargetCoverage.length; index += 1) {
+    const row = suppliedNativeTargetCoverage[index];
+    nativeTargetCoverageBySkill.set(String(row?.skillName ?? ''), row);
+  }
   const nativeCandidateTargetsBySkill = new Map();
-  for (const action of (Array.isArray(preflight.legalActions) ? preflight.legalActions : [])) {
+  const nativeCandidateTargetSetsBySkill = new Map();
+  const legalActions = Array.isArray(preflight.legalActions) ? preflight.legalActions : [];
+  for (let index = 0; index < legalActions.length; index += 1) {
+    const action = legalActions[index];
     const skillName = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
-    if (!declaredNativeActionNames.includes(skillName)) continue;
-    const targetIds = [
-      ...(action?.targetId == null ? [] : [String(action.targetId)]),
-      ...(Array.isArray(action?.targetIds) ? action.targetIds.map(String) : [])
-    ];
-    if (!nativeCandidateTargetsBySkill.has(skillName)) {
-      nativeCandidateTargetsBySkill.set(skillName, new Set());
+    if (!declaredNativeActionSet.has(skillName)) continue;
+    let targets = nativeCandidateTargetsBySkill.get(skillName);
+    let targetSet = nativeCandidateTargetSetsBySkill.get(skillName);
+    if (!targets) {
+      targets = [];
+      targetSet = new Set();
+      nativeCandidateTargetsBySkill.set(skillName, targets);
+      nativeCandidateTargetSetsBySkill.set(skillName, targetSet);
     }
-    for (const targetId of targetIds) nativeCandidateTargetsBySkill.get(skillName).add(targetId);
+    if (action?.targetId != null) {
+      const targetId = String(action.targetId);
+      if (!targetSet.has(targetId)) {
+        targetSet.add(targetId);
+        r824ArrayWrite(targets, targets.length, targetId);
+      }
+    }
+    const actionTargetIds = Array.isArray(action?.targetIds) ? action.targetIds : [];
+    for (let targetIndex = 0; targetIndex < actionTargetIds.length; targetIndex += 1) {
+      const targetId = String(actionTargetIds[targetIndex]);
+      if (!targetSet.has(targetId)) {
+        targetSet.add(targetId);
+        r824ArrayWrite(targets, targets.length, targetId);
+      }
+    }
   }
 
-  const nativeActionDispositionReport = declaredNativeActionNames.map(skillName => {
+  const nativeActionDispositionReport = new R824_CAPTURED_ARRAY(declaredNativeActionNames.length);
+  for (let index = 0; index < declaredNativeActionNames.length; index += 1) {
+    const skillName = declaredNativeActionNames[index];
     const excluded = excludedNativeBySkill.get(String(skillName));
     const unresolved = unresolvedNativeBySkill.get(String(skillName));
-    // Native target partitions are validated by R173 before preflight
-    // returns. Unresolved rows carry their own validated partition; available
-    // Heal/party-support candidates use the validated per-skill coverage row.
-    // Ordinary exclusions do not establish target legality.
     const explicitTargetCoverage = unresolved?.targetCoverage
       || nativeTargetCoverageBySkill.get(String(skillName)) || null;
-    const candidateTargets = nativeCandidateTargetsBySkill.get(String(skillName));
-    const eligibleNativeTargetIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
-      ? explicitTargetCoverage.eligibleUnitIds.map(String)
-      : candidateTargets ? [...candidateTargets] : [];
-    const excludedNativeUnits = Array.isArray(explicitTargetCoverage?.excludedUnits)
-      ? explicitTargetCoverage.excludedUnits.map(row => ({
+    const candidateTargets = nativeCandidateTargetsBySkill.get(skillName);
+    const suppliedNativeEligibleIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
+      ? explicitTargetCoverage.eligibleUnitIds : null;
+    const eligibleNativeTargetIds = suppliedNativeEligibleIds
+      ? r824ArrayCopy(suppliedNativeEligibleIds, value => String(value))
+      : candidateTargets ? r824ArrayCopy(candidateTargets) : [];
+    const suppliedExcludedNativeUnits = Array.isArray(explicitTargetCoverage?.excludedUnits)
+      ? explicitTargetCoverage.excludedUnits : [];
+    const excludedNativeUnits = new R824_CAPTURED_ARRAY(suppliedExcludedNativeUnits.length);
+    for (let unitIndex = 0; unitIndex < suppliedExcludedNativeUnits.length; unitIndex += 1) {
+      const row = suppliedExcludedNativeUnits[unitIndex];
+      r824ArrayWrite(excludedNativeUnits, unitIndex, {
         unitId: String(row?.unitId ?? ''),
         reason: row?.reason ?? null,
         reasonCode: row?.reasonCode ?? null
-      })) : [];
+      });
+    }
     const available = availableNativeActionNames.has(skillName);
     const disposition = unresolved || excluded;
-    return {
+    const unresolvedGates = Array.isArray(disposition?.unresolvedGates)
+      ? r824ArrayCopy(disposition.unresolvedGates) : [];
+    r824ArrayWrite(nativeActionDispositionReport, index, {
       skillName: String(skillName),
       status: available ? 'available' : (disposition?.status ?? 'excluded'),
       reasonCode: available ? null : (disposition?.reasonCode ?? null),
       reason: available ? null : (disposition?.reason ?? null),
-      unresolvedGates: Array.isArray(disposition?.unresolvedGates)
-        ? disposition.unresolvedGates.slice() : [],
+      unresolvedGates,
       targetCoverage: {
         eligibleUnitIds: eligibleNativeTargetIds,
         excludedUnits: excludedNativeUnits
       }
-    };
-  });
+    });
+  }
 
-  return {
-    skillDispositionReport: [...skillDispositionReport, ...nativeActionDispositionReport]
-  };
+  const combinedDispositionReport = new R824_CAPTURED_ARRAY(
+    skillDispositionReport.length + nativeActionDispositionReport.length
+  );
+  for (let index = 0; index < skillDispositionReport.length; index += 1) {
+    r824ArrayWrite(combinedDispositionReport, index, skillDispositionReport[index]);
+  }
+  for (let index = 0; index < nativeActionDispositionReport.length; index += 1) {
+    r824ArrayWrite(combinedDispositionReport, skillDispositionReport.length + index,
+      nativeActionDispositionReport[index]);
+  }
+  return { skillDispositionReport: combinedDispositionReport };
 }
 
 function orderedCandidateIdentityMatches(left, right) {
@@ -985,6 +1109,7 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
   const worldIdentityById = new Map();
   const stateWorldIdentityKeys = new Set();
   const opponentPolicyIdentityKeys = new Set();
+  const worldKnownness = [];
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
     const cell = cells[cellIndex];
     const worldId = cell?.worldId;
@@ -1008,10 +1133,16 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
         'R824 policy cells disagree on the semantic identity of one worldId');
     }
     if (!priorWorldIdentity) {
-      worldIdentityById.set(worldId, {
+      const identity = {
         key: stateIdentityKey,
         worldStateSha256: worldStateSha256.toLowerCase(),
         knownnessSha256: knownnessSha256 === null ? null : knownnessSha256.toLowerCase()
+      };
+      worldIdentityById.set(worldId, identity);
+      r824ArrayWrite(worldKnownness, worldKnownness.length, {
+        worldId,
+        worldStateSha256: identity.worldStateSha256,
+        knownnessSha256: identity.knownnessSha256
       });
     }
     stateWorldIdentityKeys.add(stateIdentityKey);
@@ -1029,18 +1160,11 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     ]));
   }
 
-  // Diversity describes the scope of the conditional comparison; it is not
-  // an admission floor. A complete known-subset matrix remains scoreable with
-  // one semantic state or one opponent policy, without implying broader-world
-  // robustness or assigning likelihoods to duplicated scenario labels.
   const stateWorldDiversitySufficient = stateWorldIdentityKeys.size >= 2;
   const opponentPolicyDiversitySufficient = opponentPolicyIdentityKeys.size >= 2;
   let recommendationWithheldReasonCode = null;
-  if (!gridComplete) {
-    recommendationWithheldReasonCode = 'INCOMPLETE_WORLD_POLICY_GRID';
-  } else if (!receiptGridComplete) {
-    recommendationWithheldReasonCode = 'INCOMPLETE_CONTINUATION_RECEIPT_COVERAGE';
-  }
+  if (!gridComplete) recommendationWithheldReasonCode = 'INCOMPLETE_WORLD_POLICY_GRID';
+  else if (!receiptGridComplete) recommendationWithheldReasonCode = 'INCOMPLETE_CONTINUATION_RECEIPT_COVERAGE';
   const conditionalScope = {
     stateWorld: stateWorldDiversitySufficient
       ? 'multiple_semantic_state_worlds' : 'single_semantic_state_world_conditional',
@@ -1048,12 +1172,16 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
       ? 'multiple_opponent_policies' : 'single_opponent_policy_conditional'
   };
 
-  const perCandidate = Array.from({ length: candidateCount }, () => []);
+  const perCandidate = new R824_CAPTURED_ARRAY(candidateCount);
+  for (let index = 0; index < candidateCount; index += 1) {
+    r824ArrayWrite(perCandidate, index, []);
+  }
   const cellSummaries = [];
-  for (const cell of cells) {
+  for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+    const cell = cells[cellIndex];
     const rows = Array.isArray(cell?.candidateOutcomes) ? cell.candidateOutcomes : [];
     if (rows.length !== candidateCount) {
-      cellSummaries.push({
+      r824ArrayWrite(cellSummaries, cellSummaries.length, {
         worldId: cell?.worldId ?? null,
         worldStateSha256: cell?.worldStateSha256 ?? null,
         knownnessSha256: cell?.knownnessSha256 ?? null,
@@ -1063,7 +1191,8 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
       });
       continue;
     }
-    const candidateCells = [];
+    const candidateCells = new R824_CAPTURED_ARRAY(candidateCount);
+    let allReceiptsAvailable = true;
     for (let index = 0; index < candidateCount; index += 1) {
       const row = rows[index];
       const receipt = row?.continuationReceipt;
@@ -1073,8 +1202,12 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
         && Number.isFinite(row.utility) && row.utility >= 0 && row.utility <= 1
         && row.continuationReceiptStatus === 'issued'
         && Ensemble.isSimulatorCreatedContinuationReceipt(receipt);
-      if (valid) perCandidate[index].push(row);
-      candidateCells.push({
+      if (valid) {
+        r824ArrayWrite(perCandidate[index], perCandidate[index].length, row);
+      } else {
+        allReceiptsAvailable = false;
+      }
+      r824ArrayWrite(candidateCells, index, {
         candidateIndex: index,
         candidateHandle: row?.candidateHandle ?? null,
         utility: Number.isFinite(row?.utility) ? row.utility : null,
@@ -1084,33 +1217,39 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
         continuationReceipt: receipt ?? null
       });
     }
-    cellSummaries.push({
+    r824ArrayWrite(cellSummaries, cellSummaries.length, {
       worldId: cell.worldId,
       worldStateSha256: cell.worldStateSha256,
       knownnessSha256: cell.knownnessSha256,
       opponentPolicyIdentity: cell.opponentPolicyIdentity,
-      status: candidateCells.every(row => row.receiptAvailable) ? 'complete' : 'receipt_or_outcome_incomplete',
+      status: allReceiptsAvailable ? 'complete' : 'receipt_or_outcome_incomplete',
       candidateOutcomes: candidateCells
     });
   }
-  const candidates = perCandidate.map((rows, candidateIndex) => {
+  const candidates = new R824_CAPTURED_ARRAY(candidateCount);
+  for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+    const rows = perCandidate[candidateIndex];
     const complete = gridComplete && receiptGridComplete
       && rows.length === expectedCellCount;
-    const utilities = rows.map(row => row.utility);
-    return {
+    let minimumUtility = Infinity;
+    let maximumUtility = -Infinity;
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const utility = rows[rowIndex].utility;
+      if (utility < minimumUtility) minimumUtility = utility;
+      if (utility > maximumUtility) maximumUtility = utility;
+    }
+    const hasUtilities = rows.length > 0;
+    r824ArrayWrite(candidates, candidateIndex, {
       candidateIndex,
       candidateHandle: 'candidate:' + String(candidateIndex),
       complete,
       expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
       issuedReceiptCount: rows.length,
-      utilityRange: utilities.length ? {
-        min: Math.min(...utilities),
-        max: Math.max(...utilities)
-      } : null,
-      worstCaseUtility: complete ? Math.min(...utilities) : null,
-      bestCaseUtility: utilities.length ? Math.max(...utilities) : null
-    };
-  });
+      utilityRange: hasUtilities ? { min: minimumUtility, max: maximumUtility } : null,
+      worstCaseUtility: complete ? minimumUtility : null,
+      bestCaseUtility: hasUtilities ? maximumUtility : null
+    });
+  }
   return {
     gridComplete,
     receiptGridComplete,
@@ -1132,17 +1271,14 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
       opponentPolicyDiversitySufficient,
       conditionalScope,
       recommendationWithheldReasonCode,
-      worldKnownness: [...worldIdentityById.entries()].map(([worldId, identity]) => ({
-        worldId,
-        worldStateSha256: identity.worldStateSha256,
-        knownnessSha256: identity.knownnessSha256
-      }))
+      worldKnownness
     },
     recommendationWithheldReasonCode,
     candidates,
     cells: cellSummaries
   };
 }
+
 function evaluateMechanicsWorldWithR824({
   context,
   preflight,
@@ -1165,7 +1301,10 @@ function evaluateMechanicsWorldWithR824({
     fail('STRATEGIC_R824_MATRIX_BUDGET_INCOMPLETE',
       'rolloutOptions.maxTotalBranches cannot cover every candidate in every world-policy cell');
   }
-  const hasSourceWorlds = context.worlds.some(world => world.scenario.syntheticOnly !== true);
+  let hasSourceWorlds = false;
+  for (let index = 0; index < context.worlds.length; index += 1) {
+    if (context.worlds[index].scenario.syntheticOnly !== true) { hasSourceWorlds = true; break; }
+  }
   if (hasSourceWorlds && sourceDecisionPointIdentity == null) {
     fail('STRATEGIC_R824_SOURCE_DECISION_POINT_REQUIRED',
       'source-backed mechanics worlds require an authenticated per-mechanics-world decisionPointIdentity');
@@ -1173,7 +1312,8 @@ function evaluateMechanicsWorldWithR824({
   const decisionPointIdentity = buildDecisionPointIdentity(
     preflight, decisionCursor, sourceDecisionPointIdentity
   );
-  for (const [index, world] of context.worlds.entries()) {
+  for (let index = 0; index < context.worlds.length; index += 1) {
+    const world = context.worlds[index];
     if (world.scenario.syntheticOnly !== true) {
       if (!world.decisionPointIdentity
           || Runner.hashJson(world.decisionPointIdentity) !== Runner.hashJson(decisionPointIdentity)) {
