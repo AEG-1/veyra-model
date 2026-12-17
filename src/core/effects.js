@@ -70,6 +70,35 @@ function effectsAppendArrayValue(array, value) {
   return array;
 }
 
+function effectsHasInheritedOwnDescriptor(target, key) {
+  const visited = new EFFECTS_WEAKSET_CONSTRUCTOR();
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(target);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', present: false };
+  }
+  for (let depth = 0; prototype !== null; depth += 1) {
+    if (depth >= 64 || effectsWeakSetHas(visited, prototype)) {
+      return { status: 'reflection_failure', present: false };
+    }
+    effectsWeakSetAdd(visited, prototype);
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, key);
+    } catch (_reflectionError) {
+      return { status: 'reflection_failure', present: false };
+    }
+    if (descriptor) return { status: 'present', present: true };
+    try {
+      prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype);
+    } catch (_reflectionError) {
+      return { status: 'reflection_failure', present: false };
+    }
+  }
+  return { status: 'absent', present: false };
+}
+
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (operation === 'Poison' || operation === 'Bleed') {
     if (!target || typeof target !== 'object') return;
@@ -87,13 +116,11 @@ function assertRealCombatantTarget(target, operation = 'effect') {
       fail('reflection_failure', `${operation} slotVacant descriptor inspection failed`);
     }
     if (!descriptor) {
-      let inherited;
-      try {
-        inherited = 'slotVacant' in target;
-      } catch (_reflectionError) {
-        fail('reflection_failure', `${operation} slotVacant inherited-property inspection failed`);
+      const inherited = effectsHasInheritedOwnDescriptor(target, 'slotVacant');
+      if (inherited.status === 'reflection_failure') {
+        fail('reflection_failure', `${operation} slotVacant prototype descriptor inspection failed`);
       }
-      if (inherited) {
+      if (inherited.present) {
         fail('inherited_property', `${operation} slotVacant must be an own data property`);
       }
     } else if (!effectsHasOwnProperty(descriptor, 'value')) {
