@@ -607,59 +607,220 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   }
   return cloned;
 }
-function validateTauntState(unit, label = 'combatant') {
-  function fail(field, reason, message) {
-    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message);
-    error.code = 'STRATEGY_TAUNT_STATE_INVALID';
-    error.field = field;
-    error.reason = reason;
-    throw error;
+const TAUNT_STATUS_FIELDS = Object.freeze([
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
+]);
+
+function tauntStatusFailure(field, reason, message) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    message || 'Taunt state requires an own writable data tuple and a consistent owner-turn clock'
+  );
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_TAUNT_STATE_INVALID', writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  throw error;
+}
+
+function sameTauntOwnDataDescriptor(actual, expected) {
+  return !!actual && !!expected
+    && effectsHasOwnProperty(actual, 'value')
+    && effectsHasOwnProperty(expected, 'value')
+    && EFFECTS_OBJECT_IS(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+/**
+ * Commit one Taunt tuple transition only when every requested own-data
+ * descriptor is observed exactly as planned. Proxy traps may acknowledge a
+ * no-op write or mutate a sibling field, so the complete tuple is checked
+ * after each setter and again after the whole write set. Failure restores and
+ * rechecks every original descriptor after all rollback traps have returned.
+ */
+function writeTauntStatusFields(unit, updates, status) {
+  const expected = EFFECTS_OBJECT_CREATE(null);
+  let updateCount = 0;
+  for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+    const field = TAUNT_STATUS_FIELDS[fieldIndex];
+    const before = status.descriptors[field];
+    if (effectsHasOwnProperty(updates, field)) {
+      if (before.writable !== true) {
+        tauntStatusFailure(field, 'not_writable',
+          'Taunt ' + field + ' must be writable for this owner-turn transition');
+      }
+      expected[field] = { ...before, value: updates[field] };
+      updateCount += 1;
+    } else {
+      expected[field] = before;
+    }
   }
+  if (updateCount === 0) return;
+
+  let failureField = null;
+  let failureReason = 'write_failure';
+  const markFailure = (field, reason) => {
+    if (failureField === null) {
+      failureField = field;
+      failureReason = reason;
+    }
+  };
+  const readDescriptor = field => {
+    try {
+      return EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    } catch (_reflectionError) {
+      markFailure(field, 'reflection_failure');
+      return null;
+    }
+  };
+  const matchesDescriptor = (field, descriptor) => {
+    const actual = readDescriptor(field);
+    if (!sameTauntOwnDataDescriptor(actual, descriptor)) {
+      if (failureReason !== 'reflection_failure') markFailure(field, 'write_failure');
+      return false;
+    }
+    return true;
+  };
+  const rollbackAndFail = () => {
+    let rollbackFailureField = null;
+    for (let fieldIndex = TAUNT_STATUS_FIELDS.length - 1; fieldIndex >= 0; fieldIndex -= 1) {
+      const field = TAUNT_STATUS_FIELDS[fieldIndex];
+      try {
+        // The Proxy's Boolean acknowledgement is not authoritative; the full
+        // descriptor postcondition below decides whether restoration succeeded.
+        EFFECTS_REFLECT_DEFINE_PROPERTY(unit, field, status.descriptors[field]);
+      } catch (_rollbackError) {
+        // Verify after every restoration trap has had its opportunity to run.
+      }
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+        const field = TAUNT_STATUS_FIELDS[fieldIndex];
+        let actual;
+        try {
+          actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+        } catch (_reflectionError) {
+          if (rollbackFailureField === null) rollbackFailureField = field;
+          continue;
+        }
+        if (!sameTauntOwnDataDescriptor(actual, status.descriptors[field])
+            && rollbackFailureField === null) {
+          rollbackFailureField = field;
+        }
+      }
+    }
+    if (rollbackFailureField !== null) {
+      tauntStatusFailure(rollbackFailureField, 'rollback_failure',
+        'Taunt ' + (failureField || 'state') + ' write failed and rollback of '
+          + rollbackFailureField + ' failed');
+    }
+    tauntStatusFailure(failureField || TAUNT_STATUS_FIELDS[0], failureReason,
+      'Taunt ' + (failureField || 'state') + ' transition failed');
+  };
+
+  // A descriptor trap can re-enter and mutate a field already read. Check the
+  // complete source tuple twice before allowing the first state write.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+      const field = TAUNT_STATUS_FIELDS[fieldIndex];
+      if (!matchesDescriptor(field, status.descriptors[field])) {
+        if (failureReason !== 'reflection_failure') failureReason = 'destination_changed_after_preflight';
+        rollbackAndFail();
+      }
+    }
+  }
+
+  for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+    const field = TAUNT_STATUS_FIELDS[fieldIndex];
+    if (!effectsHasOwnProperty(updates, field)) continue;
+    let accepted = false;
+    try {
+      accepted = EFFECTS_REFLECT_SET(unit, field, updates[field]);
+    } catch (_writeError) {
+      markFailure(field, 'write_failure');
+      rollbackAndFail();
+    }
+    if (!accepted) {
+      markFailure(field, 'write_failure');
+      rollbackAndFail();
+    }
+    if (!matchesDescriptor(field, expected[field])) {
+      rollbackAndFail();
+    }
+  }
+
+  // A later setter or descriptor trap can invalidate a sibling after its
+  // local check. The whole desired tuple must survive two complete scans.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+      const field = TAUNT_STATUS_FIELDS[fieldIndex];
+      if (!matchesDescriptor(field, expected[field])) rollbackAndFail();
+    }
+  }
+}
+
+function inspectTauntState(unit, label = 'combatant') {
+  const descriptors = EFFECTS_OBJECT_CREATE(null);
   function readOwnData(field) {
     let descriptor;
     try {
       descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     } catch (_reflectionError) {
-      fail(field, 'reflection_failure',
+      tauntStatusFailure(field, 'reflection_failure',
         label + '.' + field + ' descriptor inspection failed');
     }
     if (!descriptor) {
-      fail(field, 'missing_own_data',
+      tauntStatusFailure(field, 'missing_own_data',
         label + '.' + field + ' must be an explicit own data property');
     }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
-      fail(field, 'accessor',
+      tauntStatusFailure(field, 'accessor',
         label + '.' + field + ' must be an own data property');
     }
     if (descriptor.enumerable !== true) {
-      fail(field, 'non_enumerable',
+      tauntStatusFailure(field, 'non_enumerable',
         label + '.' + field + ' must be an enumerable own data property');
     }
+    descriptors[field] = descriptor;
     return descriptor.value;
   }
 
   if (!unit || (typeof unit !== 'object' && typeof unit !== 'function')) {
-    fail('tauntTurnsRemaining', 'invalid_unit', label + ' must be a combatant record');
+    tauntStatusFailure('tauntTurnsRemaining', 'invalid_unit',
+      label + ' must be a combatant record');
   }
   const turns = readOwnData('tauntTurnsRemaining');
   const skip = readOwnData('tauntSkipNextOwnerEnd');
   const source = readOwnData('tauntSource');
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0 || turns > 2) {
-    fail('tauntTurnsRemaining', 'invalid_value',
+    tauntStatusFailure('tauntTurnsRemaining', 'invalid_value',
       label + '.tauntTurnsRemaining must be an integer from 0 through 2');
   }
   if (typeof skip !== 'boolean') {
-    fail('tauntSkipNextOwnerEnd', 'invalid_value',
+    tauntStatusFailure('tauntSkipNextOwnerEnd', 'invalid_value',
       label + '.tauntSkipNextOwnerEnd must be boolean');
   }
   if (source !== null && source !== 'Taunt' && source !== 'Rampage Howl' && source !== 'Observed') {
-    fail('tauntSource', 'invalid_value', label + '.tauntSource is unsupported');
+    tauntStatusFailure('tauntSource', 'invalid_value',
+      label + '.tauntSource is unsupported');
   }
   if (turns === 0 && (skip || source !== null)) {
-    fail('tauntTurnsRemaining', 'inconsistent_state',
+    tauntStatusFailure('tauntTurnsRemaining', 'inconsistent_state',
       label + ' has stale Taunt source/clock state after expiry');
   }
-  return { turns, skip, source };
+  return { turns, skip, source, descriptors };
+}
+function validateTauntState(unit, label = 'combatant') {
+  const state = inspectTauntState(unit, label);
+  // Preserve the public validation contract; descriptors remain private to
+  // Engine transitions and are never exposed as model/runtime state.
+  return { turns: state.turns, skip: state.skip, source: state.source };
 }
 function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
@@ -674,9 +835,12 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt duration must be one or two owner actions');
   }
-  unit.tauntTurnsRemaining = turns;
-  unit.tauntSkipNextOwnerEnd = true;
-  unit.tauntSource = source;
+  const before = inspectTauntState(unit);
+  writeTauntStatusFields(unit, {
+    tauntTurnsRemaining: turns,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: source
+  }, before);
   return { recipientId: String(unit.id), source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
 }
 
@@ -7266,7 +7430,7 @@ function advanceOwnerTurn(unit) {
     ? bleedTurnsBefore - 1 : bleedTurnsBefore;
   const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
     ? 0 : bleedStacksBefore;
-  const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
+  const tauntStateBefore = inspectTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   const tauntStateAfter = {
     turns: tauntStateBefore.turns,
     skip: tauntStateBefore.skip,
@@ -7281,10 +7445,25 @@ function advanceOwnerTurn(unit) {
       if (tauntStateAfter.turns === 0) tauntStateAfter.source = null;
     }
   }
+  const tauntUpdates = EFFECTS_OBJECT_CREATE(null);
+  if (tauntStateBefore.turns > 0) {
+    if (tauntStateBefore.skip) {
+      tauntUpdates.tauntSkipNextOwnerEnd = false;
+    } else {
+      tauntUpdates.tauntTurnsRemaining = tauntStateAfter.turns;
+      if (tauntStateAfter.turns === 0) tauntUpdates.tauntSource = null;
+    }
+  }
   // Recipient-owned timed modifiers (including direct curse rows) expire at
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  // Commit the caster-owned Taunt tuple before other owner-end writes. A
+  // swallowed or re-entrant Proxy setter must not leave its aura active after
+  // the Engine reports that this owner turn has advanced.
+  if (tauntStateBefore.turns > 0) {
+    writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
+  }
   // Consume the Bleed owner-end clock through the same verified paired
   // transaction used by application. Place it before unrelated owner-turn
   // writes so a no-op or re-entrant counter setter cannot silently preserve an
@@ -7313,15 +7492,7 @@ function advanceOwnerTurn(unit) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }
   unit.burnActionPending = false;
-  if (tauntStateBefore.turns > 0) {
-    if (tauntStateBefore.skip) {
-      // Preserve the freshly applied aura through the casting action's end.
-      unit.tauntSkipNextOwnerEnd = tauntStateAfter.skip;
-    } else {
-      unit.tauntTurnsRemaining = tauntStateAfter.turns;
-      if (tauntStateAfter.turns === 0) unit.tauntSource = null;
-    }
-  }
+
   if (dotOwnerTurnWasPrepared) {
     if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
     unit.dotOwnerStartTicksApplied = false;

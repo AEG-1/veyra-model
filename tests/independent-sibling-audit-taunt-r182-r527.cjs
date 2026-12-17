@@ -224,4 +224,126 @@ assert.throws(() => api.effects.applyTaunt(
   { source: 'Taunt', turns: 3 }
 ), /duration must be one or two owner actions/);
 
+
+function captureTauntDescriptors(target) {
+  const descriptors = {};
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    descriptors[field] = Object.getOwnPropertyDescriptor(target, field);
+  }
+  return descriptors;
+}
+function assertTauntTransitionFailure(run, field, reason) {
+  let error;
+  try { run(); } catch (caught) { error = caught; }
+  assert.ok(error, 'Taunt transition must reject a non-committed ' + field + ' update');
+  assert.equal(error.code, 'STRATEGY_TAUNT_STATE_INVALID');
+  assert.equal(error.field, field);
+  assert.equal(error.reason, reason);
+  for (const key of ['code', 'field', 'reason']) {
+    assert.equal(Object.getOwnPropertyDescriptor(error, key).enumerable, true,
+      'Taunt diagnostics retain their established enumerable error shape');
+  }
+}
+
+// A Proxy that acknowledges a dropped source write cannot make the aura
+// application appear successful. All three original descriptors are restored.
+{
+  const target = fighter({ id: 'taunt-noop-apply-source', side: 'ally', className: 'Paladin' });
+  const before = captureTauntDescriptors(target);
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'tauntSource') return true;
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assertTauntTransitionFailure(() => api.effects.applyTaunt(proxy),
+    'tauntSource', 'write_failure');
+  assert.deepEqual(captureTauntDescriptors(target), before);
+}
+
+// A later source setter that re-enters and changes an already written clock
+// invalidates the complete tuple, even though each local setter acknowledged.
+{
+  const target = fighter({ id: 'taunt-cross-field-apply', side: 'ally', className: 'Paladin' });
+  const before = captureTauntDescriptors(target);
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      const accepted = Reflect.set(inner, field, value, inner);
+      if (accepted && field === 'tauntSource') Reflect.set(inner, 'tauntTurnsRemaining', 0, inner);
+      return accepted;
+    }
+  });
+  assertTauntTransitionFailure(() => api.effects.applyTaunt(proxy),
+    'tauntTurnsRemaining', 'write_failure');
+  assert.deepEqual(captureTauntDescriptors(target), before,
+    'cross-field reentrancy must roll back every original Taunt descriptor');
+}
+
+// The final owner-end expiry is one tuple transition: a dropped source clear
+// must also restore the counter to its still-active pre-expiry value.
+{
+  const target = fighter({ id: 'taunt-noop-expiry-source', side: 'ally', className: 'Paladin' });
+  api.effects.applyTaunt(target);
+  target.tauntSkipNextOwnerEnd = false;
+  const before = captureTauntDescriptors(target);
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'tauntSource' && value === null) return true;
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assertTauntTransitionFailure(() => api.effects.advanceOwnerTurn(proxy),
+    'tauntSource', 'write_failure');
+  assert.deepEqual(captureTauntDescriptors(target), before,
+    'failed final expiry must restore both the clock and source');
+}
+
+// The fresh-cast skip guard is also a verified tuple write, not a bare latch
+// assignment that can be silently swallowed at the first owner end.
+{
+  const target = fighter({ id: 'taunt-noop-fresh-skip', side: 'ally', className: 'Paladin' });
+  api.effects.applyTaunt(target);
+  const before = captureTauntDescriptors(target);
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'tauntSkipNextOwnerEnd' && value === false) return true;
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assertTauntTransitionFailure(() => api.effects.advanceOwnerTurn(proxy),
+    'tauntSkipNextOwnerEnd', 'write_failure');
+  assert.deepEqual(captureTauntDescriptors(target), before,
+    'failed fresh-cast skip consumption must preserve the aura and its latch');
+}
+
+// A rollback trap can mutate a field after an earlier descriptor has been
+// restored. The writer must report rollback_failure instead of claiming an
+// atomic transition that left a different source behind.
+{
+  const target = fighter({ id: 'taunt-rollback-side-effect', side: 'ally', className: 'Paladin' });
+  const before = captureTauntDescriptors(target);
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'tauntSource') return true;
+      return Reflect.set(inner, field, value, inner);
+    },
+    defineProperty(inner, field, descriptor) {
+      const restored = Reflect.defineProperty(inner, field, descriptor);
+      if (restored && field === 'tauntTurnsRemaining' && descriptor.value === 0) {
+        const sourceDescriptor = Object.getOwnPropertyDescriptor(inner, 'tauntSource');
+        Reflect.defineProperty(inner, 'tauntSource', { ...sourceDescriptor, value: 'Observed' });
+      }
+      return restored;
+    }
+  });
+  assertTauntTransitionFailure(() => api.effects.applyTaunt(proxy),
+    'tauntSource', 'rollback_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'tauntTurnsRemaining'),
+    before.tauntTurnsRemaining);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'tauntSkipNextOwnerEnd'),
+    before.tauntSkipNextOwnerEnd);
+  assert.equal(target.tauntSource, 'Observed',
+    'the deliberate rollback trap mutation remains visible as a failed rollback');
+}
+
 console.log('R527 Taunt R182 audit passed: 15 exact 5v5 Oath/Rage candidates; Grace and 1v1 quarantined; connected Taunt applies a caster-owned one-action aura with fresh-cast skip guard; it survives the opposing owner turn and expires at the caster next owner end; evaded Taunt and malformed clocks fail closed; no forced target redirection claim; Tier 1 only');
