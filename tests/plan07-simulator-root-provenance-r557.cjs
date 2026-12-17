@@ -26,7 +26,45 @@ assert.equal(loadedSeedManifest.simulatorVersion, Counterfactual.SIMULATION_VERS
 assert.deepEqual(loadedSeedManifest, SeedManifest,
   'the lazy producer gate must return the frozen checked-in seed manifest');
 const importOrderRoot = RootSource.generateSourceRoot(loadedSeedManifest.seeds[0].seedId);
+
 assert.equal(importOrderRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
+
+// R557.4 no longer exposes the 56-row manifest through generic public APIs.
+// Only split inventory APIs issue source-authenticated generation capabilities.
+const versionV4 = RootSource.ROOT_GENERATOR_VERSION_V4;
+const trainingInventoryV4 = RootSource.getTrainingSeedInventory(versionV4);
+assert.equal(trainingInventoryV4.splitPartitionScope, 'training');
+assert.equal(trainingInventoryV4.seeds.length, 20);
+assert.ok(trainingInventoryV4.seeds.every(row => row.splitPartition === 'training'));
+assert.throws(() => RootSource.getSeedManifest(versionV4),
+  error => error.code === 'R557_V4_FULL_MANIFEST_ACCESS_DISABLED');
+assert.throws(() => RootSource.validatePinnedSeedManifest({
+  schema: RootSource.getReceiptSchemas(versionV4).manifest
+}, versionV4), error => error.code === 'R557_V4_FULL_MANIFEST_ACCESS_DISABLED');
+assert.throws(() => RootSource.generateSourceRoot('unissued-r557-v4-seed', {
+  rootGeneratorVersion: versionV4
+}), error => error.code === 'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+assert.throws(() => RootSource.generateSourceRoot(trainingInventoryV4.seeds[0].seedId, {
+  rootGeneratorVersion: versionV4,
+  seedInventory: { ...trainingInventoryV4 }
+}), error => error.code === 'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+assert.throws(() => RootSource.generatePopulationRoot({
+  seedId: 'unissued-r557-v4-seed',
+  populationContract: {},
+  rootGeneratorVersion: versionV4
+}), error => error.code === 'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+assert.throws(() => RootSource.buildRootClusterManifest({
+  populationContracts: [],
+  rootGeneratorVersion: versionV4
+}), error => error.code === 'R557_V4_AGGREGATE_ROOT_BUILDER_DISABLED');
+assert.throws(() => RootSource.verifyPopulationScenario({
+  rootGeneratorVersion: versionV4,
+  splitPartition: 'training',
+  sourceRootReceipt: { identity: { rootGeneratorVersion: versionV4, seedId: 'opaque' } },
+  populationRootReceipt: {},
+  populationContract: {}
+}, { initialState: [] }), error => error.code === 'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+
 
 const POPULATIONS = [
   'engine_vs_defense_ai',

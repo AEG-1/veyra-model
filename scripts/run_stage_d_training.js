@@ -486,12 +486,34 @@ function sha256File(relativePath) {
   if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
   return crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
 }
+function readTrainingSeedRows(RootSource) {
+  if (IS_R557_V4) {
+    const seedInventory = RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
+    const seeds = seedInventory?.seeds;
+    if (!seedInventory || seedInventory.splitPartitionScope !== TRAINING_SPLIT
+        || !Array.isArray(seeds) || seeds.length !== TRAINING_ROOT_COUNT
+        || seeds.some(row => !row || row.splitPartition !== TRAINING_SPLIT
+          || typeof row.seedId !== 'string' || !row.seedId.trim()
+          || !Number.isSafeInteger(row.seed) || row.seed < 1 || row.seed > 0xffffffff)) {
+      fail('R557.4 training inventory is not the exact source-issued training partition',
+        'STAGE_D_TRAINING_SEED_INVENTORY_INVALID');
+    }
+    return { seeds, seedInventory };
+  }
+  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const seeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  if (seeds.length !== TRAINING_ROOT_COUNT) {
+    fail('training lock requires exactly ' + TRAINING_ROOT_COUNT + ' pinned '
+      + ROOT_GENERATOR_VERSION + ' training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
+  }
+  return { seeds, seedInventory: null };
+}
+
 function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
-  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
-  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  const { seeds: trainingSeeds } = readTrainingSeedRows(RootSource);
   if (trainingSeeds.length !== TRAINING_ROOT_COUNT) {
     fail('training lock requires exactly ' + TRAINING_ROOT_COUNT + ' pinned '
       + ROOT_GENERATOR_VERSION + ' training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
@@ -1438,15 +1460,16 @@ async function loadCandidateCoverageForDevelopment(api = require(BUNDLE_PATH),
   return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
 }
 
-function buildTrainingOnlyRootBundle(populationContracts) {
+function buildTrainingOnlyRootBundle(populationContracts, trainingSeedRows = null) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const version = ROOT_GENERATOR_VERSION;
   const config = RootSource.getRootGeneratorConfig(version);
   const configSha256 = RootSource.getRootGeneratorConfigSha256(version);
-  const seedManifest = RootSource.getSeedManifest(version);
   const seedManifestSha256 = RootSource.getSeedManifestSha256(version);
-  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  const sourceTrainingRows = trainingSeedRows || readTrainingSeedRows(RootSource);
+  const trainingSeeds = sourceTrainingRows.seeds;
+  const seedInventory = sourceTrainingRows.seedInventory;
   if (trainingSeeds.length !== TRAINING_ROOT_COUNT) {
     fail('Pinned ' + ROOT_GENERATOR_VERSION + ' manifest must contain exactly '
       + TRAINING_ROOT_COUNT + ' training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
@@ -1462,7 +1485,10 @@ function buildTrainingOnlyRootBundle(populationContracts) {
   // R557 owns seed, source-root and population-root generation. Its all-splits
   // manifest builder has no partition filter, so compose the same canonical
   // receipt envelope from the existing R557 APIs over training seeds only.
-  const sourceRoots = trainingSeeds.map(seed => RootSource.generateSourceRoot(seed.seedId, { rootGeneratorVersion: version }));
+  const sourceRoots = trainingSeeds.map(seed => RootSource.generateSourceRoot(seed.seedId, {
+    rootGeneratorVersion: version,
+    ...(IS_R557_V4 ? { seedInventory } : {})
+  }));
   if (sourceRoots.some(root => root.seedEntry.splitPartition !== TRAINING_SPLIT)) {
     fail('R557 source generator returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
   }
@@ -1474,7 +1500,8 @@ function buildTrainingOnlyRootBundle(populationContracts) {
     const scenarios = sourceRoots.map(root => RootSource.generatePopulationRoot({
       seedId: root.seedEntry.seedId,
       populationContract: descriptor,
-      rootGeneratorVersion: version
+      rootGeneratorVersion: version,
+      ...(IS_R557_V4 ? { seedInventory } : {})
     }));
     if (scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT)) {
       fail('R557 population projection returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
@@ -1994,8 +2021,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
   const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
-  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
-  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  const trainingSeedRows = readTrainingSeedRows(RootSource);
+  const trainingSeeds = trainingSeedRows.seeds;
   const contracts = [];
   const policyByCell = new Map();
   for (const populationId of POPULATIONS) {
@@ -2007,7 +2034,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
       policyByCell.set(key, policies);
     }
   }
-  const bundle = buildTrainingOnlyRootBundle(contracts);
+  const bundle = buildTrainingOnlyRootBundle(contracts, trainingSeedRows);
   const rootsPerSplit = bundle.rootClusterManifest.splitManifest;
   if (bundle.summary.sourceRootCount !== TRAINING_ROOT_COUNT
       || bundle.summary.rootsPerSplit.training !== TRAINING_ROOT_COUNT

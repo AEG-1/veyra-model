@@ -165,7 +165,36 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     && modelSelectionRunner.includes('calibration.length !== 12')
     && modelSelectionRunner.includes('finalTest.length !== 12')
     && modelSelectionRunner.includes('selectionRunnerCommit: process.env.GITHUB_SHA || null');
+  // R557.4 must route the source-issued selection inventory, not just its
+  // visible seed rows, into root generation. The v3 path remains the legacy
+  // row-array input; only v4 carries the unforgeable split capability through
+  // the builder to both source-root and population-root generation.
+  const wprSelectionRootBundleUsesScopedInventory =
+    /buildModelSelectionRootBundle\(\s*IS_R557_V4\s*\?\s*selectionInventory\s*:\s*selectionSeeds\s*,\s*activeCells\s*,\s*runtime\s*\)/.test(selectionExecution)
+    && modelSelectionRunner.includes(
+      'function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack)'
+    )
+    && modelSelectionRunner.includes('const seedInventory = IS_R557_V4 ? selectionInventoryOrSeeds : null;')
+    && /const selectionSeeds = IS_R557_V4\s*\?\s*seedInventory\?\.seeds\s*:\s*selectionInventoryOrSeeds;/.test(modelSelectionRunner)
+    && (modelSelectionRunner.match(/\.\.\.\(IS_R557_V4 \? \{ seedInventory \} : \{\}\)/g) || []).length >= 2;
+
+  // Selection inventory issuance is gated by a real GitHub artifact attestation
+  // for the exact training receipt file. Keep the input path attached to both
+  // pre-read plan construction and the one-shot execution revalidation; a
+  // self-hashed receipt or detached in-memory JSON object is not sufficient.
+  const wprSelectionTrainingAttestationBound =
+    selectionPlan.includes('runtime.RootSource.authorizeR557V4ModelSelection(')
+    && selectionPlan.includes('shortlist, trainingReceiptPath)')
+    && selectionPlan.includes('getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)');
+  const wprSelectionExecutionRevalidatesTrainingAttestation =
+    selectionExecution.includes('validateSelectionPlan(plan, training, lock, runtime, trainingReceiptPath)')
+    && selectionExecution.includes('runtime.RootSource.authorizeR557V4ModelSelection(')
+    && selectionExecution.includes('shortlist, trainingReceiptPath)')
+    && selectionExecution.includes('getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)');
+
   const wprModelSelectionRunnerImplemented = [
+    wprSelectionTrainingAttestationBound,
+    wprSelectionExecutionRevalidatesTrainingAttestation,
     modelSelectionRunner.includes("const CANDIDATE_LAMBDAS = Object.freeze([0.003, 0.01, 0.03]);"),
     modelSelectionRunner.includes('function buildCandidateShortlist('),
     modelSelectionRunner.includes('R494_MODEL_SELECTION_BASELINE_RETRAIN_MISMATCH'),
@@ -183,9 +212,9 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     selectionPlan.includes('finalTest: false'),
     modelSelectionRunner.includes("fs.openSync(resolved, 'wx'"),
     selectionAttempt.includes('writeJsonExclusive(markerPath, marker'),
-    selectionExecution.includes('validateSelectionPlan(plan, training, lock, runtime)'),
+    selectionExecution.includes('validateSelectionPlan(plan, training, lock, runtime, trainingReceiptPath)'),
     selectionExecution.includes('validateAttemptMarker(marker, frozenPlan, runtime)'),
-    selectionExecution.includes('buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime)'),
+    wprSelectionRootBundleUsesScopedInventory,
     selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
     modelSelectionRunner.includes('Stack.Learning.evaluateWpr({'),
     modelSelectionRunner.includes('MINIMUM_DECISIVE_ROOT_CLUSTERS_NOT_MET'),
@@ -237,6 +266,9 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       && candidateWprModule.includes('no held-out evaluator was run on the same roots'),
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     wprModelSelectionRunnerImplemented,
+    wprSelectionTrainingAttestationBound,
+    wprSelectionExecutionRevalidatesTrainingAttestation,
+    wprSelectionRootBundleUsesScopedInventory,
     wprSelectionSupportsR557V3Compatibility,
     wprSelectionSupportsR557V4DistinctSplit,
     wprSelectionPlanFrozenBeforeRootGeneration: selectionPlan.includes("status: 'frozen_pre_read'")
