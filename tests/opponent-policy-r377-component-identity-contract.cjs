@@ -1089,9 +1089,12 @@ function compose(enginePolicy, gameManagedPolicy) {
   const simulationEngineInstances = engineComponentInstances.slice(1);
   const simulationEngineAudits = engineComponentAudits.slice(1);
   assert.ok(simulationEngineInstances.length >= 2);
-  assert.ok(simulationEngineInstances.every(state => state.selections > 0),
-    'each world-local Engine component must execute independently through the hybrid response path');
   assert.equal(simulationEngineAudits.length, simulationEngineInstances.length);
+  assert.ok(simulationEngineAudits.every(audit =>
+    audit.selectionHistory.length > 0),
+  'each world-local Engine component must execute independently through the hybrid response path');
+  assert.ok(simulationEngineInstances.every(state => state.selections === 0),
+    'each world-local Engine component must restore its mutable selection state to its initial baseline after candidate evaluation');
   assert.ok(simulationEngineAudits.every(audit =>
     audit.snapshotCalls > 0 && audit.restoreCalls > 0),
   'the R377 Engine component must participate in the maintained runner snapshot/restore boundary');
