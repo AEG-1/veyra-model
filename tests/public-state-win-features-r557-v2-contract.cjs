@@ -248,6 +248,111 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
   assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
 }
 
+// R246 public-value projection must preserve newly added WPR mechanic fields
+// before the v2 provider sees them. Explicit zero/false is known; an opponent
+// row with no mechanic data stays unknown throughout the projector and fit input.
+{
+  const ownerZero = {
+    id: 'owner-zero', side: 'ally', position: 1, hp: 10, maxHP: 10, alive: true,
+    chaosMarks: 0,
+    poisonTurns: 0, poisoned: false,
+    reviveShieldAmount: 0, reviveShieldTurns: 0,
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false,
+    sourceFieldStates: {
+      chaosMarks: 'number_zero',
+      poisonTurns: 'number_zero', poisoned: 'boolean_false',
+      reviveShieldAmount: 'number_zero', reviveShieldTurns: 'number_zero',
+      burnTurns: 'number_zero', burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_false',
+      tauntTurnsRemaining: 'number_zero', tauntSkipNextOwnerEnd: 'boolean_false'
+    }
+  };
+  const ownerPositive = {
+    id: 'owner-positive', side: 'ally', position: 2, hp: 10, maxHP: 10, alive: true,
+    chaosMarks: 4,
+    poisonTurns: 2, poisoned: true,
+    reviveShieldAmount: 2.5, reviveShieldTurns: 2,
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false,
+    tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: true,
+    sourceFieldStates: {
+      chaosMarks: 'number_positive',
+      poisonTurns: 'number_positive', poisoned: 'boolean_true',
+      reviveShieldAmount: 'number_positive', reviveShieldTurns: 'number_positive',
+      burnTurns: 'number_positive', burnDamagePenaltyActive: 'boolean_true',
+      burnActionPending: 'boolean_false',
+      tauntTurnsRemaining: 'number_positive', tauntSkipNextOwnerEnd: 'boolean_true'
+    }
+  };
+  const opponentMissingOne = {
+    id: 'opponent-missing-1', side: 'enemy', position: 1,
+    hp: 10, maxHP: 10, alive: true
+  };
+  const opponentMissingTwo = {
+    id: 'opponent-missing-2', side: 'enemy', position: 2,
+    hp: 10, maxHP: 10, alive: true
+  };
+
+  const projected = ValueObservation.buildPublicStateValueObservation(
+    [ownerZero, ownerPositive, opponentMissingOne, opponentMissingTwo], 'ally'
+  );
+  assert.equal(projected.units.length, 4);
+  assert.equal(projected.units[0].chaosMarks, 0,
+    'the public roster allowlist preserves an observed zero Chaos counter');
+  assert.equal(projected.units[0].poisoned, false,
+    'the public roster allowlist preserves an observed false Poison flag');
+  assert.equal(projected.units[0].reviveShieldAmount, 0);
+  assert.equal(projected.units[0].reviveShieldTurns, 0);
+  assert.equal(projected.units[0].burnDamagePenaltyActive, false);
+  assert.equal(projected.units[0].burnActionPending, false);
+  assert.equal(projected.units[0].tauntTurnsRemaining, 0);
+  assert.equal(projected.units[0].tauntSkipNextOwnerEnd, false);
+
+  const projectedMechanicFields = [
+    'chaosMarks', 'poisonTurns', 'poisoned', 'reviveShieldAmount',
+    'reviveShieldTurns', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd'
+  ];
+  for (let fieldIndex = 0; fieldIndex < projectedMechanicFields.length; fieldIndex += 1) {
+    const field = projectedMechanicFields[fieldIndex];
+    assert.equal(Object.prototype.hasOwnProperty.call(projected.units[2], field), false,
+      'missing opponent field remains absent after public projection: ' + field);
+    assert.equal(Object.prototype.hasOwnProperty.call(projected.units[3], field), false,
+      'missing opponent field remains absent for every opponent row: ' + field);
+  }
+
+  const features = FeatureV2.buildPublicStateWinFeaturesV2(projected);
+  assert.equal(features.self_chaos_marks_mean, 2);
+  assert.equal(features.self_chaos_marks_mean_known_fraction, 1);
+  assert.equal(features.opponent_chaos_marks_mean_known_fraction, 0);
+  assert.equal(features.chaos_marks_mean_diff_known, 0);
+
+  assert.equal(features.self_poisoned_fraction, 0.5);
+  assert.equal(features.self_poisoned_fraction_known_fraction, 1);
+  assert.equal(features.opponent_poisoned_fraction_known_fraction, 0);
+  assert.equal(features.poisoned_fraction_diff_known, 0);
+
+  assert.equal(features.self_revive_shield_amount_fraction_of_max_hp, 0.125);
+  assert.equal(features.self_revive_shield_amount_fraction_of_max_hp_known_fraction, 1);
+  assert.equal(features.self_revive_shield_turns_mean, 1);
+  assert.equal(features.self_revive_shield_turns_mean_known_fraction, 1);
+  assert.equal(features.opponent_revive_shield_amount_fraction_of_max_hp_known_fraction, 0);
+
+  assert.equal(features.self_burn_damage_penalty_active_fraction, 0.5);
+  assert.equal(features.self_burn_damage_penalty_active_fraction_known_fraction, 1);
+  assert.equal(features.self_burn_action_pending_fraction, 0);
+  assert.equal(features.self_burn_action_pending_fraction_known_fraction, 1);
+  assert.equal(features.opponent_burn_action_pending_fraction_known_fraction, 0);
+
+  assert.equal(features.self_taunt_turns_remaining_mean, 1);
+  assert.equal(features.self_taunt_turns_remaining_mean_known_fraction, 1);
+  assert.equal(features.opponent_taunt_turns_remaining_mean_known_fraction, 0);
+  assert.equal(features.taunt_turns_remaining_mean_diff_known, 0);
+  assert.equal(features.self_taunt_skip_next_owner_end_fraction, 0.5);
+  assert.equal(features.self_taunt_skip_next_owner_end_fraction_known_fraction, 1);
+  assert.equal(features.opponent_taunt_skip_next_owner_end_fraction_known_fraction, 0);
+}
+
 // The roster array container is also descriptor-snapshotted before reading
 // length or indexed values; a Proxy get trap must not run during projection.
 {
