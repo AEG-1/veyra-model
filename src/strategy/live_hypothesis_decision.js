@@ -2,7 +2,10 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
-const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
+const EVIDENCE_CLASSES = new Set();
+EVIDENCE_CLASSES.add('observed_context');
+EVIDENCE_CLASSES.add('cross_source_inference');
+EVIDENCE_CLASSES.add('simulator_assumption');
 
  // Exact callback-issued scenario objects carry their Engine assumptions in a
  // private capability map. Arbitrary caller objects are rejected by identity
