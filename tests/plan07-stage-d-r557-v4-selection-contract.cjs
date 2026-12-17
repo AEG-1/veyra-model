@@ -369,8 +369,12 @@ assert.equal(Object.hasOwn(blockedGateDisposition, 'trainingRolloutCount'), fals
 const unrunGateDisposition = preselectionGate.cells.flatMap(row => row.policyDispositions)
   .find(row => row.disposition === 'NOT_RUN');
 assert.ok(unrunGateDisposition);
-assert.equal(unrunGateDisposition.rolloutCount, null,
-  'unrun policy dispositions preserve an explicit null rollout count');
+for (const field of ['blocker', 'rolloutCount', 'decisiveCount', 'rootClusterCount']) {
+  assert.equal(Object.prototype.hasOwnProperty.call(unrunGateDisposition, field), true,
+    'unrun policy dispositions explicitly serialize ' + field);
+  assert.equal(unrunGateDisposition[field], null,
+    'unrun policy dispositions preserve explicit null ' + field);
+}
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
   .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingClusterCount, 12);
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
