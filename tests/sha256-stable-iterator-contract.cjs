@@ -4,6 +4,10 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { sha256Hex, stable } = require('../src/core/sha256.js');
 
+assert.equal(sha256Hex('abc'),
+  'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  'SHA-256 matches the standard abc known vector');
+
 const ordinary = {
   z: [{ gamma: 3, alpha: 1 }, 'tail'],
   a: { second: false, first: 'value' }
