@@ -654,6 +654,7 @@ async function main() {
   let readCalls = 0;
   let startCalls = 0;
   let reconcileCalls = 0;
+  const adapterCallOrder = [];
   const timers = [];
   let poisonInstalled = false;
 
@@ -736,6 +737,7 @@ async function main() {
     if (imported) {
       const adapterTarget = {
         readStatus() {
+          adapterCallOrder[adapterCallOrder.length] = 'readStatus';
           readCalls += 1;
           return { status: 'matched', matchId: 'match-7' };
         },
@@ -743,12 +745,14 @@ async function main() {
           throw new Error('not expected');
         },
         startMatch() {
+          adapterCallOrder[adapterCallOrder.length] = 'startMatch';
           startCalls += 1;
           // Leave the state-changing request unresolved so Stop has to walk
           // and cancel the active timeout registry without losing its ID.
           return new Promise(() => {});
         },
         reconcile() {
+          adapterCallOrder[adapterCallOrder.length] = 'reconcile';
           reconcileCalls += 1;
           return { status: 'in_match' };
         }
@@ -828,8 +832,11 @@ async function main() {
   assert.ok(imported, 'a fresh page-realm controller module must be available');
   assert.equal(startResult, true,
     'captured admission primitives must accept the exact four-method adapter');
-  assert.equal(readCalls, 1);
+  assert.ok(readCalls >= 1 && readCalls <= 2,
+    'a post-reconciliation status refresh may run, but the initial matched state is read first');
   assert.equal(startCalls, 1);
+  assert.deepEqual(adapterCallOrder.slice(0, 3), ['readStatus', 'startMatch', 'reconcile'],
+    'the pending start is reconciled before any later coordinator state transition');
   assert.equal(pendingBeforeStop?.pendingOperation, 'start',
     'the exact start request must be pending before Stop');
   assert.equal(pendingBeforeStop?.status, 'starting_match');
