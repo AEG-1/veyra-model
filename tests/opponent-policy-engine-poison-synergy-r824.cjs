@@ -157,7 +157,7 @@ const targetRows = [
     'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality');
   const poisonPreference = policy.describe().poisonedTargetSynergyPreference;
   assert.match(poisonPreference, /all_current_legal_targets_have_consistent_public_poison_state/);
-  assert.match(poisonPreference, /target_specific_poison_damage_or_lifesteal_rule/);
+  assert.match(poisonPreference, /target_specific_poison_damage_rule/);
   assert.match(poisonPreference, /crit_only_poison_rider/);
   assert.match(poisonPreference, /known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects/);
 
@@ -228,33 +228,39 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     skillName + ' must use the canonical poisoned-target rider to prefer the poisoned legal target');
 }
 
-// Final Sentence's target-specific Engine special case doubles its lifesteal
-// rate against a poisoned selected defender (20% vs 10% of damage dealt). It
-// has no dedicated poisoned-target rider field, so this is covered separately
-// from the catalog-rider families above.
+// Final Sentence still has its Engine-settled 10%/20% poisoned-target
+// lifesteal difference, but R384 does not bias target selection without a
+// decision-bound per-target damage preview. A shallow HP gap may already be
+// filled by the baseline 10% heal, making the extra 10% marginally worthless.
+// Preserve R376 target behavior across full, wounded, malformed and missing HP.
 {
-  const fullHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], 1000, 1000);
-  const woundedInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], 500, 1000);
-  const policy = makeR384Policy('Final Sentence', 'Inquisitor').policy;
-  assertSelectedLegalTarget(policy, fullHealthInput, 'candidate:0',
-    'a full-health Final Sentence actor has no marginal lifesteal headroom and must retain baseline target choice');
-  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
-    woundedInput, 'candidate:1',
-    'a wounded Final Sentence actor must prefer the known-poisoned target because its Engine lifesteal rate doubles');
-
-  const missingHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], 500, 1000, { omitActorMaxHP: true });
-  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
-    missingHealthInput, 'candidate:0',
-    'missing actor maxHP must not be treated as lifesteal headroom');
-
-  const malformedHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], '500', 1000);
-  assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
-    malformedHealthInput, 'candidate:0',
-    'malformed actor hp must not be treated as lifesteal headroom');
+  const actorStates = [
+    ['full health', 1000, 1000, {}],
+    ['deep wound', 500, 1000, {}],
+    ['shallow wound below baseline heal', 999, 1000, {}],
+    ['missing maxHP', 500, 1000, { omitActorMaxHP: true }],
+    ['malformed hp', '500', 1000, {}]
+  ];
+  for (const [label, actorHp, actorMaxHP, options] of actorStates) {
+    const baselineInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+      0.25, [], actorHp, actorMaxHP, options);
+    const policyInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
+      0.25, [], actorHp, actorMaxHP, options);
+    const baseline = assertSelectedLegalTarget(
+      makeR376Control('Final Sentence', 'Inquisitor'),
+      baselineInput,
+      'candidate:0',
+      label + ': R376 baseline selects the low-HP unpoisoned target'
+    );
+    const selected = assertSelectedLegalTarget(
+      makeR384Policy('Final Sentence', 'Inquisitor').policy,
+      policyInput,
+      'candidate:0',
+      label + ': R384 must preserve baseline target selection without an Engine-derived preview'
+    );
+    assert.equal(selected.target, baseline.target,
+      label + ': Final Sentence must not receive an unsupported selected-target lifesteal preference');
+  }
 
   function resolveFinalSentence(poisoned, seed) {
     const attacker = api.effects.makeCombatant({
@@ -893,5 +899,5 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 }
 
 console.log(
-  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage, Final Sentence poisoned-target lifesteal, and supported crit-only Poison riders prefer only consistently known poisoned targets; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
+  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage and supported crit-only Poison riders prefer only consistently known poisoned targets; Final Sentence lifesteal remains Engine-settled without unsupported selected-target bias; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
 );
