@@ -598,7 +598,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     // own descriptors instead of reading caller-controlled accessors: a resolver
     // cannot disguise a getter/setter as an unchanged token balance.
     const beforeTokens = readTokenLedgerDescriptor(before, 'tokens');
-    const afterTokens = readTokenLedgerDescriptor(after, 'tokens', { writable: true });
+    const afterTokens = readTokenLedgerDescriptor(after, 'tokens');
     const beforeTokensMax = readTokenLedgerDescriptor(before, 'tokensMax', { required: false });
     const afterTokensMax = readTokenLedgerDescriptor(after, 'tokensMax', { required: false });
     tokenLedgerSnapshotsById.set(id, {
@@ -619,6 +619,9 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       );
       error.unitId = id;
       throw error;
+    }
+    if (afterTokens.writable !== true) {
+      readTokenLedgerDescriptor(after, 'tokens', { writable: true });
     }
     if (typeof afterTokens.value !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(afterTokens.value)
         || afterTokens.value < 0 || !NATIVE_SNAPSHOT_OBJECT_IS(afterTokens.value, beforeTokens.value)) {
@@ -1725,11 +1728,13 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
         nativeActionInputFailure(field + '.' + key, 'accessor');
       }
       const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1);
+      const preserveTokenDescriptor = key === 'tokens' || key === 'tokensMax'
+        || field.endsWith('.tokens') || field.endsWith('.tokensMax');
       NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(output, key, {
         value: nested,
-        writable: true,
+        writable: preserveTokenDescriptor ? descriptor.writable === true : true,
         enumerable: true,
-        configurable: true
+        configurable: preserveTokenDescriptor ? descriptor.configurable === true : true
       });
     }
   } finally {
@@ -2108,11 +2113,12 @@ function snapshotNativeCombatantRoster(roster) {
           && (typeof value === 'object' || typeof value === 'function' || typeof value === 'symbol')) {
         nativeLedgerStateFailure(key, 'non_scalar_value');
       }
+      const preserveTokenDescriptor = key === 'tokens' || key === 'tokensMax';
       NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(sourceRow, key, {
         value,
-        writable: true,
+        writable: preserveTokenDescriptor ? descriptor.writable === true : true,
         enumerable: true,
-        configurable: true
+        configurable: preserveTokenDescriptor ? descriptor.configurable === true : true
       });
     }
 
