@@ -940,6 +940,7 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   const resumedCells = [...advancePageA.evaluation.worldCells];
   let nextCursor = advancePageA.diagnostics.performance.schedule.nextCursor;
   let resumedPageCount = 1;
+  let secondFailedCellKey = null;
   const expectedCellCount = resumeWorlds.length * resumePolicies.length;
   while (nextCursor && nextCursor.nextIndex < expectedCellCount) {
     const page = resumePage(nextCursor);
@@ -951,6 +952,7 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
       assert.equal(page.diagnostics.cells[0].errorCode, 'R824_CELL_FAILED');
       assert.equal(JSON.parse(page.diagnostics.cells[0].cellKey)[0], resumeWorlds[0].worldId,
         'the second policy cell in the persistently failing world must also remain explicitly pending');
+      secondFailedCellKey = page.diagnostics.cells[0].cellKey;
     } else {
       assert.equal(page.diagnostics.cells[0].status, 'complete');
       assert.equal(page.evaluation.worldCells.length, 1);
@@ -958,7 +960,7 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
     }
     nextCursor = page.diagnostics.performance.schedule.nextCursor;
     resumedPageCount += 1;
-    assert.ok(resumedPageCount < 6,
+    assert.ok(resumedPageCount < 9,
       'a persistent pending failure must not prevent first attempts of later world-policy cells');
   }
 
@@ -966,8 +968,30 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(nextCursor.nextIndex, expectedCellCount);
   assert.equal(nextCursor.pendingCellKeys.length, 2);
   assert.equal(firstWorldFailureCount, 2);
+  assert.equal(secondFailedCellKey !== null, true);
+  assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey]);
   assert.equal(resumedCells.length, 2,
     'both cells in the healthy world must complete before either persistent failure is retried');
+
+  // Repeated failures rotate behind other pending work instead of owning every
+  // retry page. Both failed cells must receive another attempt in turn.
+  const persistentRetryPageA = resumePage(nextCursor);
+  assert.equal(persistentRetryPageA.diagnostics.performance.schedule.retryCellCount, 1);
+  assert.equal(persistentRetryPageA.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(persistentRetryPageA.diagnostics.cells[0].status, 'omitted');
+  assert.equal(firstWorldFailureCount, 3);
+  nextCursor = persistentRetryPageA.diagnostics.performance.schedule.nextCursor;
+  assert.deepEqual(nextCursor.pendingCellKeys, [secondFailedCellKey, failedCellKey],
+    'the failed head entry must rotate behind other pending cells');
+
+  const persistentRetryPageB = resumePage(nextCursor);
+  assert.equal(persistentRetryPageB.diagnostics.performance.schedule.retryCellCount, 1);
+  assert.equal(persistentRetryPageB.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(persistentRetryPageB.diagnostics.cells[0].status, 'omitted');
+  assert.equal(firstWorldFailureCount, 4);
+  nextCursor = persistentRetryPageB.diagnostics.performance.schedule.nextCursor;
+  assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey],
+    'the retry queue must continue rotating after every failed attempt');
 
   // Once the provider recovers, the exact pending entries are retried with
   // their original identities and can complete without restarting the grid.
@@ -982,10 +1006,10 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
     resumedCells.push(...page.evaluation.worldCells);
     nextCursor = page.diagnostics.performance.schedule.nextCursor;
     resumedPageCount += 1;
-    assert.ok(resumedPageCount < 6, 'each pending cell must be retried exactly once after recovery');
+    assert.ok(resumedPageCount < 9, 'each pending cell must be retried exactly once after recovery');
   }
-  assert.equal(resumedPageCount, 5,
-    'the first sweep covers four world/policy cells, then retries the two failed cells');
+  assert.equal(resumedPageCount, 7,
+    'the first sweep covers four world/policy cells, two failed retry turns rotate, and recovery completes both');
   assert.equal(resumedCells.length, 4);
   assert.equal(new Set(resumedCells.map(cell => cell.worldId + '|' + cell.opponentPolicyIdentity.id)).size, 4,
     'resuming after persistent failures must produce every world-policy cell exactly once');
