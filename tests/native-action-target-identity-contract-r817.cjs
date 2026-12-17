@@ -1706,7 +1706,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(Reflect, 'apply', reflectApplyDescriptor);
     }
     assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
-      'poisoned roster/token descriptors must fail at the explicit token boundary');
+      'poisoned roster/token descriptors must fail at the explicit token boundary; got '
+        + (failure ? failure.name + ': ' + failure.message + ' [code=' + failure.code + ']' : 'no error')
+        + '; hostileCalls=' + hostileCalls);
     assert.equal(hostileCalls, 0,
       'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
     assert.equal(getterCalls, 0,
