@@ -15,13 +15,13 @@ const BUILD_SCRIPT = fs.readFileSync(
 
 // Keep this regression tied to the maintained R508 loader contract. The
 // production builder must keep its module cache and factory invocation shape.
-const productionLoaderLine = BUILD_SCRIPT.split('\\n').find(line =>
+const productionLoaderLine = BUILD_SCRIPT.split('\n').find(line =>
   line.trim().startsWith('"  function __require(id) {')
 );
 assert.ok(productionLoaderLine, 'the R508 build must expose its generated module-loader body');
 const productionLoader = JSON.parse(productionLoaderLine.trim().replace(/,$/, ''));
-assert.match(productionLoader, /^  function __require\\(id\\)/);
-assert.match(productionLoader, /factories\\[id\\]\\(module, module\\.exports, __require\\)/);
+assert.match(productionLoader, /^  function __require\(id\)/);
+assert.match(productionLoader, /factories\[id\]\(module, module\.exports, __require\)/);
 
 const context = vm.createContext({});
 const factory = vm.runInContext(
@@ -62,7 +62,7 @@ const loadSource = [
   '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
   '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
   '}'
-].join('\\n');
+].join('\n');
 vm.runInContext(loadSource, context, { timeout: 30000 });
 
 const provider = context.__VEYRA_TEST_PROVIDER__;
@@ -94,5 +94,5 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
 }
 
 process.stdout.write(
-  'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\\n'
+  'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
