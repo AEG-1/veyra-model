@@ -1,6 +1,21 @@
 
 'use strict';
 
+function createSetFromIndexedArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+function createMapFromIndexedEntries(entries) {
+  const result = new Map();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result.set(entry[0], entry[1]);
+  }
+  return result;
+}
+
 // Public, side-relative state representation for an outcome-value model.
 // This is intentionally separate from the acting policy observation: a value
 // function can inspect public state for both teams, but it must never receive
@@ -10,17 +25,17 @@ const { projectVeyraDecisionObservation } = __require("src/strategy/strategic_ob
 
 const MAX_PUBLIC_HISTORY_INPUT_EVENTS = 2048;
 const MAX_PUBLIC_HISTORY_WINDOW_EVENTS = 128;
-const PUBLIC_HISTORY_EVENT_TYPES = new Set([
+const PUBLIC_HISTORY_EVENT_TYPES = createSetFromIndexedArray([
   'attack', 'heal', 'status', 'passive', 'advanced_resource', 'advanced_effect',
   'support', 'revive', 'splash', 'equipment_passive', 'info', 'shield', 'turn', 'other'
 ]);
-const PUBLIC_HISTORY_RESULT_TYPES = new Set([
+const PUBLIC_HISTORY_RESULT_TYPES = createSetFromIndexedArray([
   'hit', 'critical', 'crit', 'miss', 'evade', 'evaded', 'blocked', 'killed',
   'healed', 'applied', 'refreshed', 'expired', 'resisted', 'skipped',
   'revived', 'redirected', 'reflected', 'other'
 ]);
 
-const PUBLIC_PHASE_ALIASES = new Map([
+const PUBLIC_PHASE_ALIASES = createMapFromIndexedEntries([
   ['action', 'action'], ['before-action', 'before_action'], ['root-before-action', 'root_before_action'],
   ['post-action', 'post_action'], ['scheduled-decision', 'scheduled_decision'],
   ['scheduled-leaf', 'scheduled_leaf'], ['search-continuation', 'search_continuation'],
@@ -122,7 +137,9 @@ function validateHistoryCursor(cursor, label) {
     throw new TypeError(`${label} must contain turnNo, actionIndex and eventOrder`);
   }
   const output = {};
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFieldNames = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let fieldIndex = 0; fieldIndex < cursorFieldNames.length; fieldIndex += 1) {
+    const field = cursorFieldNames[fieldIndex];
     if (!Number.isInteger(cursor[field]) || cursor[field] < 0) {
       throw new RangeError(`${label}.${field} must be a nonnegative integer`);
     }
@@ -132,7 +149,9 @@ function validateHistoryCursor(cursor, label) {
 }
 
 function compareHistoryCursor(left, right) {
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFieldNames = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let fieldIndex = 0; fieldIndex < cursorFieldNames.length; fieldIndex += 1) {
+    const field = cursorFieldNames[fieldIndex];
     if (left[field] !== right[field]) return left[field] - right[field];
   }
   return 0;
@@ -168,10 +187,15 @@ function buildPublicHistoryContext(roster, perspectiveSide, context, rawToPublic
   if (!Number.isInteger(windowEvents) || windowEvents < 1 || windowEvents > MAX_PUBLIC_HISTORY_WINDOW_EVENTS) {
     throw new RangeError(`public history windowEvents must be an integer in [1,${MAX_PUBLIC_HISTORY_WINDOW_EVENTS}]`);
   }
-  const rosterById = new Map(roster.map(unit => [String(unit.id), unit]));
+  const rosterById = new Map();
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
+    rosterById.set(String(unit.id), unit);
+  }
   const rawRefById = new Map();
   const sideNextPosition = new Map();
-  for (const unit of roster) {
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
     const sideKey = String(unit.side);
     const next = (sideNextPosition.get(sideKey) || 0) + 1;
     sideNextPosition.set(sideKey, next);
@@ -248,7 +272,9 @@ function buildPublicHistoryContext(roster, perspectiveSide, context, rawToPublic
     if (phase) output.phase = phase;
     if (resultType) output.resultType = resultType;
     if (effectRaw) output.effectName = effectRaw.trim().toLowerCase().replace(/[\s-]+/g, '_');
-    for (const field of ['amount', 'damage', 'heal', 'stacks', 'turns']) {
+    const publicNumericFields = ['amount', 'damage', 'heal', 'stacks', 'turns'];
+    for (let fieldIndex = 0; fieldIndex < publicNumericFields.length; fieldIndex += 1) {
+      const field = publicNumericFields[fieldIndex];
       if (event[field] == null) continue;
       if (typeof event[field] !== 'number' || !Number.isFinite(event[field]) || event[field] < 0) {
         throw new RangeError(`public history events[${index}].${field} must be finite and nonnegative`);
@@ -340,7 +366,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     actorKnownSkillsObserved = suppliedValueIsArray;
   }
   const actorKnownSkills = actorKnownSkillsObserved ? suppliedActorKnownSkills : [];
-  const rosterIds = new Set(roster.map(unit => String(unit.id)));
+  const rosterIds = createSetFromIndexedArray(roster.map(unit => String(unit.id)));
   for (let index = 0; index < context.legalActions.length; index++) {
     const action = context.legalActions[index];
     if (!action || typeof action !== 'object' || Array.isArray(action)) {
@@ -361,7 +387,8 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
       if (!Array.isArray(action.targetIds) || action.targetIds.length > roster.length) {
         throw new TypeError(`public legalActions[${index}].targetIds must be an array within roster size`);
       }
-      for (const id of action.targetIds) {
+      for (let targetIndex = 0; targetIndex < action.targetIds.length; targetIndex += 1) {
+        const id = action.targetIds[targetIndex];
         if (!rosterIds.has(String(id))) throw new RangeError(`public legalActions[${index}] contains an unknown targetIds entry`);
       }
     }
@@ -375,9 +402,9 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
   const rawActorRef = projected.perspective.actorRef;
   const actorRef = rawToPublicRef.get(rawActorRef);
   if (!actorRef) throw new RangeError('public decision actor could not be mapped to a structural reference');
-  const allowedKinds = new Set(['attack', 'atk', 'heal', 'defense', 'support', 'revive', 'builder', 'ultimate', 'status', 'passive']);
-  const allowedModes = new Set(['solo', 'team', '5v5', 'ranked', 'unranked', 'pvp']);
-  const allowedVariants = new Set(['normal', 'enhanced', 'empowered', 'charged', 'ultimate']);
+  const allowedKinds = createSetFromIndexedArray(['attack', 'atk', 'heal', 'defense', 'support', 'revive', 'builder', 'ultimate', 'status', 'passive']);
+  const allowedModes = createSetFromIndexedArray(['solo', 'team', '5v5', 'ranked', 'unranked', 'pvp']);
+  const allowedVariants = createSetFromIndexedArray(['normal', 'enhanced', 'empowered', 'charged', 'ultimate']);
   const enumValue = (value, allowed) => typeof value === 'string'
     ? (allowed.has(value.trim().toLowerCase()) ? value.trim().toLowerCase() : 'other')
     : undefined;
@@ -407,10 +434,15 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     const variant = enumValue(action.variant, allowedVariants);
     if (mode !== undefined) output.mode = mode;
     if (variant !== undefined) output.variant = variant;
-    for (const [source, targetName, integer] of [
+    const numericActionFields = [
       ['targetCount', 'targetCount', true], ['cost', 'cost', false],
       ['tokenCost', 'tokenCost', false], ['resourceCost', 'resourceCost', false]
-    ]) {
+    ];
+    for (let fieldIndex = 0; fieldIndex < numericActionFields.length; fieldIndex += 1) {
+      const field = numericActionFields[fieldIndex];
+      const source = field[0];
+      const targetName = field[1];
+      const integer = field[2];
       const value = numberValue(action[source], `public legalActions[${index}].${source}`, integer);
       if (value !== undefined) output[targetName] = value;
     }
@@ -419,7 +451,9 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
   const skills = projected.actorKnownSkills.map((skill, index) => {
     const output = { index, skillName: skill.skillName };
     if (typeof skill.available === 'boolean') output.available = skill.available;
-    for (const field of ['cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost']) {
+    const skillNumericFields = ['cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost'];
+    for (let fieldIndex = 0; fieldIndex < skillNumericFields.length; fieldIndex += 1) {
+      const field = skillNumericFields[fieldIndex];
       const value = numberValue(skill[field], `actorKnownSkills[${index}].${field}`, false);
       if (value !== undefined) output[field] = value;
     }
@@ -468,7 +502,10 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
       ...unit.public
     });
   });
-  const rawToPublicRef = new Map(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
+  const rawToPublicRef = new Map();
+  for (let unitIndex = 0; unitIndex < projected.units.length; unitIndex += 1) {
+    rawToPublicRef.set(projected.units[unitIndex].ref, units[unitIndex].ref);
+  }
   const turn = buildPublicTurnContext(roster, perspectiveSide, publicTurnContext);
   let history = buildPublicHistoryContext(roster, perspectiveSide, publicHistoryContext, rawToPublicRef);
   if (history.available) {
@@ -481,7 +518,8 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
         truncated: false, asOf: null, events: Object.freeze([])
       });
     } else {
-      for (const field of cursorFields) {
+      for (let cursorIndex = 0; cursorIndex < cursorFields.length; cursorIndex += 1) {
+        const field = cursorFields[cursorIndex];
         if (turn[field] !== history.asOf[field]) {
           throw new RangeError(`public history asOf.${field} does not match public turn context`);
         }
@@ -506,7 +544,8 @@ function terminalWinProbability(roster, perspectiveSide) {
   if (perspectiveSide == null || String(perspectiveSide).trim() === '') {
     throw new TypeError('perspectiveSide is required');
   }
-  for (const unit of roster) {
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
     if (!unit || typeof unit !== 'object' || typeof unit.alive !== 'boolean'
         || !Number.isFinite(unit.hp) || unit.hp < 0
         || unit.alive !== (unit.hp > 0) || unit.side == null) {
@@ -515,9 +554,12 @@ function terminalWinProbability(roster, perspectiveSide) {
       throw error;
     }
   }
-  const livingSides = new Set(roster
-    .filter(unit => unit.alive === true)
-    .map(unit => String(unit.side)));
+  const livingSideValues = [];
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    if (unit.alive === true) livingSideValues[livingSideValues.length] = String(unit.side);
+  }
+  const livingSides = createSetFromIndexedArray(livingSideValues);
   if (livingSides.size > 1) return null;
   if (livingSides.size === 0) return 0.5;
   return livingSides.has(String(perspectiveSide)) ? 1 : 0;
