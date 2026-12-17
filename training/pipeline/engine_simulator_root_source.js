@@ -1110,6 +1110,10 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
   }
   const schemas = getReceiptSchemas(ROOT_GENERATOR_VERSION_V4);
   const sourceRootsById = new Map();
+  // Independence is a state-level property, not just an opaque root ID.
+  // A different actor/initiative receipt must not re-label the exact same
+  // initial combat state as another independent training cluster.
+  const stateClusterByHash = new Map();
   const rootsByCell = new Map();
   const populationRootReceiptRegistry = [];
   const trainingClusters = split.trainingClusters.slice().sort();
@@ -1166,6 +1170,13 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
         fail('R557.4 source-root receipt identity/cluster binding does not reproduce: ' + key,
           'R557_PRESELECTION_AUTHORIZATION_ROOT_RECEIPT_MISMATCH');
       }
+
+      const priorStateCluster = stateClusterByHash.get(identity.initialStateSha256.toLowerCase());
+      if (priorStateCluster !== undefined && priorStateCluster !== clusterId) {
+        fail('identical training initial states cannot be counted as distinct independent source-root clusters',
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_STATE_ALIAS');
+      }
+      stateClusterByHash.set(identity.initialStateSha256.toLowerCase(), clusterId);
 
       const priorSource = sourceRootsById.get(sourceRootIdentitySha256);
       if (priorSource && (priorSource.clusterId !== clusterId
