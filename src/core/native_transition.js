@@ -1856,18 +1856,14 @@ function snapshotNativeCombatantRoster(roster) {
       try {
         inherited = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, field);
       } catch (error) {
-        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
-          nativeLedgerStateFailure(field, 'prototype_descriptor_failure', error);
-        }
+        if (isLedgerField(field)) nativeLedgerStateFailure(field, 'prototype_descriptor_failure', error);
         nativeMechanicStateFailure(field, 'prototype_descriptor_failure');
       }
       if (inherited) return true;
       try {
         current = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(current);
       } catch (error) {
-        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
-          nativeLedgerStateFailure(field, 'prototype_reflection_failure', error);
-        }
+        if (isLedgerField(field)) nativeLedgerStateFailure(field, 'prototype_reflection_failure', error);
         nativeMechanicStateFailure(field, 'prototype_reflection_failure');
       }
     }
@@ -1933,6 +1929,10 @@ function snapshotNativeCombatantRoster(roster) {
     }
     for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_MECHANIC_FIELDS.length; fieldIndex += 1) {
       const field = NATIVE_COMBATANT_MECHANIC_FIELDS[fieldIndex];
+      // The historical contract ignores an inherited sourceFieldStates
+      // sidecar; retain that distinction while still rejecting inherited
+      // mechanic values consumed directly by the Engine.
+      if (field === 'sourceFieldStates') continue;
       if (!nativeSnapshotHasOwn(sourceRow, field) && hasInheritedField(info.prototype, field)) {
         nativeMechanicStateFailure(field, 'inherited');
       }
