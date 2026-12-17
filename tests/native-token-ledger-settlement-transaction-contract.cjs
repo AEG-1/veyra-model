@@ -935,13 +935,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   };
   let failure = null;
   try {
-    assert.throws(() => transitionWith(resolver)(roster, supplied, {
+    transitionWith(resolver)(roster, supplied, {
       rng: new RandomStream(757),
       eventKey: 'native-token-poisoned-weakset-snapshot'
-    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
-      && error.field === 'action.modifiers.damage.value'
-      && error.reason === 'accessor',
-    'WeakSet prototype poisoning must not mask the normalized nested accessor failure');
+    });
   } catch (error) {
     failure = error;
   } finally {
@@ -949,8 +946,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     WeakSet.prototype.add = originalAdd;
     WeakSet.prototype.delete = originalDelete;
   }
-  assert.equal(failure, null,
-    'captured WeakSet operations must keep the descriptor rejection inside the fixed input boundary');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID',
+    'WeakSet prototype poisoning must not mask the normalized Native input failure');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor');
   assert.equal(poisonInstalled, true,
     'the nested Proxy must poison WeakSet methods during the recursive snapshot');
   assert.equal(getterCalls, 0,
