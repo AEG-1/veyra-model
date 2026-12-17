@@ -1,0 +1,49 @@
+name: One-shot R824 main ancestry and source provenance refresh
+
+on:
+  push:
+    branches:
+      - test/r824-r377-hybrid-response-integration-20261216
+    paths:
+      - ".github/workflows/r824-main-provenance-refresh-once.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  merge-and-refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Merge latest protected main if it advanced
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            git merge --no-edit origin/main
+          fi
+
+      - name: Regenerate current source manifests and remove this one-shot workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA="$(git merge-base HEAD origin/main)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          BASE_SHA="$BASE_SHA" HEAD_SHA="$HEAD_SHA" node scripts/refresh-source-manifests.js
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run verify:source
+          git add -- build/module-registry.json SHA256SUMS_SOURCE.txt
+          git rm -- ".github/workflows/r824-main-provenance-refresh-once.yml"
+          git commit -m "build: refresh source provenance for R824 main integration"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
