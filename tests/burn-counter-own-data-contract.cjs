@@ -847,4 +847,242 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'captured descriptor and Reflect rollback methods must restore the exact original Burn tuple');
 }
 
+
+
+// Burn's own-data boundary must retain native error constructors even when a
+// caller-controlled status Proxy poisons the page realm during reflection.
+{
+  const raw = makeTarget('burn-captured-type-error', { burnTurns: 2 ** 54 });
+  const before = snapshotBurnDescriptors(raw);
+  const nativeTypeError = globalThis.TypeError;
+  const originalTypeError = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  let poisonInstalled = false;
+  let hostileConstructorCalls = 0;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns' && !poisonInstalled) {
+        poisonInstalled = true;
+        globalThis.TypeError = function HostileBurnTypeError() {
+          hostileConstructorCalls += 1;
+          return {};
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalTypeError);
+  }
+  assert.equal(poisonInstalled, true, 'Burn descriptor trap must install the hostile TypeError');
+  assert.ok(failure instanceof nativeTypeError,
+    'Burn status rejection must use its captured native TypeError after a Proxy trap');
+  assert.equal(failure.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure.field, 'burnTurns');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.equal(hostileConstructorCalls, 0,
+    'Burn status rejection must never dispatch through the poisoned TypeError constructor');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'invalid Burn state must remain unchanged after hostile constructor poisoning');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalTypeError);
+}
+
+// The legacy cleanse-specific invalid-clock diagnostic is also constructed
+// after descriptor traps and must not resolve the ambient Error constructor.
+{
+  const raw = makeTarget('burn-cleanse-captured-error', { burnTurns: 2 ** 54 });
+  const before = snapshotBurnDescriptors(raw);
+  const nativeError = globalThis.Error;
+  const originalError = Object.getOwnPropertyDescriptor(globalThis, 'Error');
+  let poisonInstalled = false;
+  let hostileConstructorCalls = 0;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns' && !poisonInstalled) {
+        poisonInstalled = true;
+        globalThis.Error = function HostileBurnError() {
+          hostileConstructorCalls += 1;
+          return {};
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    effects.cleanseBurnDamagePenalty(proxy, { source: 'hostile-constructor-contract' });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'Error', originalError);
+  }
+  assert.equal(poisonInstalled, true, 'Burn cleanse descriptor trap must install the hostile Error');
+  assert.ok(failure instanceof nativeError,
+    'Burn cleanse rejection must use its captured native Error after a Proxy trap');
+  assert.equal(failure.code, 'STRATEGY_BURN_CLEANSE_STATE_INVALID');
+  assert.equal(failure.field, 'burnTurns');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.equal(hostileConstructorCalls, 0,
+    'Burn cleanse rejection must never dispatch through the poisoned Error constructor');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'rejected Burn cleanse must preserve the complete original counter tuple');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Error'), originalError);
+}
+
+// A duration rejection can happen after the vacancy descriptor trap has
+// poisoned TypeError. The input boundary must use the captured constructor too.
+{
+  const raw = makeTarget('burn-captured-input-type-error');
+  const nativeTypeError = globalThis.TypeError;
+  const originalTypeError = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  const before = snapshotBurnDescriptors(raw);
+  let poisonInstalled = false;
+  let hostileConstructorCalls = 0;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'slotVacant' && !poisonInstalled) {
+        poisonInstalled = true;
+        globalThis.TypeError = function HostileBurnInputTypeError() {
+          hostileConstructorCalls += 1;
+          return {};
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    effects.addBurn(proxy, 1.5);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalTypeError);
+  }
+  assert.equal(poisonInstalled, true);
+  assert.ok(failure instanceof nativeTypeError);
+  assert.equal(failure.message, 'Burn duration must be explicitly supplied');
+  assert.equal(hostileConstructorCalls, 0);
+  assert.deepEqual(snapshotBurnDescriptors(raw), before);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalTypeError);
+}
+
+// Burn vacancy validation is own-data based. A Proxy cannot hide a real
+// vacancy by lying through [[Get]], and that [[Get]] trap is never dispatched.
+{
+  const raw = makeTarget('burn-vacant-slot-proxy');
+  Object.defineProperty(raw, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  let vacancyGetCalls = 0;
+  const proxy = new Proxy(raw, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') {
+        vacancyGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => effects.addBurn(proxy, 3), error =>
+    error.code === 'STRATEGY_VACANT_SLOT_NOT_COMBATANT');
+  assert.equal(vacancyGetCalls, 0,
+    'Burn vacancy validation must inspect own data descriptors, not dispatch Proxy [[Get]]');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'vacant-slot rejection must occur before Burn counters are mutated');
+}
+
+// An inherited vacancy marker is not a valid combatant identity either.
+{
+  const raw = makeTarget('burn-inherited-vacancy-proxy');
+  delete raw.slotVacant;
+  const prototype = Object.create(Object.getPrototypeOf(raw));
+  Object.defineProperty(prototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(raw, prototype);
+  const before = snapshotBurnDescriptors(raw);
+  let vacancyGetCalls = 0;
+  const proxy = new Proxy(raw, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') {
+        vacancyGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  let failure;
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'untrusted_missing_own_data',
+    'the unbranded Proxy is rejected before its reported prototype can be trusted');
+  assert.equal(vacancyGetCalls, 0,
+    'Burn must reject inherited vacancy markers without consulting Proxy [[Get]]');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before);
+}
+
+// Own slotVacant accessors are rejected without invoking their getter.
+{
+  const raw = makeTarget('burn-vacancy-accessor');
+  let getterCalls = 0;
+  Object.defineProperty(raw, 'slotVacant', {
+    configurable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  const before = snapshotBurnDescriptors(raw);
+  assert.throws(() => effects.addBurn(raw, 3), error =>
+    error.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'slotVacant'
+      && error.reason === 'accessor');
+  assert.equal(getterCalls, 0, 'Burn vacancy validation must not invoke an own accessor');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before);
+}
+
+// An extensible Engine-owned target may not be wrapped in a Proxy that
+// lies about its prototype to hide an inherited active vacancy marker. The
+// exact Engine-owned identity does not transfer through the wrapper.
+{
+  const raw = makeTarget('burn-proxy-reported-null-prototype');
+  delete raw.slotVacant;
+  const originalPrototype = Object.getPrototypeOf(raw);
+  const inheritedPrototype = Object.create(originalPrototype);
+  Object.defineProperty(inheritedPrototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(raw, inheritedPrototype);
+  const before = snapshotBurnDescriptors(raw);
+  let getPrototypeOfCalls = 0;
+  const proxy = new Proxy(raw, {
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      return null;
+    }
+  });
+  let failure;
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'untrusted_missing_own_data');
+  assert.equal(getPrototypeOfCalls, 0,
+    'an unbranded Proxy cannot supply prototype evidence for missing slotVacant');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a rejected prototype-hiding Proxy leaves the Burn tuple unchanged');
+  assert.equal(Object.getPrototypeOf(raw), inheritedPrototype,
+    'the fixture retains its exact inherited vacancy source');
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
