@@ -251,6 +251,64 @@ function stableValue(value) {
   return value;
 }
 
+function copyRecordEntries(source, projectValue = value => value) {
+  const record = isRecord(source) ? source : {};
+  const output = {};
+  const keys = Object.keys(record);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    Object.defineProperty(output, key, {
+      value: projectValue(record[key], key),
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
+}
+
+function rowsToFieldRecord(rows, projectRow = row => row) {
+  const output = {};
+  const values = Array.isArray(rows) ? rows : [];
+  for (let index = 0; index < values.length; index += 1) {
+    const row = values[index];
+    if (!isRecord(row) || typeof row.field !== 'string') continue;
+    Object.defineProperty(output, row.field, {
+      value: projectRow(row),
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
+}
+
+function recordFromIndexedFields(fields, projectField) {
+  const output = {};
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    Object.defineProperty(output, field, {
+      value: projectField(field),
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return output;
+}
+
+function uniqueValuesIndexed(values) {
+  const seen = new Set();
+  const output = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (seen.has(value)) continue;
+    seen.add(value);
+    output.push(value);
+  }
+  return output;
+}
+
 function stableJson(value) {
   return JSON.stringify(stableValue(value));
 }
@@ -2782,14 +2840,15 @@ function buildActorRuntimeState({
     exchangeObservations: observations,
     decisionTimeExchangeObservations: eligible,
     latentAlternatives,
-    evidenceRefs: [...new Set(evidenceRefs)].sort(),
-    unmatchedObservationRefs: [...new Set(unmatchedObservationRefs)].sort()
+    evidenceRefs: uniqueValuesIndexed(evidenceRefs).sort(),
+    unmatchedObservationRefs: uniqueValuesIndexed(unmatchedObservationRefs).sort()
   };
 }
 
 function productAlternatives(opponents, maxWorlds, worldContext) {
   let theoreticalCount = 1;
-  for (const opponent of opponents) {
+  for (let opponentIndex = 0; opponentIndex < opponents.length; opponentIndex += 1) {
+    const opponent = opponents[opponentIndex];
     theoreticalCount *= opponent.latentAlternatives.length;
     if (!Number.isSafeInteger(theoreticalCount)) {
       theoreticalCount = Number.MAX_SAFE_INTEGER;
@@ -2848,18 +2907,19 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         [controlledActorProfile.unitRef]: { ...controlledActorProfile.profileValues }
       };
       const teammates = worldContext.controlledActorTeammates || [];
-      for (const teammate of teammates) {
+      for (let teammateIndex = 0; teammateIndex < teammates.length; teammateIndex += 1) {
+        const teammate = teammates[teammateIndex];
         actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
       }
       const assumptions = [];
-      const actorStates = [worldContext.controlledActorRuntimeState, ...teammates, ...opponents];
+      const actorStates = [worldContext.controlledActorRuntimeState].concat(teammates, opponents);
       const effectEvidenceRefs = actorStates
         .map(actor => actor.effectMemberObservations?.evidenceRef)
         .filter(ref => typeof ref === 'string' && ref.length > 0);
       const resourceEvidenceRefs = actorStates.flatMap(actor =>
         (actor.resourceTransitionObservations || []).map(row => row.evidenceRef));
-      const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
-        ...effectEvidenceRefs, ...resourceEvidenceRefs];
+      const evidenceRefs = teammates.flatMap(teammate => teammate.evidenceRefs)
+        .concat(effectEvidenceRefs, resourceEvidenceRefs);
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -2871,14 +2931,18 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           alternativeId: alternative.id,
           text: alternative.assumption
         });
-        evidenceRefs.push(...alternative.evidenceRefs);
+        const alternativeEvidenceRefs = alternative.evidenceRefs || [];
+        for (let evidenceIndex = 0; evidenceIndex < alternativeEvidenceRefs.length; evidenceIndex += 1) {
+          evidenceRefs.push(alternativeEvidenceRefs[evidenceIndex]);
+        }
         if (!alternative.engineRosterReady) simulatable = false;
       }
       if (controlledActorSkillInventory.evidenceRef) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
       }
-      const knownnessOf = state => Object.fromEntries(Object.entries(state || {})
-        .map(([field, item]) => [field, fieldKnownnessForDigest(item && item.knownness)]));
+      const knownnessOf = state => copyRecordEntries(
+        state, item => fieldKnownnessForDigest(item && item.knownness)
+      );
       const privateDimensionKnownness = dimensions => (dimensions || []).map(row => ({
         path: row.path,
         knownness: fieldKnownnessForDigest(row.knownness),
@@ -2889,12 +2953,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         unitRef: teammate.ref,
         public: knownnessOf(teammate.publicState),
         effectMembers: effectMemberKnownnessForDigest(teammate.effectMemberObservations),
-        currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
-          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
+        currentProfile: copyRecordEntries(teammate.currentPrivateProfile.channels,
+          channel => fieldKnownnessForDigest(channel.knownness)),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
-        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
-        mechanics: Object.fromEntries(teammate.mechanicStateObservations
-          .map(row => [row.field, rowKnownnessForDigest(row)])),
+        status: rowsToFieldRecord(teammate.statusObservations, rowKnownnessForDigest),
+        mechanics: rowsToFieldRecord(teammate.mechanicStateObservations, rowKnownnessForDigest),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
@@ -2917,19 +2980,20 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
         controlledActorEffectMembers: effectMemberKnownnessForDigest(
           worldContext.controlledActorRuntimeState.effectMemberObservations),
-        controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
-          .map(row => [row.field, rowKnownnessForDigest(row)])),
-        controlledActorMechanics: Object.fromEntries(
-          (worldContext.controlledActorMechanicStateObservations || [])
-            .map(row => [row.field, rowKnownnessForDigest(row)])),
+        controlledActorStatus: rowsToFieldRecord(
+          worldContext.controlledActorStatusObservations, rowKnownnessForDigest
+        ),
+        controlledActorMechanics: rowsToFieldRecord(
+          worldContext.controlledActorMechanicStateObservations, rowKnownnessForDigest
+        ),
         controlledActorResourceTransitions: resourceTransitionKnownnessForDigest(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         controlledActorEngineRoster: {
           readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
           missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
         },
-        controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
-          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
+        controlledActorProfile: copyRecordEntries(controlledActorProfile.channels,
+          channel => fieldKnownnessForDigest(channel.knownness)),
         controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
         controlledActorPrivateDimensions: privateDimensionKnownness(
           worldContext.controlledActorUnobservedPrivateDimensions),
@@ -2959,8 +3023,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             isAdvanced: fieldKnownnessForDigest(skill.isAdvanced.knownness),
             descriptorMetadata: {
               schema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
-              fields: Object.fromEntries(Object.entries(skill.descriptorMetadata.fields)
-                .map(([field, row]) => [field, fieldKnownnessForDigest(row.knownness)])),
+              fields: copyRecordEntries(skill.descriptorMetadata.fields,
+                row => fieldKnownnessForDigest(row.knownness)),
               unmodeledSourceFields: skill.descriptorMetadata.unmodeledSourceFields.slice()
             }
           }))
@@ -2971,8 +3035,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             unitRef: opponent.ref,
             public: knownnessOf(opponent.publicState),
             effectMembers: effectMemberKnownnessForDigest(opponent.effectMemberObservations),
-            currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
-              .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
+            currentProfile: copyRecordEntries(opponent.currentPrivateProfile.channels,
+              channel => fieldKnownnessForDigest(channel.knownness)),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
@@ -2984,9 +3048,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             })),
             exchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
               opponent.exchangeStatBreakdownObservations),
-            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
-            mechanics: Object.fromEntries(opponent.mechanicStateObservations
-              .map(row => [row.field, rowKnownnessForDigest(row)])),
+            status: rowsToFieldRecord(opponent.statusObservations, rowKnownnessForDigest),
+            mechanics: rowsToFieldRecord(opponent.mechanicStateObservations, rowKnownnessForDigest),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
@@ -2996,13 +3059,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               id: selectedAlternative.id,
               kind: selectedAlternative.kind,
               evidenceClass: selectedAlternative.evidenceClass,
-              knownness: Object.fromEntries(ENGINE_PROFILE_FIELDS.map(field => [
-                field,
+              knownness: recordFromIndexedFields(ENGINE_PROFILE_FIELDS, field =>
                 Object.prototype.hasOwnProperty.call(selectedAlternative.exchangeFieldEvidence || {}, field)
                   ? 'conditional_exchange_hypothesis'
                   : Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
-                    ? 'known_current_profile_value' : 'unknown'
-              ])),
+                    ? 'known_current_profile_value' : 'unknown'),
               conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort()
             },
             skillInventory: 'not_observed_private_opponent_inventory'
@@ -3170,15 +3231,14 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         alternatives,
         actorProfiles,
         assumptions,
-        evidenceRefs: [...new Set(evidenceRefs)].sort(),
+        evidenceRefs: uniqueValuesIndexed(evidenceRefs).sort(),
         rosterShape: { ...worldContext.rosterShape },
         profileComplete: controlledActorProfile.missingEngineFields.length === 0
           && teammates.every(teammate => teammate.currentPrivateProfile.missingEngineFields.length === 0)
           && selected.every((alternative, index) =>
             alternative.profileComplete && opponents[index].currentPrivateProfile.missingEngineFields.length === 0),
         engineRosterReady: worldContext.rosterShape.supportedNativeShape
-          && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
-            .every(row => row.engineRosterProjection.engineRosterReady),
+          && actorStates.every(row => row.engineRosterProjection.engineRosterReady),
         scenarioDecisionReady: false,
         simulatable,
         probability: null,
@@ -3186,8 +3246,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       });
       return;
     }
-    for (const alternative of opponents[index].latentAlternatives) {
-      selected.push(alternative);
+    const latentAlternatives = opponents[index].latentAlternatives || [];
+    for (let alternativeIndex = 0; alternativeIndex < latentAlternatives.length; alternativeIndex += 1) {
+      selected.push(latentAlternatives[alternativeIndex]);
       visit(index + 1);
       selected.pop();
     }
