@@ -19,6 +19,7 @@ const OPTIONAL_MECHANIC_METRICS = Object.freeze([
   Object.freeze({ field: 'poisoned', name: 'poisoned_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'reviveShieldAmount', name: 'revive_shield_amount_fraction_of_max_hp', kind: 'per_max_hp' }),
   Object.freeze({ field: 'reviveShieldTurns', name: 'revive_shield_turns_mean', kind: 'mean', integer: true }),
+  Object.freeze({ field: 'tauntTurnsRemaining', name: 'taunt_turns_remaining_mean', kind: 'mean', integer: true }),
   Object.freeze({ field: 'burnDamagePenaltyActive', name: 'burn_damage_penalty_active_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'burnActionPending', name: 'burn_action_pending_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'tauntSkipNextOwnerEnd', name: 'taunt_skip_next_owner_end_fraction', kind: 'boolean_fraction' })
@@ -27,7 +28,7 @@ const OPTIONAL_MECHANIC_METRICS = Object.freeze([
 const BOOLEAN_FIELDS = Object.freeze([
   'poisoned', 'burnDamagePenaltyActive', 'burnActionPending', 'tauntSkipNextOwnerEnd'
 ]);
-const INTEGER_FIELDS = Object.freeze(['chaosMarks', 'reviveShieldTurns']);
+const INTEGER_FIELDS = Object.freeze(['chaosMarks', 'reviveShieldTurns', 'tauntTurnsRemaining']);
 const NUMERIC_FIELDS = Object.freeze(['reviveShieldAmount']);
 
 const KNOWN_UNIT_FIELDS = Object.create(null);
@@ -306,7 +307,9 @@ function deepFreeze(value) {
 
 const optionalNumericFields = Legacy.PUBLIC_STATE_WIN_FEATURE_CONFIG.optionalNumericFields.slice();
 for (let index = 0; index < INTEGER_FIELDS.length; index += 1) {
-  optionalNumericFields.push(INTEGER_FIELDS[index]);
+  if (optionalNumericFields.indexOf(INTEGER_FIELDS[index]) === -1) {
+    optionalNumericFields.push(INTEGER_FIELDS[index]);
+  }
 }
 for (let index = 0; index < NUMERIC_FIELDS.length; index += 1) {
   optionalNumericFields.push(NUMERIC_FIELDS[index]);
@@ -316,6 +319,7 @@ const normalization = {
   chaosMarks: 'mean of known per-unit nonnegative integer Chaos Marks',
   reviveShieldAmount: 'sum of known Revive shield amounts divided by corresponding maxHP sum',
   reviveShieldTurns: 'mean of known per-unit nonnegative integer Revive shield clocks',
+  tauntTurnsRemaining: 'mean of known per-unit nonnegative integer Taunt owner-turn clocks',
   booleanMechanics: 'true fraction among observed Boolean values, paired with an explicit known fraction'
 };
 const PUBLIC_STATE_WIN_FEATURE_CONFIG = deepFreeze({
