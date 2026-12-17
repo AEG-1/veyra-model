@@ -1,6 +1,6 @@
 'use strict';
 
-const { validateAegisProtectionState } = __require('src/core/effects.js');
+const { validateAegisProtectionState, isEngineOwnedAegisProtectionLedger } = __require('src/core/effects.js');
 
 // The current-viewer action provider can call this helper after a page-owned
 // Proxy trap has poisoned the same realm. Capture the small intrinsic surface
@@ -187,11 +187,8 @@ function aegisRecipientSetKey(ids) {
   for (let index = 0; index < length; index += 1) {
     const descriptor = ownDescriptor(source, AEGIS_STRING(index), 'Aegis recipient IDs');
     if (!descriptor) {
-      if (hasInheritedField(source, AEGIS_STRING(index), 'Aegis recipient IDs')) {
-        fail('recipientIds', 'inherited_property', 'Aegis recipient IDs must be own data elements');
-      }
-      appendOwn(values, values.length, '');
-      continue;
+      fail('recipientIds', 'missing_own_data',
+        'Aegis recipient IDs must be explicit own data elements');
     }
     if (!hasOwn(descriptor, 'value')) {
       fail('recipientIds', 'accessor', 'Aegis recipient IDs must be own data elements');
@@ -286,6 +283,12 @@ function listAegisRecipientSets(roster, actor) {
         AEGIS_DEFINE_PROPERTY(link, 'source', {
           value: source.value, enumerable: true, writable: true, configurable: true
         });
+      } else if (!isEngineOwnedAegisProtectionLedger(ledgerDescriptor.value)) {
+        // Only an exact Engine-owned frozen ledger proves that an omitted
+        // optional source field is genuinely absent. Caller link Proxies may
+        // lie about their reported prototype.
+        fail('source', 'untrusted_missing_own_data',
+          label + '.aegisProtections[' + linkIndex + '].source absence is not trusted', id);
       } else if (hasInheritedField(sourceLink, 'source',
         label + '.aegisProtections[' + linkIndex + ']', id)) {
         fail('source', 'inherited_property',
