@@ -1702,9 +1702,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 
   assertUnsafeTokenField('gain', 0.5);
   assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
-  // A missing actor max is still separately represented by the action ledger;
-  // its cap must nevertheless lie in the same safe-integer domain.
-  assertUnsafeTokenField('max', 100.5, null);
-  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, null);
+  // Match the actor's declared cap to the bad ledger value so the existing
+  // cap-mismatch guard cannot mask the safe-integer boundary under test.
+  assertUnsafeTokenField('max', 100.5, 100.5);
+  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1);
 }
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
