@@ -972,10 +972,13 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     if (row.status !== 'excluded'
         || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
         || typeof row.reason !== 'string' || !row.reason.trim()
-        || row.evidence == null
+        || (row.evidence == null && !(typeof row.targetSetEvidence === 'string' && row.targetSetEvidence.trim())
+          && row.targetCoverage == null)
         || (row.legalActionCount != null && row.legalActionCount !== 0)
-        || (Array.isArray(row.unresolvedGates) && row.unresolvedGates.length !== 0)
-        || (Array.isArray(row.unresolvedInputs) && row.unresolvedInputs.length !== 0)
+        || (row.unresolvedGates != null
+          && (!Array.isArray(row.unresolvedGates) || row.unresolvedGates.length !== 0))
+        || (row.unresolvedInputs != null
+          && (!Array.isArray(row.unresolvedInputs) || row.unresolvedInputs.length !== 0))
         || row.outcomeStatus === 'unresolved'
         || !callbacks || typeof callbacks !== 'object' || Array.isArray(callbacks)
         || !(callbacks.availability === null || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
