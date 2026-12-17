@@ -108,16 +108,25 @@ function materialScore(units, weights = {}) {
   delete missingShield.shield;
   assert.throws(() => materialScore([
     missingShield, materialUnit('material-enemy', 'enemy')
-  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
     && error.field === 'shield' && error.reason === 'missing_own_data',
   'the nonzero default shield weight cannot silently price an absent shield as zero');
 
   const nullableShield = materialUnit('material-ally', 'ally', { shield: null });
   assert.throws(() => materialScore([
     nullableShield, materialUnit('material-enemy', 'enemy')
-  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
     && error.field === 'shield' && error.reason === 'null',
   'explicit null is not an observed zero shield');
+
+  const inheritedShield = materialUnit('material-ally', 'ally');
+  delete inheritedShield.shield;
+  Object.setPrototypeOf(inheritedShield, { shield: 0 });
+  assert.throws(() => materialScore([
+    inheritedShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'missing_own_data');
 
   let shieldGetterCalls = 0;
   const accessorShield = materialUnit('material-ally', 'ally');
@@ -127,7 +136,7 @@ function materialScore(units, weights = {}) {
   });
   assert.throws(() => materialScore([
     accessorShield, materialUnit('material-enemy', 'enemy')
-  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
     && error.field === 'shield' && error.reason === 'accessor');
   assert.equal(shieldGetterCalls, 0,
     'weighted material inputs are inspected as own data without invoking source getters');
@@ -153,14 +162,22 @@ function materialScore(units, weights = {}) {
   const missingResourceMax = materialUnit('material-ally', 'ally', { resource: 20 });
   assert.throws(() => materialScore([
     missingResourceMax, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
-  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resourceMax' && error.reason === 'missing_own_data',
   'a missing resource maximum cannot be replaced with the global fallback of 100');
 
   const missingResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
   assert.throws(() => materialScore([
     missingResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
-  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'missing_own_data');
+
+  const inheritedResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  Object.setPrototypeOf(inheritedResource, { resource: 0 });
+  assert.throws(() => materialScore([
+    inheritedResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resource' && error.reason === 'missing_own_data');
 
   let resourceGetterCalls = 0;
@@ -171,20 +188,20 @@ function materialScore(units, weights = {}) {
   });
   assert.throws(() => materialScore([
     accessorResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
-  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resource' && error.reason === 'accessor');
   assert.equal(resourceGetterCalls, 0);
 
   assert.throws(() => materialScore([
     materialUnit('material-ally', 'ally', { resource: 101, resourceMax: 100 }),
     materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
-  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resource' && error.reason === 'exceeds_maximum');
 
   assert.throws(() => materialScore([
     materialUnit('material-ally', 'ally', { resource: 0, resourceMax: 0 }),
     materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
-  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resourceMax' && error.reason === 'must_be_positive');
 }
 

@@ -48,7 +48,11 @@ function readMaterialOwnNumber(unit, field, {
     const error = new TypeError(
       `material evaluator requires ${field} to be an explicit ${positive ? 'positive ' : ''}finite nonnegative own data number`
     );
-    error.code = code;
+    // The live policy runtime already treats this code as an incomplete
+    // mechanics input and returns a typed no-choice result. Keep the
+    // material-specific cause separately for diagnostics and regression tests.
+    error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+    error.materialInputCode = code;
     error.field = field;
     error.reason = reason;
     throw error;
@@ -290,7 +294,8 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
     });
     if (rawResource != null && resourceMax != null && rawResource > resourceMax) {
       const error = new RangeError(`invalid resource state for unit ${unit.id}: resource exceeds resourceMax`);
-      error.code = 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID';
+      error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+      error.materialInputCode = 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID';
       error.field = 'resource';
       error.reason = 'exceeds_maximum';
       throw error;
