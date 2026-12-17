@@ -196,9 +196,10 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       assertLiveProviderIntrinsicsIntact(label + ' reflection failure');
       throw new LIVE_PROVIDER_TYPE_ERROR(label + ' own-data snapshot failed');
     }
-    // Proxy reflection traps have returned. Check the complete primitive set
-    // before using any ordinary collection, iterator or property operation.
-    assertLiveProviderIntrinsicsIntact(label);
+    // Every operation below uses captured descriptor/array/string/definition
+    // primitives and own-data reads. A nested Proxy may poison the realm, but
+    // cannot affect this traversal; the root boundary checks the complete
+    // intrinsic set once after the detached snapshot is complete.
     const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
     if (isArray) {
       if (prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
