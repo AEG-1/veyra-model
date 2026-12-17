@@ -233,28 +233,102 @@ function applyPartyGrant(units, options = {}) {
     'partyArmorPenTurns',
     'partyArmorPenBuff',
     'armorPenBuff',
-    'partyArmorPenApplierId'
+    'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd'
   ]) {
     const applier = makeUnit('applier');
     const recipient = makeUnit('recipient');
     Object.defineProperty(recipient, field, {
       value: hostile, writable: true, enumerable: true, configurable: true
     });
+    const beforeApplier = descriptors(applier);
+    const beforeRecipient = descriptors(recipient);
     assert.throws(() => applyPartyGrant([applier, recipient]), error =>
       error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
         && error.unitId === 'recipient'
         && error.field === field
         && error.reason === 'invalid_value');
     assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(applier), beforeApplier,
+      field + ': invalid later recipient must not mutate the earlier valid recipient');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': rejected hostile ledger must preserve the complete original descriptor set');
   }
 
   const cleanApplier = makeUnit('applier');
   const cleanRecipient = makeUnit('recipient');
+  const beforeCleanApplier = descriptors(cleanApplier);
+  const beforeCleanRecipient = descriptors(cleanRecipient);
   assert.throws(() => applyPartyGrant([cleanApplier, cleanRecipient], {
     appliedById: hostile
   }), error => error instanceof TypeError
     && /primitive recipient id/.test(error.message));
   assert.equal(coercionCalls, 0);
+  assert.deepEqual(descriptors(cleanApplier), beforeCleanApplier,
+    'invalid appliedById must not modify the applier recipient');
+  assert.deepEqual(descriptors(cleanRecipient), beforeCleanRecipient,
+    'invalid appliedById must not modify another recipient');
 }
 
-console.log('Party armor penetration atomic commit contract passed: positive control, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
+// Boundary and argument types are also primitive contracts. Numeric strings,
+// fractional/unsafe durations and negative existing values cannot be silently
+// normalized into a different grant or an inactive state.
+{
+  const invalidStateCases = [
+    ['partyArmorPenTurns', -1],
+    ['partyArmorPenTurns', 1.5],
+    ['partyArmorPenTurns', Number.MAX_SAFE_INTEGER + 1],
+    ['partyArmorPenBuff', -0.01],
+    ['armorPenBuff', '0.03']
+  ];
+  for (const [field, value] of invalidStateCases) {
+    const first = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    recipient[field] = value;
+    const beforeFirst = descriptors(first);
+    const beforeRecipient = descriptors(recipient);
+    assert.throws(() => applyPartyGrant([first, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.field === field && error.reason === 'invalid_value');
+    assert.deepEqual(descriptors(first), beforeFirst);
+    assert.deepEqual(descriptors(recipient), beforeRecipient);
+  }
+}
+
+// The grant's own parameters do not use JavaScript coercion either. Reject
+// boxed/object rates, numeric strings and non-safe durations before recipients
+// are inspected or mutated.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let coercionCalls = 0;
+  const hostileRate = {
+    [Symbol.toPrimitive]() {
+      coercionCalls += 1;
+      throw new Error('buffRate coercion must not run');
+    },
+    valueOf() {
+      coercionCalls += 1;
+      throw new Error('buffRate valueOf must not run');
+    }
+  };
+  for (const invalidRate of ['0.1', hostileRate]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [first, second], invalidRate, 1, { appliedById: 'applier' }
+    ), TypeError);
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(first), beforeFirst);
+    assert.deepEqual(descriptors(second), beforeSecond);
+  }
+  for (const invalidDuration of ['1', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [first, second], 0.10, invalidDuration, { appliedById: 'applier' }
+    ), TypeError);
+    assert.deepEqual(descriptors(first), beforeFirst);
+    assert.deepEqual(descriptors(second), beforeSecond);
+  }
+}
+
+console.log('Party armor penetration atomic commit contract passed: positive control, strict primitive preflight and argument boundaries, unchanged descriptor guarantees, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
