@@ -1935,7 +1935,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(decision.rankedActions.length, 1);
   assert.equal(decision.rankedActions[0].search.status, 'deterministic_minimax_with_caller_scheduler',
     'the multi-ply Engine continuation must complete rather than silently falling back to one-ply scoring');
-  assert.equal(decision.rankedActions[0].search.nodesUsed, 1,
+  assert.equal(decision.rankedActions[0].search.nodes, 1,
     'the scheduled reply candidate must count as an evaluated Engine search node');
 }
 
