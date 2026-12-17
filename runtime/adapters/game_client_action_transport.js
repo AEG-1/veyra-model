@@ -1629,7 +1629,7 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
   if (keys.length > ACTION_TRANSPORT_MAX_NATIVE_RECORD_KEYS) {
     return { valid: false, value: undefined };
   }
-  const output = ACTION_TRANSPORT_OBJECT_CREATE(null);
+  const output = ACTION_TRANSPORT_OBJECT_CREATE(prototype);
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     if (typeof key !== 'string') return { valid: false, value: undefined };
@@ -1820,13 +1820,11 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
     }
     let malformed = evaluated.length !== eligible.length + excluded.length;
     for (let itemIndex = 0; !malformed && itemIndex < evaluated.length; itemIndex += 1) {
-      if (nativeProofArrayContains(evaluated, evaluated[itemIndex])
-          && itemIndex > 0) {
-        let duplicate = false;
-        for (let previous = 0; previous < itemIndex; previous += 1) {
-          if (evaluated[previous] === evaluated[itemIndex]) duplicate = true;
+      for (let previous = 0; previous < itemIndex; previous += 1) {
+        if (evaluated[previous] === evaluated[itemIndex]) {
+          malformed = true;
+          break;
         }
-        if (duplicate) malformed = true;
       }
     }
     const combined = new ACTION_TRANSPORT_ARRAY_CONSTRUCTOR();
@@ -1882,7 +1880,9 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, {
     const unrecognized = runtimeInventory && runtimeInventory.unrecognizedSkillNames;
     if (ACTION_TRANSPORT_ARRAY_IS_ARRAY(unrecognized)) {
       for (let index = 0; index < unrecognized.length; index += 1) {
-        appendNativeProofValue(unrecognized, ACTION_TRANSPORT_STRING(unrecognized[index]));
+        appendNativeProofValue(
+          unrecognizedRuntimeSkillNames, ACTION_TRANSPORT_STRING(unrecognized[index])
+        );
       }
     }
     fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
