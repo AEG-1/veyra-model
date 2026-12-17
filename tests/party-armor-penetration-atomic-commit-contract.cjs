@@ -395,6 +395,57 @@ function applyPartyGrant(units, options = {}) {
 }
 
 
+// The first rollback verification sweep is itself a Proxy trap boundary.
+// A later recipient can mutate a descriptor on the earlier recipient after
+// that earlier row passed; the second full sweep must diagnose the residual.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let rollbackVerificationStarted = false;
+  let injected = false;
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (accepted && field === 'armorPenBuff'
+          && Object.is(descriptor.value, beforeLater.armorPenBuff.value)) {
+        // The reverse rollback has restored the last field on this recipient;
+        // the complete descriptor verification pass follows immediately.
+        rollbackVerificationStarted = true;
+      }
+      // Force the transaction into rollback without changing this field.
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return accepted;
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (rollbackVerificationStarted && !injected && field === 'armorPenBuff') {
+        injected = true;
+        Reflect.defineProperty(firstRaw, 'armorPenBuff', {
+          ...beforeFirst.armorPenBuff,
+          value: 0.77
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([firstRaw, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'armorPenBuff'
+      && error.reason === 'final_restore_postcondition_mismatch');
+  assert.equal(injected, true,
+    'a later recipient descriptor trap must run during the first rollback verification sweep');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(firstRaw, 'armorPenBuff'),
+    { ...beforeFirst.armorPenBuff, value: 0.77 },
+    'the second sweep must report the exact residual descriptor on the earlier recipient'
+  );
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the re-entrant later-recipient trap must leave its own recipient fully restored');
+}
+
 // Descriptor values are state, not coercion inputs. Reject malformed numeric
 // strings, booleans and objects without invoking user-defined conversion hooks.
 {

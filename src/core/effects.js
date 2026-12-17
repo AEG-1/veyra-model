@@ -5778,19 +5778,25 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // Verify the entire original descriptor set after every rollback trap has
     // run. A later defineProperty trap must not silently corrupt a field whose
     // individual restore appeared successful earlier in the reverse pass.
-    for (const write of writeSet) {
-      let actual;
-      try {
-        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
-      } catch (error) {
-        if (rollbackFailure === null) {
-          rollbackFailure = { write, reason: 'final_restore_reflection_failed', cause: error };
+    // Descriptor reads are external Proxy traps too: a later recipient can
+    // mutate an earlier recipient after its row passed this first sweep.
+    // Repeat the complete sweep so those one-shot re-entrant mutations are
+    // reported as residual rollback failures on the second pass.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const write of writeSet) {
+        let actual;
+        try {
+          actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+        } catch (error) {
+          if (rollbackFailure === null) {
+            rollbackFailure = { write, reason: 'final_restore_reflection_failed', cause: error };
+          }
+          continue;
         }
-        continue;
-      }
-      if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor)
-          && rollbackFailure === null) {
-        rollbackFailure = { write, reason: 'final_restore_postcondition_mismatch' };
+        if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor)
+            && rollbackFailure === null) {
+          rollbackFailure = { write, reason: 'final_restore_postcondition_mismatch' };
+        }
       }
     }
 
