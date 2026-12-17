@@ -201,19 +201,31 @@ function exerciseInvalidStart({ label, href, code }) {
   context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
   vm.runInContext(`
     Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
     delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
   `, context);
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': the page iterator remains poisoned before reinjection');
 
   vm.runInContext(bundle, context, { timeout: 30000 });
   const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': reinjection does not repair or depend on the page-owned iterator');
   assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
   assert.notStrictEqual(reinstalled, installed,
     label + ': reinstall creates a new controller instance');
   assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
-  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
+  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly while the page iterator remains poisoned');
   assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+  vm.runInContext(`
+    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+  `, context);
 }
 
 const invalidContexts = [
