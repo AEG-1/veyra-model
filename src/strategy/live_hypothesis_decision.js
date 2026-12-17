@@ -1221,10 +1221,16 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   // explicit-empty proof validation and carries its richer, consumer-derived
   // target partition separately. Prefer that report for candidate diagnostics
   // without substituting it into the proof-bearing Native metadata.
-  const dispositionReport = Array.isArray(metadata?.candidateDispositionReport)
+  const dispositionReportSource = Array.isArray(metadata?.candidateDispositionReport)
+    ? 'candidate_disposition_report' : 'issuer_skill_disposition_report';
+  const dispositionReport = dispositionReportSource === 'candidate_disposition_report'
     ? metadata.candidateDispositionReport : metadata?.skillDispositionReport;
   if (!Array.isArray(dispositionReport)) {
-    return { status: 'unresolved_provider_disposition', ...provenance };
+    return {
+      status: 'unresolved_provider_disposition',
+      dispositionReportSource,
+      ...provenance
+    };
   }
   const skillName = typeof action?.skill === 'string'
     ? action.skill : action?.skill?.name;
@@ -1254,6 +1260,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
       status: 'not_available',
       legalityStatus: 'not_available_in_world',
       providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable',
+      dispositionReportSource,
       ...provenance,
       skillStatus: row.status ?? null,
       reasonCode: row.reasonCode ?? null,
@@ -1279,6 +1286,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
         ? 'verified_current_viewer_provider'
         : 'unattributed_per_world_provider_candidate',
     providerDispositionStatus: 'current_viewer_provider_returned_candidate',
+    dispositionReportSource,
     ...provenance,
     skillStatus: row.status ?? null,
     targetDisposition,
