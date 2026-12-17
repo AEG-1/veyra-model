@@ -7,23 +7,46 @@
   const R420_SET = Set;
   const R420_SET_ADD = R420_SET.prototype.add;
   const R420_REFLECT_APPLY = Reflect.apply;
+  const R420_REFLECT_OWN_KEYS = Reflect.ownKeys;
+  const R420_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+  const R420_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+  const R420_ERROR = Error;
   const R420_DEFINE_PROPERTY = Object.defineProperty;
-  
+
+  function own(value, key) {
+    return R420_REFLECT_APPLY(R420_HAS_OWN_PROPERTY, value, [key]);
+  }
+
   function error(code, message, details = {}) {
-    const e = new Error(message);
-    e.code = code;
-    Object.assign(e, details);
+    const e = new R420_ERROR(message);
+    R420_DEFINE_PROPERTY(e, 'code', {
+      value: code,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    if (details && typeof details === 'object') {
+      const keys = R420_REFLECT_OWN_KEYS(details);
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
+        if (typeof key !== 'string') continue;
+        const descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(details, key);
+        if (!descriptor || !own(descriptor, 'value') || descriptor.enumerable !== true) continue;
+        R420_DEFINE_PROPERTY(e, key, {
+          value: descriptor.value,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+    }
     return e;
   }
-  
-  function own(value, key) {
-    return Object.prototype.hasOwnProperty.call(value, key);
-  }
-  
+
   function firstOwn(value, keys, index = 0) {
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      const descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
       if (!descriptor) continue;
       if (!own(descriptor, 'value')) {
         const field = `me.skills[${index}].${key}`;
@@ -85,7 +108,7 @@
 
   function ownArrayPropertyDescriptor(value, property, field) {
     try {
-      return Object.getOwnPropertyDescriptor(value, property);
+      return R420_GET_OWN_PROPERTY_DESCRIPTOR(value, property);
     } catch (_reflectionError) {
       throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
         `${field} could not be inspected`, {
@@ -125,7 +148,7 @@
 
       let inherited;
       try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, property);
+        inherited = R420_GET_OWN_PROPERTY_DESCRIPTOR(prototype, property);
       } catch (_reflectionError) {
         throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
           `${field} inherited slot could not be inspected`, {
@@ -218,7 +241,7 @@
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
         const key = keys[keyIndex];
         const itemField = `${field}.${key}`;
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        const descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
         if (!descriptor) continue;
         if (!own(descriptor, 'value')) {
           throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
@@ -372,7 +395,7 @@
     const field = `me.skills[${index}].${key}`;
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(skill, key);
+      descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(skill, key);
     } catch {
       throw skillIdentityReflectionError(field, 'own descriptor');
     }
@@ -415,7 +438,7 @@
 
       let inherited;
       try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, key);
+        inherited = R420_GET_OWN_PROPERTY_DESCRIPTOR(prototype, key);
       } catch {
         throw skillIdentityReflectionError(field, 'prototype descriptor');
       }
