@@ -6,6 +6,7 @@
 // objects can execute descriptor traps or page code can replace mutable globals.
 const TURN_SCHEDULER_ARRAY_IS_ARRAY = Array.isArray;
 const TURN_SCHEDULER_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const TURN_SCHEDULER_DEFINE_PROPERTY = Object.defineProperty;
 const TURN_SCHEDULER_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const TURN_SCHEDULER_REFLECT_APPLY = Reflect.apply;
 const TURN_SCHEDULER_STRING = String;
@@ -87,8 +88,20 @@ function buildInterleavedTurnOrder(combatants, { sideOrder = null, positionField
  */
 function currentActorSnapshotInputError(field) {
   const error = new TURN_SCHEDULER_TYPE_ERROR('snapshot state.turn.key must be supplied through own-data records');
-  error.code = 'TURN_SCHEDULER_SNAPSHOT_INVALID';
-  if (field) error.field = field;
+  TURN_SCHEDULER_DEFINE_PROPERTY(error, 'code', {
+    value: 'TURN_SCHEDULER_SNAPSHOT_INVALID',
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  if (field) {
+    TURN_SCHEDULER_DEFINE_PROPERTY(error, 'field', {
+      value: field,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
   throw error;
 }
 
@@ -120,7 +133,12 @@ function currentActorSnapshotReadOwnData(record, field, path) {
 
 function currentActorSnapshotMissingKey() {
   const error = new TURN_SCHEDULER_ERROR('snapshot is missing state.turn.key; current actor cannot be inferred from roster order');
-  error.code = 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING';
+  TURN_SCHEDULER_DEFINE_PROPERTY(error, 'code', {
+    value: 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING',
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
   throw error;
 }
 
