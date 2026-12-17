@@ -189,6 +189,69 @@ assert.equal(features['opponent.frostfire_remaining_sum'], 0);
 }
 
 
+// The value-feature extractor is a public training boundary: base material
+// fields are own-data inputs too, not trusted just because the upstream builder
+// normally emits frozen records.
+{
+  let getterCalls = 0;
+  const accessorUnit = { ...observation.units[0] };
+  Object.defineProperty(accessorUnit, 'hp', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 100; }
+  });
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation, units: [accessorUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'hp' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor-backed HP value is rejected without invoking its getter');
+}
+
+{
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(observation.units[2]));
+  Object.defineProperty(inheritedPrototype, 'maxHP', {
+    configurable: true, enumerable: true, value: 100
+  });
+  const descriptors = Object.getOwnPropertyDescriptors(observation.units[2]);
+  delete descriptors.maxHP;
+  const inheritedUnit = Object.create(inheritedPrototype, descriptors);
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation,
+    units: [observation.units[0], observation.units[1], inheritedUnit,
+      observation.units[3], observation.units[4]]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'inherited');
+}
+
+{
+  let getterCalls = 0;
+  const accessorEffect = { stacks: 2, turns: 3 };
+  Object.defineProperty(accessorEffect, 'kind', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 'bleed'; }
+  });
+  const accessorUnit = { ...observation.units[0], effects: [accessorEffect] };
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation, units: [accessorUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'kind' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor-backed public effect kind is rejected without invoking its getter');
+}
+
+{
+  const descriptorTrapUnit = new Proxy({ ...observation.units[0] }, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'hp') throw new Error('caller-owned descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation, units: [descriptorTrapUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'hp' && error.reason === 'reflection_failure');
+}
+
 // Debuff count is an optional material input too; accessors fail without
 // invoking the getter and without substituting a zero.
 {
