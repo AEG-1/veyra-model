@@ -579,8 +579,8 @@ const issuerProofForCandidate = nativeEmptyWorldCandidate.availabilityByWorld[0]
       ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
 assert.equal(issuerProofForCandidate?.reasonCode, 'test_native_empty_set_no_legal_candidate',
   'the explicit-empty proof summary must retain the issuer reason code');
-assert.equal(nativeEmptyCandidateDisposition.reasonCode, 'test_fixture_inventory_exclusion',
-  'candidate diagnostics must use the separate R824 target/availability projection, not rewrite the Native proof reason');
+assert.equal(nativeEmptyCandidateDisposition.dispositionReportSource, 'candidate_disposition_report',
+  'LiveHypothesis must consume the separate R824 candidate/target projection for display, while the Native issuer report remains the empty-set proof');
 assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'eligible' },
   'the scorer must use R824\'s separate target-disposition report without replacing the issuer proof report');
 assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
