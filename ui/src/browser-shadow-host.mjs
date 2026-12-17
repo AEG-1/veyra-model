@@ -61,12 +61,15 @@ const HOST_URL_SEARCH_PARAMS_FOR_EACH = HOST_URL_SEARCH_PARAMS?.prototype?.forEa
 const HOST_URL_GETTERS = (() => {
   const result = HOST_OBJECT_CREATE(null);
   const fields = ['href', 'protocol', 'username', 'password', 'hash', 'pathname', 'origin', 'searchParams', 'search'];
-  for (let index = 0; index < fields.length; index += 1) {
-    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(HOST_URL?.prototype, fields[index]);
-    if (descriptor && typeof descriptor.get === 'function') {
-      HOST_OBJECT_DEFINE_PROPERTY(result, fields[index], {
-        value: descriptor.get, enumerable: true, configurable: false, writable: false
-      });
+  const prototype = typeof HOST_URL === 'function' ? HOST_URL.prototype : null;
+  if (prototype) {
+    for (let index = 0; index < fields.length; index += 1) {
+      const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, fields[index]);
+      if (descriptor && typeof descriptor.get === 'function') {
+        HOST_OBJECT_DEFINE_PROPERTY(result, fields[index], {
+          value: descriptor.get, enumerable: true, configurable: false, writable: false
+        });
+      }
     }
   }
   return HOST_OBJECT_FREEZE(result);
