@@ -182,11 +182,12 @@ async function main() {
     });
     const recipients = fixture.bridge.roster.filter(unit => unit.side === 'ally');
     assert.equal(recipients.length, 5);
-    assert.ok(recipients.every(unit => unit.partyArmorPenTurns === 0
-      && unit.partyArmorPenBuff === 0
-      && unit.partyArmorPenApplierId === null
-      && unit.partyArmorPenSkipNextOwnerEnd === false),
-    'the native constructor initializes neutral Party AP simulator defaults');
+    assert.ok(recipients.every(unit =>
+      !Object.prototype.hasOwnProperty.call(unit, 'partyArmorPenTurns')
+      && !Object.prototype.hasOwnProperty.call(unit, 'partyArmorPenBuff')
+      && !Object.prototype.hasOwnProperty.call(unit, 'partyArmorPenApplierId')
+      && !Object.prototype.hasOwnProperty.call(unit, 'partyArmorPenSkipNextOwnerEnd')),
+    'the R244-to-Native bridge does not supply any Party AP component; later constructor defaults are not source observations');
     assert.ok(recipients.every(unit => unit.sourceFieldStates
       && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenTurns')
       && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenBuff')
