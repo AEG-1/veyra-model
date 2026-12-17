@@ -3592,6 +3592,7 @@ function runOpponentPolicyEnsemble({
       });
     } catch (error) {
       if (error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED'
+          || error?.code === 'R824_POLICY_SELECTION_RESULT_INVALID'
           || error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
           || error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE'
           || error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH'
