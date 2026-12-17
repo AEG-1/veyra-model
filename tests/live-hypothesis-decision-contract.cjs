@@ -1284,15 +1284,28 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     [0, 1, 0]
   );
   assert.equal(ranking.candidateSetCoverage.complete, true);
-  assert.equal(ranking.recommendation.status, 'withheld_world_specific_candidate_availability');
-  assert.equal(ranking.recommendation.candidateHandle, null);
-  assert.equal(ranking.liveSubmissionAuthorized, false);
   const slashRow = ranking.rankedCandidates.find(row =>
     row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
   assert.equal(slashRow.availability.presentWorldCount, 1);
   assert.deepEqual(slashRow.availabilityByWorld.map(world => world.status),
     ['not_available', 'available', 'not_available']);
+  assert.equal(slashRow.conditionalRankingEligible, true,
+    'a complete candidate that is uniquely best in its only available world can be conditionally ranked');
+  assert.equal(slashRow.conditionalMinimumScore, 1);
+  assert.equal(ranking.recommendation.status, 'conditional_live_candidate_world_subset');
+  assert.equal(ranking.recommendation.candidateHandle, slashRow.candidateHandle);
+  assert.equal(ranking.recommendation.conditionalMinimumScore, 1);
+  assert.deepEqual(ranking.recommendation.conditionalAvailability, {
+    scope: 'only_worlds_where_native_provider_returned_candidate',
+    presentWorldCount: 1,
+    totalWorldCount: 3,
+    presentWorldIndexes: [1],
+    absentWorldIndexes: [0, 2],
+    uniquelyBestInEveryAvailableWorld: true,
+    absentWorldsHaveNoAlternatives: true
+  });
   assert.equal(ranking.probabilitiesAssigned, false);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
 // The stochastic mechanics entry point must reject unresolved legal outcomes
