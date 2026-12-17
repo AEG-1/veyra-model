@@ -2135,6 +2135,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     map: Object.getOwnPropertyDescriptor(Array.prototype, 'map')
   };
   const poisonedCalls = { find: 0, filter: 0, map: 0 };
+  const poisonedStacks = { find: [], filter: [], map: [] };
   let ownKeysCalls = 0;
   let resolverCalls = 0;
   let result = null;
@@ -2151,7 +2152,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
           writable: true,
           value() {
             poisonedCalls[method] += 1;
-            return method === 'find' ? undefined : [];
+            if (poisonedStacks[method].length < 4) {
+              poisonedStacks[method].push(new Error('poisoned Array.' + method).stack);
+            }
+            return Reflect.apply(originalDescriptors[method].value, this, arguments);
           }
         });
       }
@@ -2189,7 +2193,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.equal(failure, null,
     'a valid Aegis Native transition must not dispatch through poisoned find/filter/map');
   assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0 },
-    'post-snapshot actor lookup, Aegis selection and substitution must not call page methods');
+    'post-snapshot actor lookup, Aegis selection and substitution must not call page methods; stacks: '
+      + JSON.stringify(poisonedStacks));
   assert.equal(resolverCalls, 1,
     'the custom non-attack resolver must run once after correct Aegis participant branding');
   assert.equal(result.afterState[2].id, 'token-ledger-aegis-recipient',
