@@ -1003,11 +1003,14 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
       invalidDimensions.push({ index, path, reason: 'finite_numeric_values_required_by_R367_enumerator' });
     }
   }
-  const declaredPaths = [...seen.keys()].sort();
+  const declaredPaths = Array.from(seen.keys()).sort();
   const missingPaths = requiredPaths.filter(path => !seen.has(path)).sort();
   const coveredPaths = requiredPaths.filter(path => seen.has(path)).sort();
-  const duplicatePaths = [...seen.entries()].filter(([, count]) => count > 1)
-    .map(([path, count]) => ({ path, count })).sort((a, b) => a.path.localeCompare(b.path));
+  const duplicatePaths = [];
+  seen.forEach((count, path) => {
+    if (count > 1) duplicatePaths.push({ path, count });
+  });
+  duplicatePaths.sort((a, b) => a.path.localeCompare(b.path));
   const unexpectedPaths = declaredPaths.filter(path => !requiredSet.has(path)).sort();
   const actorUnitIds = roster.filter(unit => String(unit.side) === perspectiveSide).map(unit => String(unit.id));
   const publicFieldNames = createIndexedSet(publicFields);
