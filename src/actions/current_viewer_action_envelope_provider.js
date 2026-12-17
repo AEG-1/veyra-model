@@ -612,7 +612,7 @@ function buildHealEnvelope(args, binding, canonical) {
   if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
     currentViewerSkillDescriptor, context)) {
     return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
-      `${HEAL_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+      `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
   }
   const legalityInputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
