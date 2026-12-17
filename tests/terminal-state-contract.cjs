@@ -64,6 +64,44 @@ assert.deepEqual(active, {
   aliveBySide: { ally: 1, enemy: 1 }
 });
 
+// Anonymous minimal predicate fixtures remain valid, but real rosters that
+// supply actor IDs must provide a complete unique identity set. A repeated
+// actor cannot be counted as participants on both sides to manufacture an
+// elimination result.
+const identifiedActiveRoster = [
+  { id: 'ally-unique', side: 'ally', alive: true, hp: 75 },
+  { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+];
+assert.deepEqual(evaluateTerminalState({ combatants: identifiedActiveRoster }), active,
+  'a fully identified roster preserves the ordinary terminal result');
+for (const duplicateRoster of [
+  [
+    { id: 'shared-actor', side: 'ally', alive: true, hp: 75 },
+    { id: 'shared-actor', side: 'enemy', alive: false, hp: 0 }
+  ],
+  [
+    { id: 7, side: 'ally', alive: true, hp: 75 },
+    { id: '7', side: 'enemy', alive: false, hp: 0 }
+  ]
+]) {
+  assert.throws(() => evaluateTerminalState({ combatants: duplicateRoster }),
+    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      && error.field === 'id',
+    'duplicate actor identity must fail before terminal attribution');
+}
+assert.throws(() => evaluateTerminalState({ combatants: [
+  { id: 'identified-actor', side: 'ally', alive: true, hp: 75 },
+  { side: 'enemy', alive: true, hp: 1 }
+] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'id',
+'partially identified rosters must not mix source-bound and anonymous actor identities');
+assert.throws(() => evaluateTerminalState({ combatants: [
+  { id: ' ', side: 'ally', alive: true, hp: 75 },
+  { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'id',
+'blank actor IDs must fail before terminal attribution');
+
 const enemyElimination = evaluateTerminalState({
   combatants: [
     { side: 'ally', alive: true, hp: 10 },
