@@ -726,7 +726,7 @@ function snapshotAvailabilityOwnDataRecord(value, label, code, { allowMissing = 
 
   let isArray;
   try {
-    isArray = Array.isArray(value);
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
   } catch (_reflectionError) {
     fail(code, label + ' array identity could not be inspected');
   }
@@ -778,13 +778,13 @@ function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = fa
   const code = 'STRATEGY_SKILL_AVAILABILITY_RESULT_INVALID';
   const result = snapshotAvailabilityOwnDataRecord(
     value, 'availability provider result', code);
-  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  if (!result || typeof result !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result)) return result;
 
   let snapshot = result;
   if (Object.prototype.hasOwnProperty.call(result, 'gates')) {
     const gates = snapshotAvailabilityOwnDataRecord(
       result.gates, 'availability provider gates', code);
-    if (gates && typeof gates === 'object' && !Array.isArray(gates)) {
+    if (gates && typeof gates === 'object' && !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(gates)) {
       const gateSnapshot = { ...gates };
       for (const gateName of AVAILABILITY_GATES) {
         if (!Object.prototype.hasOwnProperty.call(gates, gateName)) continue;
@@ -814,7 +814,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
     throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
   }
   const skillName = skill.name;
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+  if (!result || typeof result !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result)) {
     fail('STRATEGY_SKILL_AVAILABILITY_UNDECLARED', `availability provider must return a status for ${actorId}:${skillName}`);
   }
   const allowedTopLevel = new Set(['status', 'evidence', 'gates']);
@@ -830,7 +830,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
     fail('STRATEGY_SKILL_AVAILABILITY_EVIDENCE_MISSING', `availability for ${actorId}:${skillName} requires top-level evidence`);
   }
-  if (!result.gates || typeof result.gates !== 'object' || Array.isArray(result.gates)) {
+  if (!result.gates || typeof result.gates !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result.gates)) {
     fail('STRATEGY_SKILL_AVAILABILITY_GATES_MISSING',
       `availability for ${actorId}:${skillName} requires explicit assessments for all eligibility gates`,
       { requiredGates: AVAILABILITY_GATES.slice() });
@@ -846,7 +846,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   const gates = {};
   for (const gateName of AVAILABILITY_GATES) {
     const gate = result.gates[gateName];
-    if (!gate || typeof gate !== 'object' || Array.isArray(gate)) {
+    if (!gate || typeof gate !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(gate)) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_INVALID',
         `availability gate ${gateName} for ${actorId}:${skillName} must be an object`, { gate: gateName });
     }
