@@ -822,8 +822,16 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
-const ATTACKER_FORMULA_FIELDS = Object.freeze([
-  ...ATTACKER_PROBE_FIELDS,
+function engineAppendArrayValues(target, values) {
+  for (let index = 0; index < values.length; index += 1) {
+    target[target.length] = values[index];
+  }
+  return target;
+}
+
+const attackerFormulaFields = [];
+engineAppendArrayValues(attackerFormulaFields, ATTACKER_PROBE_FIELDS);
+engineAppendArrayValues(attackerFormulaFields, [
   'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
   'petAttackContribution', 'defenseCore', 'defenseEquipment',
   'petDefenseContribution', 'petDefenseRaw',
@@ -838,6 +846,7 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
 ]);
+const ATTACKER_FORMULA_FIELDS = Object.freeze(attackerFormulaFields);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
