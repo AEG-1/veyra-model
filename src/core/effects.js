@@ -58,6 +58,7 @@ function createSetFromValues(...values) {
   for (let index = 0; index < values.length; index += 1) {
     result.add(values[index]);
   }
+  return result;
 }
 
 function resolveCombatClass(unit) {
