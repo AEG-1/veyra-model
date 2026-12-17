@@ -712,6 +712,9 @@ assert.equal(preparedRootReuseOff.rootPreflightCalls, 16);
 assert.equal(preparedRootReuseOn.rootPreflightCalls, 16);
 assert.equal(preparedRootReuseOff.forcedRootSimulationEnumerationCalls, 72);
 assert.equal(preparedRootReuseOn.forcedRootSimulationEnumerationCalls, 0);
+assert.equal(preparedRootReuseOn.otherSimulationEnumerationCalls,
+  preparedRootReuseOff.otherSimulationEnumerationCalls,
+  'prepared-root reuse must not skip opponent or subsequent simulation action enumeration');
 assert.equal(preparedRootReuseOn.terminalSemanticsSha256,
   preparedRootReuseOff.terminalSemanticsSha256,
   'prepared-root reuse must preserve exact world, candidate, trajectory, terminal and continuation semantics');
