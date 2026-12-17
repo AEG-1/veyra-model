@@ -1655,6 +1655,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     originals[names[index]] = Object.getOwnPropertyDescriptor(Array.prototype, names[index]);
     assert.ok(originals[names[index]]);
   }
+  const originalIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  assert.ok(originalIsArray && typeof originalIsArray.value === 'function');
   let poisonInstalled = false;
   let decision;
   const actor = new Proxy(materialUnit('policy-poison-actor', 'ally'), {
@@ -1670,6 +1672,12 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
             configurable: originals[name].configurable
           });
         }
+        Object.defineProperty(Array, 'isArray', {
+          value() { throw new Error('root candidate ranking must not use caller-poisoned Array.isArray'); },
+          writable: originalIsArray.writable,
+          enumerable: originalIsArray.enumerable,
+          configurable: originalIsArray.configurable
+        });
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
     }
@@ -1700,6 +1708,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       const name = names[index];
       Object.defineProperty(Array.prototype, name, originals[name]);
     }
+    Object.defineProperty(Array, 'isArray', originalIsArray);
   }
 
   assert.equal(poisonInstalled, true,
@@ -1712,6 +1721,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       'restore the exact original Array.prototype.' + name + ' descriptor'
     );
   }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originalIsArray,
+    'restore the exact original Array.isArray descriptor');
   assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
   assert.equal(decision.chosenAction, null);
   assert.equal(decision.selectionBlockers.length, 1);
