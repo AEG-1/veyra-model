@@ -339,7 +339,9 @@ for (let index = 0; index < INTEGER_FIELDS.length; index += 1) {
   }
 }
 for (let index = 0; index < NUMERIC_FIELDS.length; index += 1) {
-  optionalNumericFields.push(NUMERIC_FIELDS[index]);
+  if (optionalNumericFields.indexOf(NUMERIC_FIELDS[index]) === -1) {
+    optionalNumericFields.push(NUMERIC_FIELDS[index]);
+  }
 }
 const normalization = {
   ...Legacy.PUBLIC_STATE_WIN_FEATURE_CONFIG.normalization,
