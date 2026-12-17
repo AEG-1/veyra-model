@@ -256,8 +256,8 @@
       "id": "src/core/advanced_resource.js",
       "oldId": "src/advanced_resource.js",
       "type": "js",
-      "bytes": 21453,
-      "sha256": "051b375f32d65f9226b24472aa13a79241021839c1847806b16254aaa8a0046f"
+      "bytes": 22612,
+      "sha256": "cbb326be1ee6e405672ecd3748198bf5c3a5dbc5f5cd9194f985d644d26b99e5"
     },
     {
       "id": "src/core/combat_math.js",
@@ -277,15 +277,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 341478,
-      "sha256": "2c100e6391d83268a6dfb1015c7256086f50dc788437f78e76c85e3b13d1f21c"
+      "bytes": 341805,
+      "sha256": "f579ff40257cc968d43cda27aa7dc88db594cfa166a0fa812043ea202dad7972"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 175556,
-      "sha256": "1f24b81db5f6fe11dbb6335ebf6c72b72a868b812d8583bf8158d2c9008233b0"
+      "bytes": 177853,
+      "sha256": "08abc90e5bcc7a25a82142c01ed9ae70537872aea49bca90ba729343070d42a8"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -298,8 +298,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 78537,
-      "sha256": "9a7ef81d133c27f99f6062a37a2e04be049417841d24e1cf6958474a17180cd9"
+      "bytes": 98951,
+      "sha256": "118e3e9ef74418414a06ea6c880b74ab7dc8de8a09ff08f2d848bd087e77cfa4"
     },
     {
       "id": "src/core/native_turn_preparation.js",
