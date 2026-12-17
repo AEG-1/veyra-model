@@ -10,6 +10,8 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
 const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
@@ -17,19 +19,19 @@ const { getSkill } = require('../src/core/skill_rules.js');
 const baselineState = [
   {
     id: 'actor', side: 'ally', position: 1,
-    hp: 40, maxHP: 100, alive: true, poisonTurns: 0,
+    hp: 40, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'recipient', side: 'ally', position: 2,
-    hp: 70, maxHP: 100, alive: true, poisonTurns: 0,
+    hp: 70, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'enemy', side: 'enemy', position: 1,
-    hp: 80, maxHP: 100, alive: true,
+    hp: 80, maxHP: 100, alive: true, shield: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   }
@@ -80,6 +82,555 @@ assert.equal(hypothesisSet.coverage.truncated, false);
 assert.equal(hypothesisSet.coverage.generatedScenarioCount, 3);
 assert.equal(hypothesisSet.hiddenStateSet.complete, false);
 assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+// The default material policy scores shield, so zero must be source-explicit.
+// Resource is unweighted by default; its unavailable ratio remains unknown and
+// becomes a required own-data pair only when a caller enables that weight.
+function materialUnit(id, side, extras = {}) {
+  return {
+    id, side, hp: 100, maxHP: 100, alive: true, shield: 0,
+    ...extras
+  };
+}
+function materialScore(units, weights = {}) {
+  return StrategicPolicy.evaluateMaterialState(units, 'ally', weights);
+}
+
+// A combatant descriptor trap may mutate the page's Array methods while
+// the source snapshot is being taken. Post-snapshot scoring must not consult
+// those methods or the Array iterator, and terminal-side aggregation must
+// remain identical to the ordinary path.
+{
+  const ordinaryRows = [
+    materialUnit('terminal-ally', 'ally', { hp: 100 }),
+    materialUnit('terminal-enemy', 'enemy', { hp: 0, alive: false })
+  ];
+  const expected = materialScore(ordinaryRows);
+  const originalDescriptors = {
+    iterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    reduce: Object.getOwnPropertyDescriptor(Array.prototype, 'reduce'),
+    push: Object.getOwnPropertyDescriptor(Array.prototype, 'push')
+  };
+  let poisoned = false;
+  let actual;
+  const hostileUnit = new Proxy(materialUnit('terminal-ally', 'ally', { hp: 100 }), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisoned) {
+        poisoned = true;
+        const fail = () => { throw new Error('post-snapshot Array methods must not execute'); };
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'map', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'filter', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'reduce', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'push', {
+          configurable: true, writable: true, value: fail
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const hostileRows = [hostileUnit, materialUnit('terminal-enemy', 'enemy', { hp: 0, alive: false })];
+  try {
+    actual = materialScore(hostileRows);
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalDescriptors.iterator);
+    Object.defineProperty(Array.prototype, 'map', originalDescriptors.map);
+    Object.defineProperty(Array.prototype, 'filter', originalDescriptors.filter);
+    Object.defineProperty(Array.prototype, 'reduce', originalDescriptors.reduce);
+    Object.defineProperty(Array.prototype, 'push', originalDescriptors.push);
+  }
+  assert.equal(poisoned, true,
+    'the combatant descriptor trap must poison page Array behavior during own-data capture');
+  assert.deepEqual(actual, expected,
+    'the exact own-data material score and terminal result must survive post-snapshot Array poisoning');
+}
+
+// Weight overrides are model configuration, so a caller must not be able to
+// execute a getter or smuggle coefficients through an inherited/proxy read.
+{
+  let getterCalls = 0;
+  const accessorWeights = {};
+  Object.defineProperty(accessorWeights, 'hpFraction', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 50;
+    }
+  });
+  assert.throws(() => materialScore([
+    materialUnit('weight-ally', 'ally'),
+    materialUnit('weight-enemy', 'enemy')
+  ], accessorWeights), error => error.code === 'STRATEGY_MATERIAL_WEIGHTS_INVALID'
+    && error.field === 'hpFraction' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'weight configuration accessors must be rejected without invocation');
+
+  let proxyGetCalls = 0;
+  const proxyWeights = new Proxy({ hpFraction: 0.25 }, {
+    get(target, field, receiver) {
+      proxyGetCalls += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const configuredScore = materialScore([
+    materialUnit('weight-ally', 'ally', { hp: 50 }),
+    materialUnit('weight-enemy', 'enemy')
+  ], proxyWeights);
+  assert.equal(configuredScore.units[0].components.hp, 0.125,
+    'the model must consume the detached own descriptor value, not a later Proxy get');
+  assert.equal(proxyGetCalls, 0,
+    'weight configuration must be copied through own descriptors only');
+}
+{
+  const score = materialScore([
+    materialUnit('material-ally', 'ally'),
+    materialUnit('material-enemy', 'enemy')
+  ]);
+  assert.equal(score.units[0].shieldFraction, 0,
+    'an explicit own-data shield zero remains a known numeric zero');
+  assert.equal(score.units[0].resourceFraction, null,
+    'an absent unweighted resource pair remains unknown rather than a fabricated zero/max ratio');
+
+  const missingShield = materialUnit('material-ally', 'ally');
+  delete missingShield.shield;
+  assert.throws(() => materialScore([
+    missingShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'missing_own_data',
+  'the nonzero default shield weight cannot silently price an absent shield as zero');
+
+  const nullableShield = materialUnit('material-ally', 'ally', { shield: null });
+  assert.throws(() => materialScore([
+    nullableShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'null',
+  'explicit null is not an observed zero shield');
+
+  const inheritedShield = materialUnit('material-ally', 'ally');
+  delete inheritedShield.shield;
+  Object.setPrototypeOf(inheritedShield, { shield: 0 });
+  assert.throws(() => materialScore([
+    inheritedShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'missing_own_data');
+
+  let shieldGetterCalls = 0;
+  const accessorShield = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorShield, 'shield', {
+    enumerable: true,
+    get() { shieldGetterCalls += 1; throw new Error('shield getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'accessor');
+  assert.equal(shieldGetterCalls, 0,
+    'weighted material inputs are inspected as own data without invoking source getters');
+
+  const proxyShield = new Proxy(materialUnit('material-ally', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'shield') throw new Error('shield descriptor trap must fail closed');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => materialScore([
+    proxyShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'reflection_failure');
+
+  const incompleteDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      (() => { const row = materialUnit('material-actor', 'ally'); delete row.shield; return row; })(),
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(incompleteDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(incompleteDecision.chosenAction, null);
+  assert.equal(incompleteDecision.selectionBlockers.some(row => row.field === 'shield'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'missing_own_data'), true,
+  'unknown weighted material input becomes an explicit no-choice blocker at the maintained policy boundary');
+  assert.equal(incompleteDecision.rankedActions.length, 1);
+  assert.equal(incompleteDecision.rankedActions[0].rankingEligible, false);
+
+  const shieldOptional = materialUnit('material-ally', 'ally');
+  delete shieldOptional.shield;
+  const unweightedShield = materialScore([
+    shieldOptional, materialUnit('material-enemy', 'enemy')
+  ], { shieldFraction: 0 });
+  assert.equal(unweightedShield.units[0].shieldFraction, null,
+    'an unweighted absent shield remains explicitly unknown');
+
+  const resourceZero = materialUnit('material-ally', 'ally', {
+    resource: 0, resourceMax: 100
+  });
+  const weightedZero = materialScore([
+    resourceZero, materialUnit('material-enemy', 'enemy', { resource: 50, resourceMax: 100 })
+  ], { resourceFraction: 0.25 });
+  assert.equal(weightedZero.units[0].resourceFraction, 0,
+    'explicit resource zero with an explicit positive maximum is valid');
+  assert.equal(weightedZero.units[0].components.resource, 0);
+
+  const missingResourceMax = materialUnit('material-ally', 'ally', { resource: 20 });
+  assert.throws(() => materialScore([
+    missingResourceMax, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resourceMax' && error.reason === 'missing_own_data',
+  'a missing resource maximum cannot be replaced with the global fallback of 100');
+
+  const missingResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  assert.throws(() => materialScore([
+    missingResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'missing_own_data');
+
+  const inheritedResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  Object.setPrototypeOf(inheritedResource, { resource: 0 });
+  assert.throws(() => materialScore([
+    inheritedResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'missing_own_data');
+
+  let resourceGetterCalls = 0;
+  const accessorResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  Object.defineProperty(accessorResource, 'resource', {
+    enumerable: true,
+    get() { resourceGetterCalls += 1; throw new Error('resource getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'accessor');
+  assert.equal(resourceGetterCalls, 0);
+
+  assert.throws(() => materialScore([
+    materialUnit('material-ally', 'ally', { resource: 101, resourceMax: 100 }),
+    materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'exceeds_maximum');
+
+  assert.throws(() => materialScore([
+    materialUnit('material-ally', 'ally', { resource: 0, resourceMax: 0 }),
+    materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resourceMax' && error.reason === 'must_be_positive');
+
+}
+
+// The complete weighted material vector is taken from one own-descriptor
+// snapshot. Base HP/alive, status, debuff and nested Frostfire fields must not
+// execute getters or be re-read through Proxy [[Get]] after validation.
+{
+  const missingHp = materialUnit('material-ally', 'ally');
+  delete missingHp.hp;
+  assert.throws(() => materialScore([
+    missingHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+    && error.field === 'hp' && error.reason === 'missing_own_data');
+
+  const inheritedMaxHp = materialUnit('material-ally', 'ally');
+  delete inheritedMaxHp.maxHP;
+  Object.setPrototypeOf(inheritedMaxHp, { maxHP: 100 });
+  assert.throws(() => materialScore([
+    inheritedMaxHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'missing_own_data');
+
+  let aliveGetterCalls = 0;
+  const accessorAlive = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorAlive, 'alive', {
+    enumerable: true,
+    get() { aliveGetterCalls += 1; throw new Error('alive getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorAlive, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    && error.field === 'alive' && error.reason === 'accessor');
+  assert.equal(aliveGetterCalls, 0);
+
+  const inheritedAlive = materialUnit('material-ally', 'ally');
+  delete inheritedAlive.alive;
+  let inheritedAliveGetterCalls = 0;
+  const inheritedAlivePrototype = {
+    get alive() {
+      inheritedAliveGetterCalls += 1;
+      return true;
+    }
+  };
+  Object.setPrototypeOf(inheritedAlive, inheritedAlivePrototype);
+  assert.throws(() => materialScore([
+    inheritedAlive, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    && error.field === 'alive' && error.reason === 'missing_own_data');
+  assert.equal(inheritedAliveGetterCalls, 0,
+    'inherited alive accessors are not read as a weighted material input');
+
+  let maxHpGetterCalls = 0;
+  const accessorMaxHp = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorMaxHp, 'maxHP', {
+    enumerable: true,
+    get() { maxHpGetterCalls += 1; return 100; }
+  });
+  assert.throws(() => materialScore([
+    accessorMaxHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'accessor');
+  assert.equal(maxHpGetterCalls, 0);
+
+  let descriptorTrapGetCalls = 0;
+  const throwingDescriptorProxy = new Proxy(materialUnit('material-ally', 'ally'), {
+    get(target, field, receiver) {
+      if (field === 'maxHP') descriptorTrapGetCalls += 1;
+      return Reflect.get(target, field, receiver);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'maxHP') throw new Error('maxHP descriptor trap must fail closed');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => materialScore([
+    throwingDescriptorProxy, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'reflection_failure');
+  assert.equal(descriptorTrapGetCalls, 0);
+
+  let hpGetterCalls = 0;
+  const descriptorHp = materialUnit('material-ally', 'ally', { hp: 50 });
+  const snapshotProxy = new Proxy(descriptorHp, {
+    get(target, field, receiver) {
+      if (field === 'hp') {
+        hpGetterCalls += 1;
+        return 1;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const descriptorScore = materialScore([
+    snapshotProxy, materialUnit('material-enemy', 'enemy')
+  ]);
+  assert.equal(descriptorScore.units[0].hpFraction, 0.5,
+    'the exact descriptor value, not a later Proxy get value, determines weighted HP');
+  assert.equal(hpGetterCalls, 0,
+    'weighted HP is never read through Proxy [[Get]] after descriptor inspection');
+
+  const rosterRows = [
+    materialUnit('roster-ally', 'ally'),
+    materialUnit('roster-enemy', 'enemy')
+  ];
+  const ordinaryRosterScore = materialScore(rosterRows);
+  let rosterGetCalls = 0;
+  const rosterProxy = new Proxy(rosterRows, {
+    get(target, field, receiver) {
+      if (field === 'length' || field === '0' || field === '1') {
+        rosterGetCalls += 1;
+        throw new Error('material roster must be snapshotted from own descriptors');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const descriptorRosterScore = materialScore(rosterProxy);
+  assert.equal(rosterGetCalls, 0,
+    'material scoring never reads Proxy-backed roster length or indexed members');
+  assert.equal(descriptorRosterScore.score, ordinaryRosterScore.score,
+    'the descriptor-snapshotted roster preserves ordinary material scoring');
+
+  const missingHpDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      (() => { const row = materialUnit('material-actor', 'ally'); delete row.hp; return row; })(),
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash-hp-incomplete',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(missingHpDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(missingHpDecision.chosenAction, null);
+  assert.equal(missingHpDecision.selectionBlockers.some(row => row.field === 'hp'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'missing_own_data'), true);
+  assert.equal(missingHpDecision.rankedActions[0].rankingEligible, false);
+
+  let policyEntryHpGetterCalls = 0;
+  const accessorHpDecisionUnit = materialUnit('material-actor', 'ally');
+  Object.defineProperty(accessorHpDecisionUnit, 'hp', {
+    enumerable: true,
+    get() { policyEntryHpGetterCalls += 1; return 100; }
+  });
+  const accessorHpDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      accessorHpDecisionUnit,
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash-accessor-hp',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(accessorHpDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(accessorHpDecision.chosenAction, null);
+  assert.equal(accessorHpDecision.selectionBlockers.some(row => row.field === 'hp'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'accessor'), true);
+  assert.equal(policyEntryHpGetterCalls, 0,
+    'policy entry must not read actor HP before the descriptor-backed material-state check');
+
+  let poisonGetterCalls = 0;
+  const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
+  const poisonProxy = new Proxy(poisonSource, {
+    get(target, field, receiver) {
+      if (field === 'poisonTurns') {
+        poisonGetterCalls += 1;
+        return 99;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const poisonScore = materialScore([
+    poisonProxy,
+    materialUnit('material-enemy', 'enemy', { poisonTurns: 0 })
+  ], { poisonTurnPenalty: 0.1 });
+  assert.equal(poisonScore.units[0].status.poisonTurns, 2);
+  assert.equal(poisonScore.units[0].components.statusPenalty, 0.2);
+  assert.equal(poisonGetterCalls, 0,
+    'status penalties use the same validated descriptor value and do not re-read the live unit');
+
+  let debuffGetterCalls = 0;
+  const accessorDebuff = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorDebuff, 'debuffCount', {
+    enumerable: true,
+    get() { debuffGetterCalls += 1; return 100; }
+  });
+  assert.throws(() => materialScore([
+    accessorDebuff, materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ], { debuffCountPenalty: 0.2 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+    && error.field === 'debuffCount' && error.reason === 'accessor');
+  assert.equal(debuffGetterCalls, 0,
+    'an own accessor cannot fabricate the debuff count used by a weighted material term');
+
+  let effectGetterCalls = 0;
+  const effectRow = new Proxy({ debuff: true, kind: 'debuff', turns: 2 }, {
+    get(target, field, receiver) {
+      if (field === 'debuff' || field === 'kind' || field === 'turns') {
+        effectGetterCalls += 1;
+        return field === 'turns' ? 0 : false;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  let arrayGetterCalls = 0;
+  const debuffSource = materialUnit('material-ally', 'ally', {
+    debuffs: [{}],
+    effects: [effectRow]
+  });
+  const debuffProxy = new Proxy(debuffSource, {
+    get(target, field, receiver) {
+      if (field === 'debuffs' || field === 'effects') {
+        arrayGetterCalls += 1;
+        return [];
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const debuffScore = materialScore([
+    debuffProxy,
+    materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ], { debuffCountPenalty: 0.1 });
+  assert.equal(debuffScore.units[0].status.debuffCount, 2,
+    'debuff count is computed from the validated array and effect-row descriptors');
+  assert.equal(effectGetterCalls, 0);
+  assert.equal(arrayGetterCalls, 0);
+
+  let frostfireGetterCalls = 0;
+  const frostfireRow = new Proxy({ remainingDamage: 7 }, {
+    get(target, field, receiver) {
+      if (field === 'remainingDamage') {
+        frostfireGetterCalls += 1;
+        return 700;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const dotUnit = materialUnit('material-ally', 'ally', {
+    poisonTurns: 0,
+    bleedStacks: 0,
+    bleedTurns: 0,
+    burnTurns: 0,
+    dotOwnerStartTicksApplied: false,
+    frostfireEffects: [frostfireRow]
+  });
+  const dotScore = materialScore([
+    dotUnit,
+    materialUnit('material-enemy', 'enemy', {
+      poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+      dotOwnerStartTicksApplied: false, frostfireEffects: []
+    })
+  ], { dotDamageFraction: 1 });
+  assert.equal(dotScore.units[0].status.frostfireDamageRemaining, 7);
+  assert.equal(dotScore.units[0].status.dotDamagePotential, 7);
+  assert.equal(frostfireGetterCalls, 0,
+    'Frostfire damage is summed from validated own remainingDamage descriptors only');
+
+  let optionalDebuffGetterCalls = 0;
+  const unweightedUnknownEffect = new Proxy({ turns: 1 }, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'debuff') throw new Error('optional debuff descriptor is unavailable');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    },
+    get(target, field, receiver) {
+      if (field === 'debuff') {
+        optionalDebuffGetterCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const unweightedUnknownDebuffs = materialScore([
+    materialUnit('material-ally', 'ally', {
+      debuffs: [{}], effects: [unweightedUnknownEffect]
+    }),
+    materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ]);
+  assert.equal(unweightedUnknownDebuffs.units[0].status.debuffCount, null,
+    'an inaccessible unweighted effect flag keeps the aggregate debuff count unknown, not zero');
+  assert.equal(optionalDebuffGetterCalls, 0);
+}
 
 const healActor = {
   actionId: 'heal-actor',
@@ -613,5 +1164,788 @@ assert.throws(() => Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
   policyOptions: accessorOptions
 }), /enumerable own data properties only/);
 assert.equal(accessorCalled, false);
+
+// A source combatant Proxy can mutate the same-realm Array intrinsics while
+// its descriptors are inspected. Material aggregation must remain identical
+// after that trap, including duplicate-side elimination and terminal scoring.
+{
+  const roster = [
+    materialUnit('winner-a', 'ally'),
+    materialUnit('winner-b', 'ally', { hp: 45 }),
+    materialUnit('eliminated-enemy', 'enemy', { hp: 0, alive: false })
+  ];
+  const expected = materialScore(roster);
+  assert.equal(expected.terminal?.status, 'side_eliminated');
+  assert.equal(expected.terminal?.winningSide, 'ally');
+
+  const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce', '0', '1'];
+  const originalDescriptors = [];
+  for (let index = 0; index < poisonedKeys.length; index += 1) {
+    originalDescriptors[index] = {
+      key: poisonedKeys[index],
+      descriptor: Object.getOwnPropertyDescriptor(Array.prototype, poisonedKeys[index])
+    };
+    if (poisonedKeys[index] !== '0' && poisonedKeys[index] !== '1') {
+      assert.ok(originalDescriptors[index].descriptor,
+        'the exact Array intrinsic descriptor must exist before poisoning');
+    }
+  }
+
+  let poisonInstalled = false;
+  let actual;
+  const poisonedCombatant = new Proxy(roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        for (let index = 0; index < originalDescriptors.length; index += 1) {
+          const original = originalDescriptors[index];
+          Object.defineProperty(Array.prototype, original.key,
+            original.key === '0' || original.key === '1'
+              ? {
+                get() {
+                  throw new Error('material scoring must not invoke an inherited numeric getter');
+                },
+                set() {
+                  throw new Error('material scoring must not invoke an inherited numeric setter');
+                },
+                enumerable: original.descriptor?.enumerable ?? false,
+                configurable: true
+              }
+              : {
+                value() {
+                  throw new Error('material scoring must not use a caller-poisoned Array intrinsic');
+                },
+                writable: original.descriptor.writable,
+                enumerable: original.descriptor.enumerable,
+                configurable: original.descriptor.configurable
+              });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    actual = materialScore([
+      poisonedCombatant,
+      roster[1],
+      roster[2]
+    ]);
+  } finally {
+    for (let index = 0; index < originalDescriptors.length; index += 1) {
+      const original = originalDescriptors[index];
+      if (original.descriptor) {
+        Object.defineProperty(Array.prototype, original.key, original.descriptor);
+      } else {
+        delete Array.prototype[original.key];
+      }
+    }
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison the Array intrinsics during snapshot');
+  for (let index = 0; index < originalDescriptors.length; index += 1) {
+    const original = originalDescriptors[index];
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, original.key),
+      original.descriptor,
+      'restore the exact original Array intrinsic descriptor'
+    );
+  }
+  assert.deepEqual(actual, expected,
+    'post-snapshot scoring, duplicate-side detection and terminal winner selection must not depend on Array iterators or methods');
+}
+
+// Actor resolution is part of the weighted-scoring consumer path. A source
+// combatant descriptor trap can poison Array.prototype.find during roster
+// normalization; the subsequent actor lookup must stay on the own-data roster
+// snapshot rather than re-entering the page's mutable Array methods.
+{
+  const originalFindDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'find');
+  assert.ok(originalFindDescriptor && typeof originalFindDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Array.prototype, 'find', {
+          value() {
+            throw new Error('actor lookup must not use a caller-poisoned Array.prototype.find');
+          },
+          writable: originalFindDescriptor.writable,
+          enumerable: originalFindDescriptor.enumerable,
+          configurable: originalFindDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('enemy', 'enemy')
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Slash',
+        targetId: 'enemy',
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore'],
+        outcomeEvidence: 'The attack outcome is intentionally unresolved in this actor-lookup regression.'
+      }],
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'find', originalFindDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source combatant descriptor trap must poison Array.prototype.find during normalization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
+    originalFindDescriptor,
+    'restore the exact original Array.prototype.find descriptor'
+  );
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.perspective.actorId, 'actor',
+    'actor identity must remain bound to the own-data roster snapshot after the trap');
+}
+
+// Numeric predicates are part of the scorer's trust boundary too. A caller
+// descriptor trap must not be able to replace ambient Number helpers after
+// module initialization and make Infinity or fractional status clocks valid.
+{
+  const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  assert.ok(originalFiniteDescriptor && typeof originalFiniteDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let failure = null;
+  const source = materialUnit('material-ally', 'ally', {
+    hp: Infinity,
+    maxHP: Infinity
+  });
+  const poisoned = new Proxy(source, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Number, 'isFinite', {
+          value() { return true; },
+          writable: originalFiniteDescriptor.writable,
+          enumerable: originalFiniteDescriptor.enumerable,
+          configurable: originalFiniteDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    materialScore([
+      poisoned,
+      materialUnit('material-enemy', 'enemy')
+    ]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Number.isFinite after module initialization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Number, 'isFinite'),
+    originalFiniteDescriptor,
+    'restore the exact original Number.isFinite descriptor'
+  );
+  assert.ok(failure, 'non-finite own HP inputs must not produce a material score');
+  assert.equal(failure.field, 'maxHP');
+  assert.equal(failure.materialInputCode, 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID');
+  assert.equal(failure.reason, 'invalid_numeric_value');
+}
+
+{
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  assert.ok(originalSafeIntegerDescriptor && typeof originalSafeIntegerDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let failure = null;
+  const source = materialUnit('material-ally', 'ally', { stunTurns: 1.5 });
+  const poisoned = new Proxy(source, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Number, 'isSafeInteger', {
+          value() { return true; },
+          writable: originalSafeIntegerDescriptor.writable,
+          enumerable: originalSafeIntegerDescriptor.enumerable,
+          configurable: originalSafeIntegerDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    materialScore([
+      poisoned,
+      materialUnit('material-enemy', 'enemy', { stunTurns: 0 })
+    ], { stunTurnPenalty: 0.1 });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Number.isSafeInteger after module initialization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor,
+    'restore the exact original Number.isSafeInteger descriptor'
+  );
+  assert.ok(failure, 'fractional weighted Stun clocks must not produce a material score');
+  assert.equal(failure.field, 'stunTurns');
+  assert.equal(failure.code, 'STRATEGY_STUN_STATUS_STATE_INVALID');
+  assert.equal(failure.reason, 'invalid_safe_integer');
+}
+
+// Bound the own-data roster-container snapshot before allocating from an
+// untrusted length descriptor. The evaluator and policy roster paths share
+// the same finite combatant-domain ceiling.
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: { combatants: new Array(101) },
+  actorId: 'actor',
+  legalActions: []
+}), /between 2 and 100 combatants/);
+
+// The Native resolver path must consume the validated roster snapshot returned
+// by normalizeRoster(). A Proxy on the resolver's afterState array poisons
+// Array.prototype.map and Map's identity lookup methods during snapshotting.
+// Resolver validation and unit-delta construction must use indexed own-data
+// lookups rather than Map lookups keyed by caller combatant IDs.
+{
+  const originalMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+  const originalMapSetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'set');
+  const originalMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
+  const resolverRows = new WeakSet();
+  let poisonInstalled = false;
+  let resolverRosterMapAttempted = false;
+  let identityMapSetAttempted = false;
+  let identityMapGetAttempted = false;
+  let decision;
+
+  const resolverAfterState = ({ state, action }) => {
+    const afterState = structuredClone(state);
+    const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+    assert.ok(target);
+    target.hp = Math.min(target.maxHP, target.hp + 10);
+    target.alive = target.hp > 0;
+    for (let index = 0; index < afterState.length; index += 1) {
+      resolverRows.add(afterState[index]);
+    }
+    return {
+      afterState: new Proxy(afterState, {
+        getOwnPropertyDescriptor(targetRoster, field) {
+          if (!poisonInstalled) {
+            poisonInstalled = true;
+            Object.defineProperty(Array.prototype, 'map', {
+              value(callback, thisArg) {
+                const first = this && this.length > 0 ? this[0] : null;
+                if (first && resolverRows.has(first)) {
+                  resolverRosterMapAttempted = true;
+                  throw new Error('resolver validation and delta projection must not map a caller-owned roster');
+                }
+                return Reflect.apply(originalMapDescriptor.value, this, [callback, thisArg]);
+              },
+              writable: originalMapDescriptor.writable,
+              enumerable: originalMapDescriptor.enumerable,
+              configurable: originalMapDescriptor.configurable
+            });
+            Object.defineProperty(Map.prototype, 'set', {
+              value(key, value) {
+                if (key === 'actor' || key === 'enemy') {
+                  identityMapSetAttempted = true;
+                  throw new Error('resolver validation must not populate an identity Map from caller state');
+                }
+                return Reflect.apply(originalMapSetDescriptor.value, this, [key, value]);
+              },
+              writable: originalMapSetDescriptor.writable,
+              enumerable: originalMapSetDescriptor.enumerable,
+              configurable: originalMapSetDescriptor.configurable
+            });
+            Object.defineProperty(Map.prototype, 'get', {
+              value(key) {
+                if (key === 'actor' || key === 'enemy') {
+                  identityMapGetAttempted = true;
+                  throw new Error('resolver validation must not look up caller state through a mutable identity Map');
+                }
+                return Reflect.apply(originalMapGetDescriptor.value, this, [key]);
+              },
+              writable: originalMapGetDescriptor.writable,
+              enumerable: originalMapGetDescriptor.enumerable,
+              configurable: originalMapGetDescriptor.configurable
+            });
+          }
+          return Reflect.getOwnPropertyDescriptor(targetRoster, field);
+        }
+      })
+    };
+  };
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          materialUnit('actor', 'ally', { hp: 40 }),
+          materialUnit('enemy', 'enemy', { hp: 90 })
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Heal',
+        targetId: 'actor'
+      }],
+      actionResolvers: { Heal: resolverAfterState },
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'map', originalMapDescriptor);
+    Object.defineProperty(Map.prototype, 'set', originalMapSetDescriptor);
+    Object.defineProperty(Map.prototype, 'get', originalMapGetDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the resolver afterState descriptor trap must poison same-realm collection methods');
+  assert.equal(resolverRosterMapAttempted, false,
+    'post-validation delta projection must not map a resolver combatant roster');
+  assert.equal(identityMapSetAttempted, false,
+    'resolver validation must not rely on Map.prototype.set for caller combatant IDs');
+  assert.equal(identityMapGetAttempted, false,
+    'resolver validation must not rely on Map.prototype.get for caller combatant IDs');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'), originalMapDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'set'), originalMapSetDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'get'), originalMapGetDescriptor);
+  assert.equal(decision.selectionStatus, 'ranked');
+  assert.equal(decision.chosenAction?.skill, 'Heal');
+  assert.ok(decision.rankedActions[0].deterministic.utilityAfter
+    > decision.rankedActions[0].deterministic.utilityBefore,
+    'the validated resolver snapshot must preserve the actual material improvement');
+}
+
+// Own-data descriptor membership must not depend on Function.prototype.call
+// after an untrusted Proxy trap. Reflect.apply is captured with the descriptor
+// intrinsics so a hostile page cannot replace the invocation primitive.
+{
+  const roster = [
+    materialUnit('call-poison-ally', 'ally', { hp: 70 }),
+    materialUnit('call-poison-enemy', 'enemy', { hp: 80 })
+  ];
+  const expected = materialScore(roster);
+  const originalCallDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, 'call');
+  assert.ok(originalCallDescriptor && typeof originalCallDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let actual;
+  const poisonedCombatant = new Proxy(roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Function.prototype, 'call', {
+          value() {
+            throw new Error('material own-data checks must not use a caller-poisoned Function.prototype.call');
+          },
+          writable: originalCallDescriptor.writable,
+          enumerable: originalCallDescriptor.enumerable,
+          configurable: originalCallDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    actual = materialScore([poisonedCombatant, roster[1]]);
+  } finally {
+    Object.defineProperty(Function.prototype, 'call', originalCallDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Function.prototype.call during material snapshotting');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Function.prototype, 'call'),
+    originalCallDescriptor,
+    'restore the exact original Function.prototype.call descriptor'
+  );
+  assert.deepEqual(actual, expected,
+    'material scoring must preserve the baseline score while Function.prototype.call is poisoned');
+}
+
+// Roster identity and side-completeness checks run after combatant own
+// descriptor traps. They must not trust mutable Set.prototype membership or
+// insertion methods to enforce duplicate-ID rejection.
+{
+  const originalHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+  const originalAddDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
+  assert.ok(originalHasDescriptor && originalAddDescriptor);
+  let poisonInstalled = false;
+  let failure = null;
+  const first = new Proxy(materialUnit('duplicate-actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Set.prototype, 'has', {
+          value() { throw new Error('roster validation must not use caller-poisoned Set.prototype.has'); },
+          writable: originalHasDescriptor.writable,
+          enumerable: originalHasDescriptor.enumerable,
+          configurable: originalHasDescriptor.configurable
+        });
+        Object.defineProperty(Set.prototype, 'add', {
+          value() { throw new Error('roster validation must not use caller-poisoned Set.prototype.add'); },
+          writable: originalAddDescriptor.writable,
+          enumerable: originalAddDescriptor.enumerable,
+          configurable: originalAddDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          first,
+          materialUnit('duplicate-actor', 'enemy')
+        ]
+      },
+      actorId: 'duplicate-actor',
+      legalActions: []
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Set.prototype, 'has', originalHasDescriptor);
+    Object.defineProperty(Set.prototype, 'add', originalAddDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source combatant descriptor trap must poison Set methods during roster validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originalHasDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originalAddDescriptor);
+  assert.ok(failure);
+  assert.match(failure.message, /duplicate combatant id: duplicate-actor/,
+    'duplicate identity must be detected using the own-data roster snapshot, not a mutable Set');
+}
+
+// Root candidate ranking follows combatant own-data validation. A roster
+// descriptor trap can poison Array methods before chooseStrategicMove reaches
+// legal-action normalization, scoreable-candidate partitioning, report sort,
+// and selection blockers. Those operations must use the module-captured
+// intrinsics so the caller cannot suppress or reorder candidate outcomes.
+{
+  const names = ['map', 'filter', 'sort', 'some', 'find', 'every'];
+  const originals = {};
+  for (let index = 0; index < names.length; index += 1) {
+    originals[names[index]] = Object.getOwnPropertyDescriptor(Array.prototype, names[index]);
+    assert.ok(originals[names[index]]);
+  }
+  const originalIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  assert.ok(originalIsArray && typeof originalIsArray.value === 'function');
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('policy-poison-actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        for (let index = 0; index < names.length; index += 1) {
+          const name = names[index];
+          Object.defineProperty(Array.prototype, name, {
+            value() { throw new Error('root candidate ranking must not use caller-poisoned Array.prototype.' + name); },
+            writable: originals[name].writable,
+            enumerable: originals[name].enumerable,
+            configurable: originals[name].configurable
+          });
+        }
+        Object.defineProperty(Array, 'isArray', {
+          value() { throw new Error('root candidate ranking must not use caller-poisoned Array.isArray'); },
+          writable: originalIsArray.writable,
+          enumerable: originalIsArray.enumerable,
+          configurable: originalIsArray.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('policy-poison-enemy', 'enemy')
+        ]
+      },
+      actorId: 'policy-poison-actor',
+      legalActions: [{
+        actorId: 'policy-poison-actor',
+        skill: 'Slash',
+        targetId: 'policy-poison-enemy',
+        targetIds: ['policy-poison-enemy'],
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_ROOT_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore'],
+        outcomeEvidence: 'The attack is intentionally unscorable in this root-ranking integrity regression.'
+      }],
+      luckSamples: 0
+    });
+  } finally {
+    for (let index = 0; index < names.length; index += 1) {
+      const name = names[index];
+      Object.defineProperty(Array.prototype, name, originals[name]);
+    }
+    Object.defineProperty(Array, 'isArray', originalIsArray);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the combatant descriptor trap must poison the root-ranking Array methods');
+  for (let index = 0; index < names.length; index += 1) {
+    const name = names[index];
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, name),
+      originals[name],
+      'restore the exact original Array.prototype.' + name + ' descriptor'
+    );
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originalIsArray,
+    'restore the exact original Array.isArray descriptor');
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.selectionBlockers.length, 1);
+  assert.equal(decision.selectionBlockers[0].reasonCode, 'TEST_ROOT_MECHANICS_OUTCOME_UNRESOLVED',
+    'poisoned candidate ranking must not erase the required mechanics abstention');
+}
+
+// The unresolved-outcome gate must preserve its no-choice disposition after
+// source roster traps poison Set methods, the Array iterator and slice(). The
+// evidence list is snapshotted as dense own data and checked by indexed
+// comparison, then copied without consulting mutable Array methods.
+{
+  const originalAddDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
+  const originalHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+  const originalSliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Set.prototype, 'add', {
+          value() {
+            throw new Error('unresolved candidate validation must not use caller-poisoned Set.prototype.add');
+          },
+          writable: originalAddDescriptor.writable,
+          enumerable: originalAddDescriptor.enumerable,
+          configurable: originalAddDescriptor.configurable
+        });
+        Object.defineProperty(Set.prototype, 'has', {
+          value() {
+            throw new Error('unresolved candidate validation must not use caller-poisoned Set.prototype.has');
+          },
+          writable: originalHasDescriptor.writable,
+          enumerable: originalHasDescriptor.enumerable,
+          configurable: originalHasDescriptor.configurable
+        });
+        Object.defineProperty(Array.prototype, 'slice', {
+          value() {
+            throw new Error('unresolved candidate evidence must not use caller-poisoned Array.prototype.slice');
+          },
+          writable: originalSliceDescriptor.writable,
+          enumerable: originalSliceDescriptor.enumerable,
+          configurable: originalSliceDescriptor.configurable
+        });
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          value() {
+            throw new Error('unresolved candidate evidence must not use caller-poisoned Array iterator');
+          },
+          writable: originalIteratorDescriptor.writable,
+          enumerable: originalIteratorDescriptor.enumerable,
+          configurable: originalIteratorDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('enemy', 'enemy')
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Slash',
+        targetId: 'enemy',
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore', 'enemy.currentDamageReduction'],
+        outcomeEvidence: 'The current source does not establish the enemy attack formula inputs.'
+      }]
+    });
+  } finally {
+    Object.defineProperty(Set.prototype, 'add', originalAddDescriptor);
+    Object.defineProperty(Set.prototype, 'has', originalHasDescriptor);
+    Object.defineProperty(Array.prototype, 'slice', originalSliceDescriptor);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the combatant own-data descriptor trap must poison Set/Array methods before action validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originalAddDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originalHasDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'slice'), originalSliceDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIteratorDescriptor);
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.selectionBlockers.length, 1);
+  assert.deepEqual(decision.selectionBlockers[0].unresolvedInputs, [
+    'enemy.attackCore', 'enemy.currentDamageReduction'
+  ]);
+
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: {
+      combatants: [
+        materialUnit('actor', 'ally'),
+        materialUnit('enemy', 'enemy')
+      ]
+    },
+    actorId: 'actor',
+    legalActions: [{
+      actorId: 'actor',
+      skill: 'Slash',
+      targetId: 'enemy',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'TEST_DUPLICATE_MECHANICS_INPUTS',
+      outcomeUnresolvedInputs: ['enemy.attackCore', 'enemy.attackCore'],
+      outcomeEvidence: 'Duplicate unresolved input identity must be rejected.'
+    }]
+  }), /complete unresolved-outcome reason, input list and evidence/);
+}
+
+// Scheduled multi-ply continuation consumes callback-supplied legal-action
+// arrays after the root combatant snapshot has run caller Proxy traps. Keep
+// that extended Engine decision path on the same captured/own-data boundary
+// as one-ply candidate ranking.
+{
+  const originalMap = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+  const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  assert.ok(originalMap && typeof originalMap.value === 'function');
+  assert.ok(originalIterator && typeof originalIterator.value === 'function');
+  let poisonInstalled = false;
+  let resolverReceivedDetachedCombatants = false;
+  let turnProviderCalls = 0;
+  let advanceStateCalls = 0;
+  let decision;
+
+  const rosterBacking = [
+    materialUnit('scheduled-actor', 'ally'),
+    materialUnit('scheduled-enemy', 'enemy')
+  ];
+  const hostileRoster = new Proxy(rosterBacking, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === '0' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Array.prototype, 'map', {
+          value() { throw new Error('scheduled Engine search must not use live Array.prototype.map after roster snapshot'); },
+          writable: originalMap.writable,
+          enumerable: originalMap.enumerable,
+          configurable: originalMap.configurable
+        });
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          value() { throw new Error('scheduled Engine search must not consume caller-poisoned Array iterators'); },
+          writable: originalIterator.writable,
+          enumerable: originalIterator.enumerable,
+          configurable: originalIterator.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: hostileRoster
+      },
+      actorId: 'scheduled-actor',
+      legalActions: [{
+        actorId: 'scheduled-actor',
+        skill: 'Heal',
+        targetId: 'scheduled-actor'
+      }],
+      actionResolvers: {
+        Heal({ state }) {
+          assert.equal(Object.getPrototypeOf(state[0]), Object.prototype,
+            'Engine resolver input must contain a plain combatant record');
+          assert.notEqual(state[0], rosterBacking[0],
+            'Engine resolver input must not retain the caller-owned roster combatant reference');
+          resolverReceivedDetachedCombatants = true;
+          return { afterState: state };
+        }
+      },
+      turnProvider() {
+        turnProviderCalls += 1;
+        return {
+          actorId: 'scheduled-enemy',
+          legalActions: [{
+            actorId: 'scheduled-enemy',
+            skill: 'Heal',
+            targetId: 'scheduled-enemy'
+          }]
+        };
+      },
+      advanceState(state) {
+        advanceStateCalls += 1;
+        return { afterState: state, events: [] };
+      },
+      maxPlies: 2,
+      nodeBudget: 20,
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'map', originalMap);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the root combatant descriptor trap must poison Array map/iterator before scheduled continuation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'), originalMap,
+    'restore the exact original Array.prototype.map descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIterator,
+    'restore the exact original Array iterator descriptor');
+  assert.equal(resolverReceivedDetachedCombatants, true,
+    'the Engine resolver must receive detached own-data combatant records');
+  assert.equal(turnProviderCalls, 1,
+    'the supplied scheduler must provide one next-actor candidate set');
+  assert.equal(advanceStateCalls, 2,
+    'both root and reply action transitions must reach the supplied scheduler');
+  assert.equal(decision.selectionStatus, 'ranked');
+  assert.equal(decision.chosenAction?.skill, 'Heal');
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].search.status, 'deterministic_minimax_with_caller_scheduler',
+    'the multi-ply Engine continuation must complete rather than silently falling back to one-ply scoring');
+  assert.equal(decision.rankedActions[0].search.nodes, 1,
+    'the scheduled reply candidate must count as an evaluated Engine search node');
+}
 
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');

@@ -14,17 +14,17 @@ function payload() {
     match_id: 7001,
     match: { match_id: 7001, turn_no: 4, ended: false },
     me: {
-      user_id: 'u-1', in_match: true, alive: true, tokens: 10,
+      user_id: 'u-1', in_match: true, alive: true, shield: 0, tokens: 10,
       advanced_resource: 0, advanced_resource_max: 100,
       skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
     },
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
       ally: { players_by_num: {
-        '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
+        '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, shield: 0, role: 'Warrior' }
       } },
       enemy: { players_by_num: {
-        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100 }
+        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100, shield: 0 }
       } }
     },
     last_log_id: 12,
