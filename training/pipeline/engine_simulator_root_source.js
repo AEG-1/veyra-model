@@ -1144,14 +1144,22 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
             ? 'reason_code'
             : gateRow.reason !== actual.reason
               ? 'reason'
-              : !same(gateRow.blocker ?? null, actual.blocker)
-                ? 'blocker'
-                : (gateRow.rolloutCount ?? null) !== actual.rolloutCount
-                  ? 'rollout_count'
-                  : (gateRow.decisiveCount ?? null) !== actual.decisiveCount
-                    ? 'decisive_count'
-                    : (gateRow.rootClusterCount ?? null) !== actual.rootClusterCount
-                      ? 'root_cluster_count' : null;
+              : !Object.prototype.hasOwnProperty.call(gateRow, 'blocker')
+                ? 'blocker_presence'
+                : !same(gateRow.blocker, actual.blocker)
+                  ? 'blocker'
+                  : !Object.prototype.hasOwnProperty.call(gateRow, 'rolloutCount')
+                    ? 'rollout_count_presence'
+                    : gateRow.rolloutCount !== actual.rolloutCount
+                      ? 'rollout_count'
+                      : !Object.prototype.hasOwnProperty.call(gateRow, 'decisiveCount')
+                        ? 'decisive_count_presence'
+                        : gateRow.decisiveCount !== actual.decisiveCount
+                          ? 'decisive_count'
+                          : !Object.prototype.hasOwnProperty.call(gateRow, 'rootClusterCount')
+                            ? 'root_cluster_count_presence'
+                            : gateRow.rootClusterCount !== actual.rootClusterCount
+                              ? 'root_cluster_count' : null;
         if (blockedMismatch) {
           fail('R557.4 blocked/unrun gate disposition differs from the exact training receipt: '
             + blockedMismatch + ' (' + cellKey + ' / ' + policyKey + ')',
