@@ -254,7 +254,7 @@ function makeTarget(id, overrides = {}) {
   const target = makeTarget('witch-mark-duplicate-reference', { witchMarks: 8 });
   const before = Object.getOwnPropertyDescriptor(target, 'witchMarks');
   assert.throws(() => effects.witchHuntOwnerTurn(owner, [target, target]), error => {
-    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID');
     assert.equal(error.field, 'id');
     assert.equal(error.reason, 'duplicate');
     return true;
@@ -270,7 +270,7 @@ function makeTarget(id, overrides = {}) {
   const beforeLeft = Object.getOwnPropertyDescriptor(left, 'witchMarks');
   const beforeRight = Object.getOwnPropertyDescriptor(right, 'witchMarks');
   assert.throws(() => effects.witchHuntOwnerTurn(owner, [left, right]), error => {
-    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID');
     assert.equal(error.field, 'id');
     assert.equal(error.reason, 'duplicate');
     return true;
