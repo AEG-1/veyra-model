@@ -17,6 +17,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
   advanceAegisProtectionAction, advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
+const HypothesisEngineAssumptions = __require('src/core/hypothesis_engine_assumptions.js');
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
 
@@ -277,7 +278,9 @@ function capturedReviveResolver({ state, action, actor, target }) {
   };
 }
 
-function capturedSanctifiedBreachResolver({ state, action, actor }) {
+function capturedSanctifiedBreachResolver({
+  state, action, actor, hypothesisScenario = null
+}) {
   const skill = getSkill('Sanctified Breach');
   if (action.skill?.kind !== 'support') {
     const error = new Error('Sanctified Breach must be declared as a support action');
@@ -335,11 +338,34 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     error.actual = action.targetCount;
     throw error;
   }
-  const applied = partyArmorPenetration(recipients, 0.10, 1, { appliedById: actor.id });
+  let applied = null;
+  let reapplicationRejected = false;
+  try {
+    applied = partyArmorPenetration(recipients, 0.10, 1, {
+      appliedById: actor.id,
+      hypothesisScenario
+    });
+  } catch (error) {
+    const assumptions = hypothesisScenario == null ? null
+      : HypothesisEngineAssumptions.readTrustedHypothesisScenarioEngineAssumptions(hypothesisScenario);
+    if (error?.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED'
+        && assumptions?.partyApReapplicationPolicy === 'reject_reapplication') {
+      // The reject alternative models a consumed Sanctified Breach action with
+      // no reapplication effect; it does not authorize a partial recipient set.
+      reapplicationRejected = true;
+    } else {
+      throw error;
+    }
+  }
+  const recipientIds = recipients.map(unit => String(unit.id));
   return {
     afterState: state,
-    uncertainty: [],
-    mutations: applied.targets.map(unitId => ({ unitId, fields: [
+    uncertainty: reapplicationRejected ? [{
+      code: 'STRATEGY_PARTY_AP_REAPPLICATION_REJECTED',
+      policy: 'reject_reapplication',
+      recipientIds
+    }] : [],
+    mutations: reapplicationRejected ? [] : applied.targets.map(unitId => ({ unitId, fields: [
       'armorPenBuff', 'partyArmorPenBuff', 'partyArmorPenTurns',
       'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd'
     ] })),
@@ -348,9 +374,11 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
       skill: 'Sanctified Breach',
       buffRate: 0.10,
       durationFullTurns: 1,
-      recipientIds: applied.targets.map(String),
+      recipientIds,
       appliedById: String(actor.id),
-      expiryClock: applied.expiryClock
+      reapplicationPolicy: reapplicationRejected ? 'reject_reapplication' : applied.reapplicationPolicy,
+      applied: !reapplicationRejected,
+      expiryClock: 'recipient_owner_turn'
     }
   };
 }
