@@ -452,15 +452,15 @@
       "id": "src/strategy/strategic_value_features.js",
       "oldId": "src/strategic_value_features.js",
       "type": "js",
-      "bytes": 37673,
-      "sha256": "01225568b439df04538aaa6eddaafef39c4f50ec7787ddf637ad5faf7488eff4"
+      "bytes": 38061,
+      "sha256": "e099e876ee1fbca76845d315196e4d0007ac27be3837475e19730f9fafd63950"
     },
     {
       "id": "src/strategy/strategic_value_observation.js",
       "oldId": "src/strategic_value_observation.js",
       "type": "js",
-      "bytes": 25068,
-      "sha256": "d6a79403d4d17dc9ef10a1ab692f71eee1eec30ea9e67d623331858dc12d713d"
+      "bytes": 25362,
+      "sha256": "f66fdf01b0f06c27e80e260260a57b3aef29ce2688d4b78a46fd9caff4e94bdb"
     },
     {
       "id": "src/strategy/wpr_model_inference.js",

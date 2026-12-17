@@ -18,14 +18,16 @@ const roster = [
   {
     id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0, attackCore: 17,
+    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
+    chaosMarks: 0, attackCore: 17,
     username: secretValues[0], futureModelInput: secretValues[1],
     staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
   },
   {
     id: opponentId, side: 'enemy', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0, attackCore: 9999,
+    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0,
+    chaosMarks: 0, attackCore: 9999,
     username: secretValues[0], futureModelInput: secretValues[1],
     hiddenSkillInventory: [secretValues[5]], privateProfile: { secret: secretValues[0] }
   }
@@ -149,7 +151,10 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
       ]
     }
   );
+  assert.equal(decisionObservation.decision.actorKnownSkillsObserved, true,
+    'an explicit same-response skill inventory must carry inventory-level knownness');
   const knownSkillFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(decisionObservation);
+  assert.equal(knownSkillFeatures['decision.actor_known_ability_inventory_observed'], 1);
   assert.equal(knownSkillFeatures['decision.actor_known_cooldown_sum'], 2);
   assert.equal(knownSkillFeatures['decision.actor_known_cooldown_observed_count'], 2);
   assert.equal(knownSkillFeatures['decision.actor_known_charges_sum'], 0);
@@ -173,6 +178,52 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
   assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown'], 2);
   assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown_known'], 1);
   assert.equal(knownSkillFeatures['decision.known_ability.power_slash.resource_cost_known'], 0);
+}
+
+// Missing/null runtime inventory and an explicitly observed empty inventory
+// must not collapse into the same value-feature state. A complete decision
+// action set does not itself establish that the optional skill inventory was
+// observed in the same response.
+{
+  const baseDecisionContext = {
+    complete: true,
+    actorId,
+    evidence: 'same-response complete legal action set',
+    legalActions
+  };
+  const missingContext = { ...baseDecisionContext };
+  const nullContext = { ...baseDecisionContext, actorKnownSkills: null };
+  const emptyContext = { ...baseDecisionContext, actorKnownSkills: [] };
+  const missingObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, missingContext
+  );
+  const nullObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, nullContext
+  );
+  const emptyObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, emptyContext
+  );
+  const missingFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(missingObservation);
+  const nullFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(nullObservation);
+  const emptyFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(emptyObservation);
+  for (const observation of [missingObservation, nullObservation]) {
+    assert.equal(observation.decision.available, true);
+    assert.equal(observation.decision.actorKnownSkillsObserved, false);
+    assert.deepEqual(observation.decision.actorKnownSkills, []);
+  }
+  assert.equal(emptyObservation.decision.available, true);
+  assert.equal(emptyObservation.decision.actorKnownSkillsObserved, true);
+  assert.deepEqual(emptyObservation.decision.actorKnownSkills, []);
+  for (const features of [missingFeatures, nullFeatures]) {
+    assert.equal(features['decision.actor_known_ability_inventory_observed'], 0);
+    assert.equal(features['decision.actor_known_ability_count'], 0);
+    assert.equal(features['decision.actor_known_available_ability_count'], 0);
+    assert.equal(features['decision.actor_known_unavailable_ability_count'], 0);
+  }
+  assert.equal(emptyFeatures['decision.actor_known_ability_inventory_observed'], 1);
+  assert.equal(emptyFeatures['decision.actor_known_ability_count'], 0);
+  assert.equal(emptyFeatures['decision.actor_known_available_ability_count'], 0);
+  assert.equal(emptyFeatures['decision.actor_known_unavailable_ability_count'], 0);
 }
 
 // The versioned vector is consumed through the public Strategic Policy

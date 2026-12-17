@@ -429,12 +429,18 @@ function buildStrategicValueFeatures(observation) {
   features['decision.resource_cost_sum'] = resourceCosts.reduce((sum, value) => sum + value, 0);
   features['decision.token_cost_mean'] = tokenCosts.length ? tokenCosts.reduce((sum, value) => sum + value, 0) / tokenCosts.length : 0;
   features['decision.resource_cost_mean'] = resourceCosts.length ? resourceCosts.reduce((sum, value) => sum + value, 0) / resourceCosts.length : 0;
-  features['decision.actor_known_ability_count'] = decision.available === true ? knownSkills.length : 0;
-  features['decision.actor_known_available_ability_count'] = decision.available === true
+  // Keep inventory-level knownness separate from an empty projected array.
+  // Legal-action availability alone does not prove that the runtime skill
+  // inventory was observed in this same decision context.
+  const knownSkillsObserved = decision.available === true
+    && decision.actorKnownSkillsObserved === true;
+  features['decision.actor_known_ability_inventory_observed'] = knownSkillsObserved ? 1 : 0;
+  features['decision.actor_known_ability_count'] = knownSkillsObserved ? knownSkills.length : 0;
+  features['decision.actor_known_available_ability_count'] = knownSkillsObserved
     ? knownSkills.filter(skill => skill.available === true).length : 0;
-  features['decision.actor_known_unavailable_ability_count'] = decision.available === true
+  features['decision.actor_known_unavailable_ability_count'] = knownSkillsObserved
     ? knownSkills.filter(skill => skill.available === false).length : 0;
-  const observedKnownSkills = decision.available === true ? knownSkills : [];
+  const observedKnownSkills = knownSkillsObserved ? knownSkills : [];
   const sumObservedSkillField = field => observedKnownSkills.reduce((sum, skill) =>
     sum + (Number.isFinite(skill[field]) ? skill[field] : 0), 0);
   const countObservedSkillField = field => observedKnownSkills.reduce((count, skill) =>
@@ -451,7 +457,7 @@ function buildStrategicValueFeatures(observation) {
   for (const [kind, count] of kindCounts) features[`decision.kind.${kind}.action_count`] = count;
   for (const [mode, count] of modeCounts) features[`decision.mode.${mode}.action_count`] = count;
   for (const [variant, count] of variantCounts) features[`decision.variant.${variant}.action_count`] = count;
-  for (const skill of knownSkills) {
+  for (const skill of observedKnownSkills) {
     if (typeof skill.skillName === 'string' && skill.skillName.trim()) {
       const key = slug(skill.skillName);
       features[`decision.known_ability.${key}.available`] = skill.available === true ? 1 : skill.available === false ? 0 : -1;

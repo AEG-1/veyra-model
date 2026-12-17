@@ -277,7 +277,8 @@ function buildPublicHistoryContext(roster, perspectiveSide, context, rawToPublic
 
 function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPublicRef) {
   const unavailable = reason => Object.freeze({
-    available: false, complete: false, reason, actions: [], actorKnownSkills: []
+    available: false, complete: false, reason, actions: [],
+    actorKnownSkillsObserved: false, actorKnownSkills: []
   });
   if (context == null) return unavailable('not_supplied');
   if (!context || typeof context !== 'object' || Array.isArray(context)) {
@@ -299,6 +300,9 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     return unavailable('opponent_action_set_excluded');
   }
   if (context.legalActions.length > 256) throw new RangeError('public legal action set exceeds 256 candidates');
+  // Inventory presence is independent of the legal-action set. A present
+  // empty array is a known-empty inventory; absent/null remains unobserved.
+  const actorKnownSkillsObserved = Array.isArray(context.actorKnownSkills);
   const actorKnownSkills = context.actorKnownSkills == null ? [] : context.actorKnownSkills;
   if (!Array.isArray(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
   const rosterIds = new Set(roster.map(unit => String(unit.id)));
@@ -393,6 +397,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     complete: true,
     actorRef,
     actions: Object.freeze(actions),
+    actorKnownSkillsObserved,
     actorKnownSkills: Object.freeze(skills)
   });
 }
