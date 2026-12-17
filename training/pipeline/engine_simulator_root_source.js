@@ -1,4 +1,9 @@
 'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const Effects = __require("src/core/effects.js");
 const Random = __require("src/core/random_triggers.js");
 const SkillRules = __require("src/core/skill_rules.js");
@@ -445,6 +450,7 @@ function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_
 }
 
 const V4_MODEL_SELECTION_AUTHORIZATIONS = new WeakMap();
+const V4_CALIBRATION_AUTHORIZATIONS = new WeakMap();
 const R557_V4_TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_v4.v1';
 const R557_V4_TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1';
 const R557_V4_MODEL_SELECTION_AUTH_SCHEMA = 'veyra.plan07.simulator_root_inventory_authorization.r557.v4.v1';
@@ -617,6 +623,60 @@ function validateR557V4TrainingReceiptIdentity(training, lock) {
       'R557_PRESELECTION_AUTHORIZATION_TRAINING_RECEIPT_SHAPE_INVALID');
   }
   return source;
+}
+
+function verifyR557V4ArtifactAttestation(receiptPath, receipt, workflowPath, sourceCommit, artifactLabel) {
+  if (typeof receiptPath !== 'string' || !receiptPath.trim()
+      || typeof sourceCommit !== 'string' || !/^[a-f0-9]{40}$/i.test(sourceCommit)) {
+    fail(artifactLabel + ' requires an attested receipt file and exact protected-main source commit',
+      'R557_TRAINING_ATTESTATION_REQUIRED');
+  }
+  const resolvedPath = path.resolve(receiptPath);
+  let raw;
+  let parsed;
+  try {
+    raw = fs.readFileSync(resolvedPath);
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (_error) {
+    fail(artifactLabel + ' receipt file is missing or is not valid JSON',
+      'R557_TRAINING_ATTESTATION_REQUIRED');
+  }
+  if (!same(parsed, receipt)) {
+    fail(artifactLabel + ' in-memory receipt differs from the attested file contents',
+      'R557_TRAINING_ATTESTATION_CONTENT_MISMATCH');
+  }
+  const subjectSha256 = crypto.createHash('sha256').update(raw).digest('hex');
+  let verificationOutput;
+  try {
+    verificationOutput = execFileSync('gh', [
+      'attestation', 'verify', resolvedPath,
+      '--repo', 'AEG-1/veyra-model',
+      '--signer-workflow', 'AEG-1/veyra-model/' + workflowPath,
+      '--source-ref', 'refs/heads/main',
+      '--source-digest', sourceCommit,
+      '--format', 'json'
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
+  } catch (_error) {
+    fail(artifactLabel + ' lacks a valid GitHub-signed attestation from the exact protected-main workflow and commit',
+      'R557_TRAINING_ATTESTATION_INVALID');
+  }
+  let verified;
+  try {
+    verified = JSON.parse(verificationOutput);
+  } catch (_error) {
+    fail(artifactLabel + ' attestation verifier returned malformed output',
+      'R557_TRAINING_ATTESTATION_INVALID');
+  }
+  const subjectVerified = Array.isArray(verified) && verified.some(entry => {
+    const subjects = entry?.verificationResult?.statement?.subject;
+    return Array.isArray(subjects) && subjects.some(subject =>
+      subject?.digest?.sha256 === subjectSha256);
+  });
+  if (!subjectVerified) {
+    fail(artifactLabel + ' attestation does not bind the exact receipt file bytes',
+      'R557_TRAINING_ATTESTATION_SUBJECT_MISMATCH');
+  }
+  return subjectSha256;
 }
 
 function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells) {
@@ -1193,10 +1253,15 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
   return true;
 }
 
-function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortlist) {
+function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortlist, trainingReceiptPath) {
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   const lockContext = validateR557V4TrainingLock(lock, trainingInventory);
   const source = validateR557V4TrainingReceiptIdentity(training, lock);
+  const trainingReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
+    trainingReceiptPath, training,
+    '.github/workflows/plan07-stage-d-training.yml', training.sourceCommit,
+    'R557.4 training receipt'
+  );
 
   // Reject caller-resealed gate metadata against the already validated receipt
   // before regenerating any source/population roots. This keeps the cheap
@@ -1239,7 +1304,8 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
     trainingLockIdentitySha256: lock.identitySha256,
     seedManifestSha256: getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4),
     preselectionGateSha256: preselectionGate.gateSha256,
-    rootClusterManifestSha256: source.rootClusterManifest.sha256
+    rootClusterManifestSha256: source.rootClusterManifest.sha256,
+    trainingReceiptAttestationSha256
   }));
   return authorization;
 }
@@ -1350,6 +1416,40 @@ function verifyR557V4Receipt(receipt, schema, label, code) {
   }
   return receipt;
 }
+function authorizeR557V4Calibration(selectionReceipt, selectionReceiptPath, trainingAuthorization) {
+  const trainingProof = trainingAuthorization && V4_MODEL_SELECTION_AUTHORIZATIONS.get(trainingAuthorization);
+  if (!trainingProof || trainingProof.schema !== R557_V4_MODEL_SELECTION_AUTH_SCHEMA) {
+    fail('R557.4 calibration authorization requires the verified protected-main training capability',
+      'R557_CALIBRATION_AUTHORIZATION_TRAINING_REQUIRED');
+  }
+  validateR557V4SelectionReceipt(selectionReceipt);
+  if (selectionReceipt.trainingReceiptSha256 !== trainingProof.trainingReceiptSha256
+      || selectionReceipt.trainingLockSha256 !== trainingProof.trainingLockSha256
+      || selectionReceipt.trainingLockIdentitySha256 !== trainingProof.trainingLockIdentitySha256
+      || typeof selectionReceipt.selectionWorkflowCommit !== 'string'
+      || !/^[a-f0-9]{40}$/i.test(selectionReceipt.selectionWorkflowCommit)) {
+    fail('R557.4 selection receipt is not bound to the attested training lock and workflow commit',
+      'R557_CALIBRATION_AUTHORIZATION_SELECTION_BINDING_MISMATCH');
+  }
+  const selectionReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
+    selectionReceiptPath, selectionReceipt,
+    '.github/workflows/plan07-stage-d-model-selection.yml',
+    selectionReceipt.selectionWorkflowCommit, 'R557.4 selection receipt'
+  );
+  const authorization = Object.freeze({});
+  V4_CALIBRATION_AUTHORIZATIONS.set(authorization, Object.freeze({
+    schema: 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1',
+    trainingReceiptSha256: trainingProof.trainingReceiptSha256,
+    trainingReceiptAttestationSha256: trainingProof.trainingReceiptAttestationSha256,
+    trainingLockSha256: trainingProof.trainingLockSha256,
+    trainingLockIdentitySha256: trainingProof.trainingLockIdentitySha256,
+    selectionReceiptSha256: selectionReceipt.receiptSha256,
+    selectionReceiptAttestationSha256,
+    selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit
+  }));
+  return authorization;
+}
+
 function validateR557V4SelectionReceipt(receipt) {
   verifyR557V4Receipt(receipt, R557_V4_SELECTION_RECEIPT_SCHEMA,
     'R494 selection', 'R557_SELECTION_RECEIPT_INVALID');
@@ -1682,13 +1782,22 @@ function validateR557V4CalibrationReceipt(receipt, selectionReceipt) {
   }
   return receipt;
 }
-function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, selectionReceipt) {
+function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, selectionReceipt, authorization) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (version !== ROOT_GENERATOR_VERSION_V4) {
     fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
       'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
   }
   validateR557V4SelectionReceipt(selectionReceipt);
+  const proof = authorization && V4_CALIBRATION_AUTHORIZATIONS.get(authorization);
+  if (!proof || proof.schema !== 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1'
+      || proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
+      || proof.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
+      || proof.trainingLockSha256 !== selectionReceipt.trainingLockSha256
+      || proof.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
+    fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
+      'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
+  }
   const pinned = getPinnedSeedManifestState(version).manifest;
   const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
   if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
@@ -1721,6 +1830,8 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
       seedManifestSha256: getSeedManifestSha256(version),
       selectionReceiptSha256: selectionReceipt.receiptSha256,
       selectionPlanSha256: selectionReceipt.planSha256,
+      selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit,
+      selectionReceiptAttestationSha256: proof.selectionReceiptAttestationSha256,
       trainingReceiptSha256: selectionReceipt.trainingReceiptSha256
     }
   }, seeds);
@@ -2214,7 +2325,7 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
-  getCalibrationSeedInventory,getFinalTestSeedInventory,
+  authorizeR557V4Calibration,getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
