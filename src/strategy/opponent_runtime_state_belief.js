@@ -235,16 +235,37 @@ const CONFIG_DESCRIPTOR = Object.freeze({
  * provider is assembling a belief. Capturing methods at module load is not
  * sufficient because the page may have poisoned them before lazy loading.
  */
+function ownArrayIndex(values, index) {
+  const descriptor = Object.getOwnPropertyDescriptor(values, String(index));
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: false, value: undefined };
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function writeOwnArrayIndex(values, index, value) {
+  Object.defineProperty(values, String(index), {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+
 function arrayIncludes(values, expected) {
   for (let index = 0; index < values.length; index += 1) {
-    const value = values[index];
+    const entry = ownArrayIndex(values, index);
+    if (!entry.present) continue;
+    const value = entry.value;
     if (value === expected || (value !== value && expected !== expected)) return true;
   }
   return false;
 }
 
 function arrayPush(values, ...items) {
-  for (let index = 0; index < items.length; index += 1) values[values.length] = items[index];
+  for (let index = 0; index < items.length; index += 1) {
+    writeOwnArrayIndex(values, values.length, items[index]);
+  }
   return values.length;
 }
 
@@ -252,7 +273,8 @@ function arrayMap(values, project) {
   const output = [];
   output.length = values.length;
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values) output[index] = project(values[index], index, values);
+    const entry = ownArrayIndex(values, index);
+    if (entry.present) writeOwnArrayIndex(output, index, project(entry.value, index, values));
   }
   return output;
 }
@@ -260,28 +282,34 @@ function arrayMap(values, project) {
 function arrayFilter(values, predicate) {
   const output = [];
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values && predicate(values[index], index, values)) output[output.length] = values[index];
+    const entry = ownArrayIndex(values, index);
+    if (entry.present && predicate(entry.value, index, values)) {
+      writeOwnArrayIndex(output, output.length, entry.value);
+    }
   }
   return output;
 }
 
 function arraySome(values, predicate) {
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values && predicate(values[index], index, values)) return true;
+    const entry = ownArrayIndex(values, index);
+    if (entry.present && predicate(entry.value, index, values)) return true;
   }
   return false;
 }
 
 function arrayEvery(values, predicate) {
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values && !predicate(values[index], index, values)) return false;
+    const entry = ownArrayIndex(values, index);
+    if (entry.present && !predicate(entry.value, index, values)) return false;
   }
   return true;
 }
 
 function arrayFind(values, predicate) {
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values && predicate(values[index], index, values)) return values[index];
+    const entry = ownArrayIndex(values, index);
+    if (entry.present && predicate(entry.value, index, values)) return entry.value;
   }
   return undefined;
 }
@@ -289,7 +317,8 @@ function arrayFind(values, predicate) {
 function arrayReduce(values, reducer, initialValue) {
   let accumulator = initialValue;
   for (let index = 0; index < values.length; index += 1) {
-    if (index in values) accumulator = reducer(accumulator, values[index], index, values);
+    const entry = ownArrayIndex(values, index);
+    if (entry.present) accumulator = reducer(accumulator, entry.value, index, values);
   }
   return accumulator;
 }
@@ -300,7 +329,8 @@ function arraySlice(values, start = 0, end = values.length) {
   const normalizedEnd = end < 0 ? Math.max(length + end, 0) : Math.min(end, length);
   const output = [];
   for (let index = normalizedStart; index < normalizedEnd; index += 1) {
-    if (index in values) output[output.length] = values[index];
+    const entry = ownArrayIndex(values, index);
+    if (entry.present) writeOwnArrayIndex(output, output.length, entry.value);
     else output.length += 1;
   }
   return output;
@@ -312,10 +342,13 @@ function arrayConcat(values, ...additionalValues) {
     const source = additionalValues[sourceIndex];
     if (Array.isArray(source)) {
       for (let index = 0; index < source.length; index += 1) {
-        if (index in source) output[output.length] = source[index];
+        const entry = ownArrayIndex(source, index);
+        if (entry.present) writeOwnArrayIndex(output, output.length, entry.value);
         else output.length += 1;
       }
-    } else output[output.length] = source;
+    } else {
+      writeOwnArrayIndex(output, output.length, source);
+    }
   }
   return output;
 }
@@ -323,51 +356,80 @@ function arrayConcat(values, ...additionalValues) {
 function arrayFlatMap(values, project) {
   const output = [];
   for (let index = 0; index < values.length; index += 1) {
-    if (!(index in values)) continue;
-    const projected = project(values[index], index, values);
+    const entry = ownArrayIndex(values, index);
+    if (!entry.present) continue;
+    const projected = project(entry.value, index, values);
     if (Array.isArray(projected)) {
       for (let innerIndex = 0; innerIndex < projected.length; innerIndex += 1) {
-        if (innerIndex in projected) output[output.length] = projected[innerIndex];
+        const innerEntry = ownArrayIndex(projected, innerIndex);
+        if (innerEntry.present) writeOwnArrayIndex(output, output.length, innerEntry.value);
         else output.length += 1;
       }
-    } else output[output.length] = projected;
+    } else {
+      writeOwnArrayIndex(output, output.length, projected);
+    }
   }
   return output;
 }
 
 function arraySort(values, compare) {
   // Stable insertion sort avoids the page-owned Array.prototype.sort method.
-  for (let index = 1; index < values.length; index += 1) {
-    const value = values[index];
+  // Collect own data entries first so inherited numeric accessors are ignored.
+  const entries = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const entry = ownArrayIndex(values, index);
+    if (entry.present) writeOwnArrayIndex(entries, entries.length, entry.value);
+  }
+  for (let index = 1; index < entries.length; index += 1) {
+    const entry = ownArrayIndex(entries, index);
+    const value = entry.value;
     let insertionIndex = index;
     while (insertionIndex > 0) {
-      const previous = values[insertionIndex - 1];
-      const order = typeof compare === 'function'
-        ? compare(previous, value)
-        : String(previous) < String(value) ? -1
-          : String(previous) > String(value) ? 1 : 0;
+      const previousEntry = ownArrayIndex(entries, insertionIndex - 1);
+      const previous = previousEntry.value;
+      let order;
+      if (previous === undefined) order = value === undefined ? 0 : 1;
+      else if (value === undefined) order = -1;
+      else if (typeof compare === 'function') order = Number(compare(previous, value));
+      else {
+        const left = String(previous);
+        const right = String(value);
+        order = left < right ? -1 : left > right ? 1 : 0;
+      }
       if (!(order > 0)) break;
-      values[insertionIndex] = previous;
+      writeOwnArrayIndex(entries, insertionIndex, previous);
       insertionIndex -= 1;
     }
-    values[insertionIndex] = value;
+    writeOwnArrayIndex(entries, insertionIndex, value);
   }
+  const originalLength = values.length;
+  for (let index = 0; index < originalLength; index += 1) {
+    if (Object.getOwnPropertyDescriptor(values, String(index))) delete values[index];
+  }
+  let outputIndex = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = ownArrayIndex(entries, index);
+    if (entry.present) writeOwnArrayIndex(values, outputIndex++, entry.value);
+  }
+  values.length = originalLength;
   return values;
 }
 
 function arrayPop(values) {
   if (values.length === 0) return undefined;
   const index = values.length - 1;
-  const value = values[index];
+  const entry = ownArrayIndex(values, index);
   values.length = index;
-  return value;
+  return entry.present ? entry.value : undefined;
 }
 
 function arrayJoin(values, separator = ',') {
   let output = '';
   for (let index = 0; index < values.length; index += 1) {
     if (index > 0) output += separator;
-    const value = values[index];
+    const entry = ownArrayIndex(values, index);
+    if (!entry.present) continue;
+    const value = entry.value;
     if (value !== null && value !== undefined) output += String(value);
   }
   return output;
