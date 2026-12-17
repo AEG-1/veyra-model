@@ -165,6 +165,19 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     && modelSelectionRunner.includes('calibration.length !== 12')
     && modelSelectionRunner.includes('finalTest.length !== 12')
     && modelSelectionRunner.includes('selectionRunnerCommit: process.env.GITHUB_SHA || null');
+  // R557.4 must route the source-issued selection inventory, not just its
+  // visible seed rows, into root generation. The v3 path remains the legacy
+  // row-array input; only v4 carries the unforgeable split capability through
+  // the builder to both source-root and population-root generation.
+  const wprSelectionRootBundleUsesScopedInventory =
+    /buildModelSelectionRootBundle\\(\\s*IS_R557_V4\\s*\\?\\s*selectionInventory\\s*:\\s*selectionSeeds\\s*,\\s*activeCells\\s*,\\s*runtime\\s*\\)/.test(selectionExecution)
+    && modelSelectionRunner.includes(
+      'function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack)'
+    )
+    && modelSelectionRunner.includes('const seedInventory = IS_R557_V4 ? selectionInventoryOrSeeds : null;')
+    && modelSelectionRunner.includes('const selectionSeeds = IS_R557_V4 ? seedInventory?.seeds : selectionInventoryOrSeeds;')
+    && modelSelectionRunner.includes('...(IS_R557_V4 ? { seedInventory } : {})');
+
   const wprModelSelectionRunnerImplemented = [
     modelSelectionRunner.includes("const CANDIDATE_LAMBDAS = Object.freeze([0.003, 0.01, 0.03]);"),
     modelSelectionRunner.includes('function buildCandidateShortlist('),
@@ -185,7 +198,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     selectionAttempt.includes('writeJsonExclusive(markerPath, marker'),
     selectionExecution.includes('validateSelectionPlan(plan, training, lock, runtime)'),
     selectionExecution.includes('validateAttemptMarker(marker, frozenPlan, runtime)'),
-    selectionExecution.includes('buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime)'),
+    wprSelectionRootBundleUsesScopedInventory,
     selectionExecution.includes('tournament.rolloutsByPolicy[group.descriptor.policyKey]'),
     modelSelectionRunner.includes('Stack.Learning.evaluateWpr({'),
     modelSelectionRunner.includes('MINIMUM_DECISIVE_ROOT_CLUSTERS_NOT_MET'),
@@ -237,6 +250,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       && candidateWprModule.includes('no held-out evaluator was run on the same roots'),
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     wprModelSelectionRunnerImplemented,
+    wprSelectionRootBundleUsesScopedInventory,
     wprSelectionSupportsR557V3Compatibility,
     wprSelectionSupportsR557V4DistinctSplit,
     wprSelectionPlanFrozenBeforeRootGeneration: selectionPlan.includes("status: 'frozen_pre_read'")
