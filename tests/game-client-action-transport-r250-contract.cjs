@@ -1162,6 +1162,33 @@ async function main() {
     'GAME_CLIENT_ACTION_MATCH_ID_MISSING');
   identityError(() => resolve({ season_match: { id: 7001 }, match_id: 7002 }, 7001),
     'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+  // The same response-identity contract must remain usable when the browser
+  // page leaves Array iteration poisoned before this lazy adapter is called.
+  {
+    const originalArrayIterator = Array.prototype[Symbol.iterator];
+    let result = null;
+    let failure = null;
+    try {
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned Array iterator during match identity resolution');
+      };
+      result = resolve({
+        season_match: { id: 7001 },
+        match_id: '7001',
+        match: { match_id: 7001 }
+      }, 7001);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+    }
+    assert.equal(failure, null,
+      'valid same-match identity aliases resolve while the page Array iterator stays poisoned');
+    assert.equal(result.matchId, 7001);
+    assert.equal(result.matchIdString, '7001');
+    assert.equal(result.sources.length, 3);
+  }
+
   identityError(() => resolve({ season_match: { id: 7002 } }, 7001),
     'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
   identityError(() => resolve({ season_match: { id: 7001 }, match_id: true }, 7001),

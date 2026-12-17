@@ -721,14 +721,21 @@ function resolveGameClientMatchIdentity(payload, {
       supportedFields: ['season_match.id', 'match_id', 'match.match_id']
     });
   }
-  const distinctSet = createGameClientSet(identities.map(identity => identity.value));
+  // Match identity is drawn from at most three supported source fields.
+  // Use a bounded indexed scan: Set(array) would consume the page Array
+  // iterator, and pre-seeding a Set before the scan would mark every value
+  // as already observed.
   const distinct = [];
   for (let index = 0; index < identities.length; index += 1) {
     const value = identities[index].value;
-    if (!distinctSet.has(value)) {
-      distinctSet.add(value);
-      distinct.push(value);
+    let alreadyObserved = false;
+    for (let distinctIndex = 0; distinctIndex < distinct.length; distinctIndex += 1) {
+      if (distinct[distinctIndex] === value) {
+        alreadyObserved = true;
+        break;
+      }
     }
+    if (!alreadyObserved) distinct[distinct.length] = value;
   }
   if (distinct.length !== 1) {
     fail('GAME_CLIENT_MATCH_IDENTITY_CONFLICT', context + ' contains conflicting populated match identity fields', {
