@@ -427,7 +427,7 @@ for (const role of ['owner', 'target']) {
 // transaction and are intentionally not rolled back here.
 {
   const owner = makeZealOwner('witch-native-noop-increment-owner');
-  const target = makeTarget('witch-native-noop-increment-target', { witchMarks: 4 });
+  const target = makeTarget('witch-native-noop-increment-target', { class: 'Paladin', witchMarks: 4 });
   const proxy = new Proxy(target, {
     defineProperty(inner, key, descriptor) {
       if (key === 'witchMarks' && descriptor.value === 5) return true;
@@ -467,7 +467,7 @@ for (const role of ['owner', 'target']) {
 // swallowed tenth-mark reset restores the damage state before returning error.
 {
   const owner = makeZealOwner('witch-native-noop-reset-owner');
-  const target = makeTarget('witch-native-noop-reset-target', { witchMarks: 9 });
+  const target = makeTarget('witch-native-noop-reset-target', { class: 'Paladin', witchMarks: 9 });
   const beforeHP = Object.getOwnPropertyDescriptor(target, 'hp');
   const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
   const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
