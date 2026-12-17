@@ -598,22 +598,31 @@ const seenAegisLogIds = new Set();
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
   // visible as unmodeled mechanics instead of inventing a finite clock range.
-  const unmodeledByMechanicRecipient = new Map();
+  const unmodeledByMechanicTarget = new Map();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
-    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
-    const key = mechanic + ':' + recipientId + ':' + (sourceActorId ?? '') + ':' + disposition;
-    let unmodeled = unmodeledByMechanicRecipient.get(key);
+    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock',
+    targetScope = 'recipient') {
+    const hasRecipientTarget = targetScope === 'recipient'
+      && typeof recipientId === 'string' && recipientId.trim().length > 0;
+    const hasGlobalTarget = targetScope === 'global' && recipientId == null;
+    if (!hasRecipientTarget && !hasGlobalTarget) {
+      throw new TypeError('unmodeled mechanic target must be a known recipient or explicitly global');
+    }
+    const key = JSON.stringify([
+      mechanic, targetScope, hasGlobalTarget ? null : recipientId, sourceActorId ?? '', disposition
+    ]);
+    let unmodeled = unmodeledByMechanicTarget.get(key);
     if (!unmodeled) {
       unmodeled = {
         mechanic,
-        recipientId,
+        ...(hasGlobalTarget ? { targetScope: 'global', recipientId: null } : { recipientId }),
         ...(sourceActorId == null ? {} : { sourceActorId }),
         disposition,
         rationale,
         eventLogIds: [],
         evidenceRefs: []
       };
-      unmodeledByMechanicRecipient.set(key, unmodeled);
+      unmodeledByMechanicTarget.set(key, unmodeled);
     }
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
@@ -638,7 +647,8 @@ const seenAegisLogIds = new Set();
       pair.logId,
       rationale,
       pair.actorId,
-      disposition
+      disposition,
+      pair.targetId == null ? 'global' : 'recipient'
     );
     return true;
   }
@@ -667,7 +677,8 @@ const seenAegisLogIds = new Set();
       if (!recordIncompleteStatusObservation(
         row,
         'source_status_join_unresolved',
-        'A same-response status observation has no qualifying source status/detail/formula join. It remains unclassified coverage and a target-scoped/global blocker; no typed state patch is emitted.'
+        'A same-response status observation has no qualifying source status/detail/formula join. It remains unclassified coverage and a target-scoped/global blocker; no typed state patch is emitted.',
+        true
       )) return null;
       continue;
     }
@@ -684,11 +695,17 @@ const seenAegisLogIds = new Set();
       const actorSide = actor.valid ? readOwnDataValue(actor.value, 'side') : { valid: false };
       const sourceActor = statusPair.actorId ? unitsById.get(statusPair.actorId) : null;
       const actorBound = !!sourceActor && actorSide.valid && actorSide.value === sourceActor.side;
-      if (!actorBound || statusPair.targetId == null) {
+      // A source-qualified row with no mapped recipient cannot be scoped
+      // conservatively to any participant; fail the full typed-event set closed.
+      // A mapped recipient with an incomplete actor remains usable as a
+      // recipient-scoped blocker. Formula-less/unjoined rows are handled above
+      // and may still be retained as explicitly global diagnostic evidence.
+      if (statusPair.targetId == null) return null;
+      if (!actorBound) {
         if (!recordIncompleteStatusObservation(
           row,
           'participant_identity_incomplete',
-          'A source-qualified status event cannot bind both its source actor and recipient to the same-response roster. Preserve its known target or global blocker and do not synthesize typed state.'
+          'A source-qualified status event has a mapped recipient but cannot bind its source actor to the same-response roster. Preserve the recipient-scoped blocker and do not synthesize typed state.'
         )) return null;
         continue;
       }
@@ -791,6 +808,22 @@ const seenAegisLogIds = new Set();
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
         'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder; the row does not prove application outcome, caster/source-owned duration, taunt skip latch, target-priority behavior or expiry. No Taunt state patch, finite lifecycle hypothesis or action recommendation is emitted.',
         sourceActorId, 'application_and_taunt_lifecycle_unresolved');
+      continue;
+    }
+    if (row.effect === 'Frostfire') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string') return null;
+      const sourceActorId = nativeByBattleKey.get(row.actor.key);
+      const recipientId = nativeByBattleKey.get(row.target.key);
+      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic('Frostfire', recipientId, row.logId,
+        'A same-response Frostfire application/refresh event binds its source actor, recipient, match and log cursor. Its application-time duration is not a current remaining clock. The event does not establish the per-event total damage or a current-loadout-confirmed rate; historical per-unit rates remain research evidence only. The Engine requires an explicit positive safe-integer total damage before it can build the target-scoped Frostfire ledger, so no Frostfire state patch or candidate is emitted.',
+        sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
@@ -911,136 +944,135 @@ const seenAegisLogIds = new Set();
   // state. Keep them in unmodeled coverage rather than choosing an arbitrary
   // max/min row. These are unweighted simulator sensitivities, never observed
   // counters or claims of accepted candidate legality.
-  // Any incomplete same-response status for a recipient blocks all one-row
-  // Poison/Bleed/Burn sensitivities on that recipient. Other recipients remain
-  // independently eligible; an unscoped status blocker fails the full set.
+  // A truly unscoped status cannot be assigned to a candidate recipient.
+  // Fail the full candidate set closed rather than scoring a partial baseline.
   if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
-    if (incompleteStatusRecipients.has(sensitivity.recipientId)
-        || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
-    const event = sensitivity.events[0];
-    const evidenceRefs = [event.evidenceRef];
-    let options;
-    if (sensitivity.mechanic === 'Poison') {
-      options = [
-        {
+      if (incompleteStatusRecipients.has(sensitivity.recipientId)
+          || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+      const event = sensitivity.events[0];
+      const evidenceRefs = [event.evidenceRef];
+      let options;
+      if (sensitivity.mechanic === 'Poison') {
+        options = [
+          {
+            id: 'expired-before-decision-cursor',
+            assumption: 'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: sensitivity.recipientId,
+              path: ['poisonTurns'],
+              op: 'set',
+              value: 0
+            }]
+          },
+          {
+            id: 'active-at-applied-duration',
+            assumption: 'Simulator alternative: Poison remains active at the event duration ('
+              + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: sensitivity.recipientId,
+              path: ['poisonTurns'],
+              op: 'set',
+              value: event.durationFullTurns
+            }]
+          }
+        ];
+      } else if (sensitivity.mechanic === 'Bleed') {
+        options = [{
           id: 'expired-before-decision-cursor',
-          assumption: 'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+          assumption: 'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
           patches: [{
             unitId: sensitivity.recipientId,
-            path: ['poisonTurns'],
+            path: ['bleedStacks', 'bleedTurns'],
             op: 'set',
-            value: 0
+            value: { bleedStacks: 0, bleedTurns: 0 }
           }]
-        },
-        {
-          id: 'active-at-applied-duration',
-          assumption: 'Simulator alternative: Poison remains active at the event duration ('
+        }, ...[1, 2, 3].map(stacks => ({
+          id: 'active-' + stacks + '-stack-at-applied-duration',
+          assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
             + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
           patches: [{
             unitId: sensitivity.recipientId,
-            path: ['poisonTurns'],
+            path: ['bleedStacks', 'bleedTurns'],
             op: 'set',
-            value: event.durationFullTurns
+            value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
           }]
-        }
-      ];
-    } else if (sensitivity.mechanic === 'Bleed') {
-      options = [{
-        id: 'expired-before-decision-cursor',
-        assumption: 'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
-        patches: [{
+        }))];
+      } else if (sensitivity.mechanic === 'Burn') {
+        const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
           unitId: sensitivity.recipientId,
-          path: ['bleedStacks', 'bleedTurns'],
+          path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
           op: 'set',
-          value: { bleedStacks: 0, bleedTurns: 0 }
-        }]
-      }, ...[1, 2, 3].map(stacks => ({
-        id: 'active-' + stacks + '-stack-at-applied-duration',
-        assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
-          + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
+          value: { burnTurns, burnDamagePenaltyActive, burnActionPending }
+        });
+        options = [
+          {
+            id: 'expired-before-decision-cursor',
+            assumption: 'Simulator alternative: the observed Burn application/refresh has expired by the current decision snapshot.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [burnPatch(0, false, false)]
+          },
+          {
+            id: 'active-at-applied-duration',
+            assumption: 'Simulator alternative: Burn remains active at the event duration ('
+              + event.durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [burnPatch(event.durationFullTurns, true, false)]
+          },
+          ...(event.durationFullTurns > 1 ? [{
+            id: 'one-recipient-owner-turn-already-consumed',
+            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
+              + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [burnPatch(event.durationFullTurns - 1, true, false)]
+          }] : []),
+          {
+            id: 'final-action-penalty-pending',
+            assumption: 'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [burnPatch(1, true, true)]
+          },
+          {
+            id: 'outgoing-penalty-cleansed-clock-remains',
+            assumption: 'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock remains at the event duration.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [burnPatch(event.durationFullTurns, false, false)]
+          }
+        ];
+      } else {
+        continue;
+      }
+      statusHypothesisGroups.push({
+        id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
+        rationale: 'A same-response status event binds source actor ' + event.sourceActorId
+          + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
         evidenceRefs,
-        patches: [{
-          unitId: sensitivity.recipientId,
-          path: ['bleedStacks', 'bleedTurns'],
-          op: 'set',
-          value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
-        }]
-      }))];
-    } else if (sensitivity.mechanic === 'Burn') {
-      const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
-        unitId: sensitivity.recipientId,
-        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
-        op: 'set',
-        value: { burnTurns, burnDamagePenaltyActive, burnActionPending }
+        options
       });
-      options = [
-        {
-          id: 'expired-before-decision-cursor',
-          assumption: 'Simulator alternative: the observed Burn application/refresh has expired by the current decision snapshot.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs,
-          patches: [burnPatch(0, false, false)]
-        },
-        {
-          id: 'active-at-applied-duration',
-          assumption: 'Simulator alternative: Burn remains active at the event duration ('
-            + event.durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs,
-          patches: [burnPatch(event.durationFullTurns, true, false)]
-        },
-        ...(event.durationFullTurns > 1 ? [{
-          id: 'one-recipient-owner-turn-already-consumed',
-          assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
-            + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs,
-          patches: [burnPatch(event.durationFullTurns - 1, true, false)]
-        }] : []),
-        {
-          id: 'final-action-penalty-pending',
-          assumption: 'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs,
-          patches: [burnPatch(1, true, true)]
-        },
-        {
-          id: 'outgoing-penalty-cleansed-clock-remains',
-          assumption: 'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock remains at the event duration.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs,
-          patches: [burnPatch(event.durationFullTurns, false, false)]
-        }
-      ];
-    } else {
-      continue;
     }
-    statusHypothesisGroups.push({
-      id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
-      rationale: 'A same-response status event binds source actor ' + event.sourceActorId
-        + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
-      evidenceRefs,
-      options
-    });
-  }
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
   // not prove a connected outcome, full Runic Energy consumption, shield
@@ -1169,7 +1201,7 @@ const seenAegisLogIds = new Set();
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
     const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
-      const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt'].includes(pair.effectName)
+      const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'].includes(pair.effectName)
         && pair.effectSourceStatus === 'single_field'
         && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
         && pair.effectSourceFieldState === 'nonempty_string';
@@ -1225,14 +1257,15 @@ const seenAegisLogIds = new Set();
     });
   }
 
-  const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
+  const unmodeledMechanics = [...unmodeledByMechanicTarget.values()]
     .map(row => ({
       ...row,
       eventLogIds: row.eventLogIds.sort((a, b) => a - b),
       evidenceRefs: row.evidenceRefs.sort()
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || a.recipientId.localeCompare(b.recipientId)
+      || String(a.targetScope ?? 'recipient').localeCompare(String(b.targetScope ?? 'recipient'))
+      || String(a.recipientId ?? '').localeCompare(String(b.recipientId ?? ''))
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,

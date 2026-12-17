@@ -2055,7 +2055,7 @@ async function runGameClientEngineTurn({
           source: row.source === 'pvp_battle_state.php' ? row.source : null,
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
-          effect: ['Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt'].includes(row.effect) ? row.effect : null,
+          effect: ['Poison', 'Bleed', 'Burn', 'Frostfire', 'Judgment Seal', 'Taunt'].includes(row.effect) ? row.effect : null,
           temporalScope: row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
             ? row.temporalScope : null,
           effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),

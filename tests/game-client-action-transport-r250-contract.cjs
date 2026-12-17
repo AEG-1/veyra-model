@@ -6254,7 +6254,7 @@ async function main() {
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
     const poisonPayload = structuredClone(incompleteCoveragePayload);
-    poisonPayload.last_log_id = 16;
+    poisonPayload.last_log_id = 18;
     poisonPayload.new_logs = [{
       id: 14,
       datetime: 'private-event-datetime',
@@ -6299,6 +6299,30 @@ async function main() {
           privateFormulaField: 'PRIVATE_TAUNT_FORMULA'
         }
       }
+    }, {
+      id: 17,
+      datetime: 'private-frostfire-event-datetime',
+      content: 'private-frostfire-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_FROSTFIRE_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_FROSTFIRE_TARGET' },
+        skill: { name: 'PRIVATE_FROSTFIRE_SKILL' },
+        formula: {
+          effect: 'Frostfire',
+          privateFormulaField: 'PRIVATE_FROSTFIRE_FORMULA'
+        }
+      }
+    }, {
+      id: 18,
+      datetime: 'private-formula-less-frostfire-event-datetime',
+      content: 'private-formula-less-frostfire-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_FORMULA_LESS_FROSTFIRE_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_FORMULA_LESS_FROSTFIRE_TARGET' },
+        skill: { name: 'PRIVATE_FORMULA_LESS_FROSTFIRE_SKILL' }
+      }
     }];
     let capturedPoisonEventEvidence = null;
     let capturedPoisonOptions = null;
@@ -6312,7 +6336,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 16,
+      lastLogId: 18,
       sinceLogId: 13,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) => {
@@ -6442,26 +6466,33 @@ async function main() {
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
-    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2);
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 0,
+      'the formula-less same-recipient status row blocks a speculative Poison state-patch group');
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 1,
+      'unclassified same-recipient status evidence retains only the unchanged baseline diagnostic');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
       row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
     ]), [
+      ['Frostfire', 'game-client:enemy:1', 'game-client:ally:2',
+        'application_total_damage_and_current_loadout_unresolved', [17]],
       ['Poison', 'game-client:enemy:1', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
-      ['Taunt', 'game-client:enemy:1', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]]
+      ['Taunt', 'game-client:enemy:1', 'game-client:ally:2', 'application_and_taunt_lifecycle_unresolved', [16]],
+      ['Unclassified status', 'game-client:enemy:1', 'game-client:ally:2',
+        'source_status_join_unresolved', [18]]
     ]);
-    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario =>
-      scenario.initialState.find(unit => unit.id === 'game-client:ally:2')?.poisonTurns), [0, 3],
-    'the same-response event creates explicit expired and active-at-event-duration sensitivity worlds');
+    const baselinePoisonRecipient = capturedPoisonHypothesisSet.scenarios[0].initialState
+      .find(unit => unit.id === 'game-client:ally:2');
+    assert.equal(Object.hasOwn(baselinePoisonRecipient, 'poisonTurns'), false,
+      'the incomplete same-recipient status evidence must not create an unsupported Poison counter patch');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -6471,24 +6502,62 @@ async function main() {
     assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
-      'conditional_candidate_with_unmodeled_mechanics');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, 'candidate:1');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.conditionalModeledScore, 0.2);
+      'baseline_diagnostic_only_unmodeled_mechanics');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(Object.hasOwn(
+      poisonTransportResult.decision.liveHypothesisAnalysis.recommendation, 'conditionalModeledScore'
+    ), false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [0, 3],
-      'the real scorer must see both the expired and active-at-event-duration Poison sensitivity worlds');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null],
+      'the real scorer sees only the unchanged baseline because the unclassified status blocks Poison sensitivity');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[1],
-      'the displayed Shadow choice may reflect the conditional modeled winner while live submission stays disabled');
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+      'the displayed Shadow choice remains the baseline choice when mechanic coverage is incomplete');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
-    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 3);
+    assert.equal(capturedPoisonEventEvidence.cursor.lastLogId, 18);
+    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 5);
+    const formulaLessFrostfireEvent = capturedPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 18);
+    assert.ok(formulaLessFrostfireEvent,
+      'the parent status join retains formula-less status rows as unclassified evidence');
+    assert.equal(formulaLessFrostfireEvent.kind, 'status');
+    assert.equal(formulaLessFrostfireEvent.effect, null,
+      'a formula-less Frostfire status row must not be promoted to the typed Frostfire event');
+    assert.deepEqual(formulaLessFrostfireEvent.effectSource, {
+      status: 'absent',
+      field: null,
+      fieldState: null,
+      fieldStates: { effect: 'absent', curse: 'absent', status: 'absent' }
+    });
+    assert.equal(formulaLessFrostfireEvent.durationFullTurns, null);
+    assert.deepEqual(formulaLessFrostfireEvent.durationFullTurnsSource, {
+      status: 'absent',
+      field: null,
+      fieldState: null,
+      fieldStates: { duration_full_turns: 'absent', duration_turns: 'absent' }
+    });
+    assert.deepEqual(formulaLessFrostfireEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(formulaLessFrostfireEvent.target, { key: 'ally:2', side: 'ally' });
+    assert.equal(Object.hasOwn(formulaLessFrostfireEvent, 'formula'), false);
+    assert.equal(Object.hasOwn(formulaLessFrostfireEvent, 'rawDetails'), false);
+    const formulaLessProjectionText = JSON.stringify(formulaLessFrostfireEvent);
+    for (const secret of [
+      'PRIVATE_FORMULA_LESS_FROSTFIRE_ACTOR',
+      'PRIVATE_FORMULA_LESS_FROSTFIRE_TARGET',
+      'PRIVATE_FORMULA_LESS_FROSTFIRE_SKILL',
+      'private-formula-less-frostfire-event-content',
+      'private-formula-less-frostfire-event-datetime'
+    ]) {
+      assert.equal(formulaLessProjectionText.includes(secret), false,
+        'unclassified formula-less status evidence must omit raw server values');
+    }
     const poisonEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 14);
     assert.deepEqual({
       source: poisonEvent.source,
@@ -6548,6 +6617,54 @@ async function main() {
     ]) {
       assert.equal(tauntProjectionText.includes(secret), false,
         'the Taunt event projection must not retain ' + secret);
+    }
+
+    // Frostfire must cross the same real transport boundary as Poison/Bleed/
+    // Burn/Taunt, while the provider keeps it explicitly unmodeled until
+    // source-backed total damage and current-loadout confirmation exist.
+    const frostfireEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 17);
+    assert.ok(frostfireEvent, 'the real R250 transport must preserve a same-response Frostfire event');
+    assert.deepEqual({
+      source: frostfireEvent.source,
+      kind: frostfireEvent.kind,
+      matchId: frostfireEvent.matchId,
+      logId: frostfireEvent.logId,
+      effect: frostfireEvent.effect,
+      durationFullTurns: frostfireEvent.durationFullTurns,
+      temporalScope: frostfireEvent.temporalScope
+    }, {
+      source: 'pvp_battle_state.php',
+      kind: 'status',
+      matchId: 7001,
+      logId: 17,
+      effect: 'Frostfire',
+      durationFullTurns: null,
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+    }, 'Frostfire must retain source, event, match and cursor identity without inventing an application clock');
+    assert.deepEqual(frostfireEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.deepEqual(frostfireEvent.durationFullTurnsSource, {
+      status: 'absent',
+      field: null,
+      fieldState: null,
+      fieldStates: { duration_full_turns: 'absent', duration_turns: 'absent' }
+    });
+    assert.deepEqual(frostfireEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(frostfireEvent.target, { key: 'ally:2', side: 'ally' });
+    assert.equal(Object.hasOwn(frostfireEvent, 'formula'), false);
+    assert.equal(Object.hasOwn(frostfireEvent, 'rawDetails'), false);
+    const frostfireProjectionText = JSON.stringify(frostfireEvent);
+    for (const secret of [
+      'PRIVATE_FROSTFIRE_ACTOR', 'PRIVATE_FROSTFIRE_TARGET', 'PRIVATE_FROSTFIRE_SKILL',
+      'PRIVATE_FROSTFIRE_FORMULA', 'private-frostfire-event-content',
+      'private-frostfire-event-datetime'
+    ]) {
+      assert.equal(frostfireProjectionText.includes(secret), false,
+        'the Frostfire event projection must not retain ' + secret);
     }
     assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
     assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
@@ -6753,33 +6870,26 @@ async function main() {
     assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
       ['field', 'fieldState', 'fieldStates', 'status']);
     assert.ok(ambiguousPoisonHypothesisSet,
-      'the R245 callback must retain an unclassified same-response status as diagnostic evidence');
-    const ambiguousCoverage = ambiguousPoisonHypothesisSet.coverage;
-    assert.equal(ambiguousCoverage.hypothesisGroupCount, 0,
-      'an ambiguous same-recipient status must suppress the otherwise eligible Poison hypothesis group');
-    assert.equal(ambiguousCoverage.generatedScenarioCount, 1,
-      'without a typed group, retain only the unchanged diagnostic baseline world');
-    assert.equal(ambiguousCoverage.mechanicCoverageComplete, false);
-    assert.equal(ambiguousCoverage.probabilitiesAssigned, false);
-    assert.equal(ambiguousCoverage.unmodeledMechanics.length, 2,
-      'retain both the valid Poison refresh uncertainty and the ambiguous same-recipient status');
-    const poisonDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
-      row.eventLogIds.includes(15));
-    assert.ok(poisonDisposition);
-    assert.equal(poisonDisposition.mechanic, 'Poison');
-    assert.deepEqual(poisonDisposition.eventLogIds, [15]);
-    const ambiguousDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
-      row.eventLogIds.includes(16));
-    assert.ok(ambiguousDisposition);
-    assert.equal(ambiguousDisposition.mechanic, 'Unclassified status');
-    assert.equal(ambiguousDisposition.disposition, 'source_status_classification_ambiguous');
-    assert.deepEqual(ambiguousDisposition.eventLogIds, [16]);
-    assert.equal(typeof ambiguousDisposition.recipientId, 'string');
-    assert.ok(ambiguousDisposition.recipientId.length > 0,
-      'the unknown status remains scoped to its mapped recipient');
-    assert.equal(ambiguousPoisonHypothesisSet.scenarios.length, 1);
-    assert.deepEqual(ambiguousPoisonHypothesisSet.scenarios[0].hypothesisTrace, [],
-      'the diagnostic baseline must contain no Poison state patch or typed mechanic alternative');
+      'a mapped ambiguous status remains source-linked diagnostic evidence instead of disappearing');
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.hypothesisGroupCount, 0,
+      'an ambiguous same-recipient status blocks the valid Poison event from creating a partial world set');
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.truncated, false);
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.optionCoverageComplete, true);
+    assert.equal(ambiguousPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.deepEqual(ambiguousPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
+      row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
+    ]), [
+      ['Poison', 'game-client:enemy:1', 'game-client:ally:2',
+        'unbounded_application_or_refresh_clock', [15]],
+      ['Unclassified status', 'game-client:enemy:1', 'game-client:ally:2',
+        'source_status_classification_ambiguous', [16]]
+    ]);
+    const ambiguousBaselineRecipient = ambiguousPoisonHypothesisSet.scenarios[0].initialState
+      .find(unit => unit.id === 'game-client:ally:2');
+    assert.equal(Object.hasOwn(ambiguousBaselineRecipient, 'poisonTurns'), false,
+      'ambiguous effect/duration aliases must not be resolved into a guessed Poison counter patch');
     const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
     for (const secret of [
       'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
