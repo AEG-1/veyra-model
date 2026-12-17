@@ -1089,7 +1089,13 @@ console.log(
   const poisonAssert = require('node:assert/strict');
   const poisonRuntime = require('../dist/veyra-headless-runtime-r508.cjs');
   const { makeCombatant, addPoison } = poisonRuntime.effects;
-  const target = makeCombatant('poison-rollback-postflight-cross-field', 'ally', 1000, 1000);
+  const target = makeCombatant({
+    id: 'poison-rollback-postflight-cross-field',
+    side: 'ally',
+    hp: 1000,
+    maxHP: 1000,
+    class: 'Paladin'
+  });
   Object.defineProperty(target, 'poisoned', {
     value: false, enumerable: true, configurable: true, writable: true
   });
