@@ -416,47 +416,10 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
 });
 
 function mechanicsWorldSemanticFingerprint(worlds) {
-  return worlds.map(world => ({
-    scenarioId: world.scenarioId,
-    status: world.status,
-    matrix: world.matrix ? {
-      gridComplete: world.matrix.gridComplete,
-      receiptGridComplete: world.matrix.receiptGridComplete,
-      expectedCellCount: world.matrix.expectedCellCount,
-      completedCellCount: world.matrix.completedCellCount,
-      continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
-      worldPolicyDiversity: world.matrix.worldPolicyDiversity,
-      recommendationWithheldReasonCode: world.matrix.recommendationWithheldReasonCode,
-      candidates: world.matrix.candidates,
-      cells: world.matrix.cells.map(cell => ({
-        worldId: cell.worldId,
-        worldStateSha256: cell.worldStateSha256,
-        knownnessSha256: cell.knownnessSha256,
-        opponentPolicyIdentity: cell.opponentPolicyIdentity,
-        status: cell.status,
-        candidateOutcomes: cell.candidateOutcomes.map(row => ({
-          candidateIndex: row.candidateIndex,
-          candidateHandle: row.candidateHandle,
-          utility: row.utility,
-          completedPlies: row.completedPlies,
-          continuationReceiptStatus: row.continuationReceiptStatus,
-          receiptAvailable: row.receiptAvailable,
-          continuationReceipt: row.continuationReceipt ? {
-            rootDecisionPointIdentity: row.continuationReceipt.rootDecisionPointIdentity,
-            rootCandidateSetIdentity: row.continuationReceipt.rootCandidateSetIdentity,
-            rootCandidate: row.continuationReceipt.rootCandidate,
-            sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
-            opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
-            simulatorIdentity: row.continuationReceipt.simulatorIdentity,
-            trajectorySha256: row.continuationReceipt.trajectorySha256,
-            terminalStateSha256: row.continuationReceipt.terminalStateSha256,
-            terminalOutcome: row.continuationReceipt.terminalOutcome,
-            continuation: row.continuationReceipt.continuation
-          } : null
-        }))
-      }))
-    } : null
-  }));
+  // Every consumer semantic and receipt field must remain identical. Only the
+  // producer diagnostics are excluded because they carry the intentionally
+  // different reuse-mode configuration identity and runtime measurements.
+  return worlds.map(({ producerDiagnostics, ...semanticResult }) => semanticResult);
 }
 
 assert.ok(result.worldPolicyEvaluations.every(world =>
