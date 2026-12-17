@@ -23,7 +23,8 @@ const DECISION_IDENTITY_FIELDS = Object.freeze([
   'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256'
 ]);
 const CALLBACK_BINDING_FIELDS = Object.freeze([
-  ...DECISION_IDENTITY_FIELDS, 'callbackKind', 'callbackInvocation', 'requestSha256'
+  'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256',
+  'callbackKind', 'callbackInvocation', 'requestSha256'
 ]);
 const CURRENT_RESPONSE_EVIDENCE = 'same-response pvp_battle_state.php me.skills descriptor; frontend-consumed field contract only; backend legality is not authenticated';
 const COOLDOWN_FIELDS = Object.freeze(['cooldownRemaining', 'cooldown_remaining']);
@@ -118,7 +119,8 @@ function readBooleanLikeAlias(record, fields, label) {
 function captureOwnDataAliasValues(record, fields) {
   const values = Object.create(null);
   const present = [];
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(record, field);
@@ -313,7 +315,9 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     && identity.pageUserIdType === typeof context.gameClientPageUserId;
   if (!identityMatches) invalid('identity');
   const snapshot = metadata.rawDescriptor;
-  for (const field of ['id', 'name']) {
+  const identityFields = ['id', 'name'];
+  for (let fieldIndex = 0; fieldIndex < identityFields.length; fieldIndex += 1) {
+    const field = identityFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(snapshot, field);
@@ -443,14 +447,18 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
       return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
     }
     const sideCounts = new Map();
-    for (const unit of roster) {
+    for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+      const unit = roster[unitIndex];
       if (!unit || unit.side == null) {
         return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
       }
       const key = String(unit.side);
       sideCounts.set(key, (sideCounts.get(key) || 0) + 1);
     }
-    const counts = [...sideCounts.values()].sort((a, b) => a - b);
+    // Map insertion order is preserved without consuming the page Array iterator.
+    const counts = [];
+    sideCounts.forEach(count => counts.push(count));
+    counts.sort((a, b) => a - b);
     const isSoloScope = mode === 'solo' && sideCounts.size === 2 && counts[0] === 1 && counts[1] === 1;
     const isTeamScope = ['team', '5v5'].includes(mode) && sideCounts.size === 2 && counts[0] === 5 && counts[1] === 5;
     if (isSoloScope || isTeamScope) {

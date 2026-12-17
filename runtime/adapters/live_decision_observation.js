@@ -22,6 +22,24 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+// Response projection runs in the page realm. Materialize finite sets and
+// maps without consuming Array/Map iterators that the page may have poisoned.
+function setFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+function valuesFromSet(set) {
+  const result = [];
+  set.forEach(value => { result[result.length] = value; });
+  return result;
+}
+function valuesFromMap(map) {
+  const result = [];
+  map.forEach(value => { result[result.length] = value; });
+  return result;
+}
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -92,7 +110,8 @@ function projectCurrentRosterEffectMemberObservations(unit, { matchId, turnNo, l
     }
 
     const sourceFieldStates = {};
-    for (const field of EFFECT_MEMBER_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < EFFECT_MEMBER_FIELDS.length; fieldIndex += 1) {
+      const field = EFFECT_MEMBER_FIELDS[fieldIndex];
       if (!Object.prototype.hasOwnProperty.call(member.sourceFieldStates, field)
           || typeof member.sourceFieldStates[field] !== 'string') {
         fail('R248_EFFECT_OBSERVATION_INCONSISTENT',
@@ -163,9 +182,10 @@ function buildLiveDecisionObservationResearch248(payload, {
     });
   }
 
-  const allUnits = [...state.teams.ally, ...state.teams.enemy];
+  const allUnits = state.teams.ally.concat(state.teams.enemy);
   const byUnitKey = new Map();
-  for (const unit of allUnits) {
+  for (let unitIndex = 0; unitIndex < allUnits.length; unitIndex += 1) {
+    const unit = allUnits[unitIndex];
     if (byUnitKey.has(unit.key)) {
       fail('R248_DUPLICATE_CURRENT_UNIT_KEY', 'the current roster contains a duplicate battle key', {
         unitKey: unit.key, firstSide: byUnitKey.get(unit.key).side, secondSide: unit.side
@@ -215,7 +235,8 @@ function buildLiveDecisionObservationResearch248(payload, {
 
   let matchedFormulaRoles = 0;
   let unmatchedFormulaRoles = 0;
-  for (const attack of eventEvidence.attackObservations) {
+  for (let attackIndex = 0; attackIndex < eventEvidence.attackObservations.length; attackIndex += 1) {
+    const attack = eventEvidence.attackObservations[attackIndex];
     const actorMatched = appendUnitEvidence(byUnitKey, attack.actor.unitKey, {
       logId: attack.logId,
       role: 'actor',
@@ -245,17 +266,21 @@ function buildLiveDecisionObservationResearch248(payload, {
   ];
   let matchedNonAttackEventRefs = 0;
   let unmatchedNonAttackEventRefs = 0;
-  for (const [eventType, rows] of eventCollections) {
-    for (const row of rows) {
+  for (let collectionIndex = 0; collectionIndex < eventCollections.length; collectionIndex += 1) {
+    const eventCollection = eventCollections[collectionIndex];
+    const eventType = eventCollection[0], rows = eventCollection[1];
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex];
       const ref = { eventType, logId: row.logId, temporalScope: row.temporalScope };
       const actorKey = row.actor?.key == null ? null : String(row.actor.key);
       const targetKey = row.target?.key == null ? null : String(row.target.key);
-      const keys = [...new Set([actorKey, targetKey].filter(Boolean))];
+      const keys = valuesFromSet(setFromArray([actorKey, targetKey].filter(Boolean)));
       if (!keys.length) {
         unmatchedNonAttackEventRefs += 1;
         continue;
       }
-      for (const key of keys) {
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         const unit = byUnitKey.get(key);
         if (!unit) {
           unmatchedNonAttackEventRefs += 1;
@@ -267,7 +292,7 @@ function buildLiveDecisionObservationResearch248(payload, {
     }
   }
 
-  const units = [...byUnitKey.values()].map(unit => ({
+  const units = valuesFromMap(byUnitKey).map(unit => ({
     ...unit,
     exchangeEvidence: unit.exchangeEvidence.sort((a, b) => a.logId - b.logId),
     nonAttackEventRefs: unit.nonAttackEventRefs.sort((a, b) => a.logId - b.logId)
