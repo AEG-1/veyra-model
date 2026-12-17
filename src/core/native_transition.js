@@ -1057,17 +1057,27 @@ function validateNativeMechanicState(roster) {
     if (ownKeys.length > NATIVE_COMBATANT_MAX_KEYS) {
       nativeMechanicStateFailure('roster', 'too_many_members');
     }
-    if (ownKeys.some(key => typeof key !== 'string' || key.length > 128)) {
-      nativeMechanicStateFailure('roster', 'invalid_member');
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
+      if (typeof key !== 'string' || key.length > 128) {
+        nativeMechanicStateFailure('roster', 'invalid_member');
+      }
     }
-    const ownKeySet = new Set(ownKeys);
     const descriptors = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     // Only fields consumed by this validator are reflected, exactly once.
-    // The rest of the detached combatant record is handled by the Engine's
-    // ordinary clone/semantic boundaries after this bounded preflight.
+    // The caller-supplied own-key list is bounded to 128 members, so use
+    // indexed membership rather than Set's iterator protocol. A Proxy ownKeys
+    // trap may poison Array.prototype[Symbol.iterator] before this point.
     for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_MECHANIC_FIELDS.length; fieldIndex += 1) {
       const field = NATIVE_COMBATANT_MECHANIC_FIELDS[fieldIndex];
-      if (!ownKeySet.has(field)) continue;
+      let fieldIsOwn = false;
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        if (ownKeys[keyIndex] === field) {
+          fieldIsOwn = true;
+          break;
+        }
+      }
+      if (!fieldIsOwn) continue;
       let descriptor;
       try {
         descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);

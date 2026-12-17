@@ -62,6 +62,63 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// A combatant ownKeys Proxy may poison the page iterator after the
+// captured Reflect.ownKeys call. Native mechanic preflight must stay on its
+// bounded indexed path, then reject the source accessor through its fixed
+// mechanic-state error before clone, resolver or state mutation.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const target = roster[0];
+  let iteratorPoisoned = false;
+  let resolverCalls = 0;
+  const originalIterator = Array.prototype[Symbol.iterator];
+  Object.defineProperty(target, 'stunTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('stunTurns getter must not execute');
+    }
+  });
+  const hostileCombatant = new Proxy(target, {
+    ownKeys(raw) {
+      iteratorPoisoned = true;
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned page Array iterator');
+      };
+      return Reflect.ownKeys(raw);
+    }
+  });
+  roster[0] = hostileCombatant;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(756),
+      eventKey: 'native-mechanic-ownkeys-iterator-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(iteratorPoisoned, true,
+    'the combatant ownKeys trap must poison the page iterator before mechanic membership checks');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID',
+    'mechanic-state preflight must return its fixed error instead of leaking the iterator poison');
+  assert.equal(failure?.field, 'stunTurns');
+  assert.equal(failure?.reason, 'accessor_or_non_enumerable');
+  assert.equal(resolverCalls, 0, 'invalid mechanic state must not reach the registered resolver');
+  assert.equal(target.tokens, before[0].tokens, 'rejected mechanic state must preserve token balance');
+  assert.equal(target.tokensMax, before[0].tokensMax, 'rejected mechanic state must preserve token maximum');
+  assert.equal(target.resource, before[0].resource, 'rejected mechanic state must preserve resource balance');
+  assert.equal(roster[1].hp, before[1].hp, 'rejected mechanic state must preserve the target HP');
+}
+
 // The ordinary resolver path retains the exact fixed-cost/after-action gain
 // semantics while publishing the committed post-settlement token balance.
 {
