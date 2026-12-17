@@ -165,14 +165,6 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       providerConfigSha256: 'b'.repeat(64)
     };
   }
-  const decisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
-  const callbackBinding = {
-    ...decisionBinding,
-    callbackKind: 'actionEnvelopeProvider',
-    callbackInvocation: 1,
-    requestSha256: 'c'.repeat(64)
-  };
-
   function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null,
     { providerId = 'veyra-r244-current-viewer-me-skills-v1', includeDescriptor = true } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
@@ -183,6 +175,12 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       }
     } : null;
     const decisionBinding = makeDecisionBinding(providerId);
+    const callbackBinding = {
+      ...decisionBinding,
+      callbackKind: 'actionEnvelopeProvider',
+      callbackInvocation: 1,
+      requestSha256: 'c'.repeat(64)
+    };
     const actor = {
       id: 'token-lifecycle-actor',
       side: 'ally',
@@ -258,12 +256,13 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
         poisonedCalls.hasOwnProperty += 1;
         throw new Error('Object.prototype.hasOwnProperty must not run in token lifecycle detection');
       };
+      const liveDecisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
       detected = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
         descriptor: { descriptorMetadata: { rawDescriptor: { free_token_chance_mode: 'captured' } } }
-      }, { runtimeDecisionBinding: decisionBinding });
+      }, { runtimeDecisionBinding: liveDecisionBinding });
       clean = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
         descriptor: { descriptorMetadata: { rawDescriptor: { id: 'clean', name: 'Revive' } } }
-      }, { runtimeDecisionBinding: decisionBinding });
+      }, { runtimeDecisionBinding: liveDecisionBinding });
     } finally {
       Array.prototype.some = originalSome;
       Object.prototype.hasOwnProperty = originalHasOwnProperty;
