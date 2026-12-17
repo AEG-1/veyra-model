@@ -144,7 +144,7 @@ const targetRows = [
   assert.equal(policy.describe().poisonedTargetSynergyQualification,
     'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality');
   assert.equal(policy.describe().poisonedTargetSynergyPreference,
-    'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_known_positive_actor_crit_chance');
+    'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit');
 
   const input = makeInput('Venom Rend', targetRows);
   assertSelectedLegalTarget(legacy, input, 'candidate:0',
