@@ -640,6 +640,46 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisoned'), false);
 }
 
+// Exercise the inherited compatibility boolean independently: the own
+// duration counter is valid, while an inherited active legacy flag is hidden
+// by a Proxy has trap. Both the reader and writer must reject before shadowing.
+{
+  const target = makeTarget('poison-inherited-legacy-flag-has-trap', {
+    poisonTurns: 0, poisoned: false
+  });
+  delete target.poisoned;
+  const before = descriptorPair(target);
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'poisoned', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(target, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    has(inner, field) {
+      if (field === 'poisoned') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, field);
+    }
+  });
+
+  const writerFailure = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2), 'poisoned', 'inherited_property'
+  );
+  const readerFailure = capturePoisonFailure(
+    () => api.effects.isPoisonActive(proxy), 'poisoned', 'inherited_property'
+  );
+  assert.match(writerFailure.message, /inherited status is not accepted/);
+  assert.match(readerFailure.message, /inherited status is not accepted/);
+  assert.equal(hasCalls, 0,
+    'Poison legacy-flag validation must not dispatch a lying Proxy [[HasProperty]] trap');
+  assertPair(target, before,
+    'an inherited active legacy flag must not be shadowed by a writer-created own boolean');
+  assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisoned'), false);
+}
+
 // Descriptor traps execute before Poison failures are constructed. Replacing
 // page-global constructors from that trap must not replace Engine diagnostics.
 {
