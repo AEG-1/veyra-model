@@ -510,6 +510,13 @@ assert.ok(nativeEmptyWorldCandidate);
 assert.equal(nativeEmptyWorldCandidate.availabilityByWorld[0].nativeEmptySetDisposition.status,
   'explicit_complete_native_empty_set',
   'R824 must forward the issuer decision binding and exact Native skill disposition report to LiveHypothesis');
+const nativeEmptyCandidateDisposition =
+  nativeEmptyWorldCandidate.availabilityByWorld[0].candidateDisposition;
+assert.equal(nativeEmptyCandidateDisposition.skillStatus, 'excluded');
+assert.equal(nativeEmptyCandidateDisposition.reasonCode,
+  'test_native_empty_set_no_legal_candidate');
+assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'eligible' },
+  'the scorer must use R824\'s separate target-disposition report without replacing the issuer proof report');
 assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
 assert.equal(nativeEmptyWorldResult.ranking.liveSubmissionAuthorized, false);
 
