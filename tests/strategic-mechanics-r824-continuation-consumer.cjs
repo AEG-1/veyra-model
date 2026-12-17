@@ -1450,7 +1450,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
       'the exact original intrinsic descriptor must be restored for ' + String(row.key));
   }
- may also make the descriptor operation itself throw after
+  // The Proxy may also make the descriptor operation itself throw after
   // poisoning globals. Its catch path must revalidate before inspecting or
   // constructing an exception through the page's modified constructors.
   poisonCalls = 0;
