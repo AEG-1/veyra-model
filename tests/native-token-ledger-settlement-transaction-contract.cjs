@@ -2194,14 +2194,15 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   roster.push(protectedAlly);
 
   const originalLaterRow = roster[1];
-  const methodNames = ['find', 'filter', 'map'];
+  const methodNames = ['find', 'filter', 'map', 'some'];
   const originalDescriptors = {
     find: Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
     filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
-    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map')
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    some: Object.getOwnPropertyDescriptor(Array.prototype, 'some')
   };
-  const poisonedCalls = { find: 0, filter: 0, map: 0 };
-  const poisonedStacks = { find: [], filter: [], map: [] };
+  const poisonedCalls = { find: 0, filter: 0, map: 0, some: 0 };
+  const poisonedStacks = { find: [], filter: [], map: [], some: [] };
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
   let inheritedIndexSetterCalls = 0;
   let inheritedIndexSetterStack = null;
@@ -2257,7 +2258,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     return { afterState: state, mutations: [], uncertainty: [] };
   };
   const transition = NativeTransition.createNativeActionTransition({
-    actionResolvers: { 'Aegis Snapshot Method Probe': resolver }
+    actionResolvers: { 'Aegis Snapshot Method Probe': resolver },
+    publicEventProjector: ({ result: actionResult }) => [{
+      type: 'aegis_snapshot_method_probe',
+      aegisExpired: actionResult.aegisExpired || []
+    }]
   });
 
   try {
@@ -2284,8 +2289,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the valid later-row ownKeys trap must run before post-snapshot Native logic');
   assert.equal(failure, null,
     'a valid Aegis Native transition must not dispatch through poisoned find/filter/map');
-  assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0 },
-    'post-snapshot actor lookup, Aegis selection and substitution must not call page methods; stacks: '
+  assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0, some: 0 },
+    'post-snapshot actor lookup, Aegis selection, expiry detection and substitution must not call page methods; stacks: '
       + JSON.stringify(poisonedStacks));
   assert.equal(inheritedIndexSetterCalls, 0,
     'post-snapshot internal arrays must not dispatch through inherited Array.prototype[0] setters; stack: '
@@ -2296,11 +2301,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the Engine-branded Aegis recipient must retain its original roster slot');
   assert.equal(result.afterState[2].aegisProtections.length, 0,
     'the exact Engine-owned recipient ledger must expire on its protector own action');
-  assert.deepEqual(result.aegisExpired, [{
+  assert.deepEqual(result.events[0].aegisExpired, [{
     recipientId: 'token-ledger-aegis-recipient',
     protectorId: 'token-ledger-owner',
     source: 'Aegis Intervention'
-  }], 'the Aegis expiry result must retain the correct branded participant identity');
+  }], 'the public lifecycle event must retain the correct branded Aegis expiry identity');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original Array.prototype[0] descriptor');
   for (let index = 0; index < methodNames.length; index += 1) {
