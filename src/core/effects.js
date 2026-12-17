@@ -26,7 +26,6 @@ const EFFECTS_NUMBER_IS_FINITE = Number.isFinite;
 const EFFECTS_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const EFFECTS_OBJECT_FREEZE = Object.freeze;
 const EFFECTS_OBJECT_IS = Object.is;
-const EFFECTS_NUMBER_IS_INTEGER = Number.isInteger;
 const EFFECTS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const EFFECTS_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
 const EFFECTS_REFLECT_SET = Reflect.set;
