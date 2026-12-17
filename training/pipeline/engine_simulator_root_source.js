@@ -1275,7 +1275,7 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
         sourceRootReceiptSha256: sourceReceipt.sha256,
         sourceRootReceipt: sourceReceipt,
         populationRootReceiptSha256: populationReceipt.sha256,
-        populationRootReceipt,
+        populationRootReceipt: populationReceipt,
         initialStateSha256: populationReceipt.initialStateSha256,
         initialStateSnapshot: fixtureScenario ? fixtureScenario.initialState : null,
         scenarioId: fixtureScenario ? fixtureScenario.scenarioId
