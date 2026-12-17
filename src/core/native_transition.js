@@ -42,8 +42,8 @@ const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
 // own-data boundary. Resolver action payloads separately match structuredClone's
 // ordinary plain-record shape so existing custom resolvers retain their API.
 const NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE = null;
-const NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE = NATIVE_SNAPSHOT_OBJECT_PROTOTYPE;
 const NATIVE_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
+const NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE = NATIVE_SNAPSHOT_OBJECT_PROTOTYPE;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const NATIVE_SNAPSHOT_ARRAY = Array;
