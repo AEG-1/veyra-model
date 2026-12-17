@@ -5,8 +5,12 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const {
   buildActorObservableSelectorInput,
+  snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
+
+const ValueObservation = require('../src/strategy/strategic_value_observation.js');
+const FeatureV2 = require('../training/wpr/policy_win_features_r557_v2.js');
 
 const OBSERVED_STATE_FIELDS = [
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
@@ -665,6 +669,239 @@ function observeProviderSkills(skills) {
   revoked.revoke();
   assert.throws(() => observeProviderSkills(revoked.proxy), /descriptor-snapshotted/,
     'revoked skill-array proxies must fail closed');
+}
+
+
+// The public value path accepts a descriptor-only roster snapshot. A row
+// descriptor trap installing an inherited numeric setter must not intercept
+// the public output array's first row or promote private caller fields.
+{
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
+  let setterCalls = 0;
+  let trapCalls = 0;
+  let failure = null;
+  let snapshot;
+  const backing = makeUnit('public-ally', 'ally', {
+    attackCore: 9999,
+    armorPenBuff: 0.75,
+    sourceFieldStates: {}
+  });
+  const row = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates') {
+        trapCalls += 1;
+        Object.defineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          get() { return undefined; },
+          set() { setterCalls += 1; }
+        });
+        Object.defineProperty(Array.prototype, '1', {
+          configurable: true,
+          enumerable: false,
+          get() { return undefined; },
+          set() { setterCalls += 1; }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    snapshot = snapshotActorObservablePublicRoster([
+      row,
+      makeUnit('public-opponent', 'enemy')
+    ]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+    if (originalOne) Object.defineProperty(Array.prototype, '1', originalOne);
+    else delete Array.prototype[1];
+  }
+  assert.equal(failure, null, 'public value roster snapshot must survive descriptor traps');
+  assert.equal(trapCalls, 1, 'source provenance descriptor is read exactly once');
+  assert.equal(setterCalls, 0, 'snapshot array rows are written as own data properties');
+  assert.equal(snapshot.length, 2);
+  assert.equal(snapshot[0].id, 'public-ally');
+  assert.equal(snapshot[0].attackCore, undefined,
+    'caller-private fields do not survive the public value roster allowlist');
+  assert.equal(snapshot[0].armorPenBuff, undefined,
+    'actor-private runtime aggregates do not become public value state');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'the original inherited index-0 descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '1'), originalOne,
+    'the original inherited index-1 descriptor is restored');
+}
+
+// Caller Proxy traps may replace reflection globals after their trap starts.
+// Captured intrinsics must detect the mutation and reject the row before a
+// forged or suppressed public mechanic descriptor can enter the snapshot.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalReflectOwnKeysDescriptor =
+    originalGetOwnPropertyDescriptor(Reflect, 'ownKeys');
+  const originalObjectGetOwnPropertyDescriptorDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const originalObjectHasOwnDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'hasOwn');
+  const originalArrayIteratorDescriptor =
+    originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const originalChaosMarksDescriptor =
+    originalGetOwnPropertyDescriptor(Object.prototype, 'chaosMarks');
+  let getterCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  let poisonedIteratorCalls = 0;
+
+  function poisonReflectionGlobals() {
+    originalDefineProperty(Reflect, 'ownKeys', {
+      ...originalReflectOwnKeysDescriptor,
+      value() { return ['chaosMarks']; }
+    });
+    originalDefineProperty(Object, 'getOwnPropertyDescriptor', {
+      ...originalObjectGetOwnPropertyDescriptorDescriptor,
+      value() {
+        return {
+          configurable: true, enumerable: true, writable: true, value: 999
+        };
+      }
+    });
+    originalDefineProperty(Object, 'hasOwn', {
+      ...originalObjectHasOwnDescriptor,
+      value() {
+        poisonedHasOwnCalls += 1;
+        return true;
+      }
+    });
+    originalDefineProperty(Array.prototype, Symbol.iterator, {
+      ...originalArrayIteratorDescriptor,
+      value() {
+        poisonedIteratorCalls += 1;
+        throw new Error('poisoned Array iterator must not run after Proxy trap');
+      }
+    });
+    originalDefineProperty(Object.prototype, 'chaosMarks', {
+      configurable: true, enumerable: false, writable: true, value: 999
+    });
+  }
+
+  function restoreReflectionGlobals() {
+    originalDefineProperty(Reflect, 'ownKeys', originalReflectOwnKeysDescriptor);
+    originalDefineProperty(
+      Object, 'getOwnPropertyDescriptor',
+      originalObjectGetOwnPropertyDescriptorDescriptor
+    );
+    originalDefineProperty(Object, 'hasOwn', originalObjectHasOwnDescriptor);
+    originalDefineProperty(Array.prototype, Symbol.iterator, originalArrayIteratorDescriptor);
+    if (originalChaosMarksDescriptor) {
+      originalDefineProperty(Object.prototype, 'chaosMarks', originalChaosMarksDescriptor);
+    } else {
+      delete Object.prototype.chaosMarks;
+    }
+  }
+
+  const baseline = makeRoster();
+  for (let index = 0; index < baseline.length; index += 1) {
+    baseline[index].sourceFieldStates = {
+      chaosMarks: 'number_zero',
+      stunTurns: 'number_zero',
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_false'
+    };
+  }
+  assert.equal(snapshotActorObservablePublicRoster(baseline)[1].chaosMarks, 0);
+  const baselineValue = ValueObservation.buildPublicStateValueObservation(baseline, 'ally');
+  const baselineFeatures = FeatureV2.buildPublicStateWinFeaturesV2(baselineValue);
+  assert.equal(baselineFeatures.self_chaos_marks_mean, 0);
+  assert.equal(baselineFeatures.self_chaos_marks_mean_known_fraction, 1,
+    'the self own-data Chaos zero remains known through public projection');
+  assert.equal(baselineFeatures.opponent_chaos_marks_mean, 0);
+  assert.equal(baselineFeatures.opponent_chaos_marks_mean_known_fraction, 1,
+    'the unpoisoned public-value → WPR v2 path retains the actual observed zero');
+
+  for (const trapKind of ['ownKeys', 'getOwnPropertyDescriptor']) {
+    const target = makeRoster()[1];
+    target.chaosMarks = 0;
+    Object.defineProperty(target, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 10;
+      }
+    });
+    const hostile = new Proxy(target, trapKind === 'ownKeys' ? {
+      ownKeys(raw) {
+        const keys = originalReflectOwnKeys(raw);
+        poisonReflectionGlobals();
+        return keys;
+      }
+    } : {
+      getOwnPropertyDescriptor(raw, key) {
+        const descriptor = originalGetOwnPropertyDescriptor(raw, key);
+        if (key === 'chaosMarks') {
+          poisonReflectionGlobals();
+          return { ...descriptor, value: 999 };
+        }
+        return descriptor;
+      }
+    });
+
+    let snapshotFailure = null;
+    let featureResult = null;
+    try {
+      const publicValue = ValueObservation.buildPublicStateValueObservation(
+        [makeRoster()[0], hostile], 'ally'
+      );
+      featureResult = FeatureV2.buildPublicStateWinFeaturesV2(publicValue);
+    } catch (error) {
+      snapshotFailure = error;
+    } finally {
+      restoreReflectionGlobals();
+    }
+    assert.ok(
+      snapshotFailure instanceof TypeError
+        && /could not be descriptor-snapshotted/.test(snapshotFailure.message),
+      trapKind + ' trap must not forge or suppress public values'
+    );
+    assert.equal(featureResult, null,
+      'the poisoned public-value → WPR v2 flow must fail before emitting features');
+
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Reflect, 'ownKeys'),
+      originalReflectOwnKeysDescriptor,
+      'Reflect.ownKeys descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+      originalObjectGetOwnPropertyDescriptorDescriptor,
+      'Object.getOwnPropertyDescriptor descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object, 'hasOwn'),
+      originalObjectHasOwnDescriptor,
+      'Object.hasOwn descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+      originalArrayIteratorDescriptor,
+      'Array.prototype iterator descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object.prototype, 'chaosMarks'),
+      originalChaosMarksDescriptor,
+      'inherited public mechanic pollution must be restored exactly'
+    );
+  }
+  assert.equal(getterCalls, 0, 'hostile snapshots must not execute caller getters');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'the public-value projection must not call the poisoned Object.hasOwn implementation');
+  assert.equal(poisonedIteratorCalls, 0,
+    'the public-value projection must not call the poisoned Array iterator');
 }
 
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
