@@ -1820,13 +1820,19 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     assert.equal(isDeepStrictEqual(leftUnorderedSet, unequalUnorderedSet), false,
       'Set equality must still reject unequal members while the page iterator and @@hasInstance are poisoned');
 
-    const mapWithShadowedSize = new Map([['entry', 1]]);
+    const mapWithShadowedSize = new Map();
+    mapWithShadowedSize.set('entry', 1);
     Object.defineProperty(mapWithShadowedSize, 'size', { value: 99 });
-    assert.equal(isDeepStrictEqual(mapWithShadowedSize, new Map([['entry', 1]])), true,
+    const expectedMapSize = new Map();
+    expectedMapSize.set('entry', 1);
+    assert.equal(isDeepStrictEqual(mapWithShadowedSize, expectedMapSize), true,
       'Map brand and cardinality must come from captured internal-slot accessors, not a shadowed size property');
-    const setWithShadowedSize = new Set(['entry']);
+    const setWithShadowedSize = new Set();
+    setWithShadowedSize.add('entry');
     Object.defineProperty(setWithShadowedSize, 'size', { value: 99 });
-    assert.equal(isDeepStrictEqual(setWithShadowedSize, new Set(['entry'])), true,
+    const expectedSetSize = new Set();
+    expectedSetSize.add('entry');
+    assert.equal(isDeepStrictEqual(setWithShadowedSize, expectedSetSize), true,
       'Set brand and cardinality must come from captured internal-slot accessors, not a shadowed size property');
     assert.equal(isDeepStrictEqual(Object.create(Map.prototype), new Map()), false,
       'a Map-prototype impostor without a Map internal slot must not compare equal to a real Map');
@@ -1889,7 +1895,13 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       'ArrayBuffer proxies without internal slots must not be treated as matching empty buffers');
     assert.equal(isDeepStrictEqual(new Proxy(makeDataView(2, 3), {}), new Proxy(makeDataView(2, 3), {})), false,
       'DataView proxies without internal slots must not be treated as matching empty views');
-    assert.equal(isDeepStrictEqual(new Proxy(new Uint16Array([1, 2]), {}), new Proxy(new Uint16Array([1, 2]), {})), false,
+    const typedProxyLeft = new Uint16Array(2);
+    typedProxyLeft[0] = 1;
+    typedProxyLeft[1] = 2;
+    const typedProxyRight = new Uint16Array(2);
+    typedProxyRight[0] = 1;
+    typedProxyRight[1] = 2;
+    assert.equal(isDeepStrictEqual(new Proxy(typedProxyLeft, {}), new Proxy(typedProxyRight, {})), false,
       'typed-array proxies without internal slots must not be treated as matching empty views');
   } catch (error) {
     failure = error;
