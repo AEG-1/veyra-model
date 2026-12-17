@@ -445,6 +445,122 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.ok(observationAdapter && typeof observationAdapter === 'object');
   assert.equal(typeof observationAdapter.extractLiveCombatStatObservationsResearch246, 'function');
 }
+\n
+{
+  // Follow the real R508 player-decision kernel dependency chain. Only
+  // unrelated Engine/action/policy leaves are stubbed; the browser observation
+  // transport, R248 frame, R246 ledger, R439 observer, R430 reconciler and R247
+  // capture adapter are the actual source factories.
+  const modulePaths = [
+    'src/entry/player_decision_kernel.js',
+    'runtime/adapters/game_client_observation_transport.js',
+    'runtime/adapters/live_decision_observation.js',
+    'runtime/adapters/live_combat_stat_observation.js',
+    'research/capture/capture_turn_cycle_observer.js',
+    'research/capture/capture_tick_reconciler.js',
+    'research/capture/capture_observation_adapter.js'
+  ];
+  const kernelContext = vm.createContext({});
+  const kernelFactories = Object.create(null);
+  for (let index = 0; index < modulePaths.length; index += 1) {
+    const modulePath = modulePaths[index];
+    const moduleSource = fs.readFileSync(path.join(ROOT, modulePath), 'utf8');
+    kernelFactories[modulePath] = vm.runInContext(
+      '(function(module, exports, __require) {\\n' + moduleSource + '\\n})',
+      kernelContext,
+      { timeout: 30000 }
+    );
+  }
+  const kernelCache = Object.create(null);
+  const kernelStubPaths = [
+    'src/core/engine.js',
+    'src/actions/native_action_catalog.js',
+    'src/actions/native_availability_evidence_adapter.js',
+    'src/actions/current_viewer_target_provider.js',
+    'src/actions/current_viewer_action_envelope_provider.js',
+    'runtime/adapters/game_client_action_transport.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'src/actions/current_viewer_native_legal_action_provider.js',
+    'src/strategy/live_mechanics_hypothesis_provider.js',
+    'src/strategy/live_hypothesis_decision.js',
+    'src/strategy/wpr_model_inference.js',
+    'src/strategy/model_inference.js',
+    'src/core/sha256.js'
+  ];
+  for (let index = 0; index < kernelStubPaths.length; index += 1) {
+    kernelCache[kernelStubPaths[index]] = { exports: {} };
+  }
+  kernelCache['src/strategy/policy_runtime.js'] = {
+    exports: {
+      getCompactPolicyInfo() { return { policyVersion: 'lazy-loader-test' }; },
+      withPolicySelector(options) { return options; },
+      buildActionValueFeatures() { return []; },
+      chooseStrategicMove() { return null; },
+      assertActorFeatureKnownness() { return true; },
+      model: null
+    }
+  };
+  kernelCache['runtime/adapters/source_field_state.js'] = {
+    exports: { classifySourceFieldState() { return 'unknown'; } }
+  };
+  kernelCache['runtime/adapters/source_response_identity.js'] = { exports: {} };
+  kernelCache['runtime/adapters/game_client_log_observation.js'] = {
+    exports: {
+      extractGameClientLogObservationsResearch246() {
+        return { attackObservations: [], effectObservations: [], resourceObservations: [] };
+      }
+    }
+  };
+  kernelContext.__VEYRA_TEST_FACTORIES__ = kernelFactories;
+  kernelContext.__VEYRA_TEST_CACHE__ = kernelCache;
+  const kernelLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during player-decision lazy dependency chain');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_KERNEL__ = __require('src/entry/player_decision_kernel.js');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(kernelLoadSource, kernelContext, { timeout: 30000 });
+  assert.equal(kernelContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual player-decision kernel and its observation dependency chain must load under page iterator poison');
+  assert.equal(kernelContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'player-decision observation, R246 and R247 lazy imports must not consume the page iterator');
+  const kernel = kernelContext.__VEYRA_TEST_KERNEL__;
+  assert.ok(kernel && typeof kernel === 'object');
+  assert.equal(typeof kernel.createGameClientObservationTransportResearch249, 'function');
+  const loadedCapture = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_observation_adapter.js'
+  ];
+  const loadedR246 = kernelContext.__VEYRA_TEST_CACHE__[
+    'runtime/adapters/live_combat_stat_observation.js'
+  ];
+  const loadedR439 = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_turn_cycle_observer.js'
+  ];
+  const loadedR430 = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_tick_reconciler.js'
+  ];
+  assert.ok(loadedCapture && typeof loadedCapture.exports.normalizeCaptureMatchResearch247 === 'function',
+    'the R508 player kernel must resolve the real R247 capture adapter through R439');
+  assert.ok(loadedR246 && typeof loadedR246.exports.extractLiveCombatStatObservationsResearch246 === 'function',
+    'the R508 player kernel must resolve the real R246 live observer through R248');
+  assert.ok(loadedR439 && typeof loadedR439.exports.createLiveTurnCycleObservationLedgerResearch439 === 'function',
+    'the R508 player kernel must resolve the real R439 turn-cycle observer');
+  assert.ok(loadedR430 && typeof loadedR430.exports.buildCaptureTickLedgerResearch430 === 'function',
+    'the R508 player kernel must resolve the real R430 capture tick reconciler');
+}
 
 {
   const featureModule = 'src/strategy/strategic_value_features.js';
