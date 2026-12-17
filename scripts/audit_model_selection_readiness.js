@@ -175,8 +175,8 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       'function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack)'
     )
     && modelSelectionRunner.includes('const seedInventory = IS_R557_V4 ? selectionInventoryOrSeeds : null;')
-    && /const selectionSeeds = IS_R557_V4\\s*\\?\\s*seedInventory\\?\\.seeds\\s*:\\s*selectionInventoryOrSeeds;/.test(modelSelectionRunner)
-    && (modelSelectionRunner.match(/\\.\\.\\.\\(IS_R557_V4 \\? \\{ seedInventory \\} : \\{\\}\\)/g) || []).length >= 2;
+    && /const selectionSeeds = IS_R557_V4\s*\?\s*seedInventory\?\.seeds\s*:\s*selectionInventoryOrSeeds;/.test(modelSelectionRunner)
+    && (modelSelectionRunner.match(/\.\.\.\(IS_R557_V4 \? \{ seedInventory \} : \{\}\)/g) || []).length >= 2;
 
   const wprModelSelectionRunnerImplemented = [
     modelSelectionRunner.includes("const CANDIDATE_LAMBDAS = Object.freeze([0.003, 0.01, 0.03]);"),
