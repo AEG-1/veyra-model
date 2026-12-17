@@ -669,12 +669,19 @@ function exerciseVisibilityChangeStopsShadowSession() {
   let running = false;
   let startCalls = 0;
   let stopCalls = 0;
+  let stopShadowCalls = 0;
   let refreshCalls = 0;
   let client = null;
   const browserHostApi = {
     createVeyraBrowserShadowHost() {
       return {
         startShadow() { startCalls += 1; running = true; return true; },
+        stopShadow() {
+          stopShadowCalls += 1;
+          const wasRunning = running;
+          running = false;
+          return wasRunning;
+        },
         stop() { stopCalls += 1; const wasRunning = running; running = false; return wasRunning; },
         getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
         tickNow() { return false; }
@@ -739,7 +746,8 @@ function exerciseVisibilityChangeStopsShadowSession() {
     }
   });
   visibilityChange(hostileEvent);
-  assert.equal(stopCalls, 1, 'a visibility transition stops the active Shadow session once');
+  assert.equal(stopShadowCalls, 1, 'a visibility transition uses the Shadow-only stop path');
+  assert.equal(stopCalls, 0, 'visibility changes do not invoke global Stop');
   assert.equal(running, false, 'the backgrounded session no longer polls');
   assert.equal(startCalls, 1, 'visibility changes never auto-resume a stopped session');
   assert.equal(eventTrapCalls, 0, 'the page-controlled visibility event object is never inspected');
@@ -749,14 +757,16 @@ function exerciseVisibilityChangeStopsShadowSession() {
   visibilityChange(Object.freeze({ type: 'visibilitychange' }));
   assert.equal(running, false);
   assert.equal(startCalls, 1);
-  assert.equal(stopCalls, 2, 'subsequent transitions remain harmless idempotent Stops');
+  assert.equal(stopShadowCalls, 2, 'subsequent transitions remain harmless Shadow-only stops');
+  assert.equal(stopCalls, 0, 'repeated visibility changes still leave global Stop untouched');
 
   installed.destroy();
   assert.equal(documentListeners.has('visibilitychange'), false,
     'destroy removes the document visibility listener');
   assert.equal(pageListeners.has('pagehide'), false,
     'destroy also removes the pagehide listener');
-  assert.equal(stopCalls, 3, 'destroy still performs its normal final Stop');
+  assert.equal(stopCalls, 1, 'destroy still performs its normal final global Stop');
+  assert.equal(stopShadowCalls, 2, 'destroy does not add another Shadow-only stop');
 }
 exerciseVisibilityChangeStopsShadowSession();
 

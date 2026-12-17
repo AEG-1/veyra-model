@@ -464,7 +464,7 @@
     if (addDocumentLifecycleListener && visibilityChangeRemoveEventListener) {
       visibilityChangeListener = () => {
         if (destroyed) return;
-        try { host.stop(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
+        try { host.stopShadow(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
         try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
       };
       reflectApplyImpl(addDocumentLifecycleListener, doc,
