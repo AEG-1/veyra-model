@@ -38,9 +38,11 @@ const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnProperty
 const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
-// Direct null-prototype records are inert against later Object.prototype
-// mutation and are accepted by the maintained terminal-state own-data reader.
+// Native combatant/sidecar records remain null-prototype for the terminal
+// own-data boundary. Resolver action payloads separately match structuredClone's
+// ordinary plain-record shape so existing custom resolvers retain their API.
 const NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE = null;
+const NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE = NATIVE_SNAPSHOT_OBJECT_PROTOTYPE;
 const NATIVE_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
@@ -1701,10 +1703,10 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     output = [];
     output.length = arrayLength;
   } else {
-    // Match structuredClone's plain-record prototype while retaining own-data-only
-    // copying. This avoids a false resolver mutation when one consumer returns
-    // an in-place roster and another returns a structured-cloned roster.
-    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
+    // Match structuredClone's ordinary plain-record prototype for resolver
+    // payloads. Every member is still copied only from an own data descriptor;
+    // accessors and caller-controlled prototype values are never traversed.
+    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE);
   }
 
   NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
