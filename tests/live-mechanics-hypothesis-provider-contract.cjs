@@ -1782,6 +1782,59 @@ assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.so
   row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
 'a distinct final Seal attack remains independently visible');
 
+// R246 can emit a detailed status observation even when the source log row
+// is absent or lacks a usable formula. A mechanic label on that observation
+// is not enough to exempt it from the competing-status gate: only a matching
+// status log with details and formula can establish the classification.
+for (const logRows of [
+  [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  [
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ]
+]) {
+  const unjoinedClassifiedStatusEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    logRows
+  };
+  const unjoinedClassifiedStatus = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: unjoinedClassifiedStatusEvidence
+  });
+  assert.equal(unjoinedClassifiedStatus.coverage.hypothesisGroupCount, 0,
+    'a status observation without a qualifying joined source formula row remains a blocker even when labelled Poison');
+  assert.equal(unjoinedClassifiedStatus.coverage.generatedScenarioCount, 1);
+}
+
+// When the unjoined status also has no usable target, its blocker is global,
+// not dropped or guessed onto a different candidate recipient.
+{
+  const unjoinedUnknownTargetEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    logRows: [
+      { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Poison',
+      target: undefined
+    }]
+  };
+  const unjoinedUnknownTarget = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: unjoinedUnknownTargetEvidence
+  });
+  assert.equal(unjoinedUnknownTarget.coverage.hypothesisGroupCount, 0,
+    'an unjoined status with no usable target blocks all Judgment Seal sensitivities');
+  assert.equal(unjoinedUnknownTarget.coverage.generatedScenarioCount, 1);
+}
+
 const judgmentSealUnknownSameRecipientStatusEvidence = {
   ...judgmentSealCompetingStatusEvidence,
   effectObservations: [{
