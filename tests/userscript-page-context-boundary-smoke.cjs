@@ -152,6 +152,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let poisonedStrategicValueFeatures = null;
   let poisonedLiveHypothesisSet = null;
   let poisonedLiveHypothesisRanking = null;
+  let poisonedCurrentViewerProvider = null;
   let scoredHypothesisWorlds = 0;
   let pageArrayIteratorCalls = 0;
 
@@ -304,6 +305,16 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
         };
       }
     });
+    // Exercise the current-viewer provider's public factory while the same
+    // page iterator remains poisoned. Its option whitelist is intentionally
+    // strict and must consume Reflect.ownKeys output through indexed reads.
+    const currentViewerProviderModule =
+      global.__require('src/actions/current_viewer_native_legal_action_provider.js');
+    poisonedCurrentViewerProvider =
+      currentViewerProviderModule.createCurrentViewerNativeLegalActionProvider({
+        rulesetId: 'same-realm-iterator-smoke',
+        maxActions: 8
+      });
     assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
@@ -429,6 +440,8 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'resource-maximum alias disagreement keeps its typed error under a poisoned Array iterator');
   assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
     { resourceMax: 100, advanced_resource_max: 99 });
+  assert.equal(typeof poisonedCurrentViewerProvider, 'function',
+    'the current-viewer provider factory completes with the page Array iterator poisoned');
   assert.equal(pageArrayIteratorCalls, 0,
     'strategic feature and live-hypothesis policy paths must not use the poisoned page Array iterator');
   assert.equal(poisonedLiveHypothesisSet?.coverage?.generatedScenarioCount, 3,
