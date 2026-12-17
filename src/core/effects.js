@@ -3095,6 +3095,10 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const events = [];
   if (!unit.alive) return events;
   const poisonStatus = inspectPoisonStatus(unit);
+  // Capture the paired Bleed clock/stacks before any owner-start effect runs.
+  // The immutable values, not later Proxy [[Get]] results, decide whether and
+  // how much Bleed damage resolves in this phase.
+  const bleedStatus = inspectBleedStatus(unit);
   // The phase marker and the full Frostfire counter snapshot are both
   // preflighted before the first owner-start mutation. A malformed Frostfire
   // row must not leave the phase marked as consumed.
@@ -3116,9 +3120,9 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   if (unit.alive && unit.burnTurns > 0) {
     events.push(tickBurnWhenDue(unit, { outgoingPenaltyForAction: burnOutgoingPenaltyForAction }));
   }
-  if (unit.alive && unit.bleedStacks > 0 && unit.bleedTurns > 0) {
-    // R338: retain stacks/duration through the recipient's action.
-    events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01 * unit.bleedStacks), { source: 'bleed', tag: 'bleed_tick' }));
+  if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
+    // R338: retain the captured stacks/duration through the recipient's action.
+    events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01 * bleedStatus.stacks), { source: 'bleed', tag: 'bleed_tick' }));
   }
   return events;
 }
@@ -6977,6 +6981,26 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  // Consume the Bleed owner-end clock through the same verified paired
+  // transaction used by application. Place it before unrelated owner-turn
+  // writes so a no-op or re-entrant counter setter cannot silently preserve an
+  // active clock or leave the stack/clock pair half-expired.
+  if (dotOwnerTurnWasPrepared && bleedTurnsBefore > 0) {
+    const bleedWrites = [{
+      field: 'bleedTurns',
+      value: bleedTurnsAfter,
+      beforeDescriptor: bleedStatus.turnsDescriptor
+    }];
+    if (bleedTurnsAfter === 0) {
+      effectsAppendArrayValue(bleedWrites, {
+        field: 'bleedStacks',
+        value: bleedStacksAfter,
+        beforeDescriptor: bleedStatus.stacksDescriptor
+      });
+    }
+    writeBleedDataFields(unit, bleedWrites);
+  }
+
   // Complete the Party AP destination reflection pass and final source
   // recheck before any unrelated owner-turn field is mutated. Proxy descriptor
   // traps must not turn a rejected AP expiry into a partially advanced turn.
@@ -6996,10 +7020,6 @@ function advanceOwnerTurn(unit) {
   }
   if (dotOwnerTurnWasPrepared) {
     if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
-    if (bleedTurnsBefore > 0) {
-      unit.bleedTurns = bleedTurnsAfter;
-      if (bleedTurnsAfter === 0) unit.bleedStacks = bleedStacksAfter;
-    }
     unit.dotOwnerStartTicksApplied = false;
   }
   if (burnTurnsAfter === 0) unit.burnDamagePenaltyActive = false;
