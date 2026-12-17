@@ -2415,6 +2415,51 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
 
 
 
+// A caller cannot spoof the public consumer's private validation
+// disposition by throwing an Error with the same visible code.
+{
+  const base = lowTargetPolicy.createPolicy();
+  let failure = null;
+  const descriptor = {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    createPolicy() {
+      return {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        selectAction() {
+          const error = new Error('caller supplied a lookalike policy error');
+          error.code = 'R824_POLICY_SELECTION_RESULT_INVALID';
+          throw error;
+        }
+      };
+    }
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [descriptor, highTargetPolicy],
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'R824_CALLER_CALLBACK_FAILED',
+    'a caller-thrown lookalike code must not receive the private policy-result disposition');
+}
+
 // The baseline candidate list is caller-owned too. A shallow array copy still
 // leaves action objects and nested fields live: LiveHypothesis clones those
 // objects and can invoke getters before R824 reaches its context callback.

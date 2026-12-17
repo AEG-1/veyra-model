@@ -171,6 +171,10 @@ function assertR824CallerIntrinsicsIntact() {
   }
 }
 
+// Internal validation capability for a non-string policy result. A caller may
+// throw an Error with the same public code, but cannot mint this private marker.
+const R824_INTERNAL_POLICY_SELECTION_ERROR = Symbol('r824.internal_policy_selection_error');
+
 const RESULT_SCHEMA = 'veyra.strategic_move.mechanics_actor_state_policy_continuation.r824.v1';
 const ROLLOUT_OPTION_KEYS = new Set([
   'continuationPolicy',
@@ -207,6 +211,11 @@ function fail(code, message) {
   R824_CAPTURED_OBJECT_DEFINE_PROPERTY(error, 'code', {
     value: code, enumerable: true, configurable: true, writable: true
   });
+  if (code === 'R824_POLICY_SELECTION_RESULT_INVALID') {
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(error, R824_INTERNAL_POLICY_SELECTION_ERROR, {
+      value: true, enumerable: false, configurable: false, writable: false
+    });
+  }
   throw error;
 }
 
@@ -234,7 +243,25 @@ function normalizeR824CallerError(error) {
   let code = safeR824CallbackErrorField(error, 'code');
   // This code is emitted only by the captured integrity guard. Never accept
   // a caller-thrown object as proof that a shared intrinsic was modified.
-  if (!code || code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+  let internalPolicySelectionError = false;
+  if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+    try {
+      const marker = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        error, R824_INTERNAL_POLICY_SELECTION_ERROR
+      );
+      assertR824CallerIntrinsicsIntact();
+      internalPolicySelectionError = !!(marker
+        && R824_CAPTURED_REFLECT_APPLY(
+          R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, marker, ['value']
+        )
+        && marker.value === true);
+    } catch (_markerError) {
+      assertR824CallerIntrinsicsIntact();
+      internalPolicySelectionError = false;
+    }
+  }
+  if (!code || code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED'
+      || (code === 'R824_POLICY_SELECTION_RESULT_INVALID' && !internalPolicySelectionError)) {
     code = 'R824_CALLER_CALLBACK_FAILED';
   }
   const normalized = new R824_CAPTURED_ERROR(message || 'R824 caller callback failed');
