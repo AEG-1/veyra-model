@@ -1749,6 +1749,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     objectKeys: nativeGetOwn(Object, 'keys'),
     getOwn: nativeGetOwn(Object, 'getOwnPropertyDescriptor'),
     define: nativeGetOwn(Object, 'defineProperty'),
+    hasOwn: nativeGetOwn(Object.prototype, 'hasOwnProperty'),
+    safeInteger: nativeGetOwn(Number, 'isSafeInteger'),
+    string: nativeGetOwn(globalThis, 'String'),
     ownKeys: nativeGetOwn(Reflect, 'ownKeys'),
     getPrototype: nativeGetOwn(Object, 'getPrototypeOf')
   };
@@ -1791,6 +1794,18 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       ...globalDescriptors.getPrototype,
       value: hostile('Object.getPrototypeOf')
     });
+    nativeDefine(Object.prototype, 'hasOwnProperty', {
+      ...globalDescriptors.hasOwn,
+      value: hostile('Object.prototype.hasOwnProperty')
+    });
+    nativeDefine(Number, 'isSafeInteger', {
+      ...globalDescriptors.safeInteger,
+      value: hostile('Number.isSafeInteger')
+    });
+    nativeDefine(globalThis, 'String', {
+      ...globalDescriptors.string,
+      value: hostile('String')
+    });
   }
   const proxiedActor = new Proxy(fixture.roster[0], {
     getOwnPropertyDescriptor(target, field) {
@@ -1817,6 +1832,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     nativeDefine(Object, 'defineProperty', globalDescriptors.define);
     nativeDefine(Reflect, 'ownKeys', globalDescriptors.ownKeys);
     nativeDefine(Object, 'getPrototypeOf', globalDescriptors.getPrototype);
+    nativeDefine(Object.prototype, 'hasOwnProperty', globalDescriptors.hasOwn);
+    nativeDefine(Number, 'isSafeInteger', globalDescriptors.safeInteger);
+    nativeDefine(globalThis, 'String', globalDescriptors.string);
   }
   assert.equal(failure?.code, 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
     'detached Revive snapshot must reach the pre-provider Stun gate; got '
@@ -1832,6 +1850,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), globalDescriptors.define);
   assert.deepEqual(nativeGetOwn(Reflect, 'ownKeys'), globalDescriptors.ownKeys);
   assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), globalDescriptors.getPrototype);
+  assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), globalDescriptors.hasOwn);
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), globalDescriptors.safeInteger);
+  assert.deepEqual(nativeGetOwn(globalThis, 'String'), globalDescriptors.string);
 }
 
 // The detached Revive snapshot must be data-only. Copying an enumerable
