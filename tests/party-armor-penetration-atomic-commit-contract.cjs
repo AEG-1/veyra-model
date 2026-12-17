@@ -112,6 +112,134 @@ function applyPartyGrant(units, options = {}) {
     'the later recipient must also return to its complete original descriptor set');
 }
 
+// Descriptor inspection is another Proxy trap boundary. A later
+// recipient can mutate an earlier recipient after that earlier row passed
+// the first verification sweep; the final whole-batch sweep must detect it.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let skipDescriptorReads = 0;
+  let sideEffectApplied = false;
+  const later = new Proxy(laterRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'partyArmorPenSkipNextOwnerEnd') {
+        skipDescriptorReads += 1;
+        // Calls 1 and 2 are initial snapshot + pre-write revalidation;
+        // call 3 is the last field in the first post-write sweep.
+        if (skipDescriptorReads === 3 && !sideEffectApplied) {
+          sideEffectApplied = true;
+          Reflect.defineProperty(firstRaw, 'armorPenBuff', {
+            ...beforeFirst.armorPenBuff,
+            value: 0.77
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => effects.partyArmorPenetration(
+    [firstRaw, later], 0.10, 1, { appliedById: 'applier' }
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'armorPenBuff'
+      && error.reason === 'final_batch_postcondition_mismatch');
+  assert.equal(sideEffectApplied, true,
+    'the later recipient descriptor trap must run after the first recipient was verified');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'the final sweep must force rollback of the already-verified earlier recipient');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the complete later recipient descriptor set must also be restored');
+}
+
+// Options are input state too: an own getter must never execute while reading
+// appliedById, and rejection must precede all recipient writes.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getterCalls = 0;
+  const options = {};
+  Object.defineProperty(options, 'appliedById', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('appliedById getter must not execute');
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.field === 'appliedById'
+      && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// A Proxy get trap is not an input reader. The own data descriptor is used,
+// and an invalid captured value is rejected without invoking [[Get]].
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getCalls = 0;
+  const options = new Proxy({ appliedById: { toString() {
+    throw new Error('object identity must not be coerced');
+  } } }, {
+    get(target, field, receiver) {
+      if (field === 'appliedById') {
+        getCalls += 1;
+        throw new Error('appliedById Proxy get trap must not execute');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.field === 'appliedById'
+      && error.reason === 'invalid_value');
+  assert.equal(getCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// An inherited option is not equivalent to a captured caller-supplied own
+// value; it is rejected without running the inherited getter.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'appliedById', {
+    get() {
+      getterCalls += 1;
+      return 'applier';
+    }
+  });
+  const options = Object.create(prototype);
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.field === 'appliedById'
+      && error.reason === 'inherited_property');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
 // A restore trap can report false after applying the exact descriptor.
 // The final whole-batch verification, not the trap return value, decides
 // whether rollback actually failed.

@@ -5269,8 +5269,18 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
   return error;
 }
 
-function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
+function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
+  if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
+    throw partyArmorPenStateError('options', 'appliedById', 'invalid_options');
+  }
+  // Read options through an own data descriptor. Parameter destructuring or
+  // ordinary property access would execute a caller-owned getter / Proxy trap
+  // before the recipient batch has even been snapshotted.
+  const appliedByIdSnapshot = readPartyArmorPenOwnerTurnField(
+    options, 'options', 'appliedById', null
+  );
+  const appliedById = appliedByIdSnapshot.value;
   if (typeof buffRate !== 'number' || !Number.isFinite(buffRate) || buffRate < 0) {
     throw new TypeError('Party armor penetration buffRate must be a primitive finite non-negative number');
   }
@@ -5426,6 +5436,25 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
       }
       if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
         writeFailure = { write, reason: 'postcondition_mismatch' };
+        break;
+      }
+    }
+  }
+  if (!writeFailure) {
+    // Descriptor inspection is itself an external Proxy trap boundary. A
+    // later recipient can mutate an earlier recipient after its row passed
+    // the first verification loop, so verify the entire batch once more after
+    // every first-pass inspection trap has completed.
+    for (const write of writeSet) {
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+      } catch (error) {
+        writeFailure = { write, reason: 'final_post_write_reflection_failed', cause: error };
+        break;
+      }
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+        writeFailure = { write, reason: 'final_batch_postcondition_mismatch' };
         break;
       }
     }
