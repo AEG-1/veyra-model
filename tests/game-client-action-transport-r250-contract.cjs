@@ -5426,7 +5426,16 @@ async function main() {
   // outcome. Slash remains a valid independent sibling.
   const evidenceOnlyPayload = structuredClone(currentGetHealPayload);
   const nativeEvidenceOnlyEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
-  const evidenceOnlyCurrentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider({
+  // Keep the custom envelope in the lower-level Native factory used by
+  // synthetic transport fixtures. The public current-viewer factory owns its
+  // availability/target/envelope composition and must not accept overrides.
+  const evidenceOnlyCurrentViewerLegalProvider = NativeActionCatalog.createNativeLegalActionProvider({
+    availabilityProvider: R385.createCurrentViewerAvailabilityEvidenceProviderR385(),
+    targetProvider: R423.createCurrentViewerR244TargetProviderR423({
+      normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+      readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+      resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+    }),
     actionEnvelopeProvider(args) {
       if (args.skill.name !== 'Heal') return nativeEvidenceOnlyEnvelopeProvider(args);
       return nativeEvidenceOnlyEnvelopeProvider({
@@ -5439,7 +5448,13 @@ async function main() {
           healMultiplierEvidence: '   '
         }
       });
-    }
+    },
+    runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
+    runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
+    runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
+    requireRuntimeSkillInventory: true,
+    requireDecisionBindingEcho: true,
+    unresolvedAvailabilityPolicy: 'exclude_skill'
   });
   let evidenceOnlyNativeCandidates = null;
   let evidenceOnlySubmitCalls = 0;
