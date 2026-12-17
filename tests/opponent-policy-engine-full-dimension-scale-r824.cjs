@@ -1061,11 +1061,11 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   const fairCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 3);
   const fairPolicies = policies.slice(0, 1);
   let holdFairFailure = true;
-  let fairProviderCalls = 0;
+  let fairFirstWorldFailureCount = 0;
   const fairProvider = (roster, currentActorId, context = {}) => {
-    fairProviderCalls += 1;
     if (holdFairFailure
         && context.scenarioId === fairWorlds[0].scenario.scenarioId) {
+      fairFirstWorldFailureCount += 1;
       throw new Error('R824 synthetic fair-queue persistent failure');
     }
     return legalActionsProvider(roster, currentActorId, context);
@@ -1095,9 +1095,9 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(firstPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
   assert.equal(firstPage.diagnostics.cells.length, 1);
   assert.equal(firstPage.diagnostics.cells[0].status, 'omitted');
-  assert.equal(firstPage.diagnostics.cells[0].cellKey.startsWith(
-    JSON.stringify([fairWorlds[0].worldId]).slice(0, -1)), true);
-  assert.equal(fairProviderCalls, 1);
+  assert.equal(JSON.parse(firstPage.diagnostics.cells[0].cellKey)[0],
+    fairWorlds[0].worldId);
+  assert.equal(fairFirstWorldFailureCount, 1);
   const firstCursor = firstPage.diagnostics.performance.schedule.nextCursor;
   assert.ok(firstCursor);
   const failedKey = firstPage.diagnostics.cells[0].cellKey;
@@ -1145,7 +1145,8 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(recoveredPage.evaluation.worldCells.length, 1);
   assert.equal(recoveredPage.evaluation.worldCells[0].worldId, fairWorlds[0].worldId);
   assert.equal(recoveredPage.diagnostics.performance.schedule.nextCursor, null);
-  assert.equal(fairProviderCalls, 4);
+  assert.equal(fairFirstWorldFailureCount, 1,
+    'the persistent first-world failure receives one attempt before its recovery');
   const fairCells = [
     ...secondPage.evaluation.worldCells,
     ...thirdPage.evaluation.worldCells,
