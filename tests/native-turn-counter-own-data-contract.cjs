@@ -99,6 +99,368 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.equal(actor.hp, 1000);
 }
 
+// Taunt is a three-field caster-owned clock tuple. Partial, inherited,
+// accessor-backed or reflection-failing tuple members remain unknown and must
+// fail before owner-start DoT damage or the phase marker can advance.
+{
+  const valid = makeActor('native-taunt-explicit-inactive');
+  assert.deepEqual(effects.validateTauntState(valid), {
+    turns: 0, skip: false, source: null
+  });
+  const prepared = prepare(valid);
+  assert.equal(prepared.skip, false);
+  assert.equal(valid.dotOwnerStartTicksApplied, true);
+}
+
+{
+  const active = makeActor('native-taunt-explicit-active', {
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt',
+    poisonTurns: 1
+  });
+  const prepared = prepare(active);
+  assert.equal(prepared.skip, false);
+  assert.equal(active.hp, 990,
+    'valid explicit Taunt state does not block the ordinary owner-start Poison tick');
+  assert.deepEqual(effects.validateTauntState(active), {
+    turns: 1, skip: false, source: 'Taunt'
+  });
+}
+
+{
+  const actor = makeActor('native-taunt-missing-turns');
+  delete actor.tauntTurnsRemaining;
+  assertRejectedWithoutOwnerStartMutation(actor, 'tauntTurnsRemaining', 'missing_own_data');
+}
+
+{
+  const actor = makeActor('native-taunt-own-accessor');
+  let getterCalls = 0;
+  Object.defineProperty(actor, 'tauntSkipNextOwnerEnd', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return false;
+    }
+  });
+  assertRejectedWithoutOwnerStartMutation(actor, 'tauntSkipNextOwnerEnd', 'accessor');
+  assert.equal(getterCalls, 0, 'Taunt clock accessors must never execute during Native preflight');
+}
+
+{
+  const actor = makeActor('native-taunt-inherited-accessor');
+  delete actor.tauntSource;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(actor));
+  Object.defineProperty(prototype, 'tauntSource', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return null;
+    }
+  });
+  Object.setPrototypeOf(actor, prototype);
+  assertRejectedWithoutOwnerStartMutation(actor, 'tauntSource', 'missing_own_data');
+  assert.equal(getterCalls, 0, 'inherited Taunt source accessors must never execute');
+}
+
+{
+  const actor = makeActor('native-taunt-proxy-descriptor');
+  const originalTypeErrorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  const capturedTypeError = TypeError;
+  let descriptorCalls = 0;
+  let getCalls = 0;
+  let poisonedTypeErrorCalls = 0;
+  let typeErrorPoisoned = false;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tauntTurnsRemaining') {
+        descriptorCalls += 1;
+        if (!typeErrorPoisoned) {
+          typeErrorPoisoned = true;
+          Object.defineProperty(globalThis, 'TypeError', {
+            value: function PoisonedTypeError(message) {
+              poisonedTypeErrorCalls += 1;
+              return new capturedTypeError(message);
+            },
+            writable: originalTypeErrorDescriptor.writable,
+            enumerable: originalTypeErrorDescriptor.enumerable,
+            configurable: originalTypeErrorDescriptor.configurable
+          });
+        }
+        throw new Error('Taunt descriptor failure must be normalized');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'tauntTurnsRemaining') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+
+  let validationError;
+  try {
+    effects.validateTauntState(proxy);
+  } catch (error) {
+    validationError = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalTypeErrorDescriptor);
+  }
+  assert.equal(typeErrorPoisoned, true,
+    'the caller descriptor trap replaces the ambient TypeError constructor before normalization');
+  assert.ok(validationError instanceof capturedTypeError,
+    'Taunt reflection failures remain instances of the captured built-in TypeError');
+  assert.equal(validationError.code, 'STRATEGY_TAUNT_STATE_INVALID');
+  assert.equal(validationError.field, 'tauntTurnsRemaining');
+  assert.equal(validationError.reason, 'reflection_failure');
+  assert.equal(poisonedTypeErrorCalls, 0,
+    'normalization never invokes the page-installed TypeError constructor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'),
+    originalTypeErrorDescriptor,
+    'the exact global TypeError descriptor is restored after the regression');
+  assert.equal(descriptorCalls, 1,
+    'the direct Taunt validator inspects the failing descriptor exactly once');
+
+  descriptorCalls = 0;
+  assertRejectedWithoutOwnerStartMutation(proxy, 'tauntTurnsRemaining', 'reflection_failure');
+  assert.equal(descriptorCalls, 1,
+    'Native Taunt preflight also observes the descriptor failure exactly once');
+  assert.equal(getCalls, 0, 'Native Taunt preflight never reads the raw tuple through Proxy [[Get]]');
+}
+
+{
+  const actor = makeActor('native-taunt-descriptor-poisons-function-call');
+  const originalCallDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, 'call');
+  let poisonInstalled = false;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'tauntTurnsRemaining' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Function.prototype, 'call', {
+          value() {
+            throw new Error('Taunt validation must not dispatch through a poisoned Function.prototype.call');
+          },
+          writable: originalCallDescriptor.writable,
+          enumerable: originalCallDescriptor.enumerable,
+          configurable: originalCallDescriptor.configurable
+        });
+      }
+      return descriptor;
+    }
+  });
+  let validated;
+  try {
+    validated = effects.validateTauntState(proxy);
+  } finally {
+    Object.defineProperty(Function.prototype, 'call', originalCallDescriptor);
+  }
+  assert.equal(poisonInstalled, true);
+  assert.deepEqual(validated, {
+    turns: 0, skip: false, source: null
+  }, 'captured Reflect.apply must preserve descriptor validation after a Proxy trap poisons Function.prototype.call');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Function.prototype, 'call'),
+    originalCallDescriptor,
+    'the exact Function.prototype.call descriptor is restored after the regression'
+  );
+}
+
+{
+  const actor = makeActor('native-taunt-poisons-safe-integer');
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  let predicatePoisoned = false;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'tauntTurnsRemaining' && !predicatePoisoned) {
+        predicatePoisoned = true;
+        Object.defineProperty(Number, 'isSafeInteger', {
+          value() { return true; },
+          writable: originalSafeIntegerDescriptor.writable,
+          enumerable: originalSafeIntegerDescriptor.enumerable,
+          configurable: originalSafeIntegerDescriptor.configurable
+        });
+        return { ...descriptor, value: 1.5 };
+      }
+      return descriptor;
+    }
+  });
+  try {
+    assert.throws(() => effects.validateTauntState(proxy), error => {
+      assert.equal(error.code, 'STRATEGY_TAUNT_STATE_INVALID');
+      assert.equal(error.field, 'tauntTurnsRemaining');
+      assert.equal(error.reason, 'invalid_value');
+      return true;
+    }, 'the captured safe-integer predicate rejects fractional Taunt clocks after Proxy poisoning');
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+  }
+  assert.equal(predicatePoisoned, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor,
+    'the exact Number.isSafeInteger descriptor is restored after the regression');
+}
+
+{
+  const freshCast = makeActor('native-taunt-owner-end-fresh-cast', {
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Rampage Howl'
+  });
+  const freshResult = effects.advanceOwnerTurn(freshCast);
+  assert.deepEqual({
+    turns: freshResult.tauntTurnsRemaining,
+    skip: freshResult.tauntSkipNextOwnerEnd,
+    source: freshResult.tauntSource
+  }, { turns: 1, skip: false, source: 'Rampage Howl' },
+  'fresh-cast guard preserves the full duration through its casting action end');
+
+  const actor = makeActor('native-taunt-owner-end-valid-proxy', {
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
+  });
+  let getterCalls = 0;
+  const proxy = new Proxy(actor, {
+    get(target, key, receiver) {
+      if (key === 'tauntTurnsRemaining' || key === 'tauntSkipNextOwnerEnd' || key === 'tauntSource') {
+        getterCalls += 1;
+        throw new Error('owner-end must use the validated Taunt tuple snapshot');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const result = effects.advanceOwnerTurn(proxy);
+  assert.equal(getterCalls, 0,
+    'the complete owner-end path does not reread the Taunt tuple via Proxy [[Get]]');
+  assert.deepEqual({
+    turns: result.tauntTurnsRemaining,
+    skip: result.tauntSkipNextOwnerEnd,
+    source: result.tauntSource
+  }, { turns: 0, skip: false, source: null });
+}
+
+// applyTaunt performs a target check before validating duration. A Proxy
+// getter in that target check can poison the ambient Number predicate, so the
+// duration check must use the module-captured safe-integer intrinsic as well.
+{
+  const actor = makeActor('native-taunt-apply-poisons-safe-integer');
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  let predicatePoisoned = false;
+  const proxy = new Proxy(actor, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant' && !predicatePoisoned) {
+        predicatePoisoned = true;
+        Object.defineProperty(Number, 'isSafeInteger', {
+          value() { return true; },
+          writable: originalSafeIntegerDescriptor.writable,
+          enumerable: originalSafeIntegerDescriptor.enumerable,
+          configurable: originalSafeIntegerDescriptor.configurable
+        });
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  try {
+    assert.throws(() => effects.applyTaunt(proxy, {
+      source: 'Taunt',
+      turns: 1.5
+    }), /Taunt duration must be one or two owner actions/,
+    'a caller-poisoned Number predicate must not admit a fractional Taunt duration');
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+  }
+  assert.equal(predicatePoisoned, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor,
+    'the exact Number.isSafeInteger descriptor is restored after applyTaunt regression');
+  assert.equal(actor.tauntTurnsRemaining, 0,
+    'a rejected fractional duration does not mutate the Taunt tuple');
+  assert.equal(actor.tauntSkipNextOwnerEnd, false);
+  assert.equal(actor.tauntSource, null);
+}
+
+// The shared Effects owner-end boundary independently validates the
+// same tuple before any Poison/Burn/Bleed/Miracle Thread clock can decrement.
+{
+  const actor = makeActor('native-taunt-owner-end-missing-member', {
+    poisonTurns: 2,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    bleedStacks: 2,
+    bleedTurns: 2,
+    miracleThreadHealCut: 2,
+    dotOwnerStartTicksApplied: true
+  });
+  delete actor.tauntSkipNextOwnerEnd;
+  assert.throws(() => effects.advanceOwnerTurn(actor), error => {
+    assert.equal(error.code, 'STRATEGY_TAUNT_STATE_INVALID');
+    assert.equal(error.field, 'tauntSkipNextOwnerEnd');
+    assert.equal(error.reason, 'missing_own_data');
+    return true;
+  });
+  assert.equal(actor.poisonTurns, 2);
+  assert.equal(actor.burnTurns, 2);
+  assert.equal(actor.burnDamagePenaltyActive, true);
+  assert.equal(actor.burnActionPending, true);
+  assert.equal(actor.bleedStacks, 2);
+  assert.equal(actor.bleedTurns, 2);
+  assert.equal(actor.miracleThreadHealCut, 2);
+  assert.equal(actor.dotOwnerStartTicksApplied, true,
+    'an incomplete Taunt tuple rejects before any owner-end clock changes');
+}
+
+{
+  const actor = makeActor('native-taunt-owner-end-accessor', {
+    poisonTurns: 1,
+    burnTurns: 1,
+    dotOwnerStartTicksApplied: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(actor, 'tauntSource', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return null;
+    }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(actor), error => {
+    assert.equal(error.code, 'STRATEGY_TAUNT_STATE_INVALID');
+    assert.equal(error.field, 'tauntSource');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0);
+  assert.equal(actor.poisonTurns, 1);
+  assert.equal(actor.burnTurns, 1);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
+{
+  const actor = makeActor('native-taunt-invalid-clock');
+  // The combatant factory now rejects malformed Taunt tuples by design. This
+  // test exercises corruption after construction, at the Native preflight
+  // boundary that must still reject before owner-start mutation.
+  actor.tauntTurnsRemaining = 3;
+  assertRejectedWithoutOwnerStartMutation(actor, 'tauntTurnsRemaining', 'invalid_value');
+}
+
+{
+  const actor = makeActor('native-taunt-stale-expiry');
+  // Keep the factory's valid default tuple, then simulate a corrupted
+  // post-construction Native state at the exact preflight boundary.
+  actor.tauntTurnsRemaining = 0;
+  actor.tauntSkipNextOwnerEnd = true;
+  actor.tauntSource = 'Taunt';
+  assertRejectedWithoutOwnerStartMutation(actor, 'tauntTurnsRemaining', 'inconsistent_state');
+}
+
+
 {
   const actor = makeActor('native-counter-unsafe-actor-start', {
     burnTurns: 2 ** 54
