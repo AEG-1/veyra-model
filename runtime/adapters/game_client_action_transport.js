@@ -31,6 +31,7 @@ const ProductionControlsR459 = __require("runtime/safety/production_runtime_cont
 // The conditional own-action boundary must remain reliable after Proxy traps.
 const ACTION_TRANSPORT_ARRAY_IS_ARRAY = Array.isArray;
 const ACTION_TRANSPORT_ARRAY_PROTOTYPE = Array.prototype;
+const ACTION_TRANSPORT_OBJECT_PROTOTYPE = Object.prototype;
 const ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ACTION_TRANSPORT_NUMBER_IS_FINITE = Number.isFinite;
 const ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
@@ -1684,7 +1685,7 @@ function hasExplicitNativeEmptyWorldDispositions({
     if (!object || typeof object !== 'object' || ACTION_TRANSPORT_ARRAY_IS_ARRAY(object)) return false;
     try {
       const prototype = ACTION_TRANSPORT_GET_PROTOTYPE_OF(object);
-      return prototype === Object.prototype || prototype === null;
+      return prototype === ACTION_TRANSPORT_OBJECT_PROTOTYPE || prototype === null;
     } catch (_error) {
       return false;
     }
