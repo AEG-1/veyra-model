@@ -2399,8 +2399,142 @@ async function main() {
     assert.equal(asyncBoundaryHost.getStatus().killSwitchEngaged, true);
   }
 
+  // A same-response explicit match-ended flag terminates Shadow before the
+  // poller can reconcile a now-unusable turn or run another Engine decision.
+  // Outcome fields are intentionally ignored until their source semantics map
+  // to canonical ally/enemy/draw values.
+  {
+    const privateWinnerValue = 'PRIVATE_UNMAPPED_WINNER_VALUE';
+    const terminalPayload = battlePayload({
+      match: {
+        match_id: 7001,
+        turn_no: 5,
+        ended: true,
+        winner_side: privateWinnerValue
+      }
+    });
+    let stateReadCalls = 0;
+    let reconciliationCalls = 0;
+    let engineInputCalls = 0;
+    let matchmakingRunning = false;
+    let matchmakingStopCalls = 0;
+    const terminalResults = [];
+    const terminalErrors = [];
+    const terminalEngineApi = Object.create(engineApi);
+    Object.defineProperty(terminalEngineApi, 'createGameClientActionTransport', {
+      value(options) {
+        const transport = engineApi.createGameClientActionTransport(options);
+        return Object.assign({}, transport, {
+          reconcileFreshState(...args) {
+            reconciliationCalls += 1;
+            return transport.reconcileFreshState(...args);
+          }
+        });
+      }
+    });
+    const terminalMatchmakingApi = {
+      createUnattendedMatchmakingController() {
+        return {
+          start() {
+            matchmakingRunning = true;
+            return true;
+          },
+          stop() {
+            matchmakingStopCalls += 1;
+            const wasRunning = matchmakingRunning;
+            matchmakingRunning = false;
+            return wasRunning;
+          },
+          getStatus() {
+            return {
+              status: matchmakingRunning ? 'checking_queue' : 'disabled',
+              adapterAvailable: true,
+              enabled: matchmakingRunning,
+              queueState: 'not_observed',
+              pendingOperation: null,
+              requestOutcome: 'not_sent',
+              lastErrorCode: null
+            };
+          }
+        };
+      }
+    };
+    const terminalHost = createVeyraBrowserShadowHost({
+      engineApi: terminalEngineApi,
+      matchmakingApi: terminalMatchmakingApi,
+      locationRef: { href: pageHref },
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async (url, options) => {
+        stateReadCalls += 1;
+        assert.equal(options.method, 'GET');
+        return {
+          ok: true,
+          status: 200,
+          redirected: false,
+          type: 'basic',
+          url: String(url),
+          json: async () => terminalPayload
+        };
+      },
+      getStartContext: () => ({
+        matchId: 7001,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        initialSinceLogId: 12,
+        engineInputProvider() {
+          engineInputCalls += 1;
+          throw new Error('a terminal response must stop before Engine input');
+        },
+      }),
+      setTimeoutImpl: timerFn,
+      clearTimeoutImpl: clearTimer,
+      onResult: result => terminalResults.push(result),
+      onError: error => terminalErrors.push(error)
+    });
+
+    assert.equal(terminalHost.startUnattendedMatchmaking(), true,
+      'the independent matchmaking controller is active before the battle ends');
+    assert.equal(terminalHost.startShadow(), true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(stateReadCalls, 1,
+      'the explicitly ended match is observed by one same-origin state GET');
+    assert.equal(terminalHost.getStatus().shadowRunning, false,
+      'an explicit same-response ended flag stops Shadow immediately');
+    assert.equal(terminalHost.getStatus().killSwitchEngaged, true,
+      'match-end stop leaves the gameplay submission interlock engaged');
+    assert.equal(matchmakingRunning, true,
+      'match-end stops only Shadow observation, not independent matchmaking');
+    assert.equal(matchmakingStopCalls, 0);
+    assert.equal(reconciliationCalls, 0,
+      'the terminal payload is not sent through turn reconciliation');
+    assert.equal(engineInputCalls, 0,
+      'the terminal payload is not sent through Engine input construction');
+    assert.equal(terminalErrors.length, 0);
+    assert.equal(terminalResults.length, 1);
+    assert.equal(terminalResults[0].status, 'not_ready');
+    assert.deepEqual(terminalResults[0].eligibilityReasons, ['match_ended']);
+    assert.deepEqual(terminalResults[0].terminalOutcome, {
+      status: 'ended_outcome_unmapped',
+      outcomeKnown: false,
+      winnerSide: null,
+      draw: null
+    });
+    assert.equal(terminalResults[0].requestOutcome.requestSent, false);
+    const terminalStatusJson = JSON.stringify(terminalHost.getStatus());
+    assert.equal(terminalStatusJson.includes(privateWinnerValue), false,
+      'the browser diagnostic never reads or exposes an unverified winner value');
+    assert.equal(terminalHost.getStatus().matchmaking.enabled, true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(stateReadCalls, 1,
+      'a terminal match does not schedule another Shadow state poll');
+    assert.equal(terminalHost.stop(), true,
+      'global cleanup can still stop the independent matchmaking controller');
+    assert.equal(matchmakingStopCalls, 1);
+  }
+
   assert.equal(pageUrl.origin,'https://game.example');
-  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
+  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation, terminal-match stop and submission lock verified');
 }
 
 main().catch(error=>{console.error(error);process.exitCode=1;});
