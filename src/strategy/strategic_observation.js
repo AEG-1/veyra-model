@@ -209,6 +209,10 @@ function actorObservableMechanicKnownness(field, value) {
   return 'malformed_type';
 }
 
+// Retain source-ledger origin separately from synthesized mechanic annotations.
+// This identity metadata is private to the projection and never enters the model input.
+const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
+
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
   if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -260,6 +264,7 @@ function snapshotActorObservableRosterUnit(unit, index) {
   const safeUnit = {};
   const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
+  ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
   for (const field of Object.keys(descriptors)) {
     if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
     const descriptor = descriptors[field];
@@ -312,17 +317,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
       configurable: true, enumerable: true, writable: true, value: observedState
     });
   }
-  // Keep source-ledger absence distinct from the normalized mechanic
-  // knownness annotations above. A simulator-owned unit has modeled runtime
-  // values (including armorPenBuff); synthesizing a source ledger here would
-  // incorrectly make those values look like unobserved current-viewer state.
-  // Current-viewer inputs that supplied a ledger retain the normalized
-  // snapshot, including malformed/partial ledgers that must fail closed.
-  if (sourceStates.status !== 'absent') {
-    Object.defineProperty(safeUnit, 'sourceFieldStates', {
-      configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
-    });
-  }
+  // Keep normalized mechanic/source tags available to downstream consumers.
+  // Original ledger provenance is stored separately in the private WeakMap.
+  Object.defineProperty(safeUnit, 'sourceFieldStates', {
+    configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
+  });
   return safeUnit;
 }
 
@@ -383,13 +382,16 @@ const PARTY_ARMOR_PEN_SOURCE_MARKERS = Object.freeze({
 });
 
 function hasCompletePartyArmorPenSourceState(unit) {
+  const originalSourceStatus = ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(unit);
+  if (originalSourceStatus === 'absent') return true;
+  if (originalSourceStatus !== undefined && originalSourceStatus !== 'present') return false;
   let sourceDescriptor;
   try {
     sourceDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
   } catch (_reflectionError) {
     return false;
   }
-  if (!sourceDescriptor) return true;
+  if (!sourceDescriptor) return originalSourceStatus === undefined;
   if (!Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')
       || !isRecord(sourceDescriptor.value)) return false;
 

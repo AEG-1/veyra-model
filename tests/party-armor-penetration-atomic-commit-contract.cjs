@@ -407,6 +407,9 @@ function applyPartyGrant(units, options = {}) {
   let injected = false;
   const later = new Proxy(laterRaw, {
     defineProperty(target, field, descriptor) {
+      // Acknowledge the later recipient's grant counter without applying it,
+      // forcing rollback after the earlier recipient has already been written.
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
       const accepted = Reflect.defineProperty(target, field, descriptor);
       if (accepted && field === 'armorPenBuff'
           && Object.is(descriptor.value, beforeLater.armorPenBuff.value)) {
@@ -414,8 +417,6 @@ function applyPartyGrant(units, options = {}) {
         // the complete descriptor verification pass follows immediately.
         rollbackVerificationStarted = true;
       }
-      // Force the transaction into rollback without changing this field.
-      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
       return accepted;
     },
     getOwnPropertyDescriptor(target, field) {
