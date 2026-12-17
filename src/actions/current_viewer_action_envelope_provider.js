@@ -235,13 +235,16 @@ function createReviveOnlyActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.Revive || null;
     const riderRow = canonical.riders || {};
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+      return Shared.unresolved(binding, ['ReviveTokenGainRule'],
+        `${REVIVE_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+    }
     const inputs = [];
     if (skill.kind !== 'revive' || canonical.kind !== 'revive') inputs.push('canonicalReviveKind');
     if (!classesForSkill('Revive').includes(actor.class)) inputs.push('canonicalReviveClassMembership');
     if (canonicalCost !== 10 || skill.cost !== canonicalCost) {
       inputs.push('canonicalReviveTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('ReviveTokenGainRule');
     const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
     for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
       inputs.push(tokenLedgerIssues[index]);
@@ -369,6 +372,10 @@ function createSupportActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.['Sanctified Breach'] || null;
     const riderRow = canonical.riders || {};
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+      return Shared.unresolved(binding, ['SanctifiedBreachTokenGainRule'],
+        `${BREACH_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+    }
     const inputs = [];
     if (skill.kind !== 'support' || canonical.kind !== 'support') inputs.push('canonicalSanctifiedBreachKind');
     if (!actor || typeof actor !== 'object' || Array.isArray(actor)) inputs.push('nativeActorState');
@@ -376,7 +383,6 @@ function createSupportActionEnvelopeProvider() {
     if (canonicalCost !== 3 || skill.cost !== canonicalCost) {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('SanctifiedBreachTokenGainRule');
     const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
     for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
       inputs.push(tokenLedgerIssues[index]);
@@ -603,13 +609,15 @@ function ownHealInput(source, field) {
 
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, currentViewerSkillDescriptor, context = {} } = args;
+  if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
+    currentViewerSkillDescriptor, context)) {
+    return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
+      `${HEAL_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+  }
   const legalityInputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
   if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
-  if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
-    currentViewerSkillDescriptor, context)) legalityInputs.push('unintegratedSkillTokenGainRule');
-
   // Heal target legality, canonical token cost, and action cadence do not
   // depend on the amount healed. Keep those independently validated inputs
   // separate from the event-time multiplier used only by the outcome model.
@@ -763,6 +771,12 @@ function validHeavenMercyOutcome(roster, actor, outcome) {
 
 function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
+  const riderRow = canonical.riders || {};
+  const skillRow = skillBook().skills?.[skill.name] || null;
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
+      `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+  }
   const inputs = exactActorLedger(actor, context);
   const outcomeInputs = [];
   let outcomeReasonCode = null;
@@ -770,10 +784,6 @@ function buildAttackEnvelope(args, binding, canonical) {
   if (skill.kind !== 'atk' || canonical.kind !== 'atk') inputs.push('canonicalAttackKind');
   if (!actor || !classesForSkill(skill.name).includes(actor.class)) inputs.push('canonicalClassKitMembership');
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
-  const riderRow = canonical.riders || {};
-  const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('unintegratedSkillTokenGainRule');
-
   if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) inputs.push(...UNKNOWN_ATTACK_OUTCOMES[skill.name]);
   let riderOutcomes;
   if (skill.name === 'Spellbreaker Cut') {
