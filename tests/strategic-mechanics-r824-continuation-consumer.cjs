@@ -1700,4 +1700,81 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     'an untrusted lazy continuation-policy instance must be detached before selection');
 }
 
+// Safe lazy Proxies must be detached without invoking their getters. The
+// dense primitive payload also exercises the bounded traversal without a
+// full intrinsic scan per leaf.
+{
+  let providerGetCalls = 0;
+  let policyGetCalls = 0;
+  let selectionCalls = 0;
+  let densePayloadAttached = false;
+  const base = lowTargetPolicy.createPolicy();
+  const safePolicy = {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    selectAction(input) {
+      selectionCalls += 1;
+      assert.equal(this.id, base.id,
+        'the detached policy wrapper must preserve its own identity as method receiver');
+      return base.selectAction(input);
+    },
+    snapshotState: base.snapshotState,
+    restoreState: base.restoreState,
+    describe: base.describe
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [
+      {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          return new Proxy(safePolicy, {
+            get() {
+              policyGetCalls += 1;
+              throw new Error('detachment must not read through the source policy Proxy');
+            }
+          });
+        }
+      },
+      highTargetPolicy
+    ],
+    legalActionsProvider(roster, currentActorId) {
+      const result = standardProvider(roster, currentActorId);
+      if (!densePayloadAttached) {
+        densePayloadAttached = true;
+        result.densePrimitiveProbe = Array.from({ length: 4096 }, (_, index) => index);
+      }
+      return new Proxy(result, {
+        get() {
+          providerGetCalls += 1;
+          throw new Error('detachment must not read through the source provider Proxy');
+        }
+      });
+    },
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128
+    }
+  });
+  const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return context; }
+  });
+  assert.ok(result, 'safe provider and policy Proxies must be usable after detachment');
+  assert.equal(densePayloadAttached, true,
+    'the R824 provider snapshot must traverse the dense primitive fixture');
+  assert.equal(providerGetCalls, 0,
+    'provider output detachment must use own-data descriptors, not Proxy getters');
+  assert.equal(policyGetCalls, 0,
+    'policy-instance detachment must use own-data descriptors, not Proxy getters');
+  assert.ok(selectionCalls > 0,
+    'the detached policy must still be invoked for eligible response-policy cells');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
