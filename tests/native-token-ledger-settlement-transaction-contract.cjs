@@ -2407,6 +2407,57 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'restore the exact inherited numeric-index descriptor');
 }
 
+// The exported combatant validator and stochastic runtime factory are
+// public Native entrypoints too. Keep their role/cycle enum gates independent
+// of Array.prototype.includes if a same-realm trap has already poisoned it.
+{
+  const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const poisonedCalls = { includes: 0, every: 0 };
+  const trap = new Proxy({}, {
+    ownKeys() {
+      Object.defineProperty(Array.prototype, 'includes', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCalls.includes += 1; return true; }
+      });
+      Object.defineProperty(Array.prototype, 'every', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCalls.every += 1; return true; }
+      });
+      return [];
+    }
+  });
+  let validatorError = null;
+  let runtimeError = null;
+  try {
+    Reflect.ownKeys(trap);
+    try {
+      NativeTransition.validateNativeCombatant({}, 'role-poison-probe', { role: 'unsupported' });
+    } catch (error) {
+      validatorError = error;
+    }
+    try {
+      NativeTransition.createNativeStochasticSearchRuntime({
+        cycleEligibility: 'unsupported',
+        advanceState() {}
+      });
+    } catch (error) {
+      runtimeError = error;
+    }
+  } finally {
+    Object.defineProperty(Array.prototype, 'includes', originalIncludes);
+    Object.defineProperty(Array.prototype, 'every', originalEvery);
+  }
+  assert.match(validatorError?.message || '', /unsupported native combatant validation role/,
+    'the exported validator must reject an unsupported role while includes is poisoned');
+  assert.match(runtimeError?.message || '', /requires explicit cycleEligibility/,
+    'the exported runtime must reject unsupported cycle eligibility while includes is poisoned');
+  assert.deepEqual(poisonedCalls, { includes: 0, every: 0 },
+    'public Native validation entrypoints must not call poisoned Array membership methods');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+}
+
 // Exercise the Engine-owned Aegis graph clone directly. Both the participant
 // roster and its nested Aegis ledger contain Array index zero; cloning must
 // define those own slots without consulting the page's inherited setter.
