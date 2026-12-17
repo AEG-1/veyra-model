@@ -248,6 +248,27 @@ function coercionSentinel(counter, label) {
     'disabling optional private skill projection preserves the independent exact viewer-turn capability');
 }
 
+// A present R244 players_by_num entry is a real combatant row, not an
+// empty initiative position. The Native bridge supplies an explicit own
+// non-vacant disposition so downstream candidate enumerators do not infer
+// occupancy from a missing caller property.
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.equal(engineInput.roster.length, 2);
+  for (let index = 0; index < engineInput.roster.length; index += 1) {
+    const unit = engineInput.roster[index];
+    assert.equal(Object.prototype.hasOwnProperty.call(unit, 'slotVacant'), true,
+      unit.id + ' must carry explicit Native vacancy state');
+    assert.equal(unit.slotVacant, false,
+      unit.id + ' derives occupied state from its present R244 roster row');
+  }
+}
+
 // R245 must use the same descriptor/value observation made by R244. A
 // mutable Proxy descriptor cannot change a source field's knownness between
 // normalization and Native projection, and the Native bridge must not invoke
