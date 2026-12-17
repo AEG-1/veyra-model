@@ -9,6 +9,8 @@ const ACTOR_OBSERVATION_ARRAY = Array;
 const ACTOR_OBSERVATION_NUMBER = Number;
 const ACTOR_OBSERVATION_STRING = String;
 const ACTOR_OBSERVATION_WEAK_MAP = WeakMap;
+const ACTOR_OBSERVATION_SET = Set;
+const ACTOR_OBSERVATION_SET_ADD = ACTOR_OBSERVATION_SET.prototype.add;
 const ACTOR_OBSERVATION_GLOBAL = globalThis;
 const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
 const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
@@ -207,11 +209,17 @@ const PUBLIC_EVENT_FIELDS = Object.freeze([
   'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
 ]);
 
-const FORBIDDEN_FIELD_TOKENS = new Set([
+const FORBIDDEN_FIELD_TOKENS = new ACTOR_OBSERVATION_SET();
+const FORBIDDEN_FIELD_TOKEN_VALUES = [
   'id', 'playerid', 'userid', 'username', 'displayname', 'name', 'level', 'rank',
   'profile', 'elo', 'rating', 'skillinventory', 'skills', 'loadout', 'build',
   'equipment', 'gear', 'pet', 'pets', 'inventory', 'signature', 'history'
-]);
+];
+for (let tokenIndex = 0; tokenIndex < FORBIDDEN_FIELD_TOKEN_VALUES.length; tokenIndex += 1) {
+  ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_SET_ADD, FORBIDDEN_FIELD_TOKENS, [FORBIDDEN_FIELD_TOKEN_VALUES[tokenIndex]]
+  );
+}
 
 function fieldTokens(field) {
   return String(field)
