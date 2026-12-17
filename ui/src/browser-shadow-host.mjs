@@ -194,7 +194,7 @@ function fail(code, message, details = {}) {
 
 function isStartContextArray(value, path, errorCode) {
   try {
-    return hostArrayIsArray(value);
+    return HOST_ARRAY_IS_ARRAY(value);
   } catch {
     fail(errorCode, path + ' array identity could not be inspected', { field: path });
   }
