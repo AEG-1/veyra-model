@@ -517,6 +517,51 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(api.effects.isPoisonActive(target), false);
 }
 
+// A later legacy-mirror set trap can mutate an earlier counter after the
+// counter's per-field postcondition passed. The transaction must revalidate
+// every intended field at completion and roll both descriptors back.
+{
+  const target = makeCombatant({
+    id: 'poison-cross-field-proxy-side-effect', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  Object.defineProperty(target, 'poisoned', {
+    configurable: true, enumerable: true, writable: true, value: false
+  });
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const beforeLegacy = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') {
+        // Simulate a Proxy setter with a cross-field side effect. The
+        // poisoned write itself is valid, but it invalidates the earlier
+        // poisonTurns value after that field was already checked.
+        Reflect.set(inner, 'poisonTurns', 0, inner);
+        Reflect.set(inner, 'poisoned', value, inner);
+        return true;
+      }
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'cross-field Proxy side effects must fail the complete Poison transaction');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisonTurns');
+  assert.equal(error.reason, 'write_failure');
+  assert.equal(error.message, 'Poison poisonTurns write failed');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), beforeTurns,
+    'the previously checked counter must be restored after a later mirror trap mutates it');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), beforeLegacy,
+    'the later legacy mirror write must also be rolled back exactly');
+  assert.equal(api.effects.isPoisonActive(target), false);
+}
+
 // A missing Poison field must be reported from the descriptor snapshot;
 // a hostile Get trap on the absent legacy property must not execute.
 {

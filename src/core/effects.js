@@ -1385,6 +1385,34 @@ function writePoisonDataFields(unit, writes) {
     }
   }
 
+  // A later Proxy set trap can mutate a field that passed its individual
+  // postcondition earlier in the loop. Revalidate the complete intended
+  // transaction after every setter has run before reporting success.
+  if (!failedWrite) {
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(unit, write.field);
+      } catch (_reflectionError) {
+        failedWrite = write;
+        failureReason = 'reflection_failure';
+        break;
+      }
+      const attributesMatch = write.beforeDescriptor
+        ? after
+          && after.writable === write.beforeDescriptor.writable
+          && after.enumerable === write.beforeDescriptor.enumerable
+          && after.configurable === write.beforeDescriptor.configurable
+        : after && after.writable === true
+          && after.enumerable === true && after.configurable === true;
+      if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+          || !Object.is(after.value, write.value) || !attributesMatch) {
+        failedWrite = write;
+        break;
+      }
+    }
+  }
+
   if (failedWrite) {
     let rollbackFailureField = null;
     for (const write of attemptedWrites.reverse()) {
