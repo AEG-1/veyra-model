@@ -1026,6 +1026,10 @@ function cloneAegisProtectionLinks(ledger) {
   return clones;
 }
 
+function isEngineOwnedAegisProtectionLedger(ledger) {
+  return effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger);
+}
+
 function createEngineOwnedAegisProtectionLedger(ledger) {
   if (ledger == null) return ledger;
   const owned = cloneAegisProtectionLinks(ledger);
@@ -7763,7 +7767,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
