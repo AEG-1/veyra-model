@@ -200,8 +200,8 @@
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
       "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
-      "bytes": 3822,
-      "sha256": "437d3a121c576851b99426e794d1f0920eb397feae4dfe215ec6a6e14f927ce6"
+      "bytes": 6203,
+      "sha256": "7a7ed7121f948a07cddf4f217f156a6c8f62220df345ebe3fb6bb22263dee4c6"
     },
     {
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
@@ -221,8 +221,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 195010,
-      "sha256": "62a8b030f8d590e68682d6fb0d86195c077f8c30bef0610667742c0a7e924dec"
+      "bytes": 195218,
+      "sha256": "03a9740036c70b5c999fa220e2014daa2b53eb24e06fe74a9c65204d0ec4d67f"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",

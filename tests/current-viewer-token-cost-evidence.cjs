@@ -3,6 +3,7 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
@@ -12,6 +13,9 @@ const { createGameClientActionTransport } = require('../runtime/adapters/game_cl
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
+const CurrentViewerNativeLegalActionProvider =
+  __require('src/actions/current_viewer_native_legal_action_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -164,6 +168,39 @@ assertUnknownCost('Slash', -1, {}, 'negative JSON-number cost');
 assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
+
+// The runtime uses the skill book as the fixed-cost authority. The separate
+// 43-skill historical cohort is cited as an independent cross-check, so pin
+// that every named entry actually agrees rather than merely checking that the
+// evidence files exist.
+const canonicalSkillBookEvidence = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '../data/skill_book.json'), 'utf8'
+));
+const historicalSkillCostEvidence = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '../data/skill_cost_reference_2026-11-06.json'), 'utf8'
+));
+assert.equal(historicalSkillCostEvidence.schema, 'veyra.skill_cost_reference.v1');
+const historicalNamedCosts = Object.entries(historicalSkillCostEvidence.skills || {});
+assert.equal(historicalNamedCosts.length, 43,
+  'the pinned historical cross-check must retain its full 43-skill denominator');
+assert.equal(Object.keys(canonicalSkillBookEvidence.skills || {}).length, 43,
+  'the canonical skill book must retain the same 43 named skills');
+for (const [skillName, observation] of historicalNamedCosts) {
+  const canonicalCost = canonicalSkillBookEvidence.skills[skillName]?.cost;
+  assert.equal(observation.status, 'consistent_in_capture_cohort',
+    skillName + ': only capture-cohort-consistent entries may support this fixed-cost cross-check');
+  assert.ok(Number.isSafeInteger(observation.observations) && observation.observations > 0,
+    skillName + ': the historical cross-check must retain a nonzero observation count');
+  assert.equal(observation.costMultiplier, 1,
+    skillName + ': the supported fixed-cost cohort must not imply an unverified multiplier');
+  assert.ok(Number.isSafeInteger(canonicalCost) && canonicalCost >= 0,
+    skillName + ': the canonical skill-book cost must be a nonnegative safe integer');
+  for (const field of ['baseCost', 'effectiveCost', 'scaledCost']) {
+    assert.equal(observation[field], canonicalCost,
+      skillName + ': historical ' + field + ' must match the maintained canonical token cost');
+  }
+}
+assert.equal(canonicalSkillBookEvidence.skills.Fireball.cost, 6);
 
 // Direct exported R385 callers without a catalog-supplied R420 snapshot keep
 // the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
@@ -916,6 +953,125 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 // Response.json(), and that parser-produced response object is passed directly
 
 // into the same R244 adapter that invokes the R420 descriptor snapshot.
+// The fixed-cost gate cites the canonical skill book and tracked named-cost cohort. Proc and
+// refund lifecycle mechanics remain separate and are not claimed by this gate.
+{
+  let downstreamProviderCalls = 0;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: {
+      kits: { Mage: ['Fireball'] },
+      skills: { Fireball: { kind: 'atk', cost: 6, ult: false } }
+    },
+    availabilityProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before availability');
+    },
+    targetProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before target enumeration');
+    },
+    actionEnvelopeProvider() {
+      downstreamProviderCalls += 1;
+      throw new Error('unaffordable Fireball must be excluded before action-envelope resolution');
+    }
+  });
+  const legal = provider([
+    {
+      id: 'token-evidence-actor', side: 'ally', class: 'Mage',
+      alive: true, hp: 100, tokens: 0, tokensMax: 40, stunTurns: 0
+    },
+    {
+      id: 'token-evidence-target', side: 'enemy', class: 'Warrior',
+      alive: true, hp: 100, tokens: 40, tokensMax: 40, stunTurns: 0
+    }
+  ], 'token-evidence-actor', {});
+  assert.equal(Array.isArray(legal), true);
+  assert.equal(legal.length, 0,
+    'the unaffordable action must not enter the legal candidate set');
+  const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
+    row.skillName === 'Fireball');
+  assert.ok(disposition, 'the excluded action retains its explicit disposition');
+  assert.equal(disposition.status, 'excluded');
+  assert.equal(disposition.reasonCode, 'token_affordability_blocked');
+  assert.equal(disposition.evidence.tokenReadiness.requiredTokens, 6);
+  assert.equal(disposition.evidence.tokenReadiness.currentTokens, 0);
+  const evidence = disposition.evidence.tokenReadiness.evidence;
+  assert.deepEqual(evidence, [
+    'data/skill_book.json',
+    'data/skill_cost_reference_2026-11-06.json'
+  ]);
+  for (const relativePath of evidence) {
+    assert.equal(fs.existsSync(path.resolve(__dirname, '..', relativePath)), true,
+      relativePath + ' must exist in the tracked repository');
+  }
+  assert.equal(downstreamProviderCalls, 0,
+    'token affordability must be decided before availability and action-envelope callbacks');
+}
+
+// Exercise the same affordability boundary through the maintained R244
+// current-viewer factory. The R244 inventory capability is built from the same
+// response snapshot, while the Native catalog must still reject Fireball
+// before invoking the R385/R423/R447 callbacks.
+{
+  const payload = battlePayload('Fireball', 6);
+  payload.me.tokens = 0;
+  payload.teams.ally.players_by_num['1'].tokens = 0;
+  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Mage';
+  payload.teams.ally.players_by_num['1'].role = 'Mage';
+
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.ok(actor);
+  assert.equal(actor.class, 'Mage');
+  assert.equal(actor.tokens, 0);
+
+  // Use the public production composition exactly as the browser does:
+  // its catalog and R385/R423/R447 providers are owned, not test-injected.
+  const provider =
+    CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const context = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.equal(legal.length, 0,
+    'the actual R244 current-viewer provider must exclude the unaffordable Fireball');
+  const metadata = legal._nativeDecisionMetadata;
+  assert.equal(metadata.runtimeInventory.mode, 'decision_bound_runtime_inventory',
+    'the public current-viewer factory must not fall back to the canonical class kit');
+  assert.equal(metadata.runtimeInventory.evidence.complete, true);
+  assert.equal(metadata.runtimeInventory.evidence.actorId, bridge.actorId,
+    'the inventory evidence must bind the current Engine-local actor');
+  assert.deepEqual(metadata.runtimeInventory.evidence.skillNames, ['Fireball']);
+  assert.ok(metadata.runtimeInventory.evidence.source.includes(
+    'server-returned pvp_battle_state.php me.skills'),
+  'the decision must be bound to the same-response R244 current-viewer inventory');
+  assert.deepEqual(metadata.runtimeInventory.candidateSkillNames, ['Fireball']);
+  const disposition = metadata.skillDispositionReport.find(row => row.skillName === 'Fireball');
+  assert.ok(disposition);
+  assert.equal(disposition.reasonCode, 'token_affordability_blocked');
+  assert.equal(disposition.evidence.tokenReadiness.currentTokens, 0);
+  assert.equal(disposition.evidence.tokenReadiness.requiredTokens, 6);
+  assert.deepEqual(disposition.evidence.tokenReadiness.evidence, [
+    'data/skill_book.json',
+    'data/skill_cost_reference_2026-11-06.json'
+  ]);
+}
+
 (async () => {
   const livePayload = battlePayload('Slash', 5);
   livePayload.me.skills[0].advanced_effect_json = [{

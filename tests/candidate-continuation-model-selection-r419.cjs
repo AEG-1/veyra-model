@@ -103,7 +103,7 @@ const basePopulation = R419Population.validatePopulationDomain({
 });
 const continuationFeatureIdentitySha256 = sha256Hex(stable(registeredContinuationIdentity));
 const continuationPopulation = R419Population.validateCandidateContinuationPopulationContract({
-  schema: 'veyra.wpr.candidate_continuation_population.r419.v3',
+  schema: R419Population.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
   target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
   labelSource: 'r824_same_process_simulator_terminal_state_outcome',
   drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
@@ -117,14 +117,27 @@ const continuationPopulation = R419Population.validateCandidateContinuationPopul
   featureProviderIdentitySha256: continuationFeatureIdentitySha256,
   featureNames: registeredContinuationProvider.featureNames,
   utilityEvaluatorIdentity: {
-    id: 'r419-continuation-contract-utility',
-    version: '1.0.0',
-    configSha256: '3'.repeat(64)
+    id: 'r824-known-terminal-outcome-utility',
+    version: 'v1',
+    configSha256: R173Runner.hashJson(R173Runner.TERMINAL_UTILITY_SCALE),
+    sourceSha256: R173Runner.terminalUtilityEvaluatorSourceSha256
   },
   rolloutConfigurationSha256: '4'.repeat(64),
   branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
   minimumIndependentMatchClusters: 5
 });
+assert.equal(continuationPopulation.contract.utilityEvaluatorIdentity.sourceSha256,
+  R173Runner.terminalUtilityEvaluatorSourceSha256,
+  'R419 v4 must bind the exact maintained R173 terminal utility implementation');
+assert.throws(() => R419Population.validateCandidateContinuationPopulationContract({
+  ...continuationPopulation.contract,
+  utilityEvaluatorIdentity: {
+    id: continuationPopulation.contract.utilityEvaluatorIdentity.id,
+    version: continuationPopulation.contract.utilityEvaluatorIdentity.version,
+    configSha256: continuationPopulation.contract.utilityEvaluatorIdentity.configSha256
+  }
+}), error => error.code === 'WPR_CONTINUATION_CONTRACT_INVALID',
+'R419 v4 rejects the prior source-unbound three-field utility identity');
 const admittedContinuationContract = CandidateContinuationRows.validateCandidateContinuationTrainingContract({
   populationContract: continuationPopulation.contract,
   featureProvider: registeredContinuationProvider.provider,
@@ -495,7 +508,7 @@ const r824BasePopulation = R419Population.validatePopulationDomain({
   startingAliveCounts: { ally: 2, enemy: 3 }
 });
 const r824ReceiptPopulation = R419Population.validateCandidateContinuationPopulationContract({
-  schema: 'veyra.wpr.candidate_continuation_population.r419.v3',
+  schema: R419Population.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
   target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
   labelSource: 'r824_same_process_simulator_terminal_state_outcome',
   drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
@@ -515,6 +528,27 @@ const r824ReceiptPopulation = R419Population.validateCandidateContinuationPopula
 });
 assert.equal(r824ReceiptPopulation.contract.labelSource,
   'r824_same_process_simulator_terminal_state_outcome');
+assert.deepEqual(r824ReceiptPopulation.contract.utilityEvaluatorIdentity,
+  authenticSyntheticContinuationReceipt.utilityEvaluatorIdentity,
+  'R419 v4 binds the full source identity on the simulator-issued receipt');
+const mismatchedUtilityPopulation = R419Population.validateCandidateContinuationPopulationContract({
+  ...r824ReceiptPopulation.contract,
+  utilityEvaluatorIdentity: {
+    ...r824ReceiptPopulation.contract.utilityEvaluatorIdentity,
+    sourceSha256: '0'.repeat(64)
+  }
+});
+assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: authenticSyntheticContinuationReceipt,
+  expectedBindings: {},
+  receiptValidator: R824Ensemble.validateSimulatorCreatedContinuationReceipt,
+  populationContract: mismatchedUtilityPopulation.contract,
+  featureProvider: registeredContinuationProvider.provider,
+  featureProviderIdentity: registeredContinuationIdentity,
+  featureProviderIdentitySha256: continuationFeatureIdentitySha256,
+  featureNames: registeredContinuationProvider.featureNames
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'row intake rejects a valid-but-mismatched utility source digest');
 assert.throws(() => CandidateContinuationRows.createCandidateContinuationTrainingRow({
   receipt: authenticSyntheticContinuationReceipt,
   expectedBindings: {},
