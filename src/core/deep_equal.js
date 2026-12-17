@@ -352,7 +352,7 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
         const candidateSeen = new DEEP_EQUAL_WEAKMAP();
         DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_WEAKMAP_SET, candidateSeen, [left, right]);
         if (!isDeepStrictEqual(leftValues[leftIndex], rightValues[rightIndex], candidateSeen)) continue;
-        matched[rightIndex] = true;
+        deepEqualWriteArrayIndex(matched, rightIndex, true);
         found = true;
         break;
       }
