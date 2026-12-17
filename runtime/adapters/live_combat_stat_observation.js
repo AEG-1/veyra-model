@@ -122,23 +122,37 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
 });
 
 function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
-    const path = [...prefix, component];
+  // Object.entries() returns indexed tuples. Read them directly rather than
+  // destructuring/spreading arrays, which dispatches the page Array iterator.
+  return Object.entries(mapping).flatMap(entry => {
+    const component = entry[0];
+    const source = entry[1];
+    const path = new Array(prefix.length + 1);
+    for (let index = 0; index < prefix.length; index += 1) path[index] = prefix[index];
+    path[prefix.length] = component;
     return typeof source === 'string'
       ? [{ componentPath: path.join('.'), sourceField: source }]
       : flattenExchangeComponentFields(source, path);
   });
 }
 
+function combineIndexedRows(left, right) {
+  const combined = new Array(left.length + right.length);
+  for (let index = 0; index < left.length; index += 1) combined[index] = left[index];
+  for (let index = 0; index < right.length; index += 1) combined[left.length + index] = right[index];
+  for (let index = 0; index < combined.length; index += 1) Object.freeze(combined[index]);
+  return Object.freeze(combined);
+}
+
 const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
+  actor: combineIndexedRows(
+    flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
+  ),
+  target: combineIndexedRows(
+    flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
+  )
 });
 
 const EXCHANGE_FIELDS = Object.freeze({
