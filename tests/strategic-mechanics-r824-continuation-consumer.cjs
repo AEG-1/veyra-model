@@ -1293,6 +1293,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
+  const originalArrayIteratorPrototype = originalGetPrototypeOf([][Symbol.iterator]());
+  const originalMapIteratorPrototype = originalGetPrototypeOf(new Map().entries());
+  const originalSetIteratorPrototype = originalGetPrototypeOf(new Set().values());
+  const originalIteratorBasePrototype = originalGetPrototypeOf(originalArrayIteratorPrototype);
   const protectedSlots = [
     [Array.prototype, Symbol.iterator],
     [Array.prototype, 'push'],
@@ -1302,6 +1306,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [Array.prototype, 'includes'],
     [Array.prototype, 'some'],
     [Array.prototype, 'every'],
+    [originalArrayIteratorPrototype, 'next'],
+    [originalMapIteratorPrototype, 'next'],
+    [originalSetIteratorPrototype, 'next'],
+    [originalIteratorBasePrototype, Symbol.iterator],
     [Map.prototype, 'get'],
     [Map.prototype, 'set'],
     [Map.prototype, 'has'],
@@ -1357,7 +1365,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     };
     for (let index = 0; index < originals.length; index += 1) {
       const row = originals[index];
-      if (row.key === Symbol.iterator || row.key === 'push' || row.key === 'map'
+      if (row.key === Symbol.iterator || row.key === 'next' || row.key === 'push' || row.key === 'map'
           || row.key === 'filter' || row.key === 'find' || row.key === 'includes'
           || row.key === 'some' || row.key === 'every'
           || row.key === 'get' || row.key === 'set' || row.key === 'has'
@@ -1523,6 +1531,74 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   }
   assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
     'the first poison cycle must restore Array.prototype.length after deleting index zero');
+
+  // Iterator prototypes are distinct from Array.prototype and Map/Set
+  // prototypes. Poison each next method independently to prove the R824
+  // guard catches iterator-prototype mutation before a for-of/spread path can
+  // invoke the attacker-controlled next function.
+  let iteratorNextPrototypeCount = 0;
+  for (let index = 0; index < originals.length; index += 1) {
+    if (originals[index].key === 'next') iteratorNextPrototypeCount += 1;
+  }
+  assert.equal(iteratorNextPrototypeCount, 3,
+    'the test must cover Array, Map and Set iterator next prototypes');
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    if (row.key !== 'next') continue;
+    poisonCalls = 0;
+    contextProviderCalls = 0;
+    legalActionProviderCalls = 0;
+    policyFactoryCalls = 0;
+    let iteratorOwnKeysCalls = 0;
+    let iteratorPoisonInstalled = false;
+    let iteratorFailure = null;
+    const iteratorHostileContext = new Proxy(context, {
+      ownKeys(target) {
+        iteratorOwnKeysCalls += 1;
+        originalDefineProperty(row.target, row.key, {
+          configurable: true,
+          enumerable: row.descriptor?.enumerable ?? false,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('poisoned iterator next must not reach R824 evaluation');
+          }
+        });
+        iteratorPoisonInstalled = true;
+        return originalReflectOwnKeys(target);
+      }
+    });
+    try {
+      MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+        hypothesisSet,
+        actorId,
+        baselineLegalActions,
+        rolloutContextProvider() {
+          contextProviderCalls += 1;
+          return iteratorHostileContext;
+        }
+      });
+    } catch (error) {
+      iteratorFailure = error;
+    } finally {
+      restorePoison();
+    }
+    assert.equal(iteratorPoisonInstalled, true,
+      'the targeted iterator prototype ownKeys trap must install its next poison');
+    assert.equal(iteratorOwnKeysCalls, 1,
+      'the targeted iterator prototype ownKeys trap must execute exactly once');
+    assert.equal(iteratorFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+      'R824 must reject an iterator-prototype mutation at the descriptor boundary');
+    assert.equal(contextProviderCalls, 1);
+    assert.equal(poisonCalls, 0,
+      'a poisoned Array/Map/Set iterator next method must never execute');
+    assert.equal(legalActionProviderCalls, 0);
+    assert.equal(policyFactoryCalls, 0);
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact iterator next descriptor must be restored after its probe');
+    assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
+      'iterator-prototype probes must leave Array.prototype.length unchanged');
+  }
   // The Proxy may also make the descriptor operation itself throw after
   // poisoning globals. Its catch path must revalidate before inspecting or
   // constructing an exception through the page's modified constructors.
