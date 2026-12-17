@@ -154,9 +154,16 @@ function makeActorSkillInventory() {
 }
 
 function makeBelief(source, options = {}) {
-  const { includeSkillInventory = true, ...beliefOptions } = options;
-  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
-  const currentViewerBinding = makeR244CurrentViewerBinding(source, { includeSkillInventory });
+  const {
+    includeSkillInventory = true,
+    observationBatchOverride = null,
+    currentViewerBindingOverride = null,
+    ...beliefOptions
+  } = options;
+  const batch = observationBatchOverride
+    || extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const currentViewerBinding = currentViewerBindingOverride
+    || makeR244CurrentViewerBinding(source, { includeSkillInventory });
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -466,8 +473,9 @@ function makeBelief(source, options = {}) {
     'inconsistent_taunt_lifecycle_tuple');
   }
 
-  // Malformed clocks and accessor-backed source values fail closed at R246;
-  // the belief builder does not execute getters or recover Engine defaults.
+  // Malformed clocks and accessor-backed adapter rows fail closed at the
+  // belief boundary. The raw R246 adapter separately rejects source getters;
+  // this synthetic row tests the consumer without crossing that adapter gate.
   {
     const source = payload();
     Object.assign(source.teams.ally.players_by_num['1'], {
@@ -478,20 +486,28 @@ function makeBelief(source, options = {}) {
     Object.assign(source.teams.enemy.players_by_num['1'], {
       chaosMarks: 1, stunTurns: 1.5,
       burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
-      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false
-    });
-    let getterCalls = 0;
-    Object.defineProperty(source.teams.enemy.players_by_num['1'], 'tauntSource', {
-      configurable: true,
-      enumerable: true,
-      get() { getterCalls += 1; return 'Taunt'; }
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
     });
     Object.assign(source.teams.enemy.players_by_num['2'], {
       chaosMarks: 2, stunTurns: 0,
       burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
       tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
     });
-    const belief = makeBelief(source);
+    const batch = structuredClone(
+      extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 })
+    );
+    const rosterRow = batch.rosterState.find(row => row.unitKey === 'enemy-key-1');
+    const tauntRow = rosterRow.mechanicStateObservations.find(row => row.field === 'tauntSource');
+    let getterCalls = 0;
+    Object.defineProperty(tauntRow, 'value', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 'Taunt'; }
+    });
+    tauntRow.knownness = 'accessor';
+    tauntRow.sourceFieldState = 'accessor';
+    tauntRow.evidenceClass = 'unknown';
+    const belief = makeBelief(source, { observationBatchOverride: batch });
     const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
     const byField = new Map(enemy.mechanicStateObservations.map(row => [row.field, row]));
     assert.equal(getterCalls, 0);
@@ -503,6 +519,20 @@ function makeBelief(source, options = {}) {
     assert.equal(enemy.engineRosterProjection.nativeCombatant.observedValues.tauntSource, undefined);
     assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('stunTurns'));
     assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('tauntSource'));
+  }
+
+  // R246 itself rejects a raw roster accessor without invoking its getter.
+  {
+    const source = payload();
+    let getterCalls = 0;
+    Object.defineProperty(source.teams.enemy.players_by_num['1'], 'tauntSource', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 'Taunt'; }
+    });
+    assert.throws(() => extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 }),
+      /must be a data property/);
+    assert.equal(getterCalls, 0);
   }
 
   const directStatSource = payload();
