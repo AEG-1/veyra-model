@@ -10,17 +10,45 @@ const { projectVeyraDecisionObservation } = __require("src/strategy/strategic_ob
 
 const MAX_PUBLIC_HISTORY_INPUT_EVENTS = 2048;
 const MAX_PUBLIC_HISTORY_WINDOW_EVENTS = 128;
-const PUBLIC_HISTORY_EVENT_TYPES = new Set([
+
+// The strategic value module can be imported lazily by the browser host after
+// page scripts have replaced Array.prototype[Symbol.iterator]. Populate the
+// module-scope lookup collections by indexed reads rather than Set/Map
+// iterable constructors so first import stays inside that same-realm boundary.
+const PUBLIC_VALUE_SET_CONSTRUCTOR = Set;
+const PUBLIC_VALUE_SET_ADD = Set.prototype.add;
+const PUBLIC_VALUE_MAP_CONSTRUCTOR = Map;
+const PUBLIC_VALUE_MAP_SET = Map.prototype.set;
+const PUBLIC_VALUE_REFLECT_APPLY = Reflect.apply;
+
+function createPublicValueSet(values) {
+  const result = new PUBLIC_VALUE_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    PUBLIC_VALUE_REFLECT_APPLY(PUBLIC_VALUE_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
+function createPublicValueMap(entries) {
+  const result = new PUBLIC_VALUE_MAP_CONSTRUCTOR();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    PUBLIC_VALUE_REFLECT_APPLY(PUBLIC_VALUE_MAP_SET, result, [entry[0], entry[1]]);
+  }
+  return result;
+}
+
+const PUBLIC_HISTORY_EVENT_TYPES = createPublicValueSet([
   'attack', 'heal', 'status', 'passive', 'advanced_resource', 'advanced_effect',
   'support', 'revive', 'splash', 'equipment_passive', 'info', 'shield', 'turn', 'other'
 ]);
-const PUBLIC_HISTORY_RESULT_TYPES = new Set([
+const PUBLIC_HISTORY_RESULT_TYPES = createPublicValueSet([
   'hit', 'critical', 'crit', 'miss', 'evade', 'evaded', 'blocked', 'killed',
   'healed', 'applied', 'refreshed', 'expired', 'resisted', 'skipped',
   'revived', 'redirected', 'reflected', 'other'
 ]);
 
-const PUBLIC_PHASE_ALIASES = new Map([
+const PUBLIC_PHASE_ALIASES = createPublicValueMap([
   ['action', 'action'], ['before-action', 'before_action'], ['root-before-action', 'root_before_action'],
   ['post-action', 'post_action'], ['scheduled-decision', 'scheduled_decision'],
   ['scheduled-leaf', 'scheduled_leaf'], ['search-continuation', 'search_continuation'],
