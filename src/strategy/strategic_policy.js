@@ -97,7 +97,12 @@ function readMaterialOwnNumber(unit, field, {
   if (!valid) {
     if (required) {
       const reason = observed.state === 'value'
-        ? (observed.value === null ? 'null' : observed.value === undefined ? 'undefined' : 'invalid_numeric_value')
+        ? (observed.value === null ? 'null'
+          : observed.value === undefined ? 'undefined'
+            : positive && typeof observed.value === 'number' && observed.value <= 0
+              ? 'must_be_positive'
+              : safeInteger && typeof observed.value === 'number' && !Number.isSafeInteger(observed.value)
+                ? 'invalid_safe_integer' : 'invalid_numeric_value')
         : materialFieldReason(observed);
       failMaterialInput(field, reason, code);
     }
@@ -244,6 +249,7 @@ function summarizeEffectRows(effectRows, {
 } = {}) {
   if (!effectRows) return null;
   let debuffCount = 0;
+  let debuffCountKnown = true;
   let timedModifierCount = 0;
   let timedModifierCountKnown = true;
   for (let index = 0; index < effectRows.length; index += 1) {
@@ -254,12 +260,16 @@ function summarizeEffectRows(effectRows, {
     }
     const debuff = inspectMaterialOwnField(effect, 'debuff');
     const kind = inspectMaterialOwnField(effect, 'kind');
-    if (requiredForDebuffs && (debuff.state === 'accessor' || debuff.state === 'reflection_failure'
-        || kind.state === 'accessor' || kind.state === 'reflection_failure')) {
-      failMaterialInput('effects[' + index + '].debuff/kind', 'accessor_or_reflection_failure', code);
+    if (debuff.state === 'accessor' || debuff.state === 'reflection_failure'
+        || kind.state === 'accessor' || kind.state === 'reflection_failure') {
+      if (requiredForDebuffs) {
+        failMaterialInput('effects[' + index + '].debuff/kind', 'accessor_or_reflection_failure', code);
+      }
+      debuffCountKnown = false;
+    } else if ((debuff.state === 'value' && debuff.value === true)
+        || (kind.state === 'value' && kind.value === 'debuff')) {
+      debuffCount += 1;
     }
-    if ((debuff.state === 'value' && debuff.value === true)
-        || (kind.state === 'value' && kind.value === 'debuff')) debuffCount += 1;
 
     const turns = inspectMaterialOwnField(effect, 'turns');
     if (turns.state === 'accessor' || turns.state === 'reflection_failure') {
@@ -273,7 +283,7 @@ function summarizeEffectRows(effectRows, {
     }
   }
   return {
-    debuffCount,
+    debuffCount: debuffCountKnown ? debuffCount : null,
     timedModifierCount: timedModifierCountKnown ? timedModifierCount : null
   };
 }
@@ -307,8 +317,8 @@ function readMaterialDebuffCount(unit, weights, effectsSummary, explicit) {
       return null;
     }
   }
-  if (!effectsSummary) {
-    if (required) failMaterialInput('effects', 'missing_or_invalid_array',
+  if (!effectsSummary || effectsSummary.debuffCount == null) {
+    if (required) failMaterialInput('effects', 'missing_or_invalid_debuff_rows',
       'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
     return null;
   }

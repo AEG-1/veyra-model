@@ -489,6 +489,30 @@ function materialScore(units, weights = {}) {
   assert.equal(dotScore.units[0].status.dotDamagePotential, 7);
   assert.equal(frostfireGetterCalls, 0,
     'Frostfire damage is summed from validated own remainingDamage descriptors only');
+
+  let optionalDebuffGetterCalls = 0;
+  const unweightedUnknownEffect = new Proxy({ turns: 1 }, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'debuff') throw new Error('optional debuff descriptor is unavailable');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    },
+    get(target, field, receiver) {
+      if (field === 'debuff') {
+        optionalDebuffGetterCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const unweightedUnknownDebuffs = materialScore([
+    materialUnit('material-ally', 'ally', {
+      debuffs: [{}], effects: [unweightedUnknownEffect]
+    }),
+    materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ]);
+  assert.equal(unweightedUnknownDebuffs.units[0].status.debuffCount, null,
+    'an inaccessible unweighted effect flag keeps the aggregate debuff count unknown, not zero');
+  assert.equal(optionalDebuffGetterCalls, 0);
 }
 
 const healActor = {
