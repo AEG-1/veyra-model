@@ -1697,6 +1697,267 @@ function snapshotNativeActionData(action) {
   return snapshot;
 }
 
+
+/**
+ * Snapshot the Native roster in two phases. First trigger and retain every
+ * combatant ownKeys result; only after all caller-owned row traps have run do
+ * we read per-row descriptors. This prevents a later row from installing an
+ * accessor on an earlier row between that row's key scan and descriptor read.
+ * The descriptor values are copied into private records and are the only
+ * values subsequently passed to the Engine.
+ */
+function snapshotNativeCombatantRoster(roster) {
+  let isArray;
+  try {
+    isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(roster);
+  } catch (error) {
+    nativeMechanicStateFailure('roster', 'reflection_failure');
+  }
+  if (!isArray) nativeMechanicStateFailure('roster', 'not_array');
+
+  let lengthDescriptor;
+  let rootKeys;
+  try {
+    lengthDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
+    rootKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(roster);
+  } catch (error) {
+    nativeMechanicStateFailure('roster', 'reflection_failure');
+  }
+  if (!lengthDescriptor || !nativeSnapshotHasOwn(lengthDescriptor, 'value')
+      || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH) {
+    nativeMechanicStateFailure('roster', 'invalid_length');
+  }
+  const rosterLength = lengthDescriptor.value;
+  if (rootKeys.length > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH + 1) {
+    nativeMechanicStateFailure('roster', 'too_many_members');
+  }
+
+  const rowInfos = new Array(rosterLength);
+  for (let keyIndex = 0; keyIndex < rootKeys.length; keyIndex += 1) {
+    const key = rootKeys[keyIndex];
+    if (key === 'length') continue;
+    let descriptor;
+    try {
+      descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, key);
+    } catch (error) {
+      nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+    if (!descriptor) nativeMechanicStateFailure('roster', 'descriptor_missing');
+    if (typeof key !== 'string') {
+      if (descriptor.enumerable) nativeMechanicStateFailure('roster', 'invalid_member');
+      continue;
+    }
+    const index = nativeSnapshotIsArrayIndex(key) ? NATIVE_SNAPSHOT_NUMBER(key) : -1;
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(index) || index < 0 || index >= rosterLength) {
+      if (descriptor.enumerable) nativeMechanicStateFailure('roster', 'invalid_member');
+      continue;
+    }
+    if (!nativeSnapshotHasOwn(descriptor, 'value')) {
+      nativeMechanicStateFailure('roster[' + index + ']', 'accessor');
+    }
+    rowInfos[index] = { unit: descriptor.value, ownKeys: null, prototype: null, descriptors: null };
+  }
+
+  // Run every row's ownKeys trap before collecting any row descriptor. A
+  // later row cannot retroactively turn an already-captured ledger value into
+  // a getter that the clone will evaluate.
+  for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
+    const info = rowInfos[unitIndex];
+    if (!info) continue;
+    const unit = info.unit;
+    if (!unit || typeof unit !== 'object') {
+      nativeMechanicStateFailure('roster', 'unit_not_record');
+    }
+    let unitIsArray;
+    let ownKeys;
+    try {
+      unitIsArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit);
+      if (!unitIsArray) ownKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(unit);
+    } catch (error) {
+      nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+    if (unitIsArray) nativeMechanicStateFailure('roster', 'unit_not_record');
+    if (ownKeys.length > NATIVE_COMBATANT_MAX_KEYS) {
+      nativeMechanicStateFailure('roster', 'too_many_members');
+    }
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
+      if (typeof key === 'string' && key.length > 128) {
+        nativeMechanicStateFailure('roster', 'invalid_member');
+      }
+    }
+    info.ownKeys = ownKeys;
+  }
+
+  // Capture row prototypes only after all ownKeys traps have completed.
+  for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
+    const info = rowInfos[unitIndex];
+    if (!info) continue;
+    let prototype;
+    try {
+      prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(info.unit);
+    } catch (error) {
+      nativeMechanicStateFailure('roster', 'prototype_reflection_failure');
+    }
+    if (prototype !== null) {
+      let parent;
+      try {
+        parent = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(prototype);
+      } catch (error) {
+        nativeMechanicStateFailure('roster', 'prototype_reflection_failure');
+      }
+      if (parent !== null) nativeActionInputFailure('roster[' + unitIndex + ']', 'unsupported_record_type');
+    }
+    info.prototype = prototype;
+  }
+
+  // Collect every top-level descriptor for every row before recursively
+  // copying any nested values. Later descriptor traps may mutate source rows,
+  // but cannot change the descriptor.value already retained here.
+  for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
+    const info = rowInfos[unitIndex];
+    if (!info) continue;
+    const descriptors = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+    for (let keyIndex = 0; keyIndex < info.ownKeys.length; keyIndex += 1) {
+      const key = info.ownKeys[keyIndex];
+      let descriptor;
+      try {
+        descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(info.unit, key);
+      } catch (error) {
+        nativeActionInputFailure('roster[' + unitIndex + ']', 'descriptor_reflection_failed', error);
+      }
+      if (!descriptor) nativeActionInputFailure('roster[' + unitIndex + ']', 'descriptor_missing');
+      if (typeof key !== 'string') {
+        if (descriptor.enumerable) nativeActionInputFailure('roster[' + unitIndex + ']', 'symbol_member');
+        continue;
+      }
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(descriptors, key, {
+        value: descriptor,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+    info.descriptors = descriptors;
+  }
+
+  function hasInheritedField(prototype, field) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) {
+        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
+          nativeLedgerStateFailure(field, 'prototype_chain_invalid');
+        }
+        nativeMechanicStateFailure(field, 'prototype_chain_invalid');
+      }
+      let inherited;
+      try {
+        inherited = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, field);
+      } catch (error) {
+        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
+          nativeLedgerStateFailure(field, 'prototype_descriptor_failure', error);
+        }
+        nativeMechanicStateFailure(field, 'prototype_descriptor_failure');
+      }
+      if (inherited) return true;
+      try {
+        current = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(current);
+      } catch (error) {
+        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
+          nativeLedgerStateFailure(field, 'prototype_reflection_failure', error);
+        }
+        nativeMechanicStateFailure(field, 'prototype_reflection_failure');
+      }
+    }
+    return false;
+  }
+
+  function isLedgerField(field) {
+    for (let index = 0; index < NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.length; index += 1) {
+      if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS[index] === field) return true;
+    }
+    return false;
+  }
+  function isMechanicField(field) {
+    for (let index = 0; index < NATIVE_COMBATANT_MECHANIC_FIELDS.length; index += 1) {
+      if (NATIVE_COMBATANT_MECHANIC_FIELDS[index] === field) return true;
+    }
+    return false;
+  }
+
+  const sourceRows = new Array(rosterLength);
+  for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
+    const info = rowInfos[unitIndex];
+    if (!info) continue;
+    const sourceRow = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+    const descriptors = info.descriptors;
+    for (let keyIndex = 0; keyIndex < info.ownKeys.length; keyIndex += 1) {
+      const key = info.ownKeys[keyIndex];
+      if (typeof key !== 'string') continue;
+      const descriptor = descriptors[key];
+      if (!descriptor) nativeActionInputFailure('roster[' + unitIndex + '].' + key, 'descriptor_missing');
+      const ledgerField = isLedgerField(key);
+      const mechanicField = isMechanicField(key);
+      if (!descriptor.enumerable) {
+        if (ledgerField) nativeLedgerStateFailure(key, 'non_enumerable');
+        if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
+        continue;
+      }
+      if (!nativeSnapshotHasOwn(descriptor, 'value')) {
+        if (ledgerField) nativeLedgerStateFailure(key, 'accessor');
+        if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
+        nativeActionInputFailure('roster[' + unitIndex + '].' + key, 'accessor');
+      }
+      const value = descriptor.value;
+      if (ledgerField && value !== null
+          && (typeof value === 'object' || typeof value === 'function' || typeof value === 'symbol')) {
+        nativeLedgerStateFailure(key, 'non_scalar_value');
+      }
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(sourceRow, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+
+    // Structured clone used to drop inherited token/resource and mechanic
+    // aliases silently. Preserve the existing fail-closed own-data contract.
+    for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS[fieldIndex];
+      if (!nativeSnapshotHasOwn(sourceRow, field) && hasInheritedField(info.prototype, field)) {
+        nativeLedgerStateFailure(field, 'inherited');
+      }
+    }
+    for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_MECHANIC_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_COMBATANT_MECHANIC_FIELDS[fieldIndex];
+      if (!nativeSnapshotHasOwn(sourceRow, field) && hasInheritedField(info.prototype, field)) {
+        nativeMechanicStateFailure(field, 'inherited');
+      }
+    }
+    sourceRows[unitIndex] = sourceRow;
+  }
+
+  const snapshotState = {
+    active: new NATIVE_SNAPSHOT_WEAKSET(),
+    nodes: 1,
+    stringUnits: 0
+  };
+  const detachedRoster = new Array(rosterLength);
+  for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
+    if (!sourceRows[unitIndex]) continue;
+    detachedRoster[unitIndex] = snapshotNativeActionValue(
+      sourceRows[unitIndex], 'roster[' + unitIndex + ']', snapshotState, 1
+    );
+  }
+
+  const mechanicStateUncertainty = validateNativeMechanicState(detachedRoster);
+  validateNativeLedgerState(detachedRoster);
+  return { detachedRoster, mechanicStateUncertainty };
+}
+
 /**
  * Create a native V4 action transition callback for chooseStrategicMoveStochastic.
  *
@@ -1728,12 +1989,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
     action = actionSnapshot;
-    const mechanicStateUncertainty = validateNativeMechanicState(rosterInput);
-    validateNativeLedgerState(rosterInput);
-    // The full combatant graph must be detached through own descriptors too.
-    // A second structuredClone of caller-owned rows would invoke [[Get]] on
-    // token/resource aliases before their own-data contract can be enforced.
-    const detachedRoster = snapshotNativeActionValue(rosterInput, 'roster');
+    const { detachedRoster, mechanicStateUncertainty } = snapshotNativeCombatantRoster(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
     // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
