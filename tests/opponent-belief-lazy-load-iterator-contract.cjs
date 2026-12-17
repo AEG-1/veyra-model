@@ -108,18 +108,18 @@ function makeProjectionInputs() {
     key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage',
-    chaos_marks: 0, stun_turns: 0, burn_turns: 0,
-    burn_damage_penalty_active: false, burn_action_pending: false,
-    taunt_turns_remaining: 0, taunt_skip_next_owner_end: false, taunt_source: null,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null,
     effects: []
   };
   const enemy = {
     key: 'enemy-key-1', alive: true, hp: 80, hp_max: 100, shield: 10,
     tokens: 3, tokens_max: 40, role: 'Mage', advanced_resource: 12,
     advanced_resource_max: 100, advanced_resource_name: 'Mana',
-    chaos_marks: 2, stun_turns: 1, burn_turns: 0,
-    burn_damage_penalty_active: false, burn_action_pending: false,
-    taunt_turns_remaining: 1, taunt_skip_next_owner_end: true, taunt_source: 'Taunt',
+    chaosMarks: 2, stunTurns: 1, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt',
     effects: []
   };
   const payload = {
