@@ -179,6 +179,52 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   );
 }
 
+// Blessed Recovery consumes the same pair transaction when its named
+// outcome cleanses Poison. A failed pair write cannot partially clear the
+// recipient or report a successful cleanse.
+{
+  const owner = api.effects.makeCombatant({
+    id: 'poison-cleanse-pair-owner', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const recipient = makeTarget('poison-cleanse-pair-recipient', {
+    side: 'ally', poisonTurns: 2, poisoned: true
+  });
+  const before = descriptorPair(recipient);
+  const proxy = new Proxy(recipient, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  capturePoisonFailure(
+    () => api.effects.applyBlessedRecoveryCleanseOutcome(owner, proxy, 'Poison'),
+    'poisoned', 'write_failure'
+  );
+  assertPair(recipient, before,
+    'a failed Blessed Recovery cleanse restores the complete Poison pair');
+}
+
+// A legacy boolean-only Poison observation has no known duration. Successful
+// cleanse must clear only that explicit flag and preserve duration unknownness.
+{
+  const owner = api.effects.makeCombatant({
+    id: 'poison-cleanse-legacy-owner', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const recipient = api.effects.makeCombatant({
+    id: 'poison-cleanse-legacy-recipient', side: 'ally',
+    maxHP: 1000, hp: 1000, poisoned: true
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns'), false);
+  const result = api.effects.applyBlessedRecoveryCleanseOutcome(owner, recipient, 'Poison');
+  assert.equal(recipient.poisoned, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns'), false,
+    'a legacy status cleanse must not invent a Poison duration counter');
+  assert.deepEqual(result.removed, { turns: null, durationKnown: false });
+  assert.deepEqual(result.stateAfter, {
+    poisoned: false, poisonTurns: null, durationKnown: false
+  });
+}
+
 // Poison's target preflight reads slotVacant through its own data descriptor;
 // it must reject accessors without invoking a getter and must reject a vacant
 // initiative slot before the Poison state is touched.
