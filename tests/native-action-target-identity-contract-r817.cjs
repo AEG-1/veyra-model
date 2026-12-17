@@ -1754,7 +1754,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     safeInteger: nativeGetOwn(Number, 'isSafeInteger'),
     string: nativeGetOwn(globalThis, 'String'),
     ownKeys: nativeGetOwn(Reflect, 'ownKeys'),
-    getPrototype: nativeGetOwn(Object, 'getPrototypeOf')
+    getPrototype: nativeGetOwn(Object, 'getPrototypeOf'),
+    structuredClone: nativeGetOwn(globalThis, 'structuredClone')
   };
   let hostileCalls = 0;
   let poisoned = false;
@@ -1811,6 +1812,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       ...globalDescriptors.string,
       value: hostile('String')
     });
+    nativeDefine(globalThis, 'structuredClone', {
+      ...globalDescriptors.structuredClone,
+      value: hostile('structuredClone')
+    });
   }
   const proxiedActor = new Proxy(fixture.roster[0], {
     getOwnPropertyDescriptor(target, field) {
@@ -1841,12 +1846,13 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     nativeDefine(Object.prototype, 'hasOwnProperty', globalDescriptors.hasOwn);
     nativeDefine(Number, 'isSafeInteger', globalDescriptors.safeInteger);
     nativeDefine(globalThis, 'String', globalDescriptors.string);
+    nativeDefine(globalThis, 'structuredClone', globalDescriptors.structuredClone);
   }
   assert.equal(failure?.code, 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
     'detached Revive snapshot must reach the pre-provider Stun gate; got '
       + (failure ? failure.name + ': ' + failure.message + ' [code=' + failure.code + ']' : 'no error'));
   assert.equal(hostileCalls, 0,
-    'captured indexed snapshot operations must not call the poisoned page intrinsics');
+    'captured snapshot, reflection and clone operations must not call poisoned page intrinsics');
   assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
     'owner-start Stun rejection must still happen before providers after snapshotting');
   assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), globalDescriptors.iterator);
