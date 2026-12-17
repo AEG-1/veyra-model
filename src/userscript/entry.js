@@ -91,11 +91,24 @@
   const objectGetOwnPropertyDescriptorImpl = objectCtor
     ? captureObjectMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
 
+  // Inspect native descriptor records through the captured API rather than
+  // consulting Object.prototype, which page scripts can replace at any time.
+  function hasOwnDescriptorField(target, field) {
+    if (!objectGetOwnPropertyDescriptorImpl || target === null
+        || (typeof target !== 'object' && typeof target !== 'function')) return false;
+    try {
+      return objectGetOwnPropertyDescriptorImpl(target, field) !== undefined;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function removeInstallMarkers(installed) {
     for (const key of INSTALL_MARKER_KEYS) {
       try {
-        const descriptor = Object.getOwnPropertyDescriptor(root, key);
-        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        const descriptor = objectGetOwnPropertyDescriptorImpl
+          ? objectGetOwnPropertyDescriptorImpl(root, key) : null;
+        if (descriptor && hasOwnDescriptorField(descriptor, 'value')
             && descriptor.value === installed) {
           delete root[key];
         }
@@ -515,7 +528,7 @@
         continue;
       }
       if (!current
-          || !Object.prototype.hasOwnProperty.call(current, 'value')
+          || !hasOwnDescriptorField(current, 'value')
           || current.value !== hook.wrapper) {
         // Page code replaced the wrapper; do not overwrite its later change.
         continue;
@@ -544,7 +557,7 @@
       for (const name of ['pushState', 'replaceState']) {
         const descriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
         if (!descriptor
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || !hasOwnDescriptorField(descriptor, 'value')
             || typeof descriptor.value !== 'function'
             || descriptor.writable !== true
             || descriptor.configurable !== true) {
@@ -584,7 +597,7 @@
         });
         const installedDescriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
         if (!installedDescriptor
-            || !Object.prototype.hasOwnProperty.call(installedDescriptor, 'value')
+            || !hasOwnDescriptorField(installedDescriptor, 'value')
             || installedDescriptor.value !== wrapper) {
           throw new Error('History mutation wrapper installation did not persist');
         }
