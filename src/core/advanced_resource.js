@@ -97,7 +97,7 @@ function previewInquisitorZealOwnerTurnGain(unit) {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires explicit current resource and maximum fields',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceFields, maxFields });
   }
-  if (!Number.isInteger(state.value) || state.max !== 100 || ![25, 75].includes(state.value)) {
+  if (!Number.isInteger(state.value) || state.max !== 100 || (state.value !== 25 && state.value !== 75)) {
     throw resourceOwnerTurnError('Captured Inquisitor Zeal owner-turn gain requires a captured pre-gain value of 25 or 75 with max 100',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resource: state.value, max: state.max, supportedBeforeValues: [25, 75] });
   }
