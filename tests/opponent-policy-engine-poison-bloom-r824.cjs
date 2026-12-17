@@ -114,6 +114,33 @@ function expectPoisonReflectionFailure(target, field) {
 
 {
   const target = makeCombatant({
+    id: 'poison-set-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'poisonTurns') throw new Error('opaque Poison set trap detail');
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'Poison write traps must fail closed');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisonTurns');
+  assert.equal(error.reason, 'write_failure');
+  assert.equal(error.message, 'Poison poisonTurns write failed');
+  assert.equal(error.message.includes('opaque Poison set trap detail'), false);
+  assert.equal(target.poisonTurns, 0, 'a failed Poison write cannot advance the original duration');
+}
+
+{
+  const target = makeCombatant({
     id: 'poison-descriptor-proxy', side: 'enemy', className: 'Paladin',
     position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
   });
