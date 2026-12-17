@@ -581,7 +581,9 @@ const rootFixtureResolver = {
   populationScenariosByCellAndSeedId
 };
 const fixtureRootSource = {
-  ...rootSource,
+  // Copy the original frozen exports before overriding non-configurable
+  // generator properties; the require-cache Proxy remains the global trap.
+  ...rootSourceModule,
   generateSourceRoot(seedId) {
     const sourceRoot = sourceRootsBySeedId.get(seedId);
     if (!sourceRoot) throw new Error('fixed source-root fixture missing for ' + seedId);
