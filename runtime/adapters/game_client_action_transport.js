@@ -26,6 +26,11 @@ const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls.js");
+ 
+// Capture validation primitives before caller-provided Native providers run.
+// The conditional own-action boundary must remain reliable after Proxy traps.
+const ACTION_TRANSPORT_ARRAY_IS_ARRAY = Array.isArray;
+const ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 
 const DEFAULT_ENDPOINTS = Object.freeze({
   state: 'pvp_battle_state.php',
@@ -1651,8 +1656,9 @@ function hasExplicitNativeEmptyWorldDispositions({
     ? (typeof selectedAction.skill === 'string'
       ? selectedAction.skill : selectedAction.skill?.name)
     : null;
-  if (!candidateRow || !Array.isArray(worlds) || worlds.length !== worldCount
-      || !Array.isArray(absentIndexes) || absentIndexes.length === 0
+  if (!candidateRow || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(worldCount) || worldCount < 1
+      || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(worlds) || worlds.length !== worldCount
+      || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(absentIndexes) || absentIndexes.length === 0
       || typeof actorId !== 'string' || !actorId
       || typeof skillName !== 'string' || !skillName
       || !decisionBinding
@@ -1662,17 +1668,19 @@ function hasExplicitNativeEmptyWorldDispositions({
       || !/^[a-f0-9]{64}$/i.test(decisionBinding.providerConfigSha256)) {
     return false;
   }
-  const seen = new Set();
   for (let index = 0; index < absentIndexes.length; index += 1) {
     const worldIndex = absentIndexes[index];
-    if (!Number.isSafeInteger(worldIndex) || worldIndex < 0
-        || worldIndex >= worldCount || seen.has(worldIndex)) return false;
-    seen.add(worldIndex);
+    if (!ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(worldIndex)
+        || worldIndex < 0 || worldIndex >= worldCount) return false;
+    for (let previous = 0; previous < index; previous += 1) {
+      if (absentIndexes[previous] === worldIndex) return false;
+    }
     const world = worlds[worldIndex];
     const emptySet = world?.nativeEmptySetDisposition;
     if (world?.worldIndex !== worldIndex
         || world.status !== 'not_available'
-        || !Array.isArray(world.unresolvedInputs) || world.unresolvedInputs.length !== 0
+        || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(world.unresolvedInputs)
+        || world.unresolvedInputs.length !== 0
         || world.candidateDisposition?.status !== 'not_available'
         || world.candidateDisposition?.providerDispositionStatus
           !== 'current_viewer_provider_excluded_or_unavailable'
@@ -1680,15 +1688,23 @@ function hasExplicitNativeEmptyWorldDispositions({
         || emptySet.actorId !== actorId
         || emptySet.providerId !== decisionBinding.providerId
         || emptySet.providerConfigSha256 !== decisionBinding.providerConfigSha256
-        || !Array.isArray(emptySet.excludedSkillNames)
-        || !emptySet.excludedSkillNames.includes(skillName)
-        || !Number.isSafeInteger(emptySet.runtimeSkillCount)
+        || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(emptySet.excludedSkillNames)
+        || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(emptySet.runtimeSkillCount)
+        || emptySet.runtimeSkillCount < 1
         || emptySet.excludedSkillNames.length !== emptySet.runtimeSkillCount
         || emptySet.unresolvedSkillCount !== 0) {
       return false;
     }
+    let selectedSkillExcluded = false;
+    for (let skillIndex = 0; skillIndex < emptySet.excludedSkillNames.length; skillIndex += 1) {
+      if (emptySet.excludedSkillNames[skillIndex] === skillName) {
+        selectedSkillExcluded = true;
+        break;
+      }
+    }
+    if (!selectedSkillExcluded) return false;
   }
-  return seen.size === absentIndexes.length;
+  return true;
 }
 
 async function runGameClientEngineTurn({
