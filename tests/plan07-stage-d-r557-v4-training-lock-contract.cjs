@@ -138,7 +138,20 @@ for (const file of [
   'tests/native-turn-counter-own-data-contract.cjs',
   'tests/advanced-resource-alias-consistency.cjs',
   'scripts/audit_model_selection_readiness.js',
-  'tests/plan07-model-selection-readiness-r494.cjs'
+  'tests/plan07-model-selection-readiness-r494.cjs',
+  'src/actions/aegis_recipient_sets_shared.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/core/native_transition.js',
+  'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
+  'tests/game-client-state-roster-own-data-contract.cjs',
+  'tests/witch-hunt-live-source-noninference-contract.cjs',
+  'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
+  'tests/feature-boundary-canaries-r513.cjs',
+  'tests/cost-resource-formula-support.cjs',
+  'tests/healing-revive-formula-support.cjs',
+  'tests/strategic-observable-hypothesis-scenario-r267.cjs',
+  'tests/timed-modifier-safe-integer-consumption.cjs',
+  'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
