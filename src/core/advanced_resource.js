@@ -23,6 +23,25 @@ function resourceTransitionHasOwn(value, key) {
   return RESOURCE_TRANSITION_REFLECT_APPLY(RESOURCE_TRANSITION_HAS_OWN_PROPERTY, value, [key]);
 }
 
+function resourceArrayWriteIndex(array, index, value) {
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(array, String(index), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return value;
+}
+
+function resourceArrayAppend(array, value) {
+  resourceArrayWriteIndex(array, array.length, value);
+  return array;
+}
+
+function resourceArrayIncludes(values, expected) {
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === expected) return true;
+  }
+  return false;
+}
+
 
 function resourceOwnerTurnError(message, code, details = {}) {
   const error = new Error(message);
@@ -44,10 +63,17 @@ function previewInquisitorZealOwnerTurnGain(unit) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw resourceOwnerTurnError('unit must be a combatant object', 'RESOURCE_OWNER_TURN_INPUT_INVALID');
   }
-  const names = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS)
-    .filter(entry => entry.present && entry.value != null)
-    .map(entry => entry.value);
-  if (!names.length || names.some(name => name !== 'Zeal')) {
+  const names = [];
+  const nameEntries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS);
+  for (let index = 0; index < nameEntries.length; index += 1) {
+    const entry = nameEntries[index];
+    if (entry.present && entry.value != null) resourceArrayAppend(names, entry.value);
+  }
+  let allNamesAreZeal = names.length > 0;
+  for (let index = 0; index < names.length; index += 1) {
+    if (names[index] !== 'Zeal') allNamesAreZeal = false;
+  }
+  if (!allNamesAreZeal) {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires an explicit Zeal resource name',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: names });
   }
@@ -59,8 +85,14 @@ function previewInquisitorZealOwnerTurnGain(unit) {
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { causeCode: error.code || null, cause: error.message });
   }
   const resourceAliasKeys = state[RESOURCE_ALIAS_KEYS];
-  const resourceFields = resourceAliasKeys.resource.map(entry => entry.key);
-  const maxFields = resourceAliasKeys.max.map(entry => entry.key);
+  const resourceFields = [];
+  const maxFields = [];
+  for (let index = 0; index < resourceAliasKeys.resource.length; index += 1) {
+    resourceArrayAppend(resourceFields, resourceAliasKeys.resource[index].key);
+  }
+  for (let index = 0; index < resourceAliasKeys.max.length; index += 1) {
+    resourceArrayAppend(maxFields, resourceAliasKeys.max[index].key);
+  }
   if (!resourceFields.length || !maxFields.length) {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires explicit current resource and maximum fields',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceFields, maxFields });
@@ -100,8 +132,8 @@ function unknownResourceField(field) {
   const error = new RangeError(`Combatant ${field} is not backed by an own data property`);
   error.code = 'RESOURCE_STATE_UNKNOWN';
   error.unknownFields = [field];
-  error.unknownResourceFields = RESOURCE_KEYS.includes(field) ? [field] : [];
-  error.unknownResourceMaxFields = RESOURCE_MAX_KEYS.includes(field) ? [field] : [];
+  error.unknownResourceFields = resourceArrayIncludes(RESOURCE_KEYS, field) ? [field] : [];
+  error.unknownResourceMaxFields = resourceArrayIncludes(RESOURCE_MAX_KEYS, field) ? [field] : [];
   throw error;
 }
 
@@ -132,7 +164,13 @@ function readOwnResourceField(record, key, field = key) {
 }
 
 function readOwnResourceAliases(unit, keys) {
-  return keys.map(key => ({ key, ...readOwnResourceField(unit, key) }));
+  const entries = [];
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const field = readOwnResourceField(unit, key);
+    resourceArrayAppend(entries, { key, present: field.present, value: field.value, descriptor: field.descriptor });
+  }
+  return entries;
 }
 
 function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false) {
@@ -143,7 +181,7 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
   if (!statesEntry.present || !states || typeof states !== 'object' || Array.isArray(states)) return;
   const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField);
   if (!stateEntry.present) return;
-  if (allowedStates.includes(stateEntry.value)) return;
+  if (resourceArrayIncludes(allowedStates, stateEntry.value)) return;
   const error = new RangeError(`Combatant ${nativeField} is not backed by an explicit JSON-number source value`);
   error.code = 'RESOURCE_STATE_UNKNOWN';
   error.unknownFields = [nativeField];
@@ -165,17 +203,23 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   // aliases fail closed without invoking their getters.
   const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
   const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
-  const unknownResourceFields = resourceEntries
-    .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
-  const unknownResourceMaxFields = maxEntries
-    .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
+  const unknownResourceFields = [];
+  const unknownResourceMaxFields = [];
+  for (let index = 0; index < resourceEntries.length; index += 1) {
+    const entry = resourceEntries[index];
+    if (entry.present && entry.value == null) resourceArrayAppend(unknownResourceFields, entry.key);
+  }
+  for (let index = 0; index < maxEntries.length; index += 1) {
+    const entry = maxEntries[index];
+    if (entry.present && entry.value == null) resourceArrayAppend(unknownResourceMaxFields, entry.key);
+  }
   if (unknownResourceFields.length || unknownResourceMaxFields.length) {
     const unknownFields = [];
     for (let index = 0; index < unknownResourceFields.length; index += 1) {
-      unknownFields[unknownFields.length] = unknownResourceFields[index];
+      resourceArrayAppend(unknownFields, unknownResourceFields[index]);
     }
     for (let index = 0; index < unknownResourceMaxFields.length; index += 1) {
-      unknownFields[unknownFields.length] = unknownResourceMaxFields[index];
+      resourceArrayAppend(unknownFields, unknownResourceMaxFields[index]);
     }
     const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
     error.code = 'RESOURCE_STATE_UNKNOWN';
@@ -184,9 +228,20 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     error.unknownResourceMaxFields = unknownResourceMaxFields;
     throw error;
   }
-  const present = resourceEntries.filter(entry => entry.present && entry.value != null);
-  const values = present.map(entry => finiteNonnegative(entry.value, `unit.${entry.key}`));
-  if (values.some(value => value !== values[0])) {
+  const present = [];
+  const values = [];
+  for (let index = 0; index < resourceEntries.length; index += 1) {
+    const entry = resourceEntries[index];
+    if (entry.present && entry.value != null) {
+      resourceArrayAppend(present, entry);
+      resourceArrayAppend(values, finiteNonnegative(entry.value, `unit.${entry.key}`));
+    }
+  }
+  let resourceAliasConflict = false;
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] !== values[0]) resourceAliasConflict = true;
+  }
+  if (resourceAliasConflict) {
     const error = new RangeError('Combatant resource aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
     const resourceFields = {};
@@ -202,9 +257,20 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   // Validate every populated maximum alias just as we validate the current
   // resource aliases. Choosing the first value silently hides conflicting
   // maxima and can misclassify a full resource meter.
-  const maxPresent = maxEntries.filter(entry => entry.present && entry.value != null);
-  const maxValues = maxPresent.map(entry => finiteNonnegative(entry.value, `unit.${entry.key}`));
-  if (maxValues.some(value => value !== maxValues[0])) {
+  const maxPresent = [];
+  const maxValues = [];
+  for (let index = 0; index < maxEntries.length; index += 1) {
+    const entry = maxEntries[index];
+    if (entry.present && entry.value != null) {
+      resourceArrayAppend(maxPresent, entry);
+      resourceArrayAppend(maxValues, finiteNonnegative(entry.value, `unit.${entry.key}`));
+    }
+  }
+  let maxAliasConflict = false;
+  for (let index = 0; index < maxValues.length; index += 1) {
+    if (maxValues[index] !== maxValues[0]) maxAliasConflict = true;
+  }
+  if (maxAliasConflict) {
     const error = new RangeError('Combatant resource maximum aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
     const resourceMaxFields = {};
@@ -227,12 +293,22 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   const state = { value, max, sourceKey: present[0]?.key || 'resource' };
   Object.defineProperty(state, RESOURCE_ALIAS_KEYS, {
     value: Object.freeze({
-      resource: Object.freeze(present.map(entry => Object.freeze({
-        key: entry.key, descriptor: entry.descriptor
-      }))),
-      max: Object.freeze(maxPresent.map(entry => Object.freeze({
-        key: entry.key, descriptor: entry.descriptor
-      })))
+      resource: Object.freeze((() => {
+        const rows = [];
+        for (let index = 0; index < present.length; index += 1) {
+          const entry = present[index];
+          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+        }
+        return rows;
+      })()),
+      max: Object.freeze((() => {
+        const rows = [];
+        for (let index = 0; index < maxPresent.length; index += 1) {
+          const entry = maxPresent[index];
+          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+        }
+        return rows;
+      })())
     })
   });
   return state;
@@ -245,8 +321,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
   const operations = [];
   const collectAliases = (canonicalKey, entries, nextValue) => {
     const captured = entries || [];
-    const canonical = captured.find(entry => entry.key === canonicalKey);
-    operations.push({
+    let canonical = null;
+    for (let index = 0; index < captured.length; index += 1) {
+      if (captured[index].key === canonicalKey) { canonical = captured[index]; break; }
+    }
+    resourceArrayAppend(operations, {
       key: canonicalKey,
       descriptor: canonical?.descriptor || null,
       nextValue
@@ -254,7 +333,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
     for (let index = 0; index < captured.length; index += 1) {
       const entry = captured[index];
       if (entry.key !== canonicalKey) {
-        operations.push({ key: entry.key, descriptor: entry.descriptor, nextValue });
+        resourceArrayAppend(operations, { key: entry.key, descriptor: entry.descriptor, nextValue });
       }
     }
   };
@@ -270,7 +349,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       throw new TypeError(`Combatant ${key} resource field is not writable`);
     }
   }
-  if (operations.some(operation => !operation.descriptor)) {
+  let needsCreate = false;
+  for (let index = 0; index < operations.length; index += 1) {
+    if (!operations[index].descriptor) needsCreate = true;
+  }
+  if (needsCreate) {
     let extensible;
     try {
       extensible = Object.isExtensible(unit);
@@ -336,7 +419,11 @@ function applyAdvancedResourceAction(unit, { gain = 25, max = null, consumeAtMax
 function applyCapturedAdvancedResourceTransition(unit, formula) {
   if (!formula || typeof formula !== 'object') throw new TypeError('captured resource formula is required');
   const required = ['before', 'after', 'max', 'consumed_before_gain'];
-  const missing = required.filter(key => formula[key] == null);
+  const missing = [];
+  for (let index = 0; index < required.length; index += 1) {
+    const key = required[index];
+    if (formula[key] == null) resourceArrayAppend(missing, key);
+  }
   if (missing.length) throw new TypeError(`captured resource formula missing: ${missing.join(', ')}`);
   const state = readAdvancedResource(unit, { max: formula.max });
   const before = finiteNonnegative(formula.before, 'formula.before');
