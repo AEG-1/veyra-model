@@ -1558,7 +1558,15 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     restorePoison();
   }
   assert.equal(contextProviderCalls, 1,
-    'the second trusted hypothesis set must reach its rollout context provider');
+    'the second trusted hypothesis set must reach its rollout context provider; pre-provider error: '
+      + JSON.stringify({
+        name: malformedFailure?.name ?? null,
+        code: malformedFailure?.code ?? null,
+        message: malformedFailure?.message ?? null,
+        hypothesisSetId: malformedHypothesisSet?.hypothesisSetId ?? null,
+        scenarioCount: malformedHypothesisSet?.scenarios?.length ?? null,
+        coverage: malformedHypothesisSet?.coverage ?? null
+      }));
   assert.equal(malformedOwnKeysCalls, 1,
     'the malformed context ownKeys trap must be entered exactly once');
   assert.equal(malformedInstallPoisonCalls, 1,
