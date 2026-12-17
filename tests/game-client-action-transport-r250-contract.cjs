@@ -8171,7 +8171,9 @@ async function main() {
       const installPoison = () => {
         if (poisonInstalled) return;
         poisonInstalled = true;
-        for (const [target, key] of slots) {
+        for (let slotIndex = 0; slotIndex < slots.length; slotIndex += 1) {
+          const target = slots[slotIndex][0];
+          const key = slots[slotIndex][1];
           const original = getOwn(target, key);
           define(target, key, {
             ...original,
@@ -8245,8 +8247,10 @@ async function main() {
           missingFailure = error;
         }
       } finally {
-        for (const [target, key, descriptor] of originalDescriptors) {
-          define(target, key, descriptor);
+        for (let descriptorIndex = 0;
+            descriptorIndex < originalDescriptors.length; descriptorIndex += 1) {
+          const entry = originalDescriptors[descriptorIndex];
+          define(entry[0], entry[1], entry[2]);
         }
         define(globalThis, 'String', originalStringBinding);
       }
@@ -8259,9 +8263,11 @@ async function main() {
       assert.ok(poisonInstalled, 'the provider descriptor trap must actually poison the page intrinsics');
       assert.equal(poisonCalls, 0,
         'the Native validator must not invoke a page-poisoned collection, reflection, numeric or string method');
-      for (const [target, key, descriptor] of originalDescriptors) {
-        assert.deepEqual(getOwn(target, key), descriptor,
-          'the exact original intrinsic descriptor is restored for ' + String(key));
+      for (let descriptorIndex = 0;
+          descriptorIndex < originalDescriptors.length; descriptorIndex += 1) {
+        const entry = originalDescriptors[descriptorIndex];
+        assert.deepEqual(getOwn(entry[0], entry[1]), entry[2],
+          'the exact original intrinsic descriptor is restored for ' + String(entry[1]));
       }
       assert.deepEqual(getOwn(globalThis, 'String'), originalStringBinding,
         'the exact original global String descriptor is restored');
