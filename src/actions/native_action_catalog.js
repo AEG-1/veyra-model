@@ -19,9 +19,15 @@ const TOKEN_BOUNDARY_DEFINE_PROPERTY = Object.defineProperty;
 const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_OBJECT_ASSIGN = Object.assign;
+const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
+const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 
 function tokenBoundaryHasOwn(target, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
+}
+
+function tokenBoundaryCopyArray(values) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SLICE, values, []);
 }
 
 const { sha256Hex } = __require("src/core/sha256.js");
@@ -595,26 +601,26 @@ function validateActorStunActionBoundary(actor, actorId) {
   // This boundary can run after caller Proxy traps replaced page intrinsics,
   // so use the captured own-data, numeric and String operations.
   if (!tokenBoundaryHasOwn(actor, 'stunTurns') || actor.stunTurns == null) {
-    return { status: 'deferred_to_native_status_gate', evidence: STUN_OWNER_START_EVIDENCE.slice() };
+    return { status: 'deferred_to_native_status_gate', evidence: tokenBoundaryCopyArray(STUN_OWNER_START_EVIDENCE) };
   }
   if (typeof actor.stunTurns !== 'number'
       || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.stunTurns)
       || actor.stunTurns < 0) {
     fail('STRATEGY_STUN_STATE_INVALID',
       `actor ${actorId} has a malformed supplied stunTurns value`,
-      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice() });
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: tokenBoundaryCopyArray(STUN_OWNER_START_EVIDENCE) });
   }
   if (actor.stunTurns > 0) {
     fail('STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
       `actor ${actorId} still has ${actor.stunTurns} Stun charge(s); native owner-start preparation must process DOTs and consume/skip Stun before legal actions`,
-      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice(), preparation: 'src/core/native_turn_preparation.js' });
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: tokenBoundaryCopyArray(STUN_OWNER_START_EVIDENCE), preparation: 'src/core/native_turn_preparation.js' });
   }
-  return { status: 'satisfied', evidence: STUN_OWNER_START_EVIDENCE.slice() };
+  return { status: 'satisfied', evidence: tokenBoundaryCopyArray(STUN_OWNER_START_EVIDENCE) };
 }
 
 function validateCanonicalSkillTokenCost(skill) {
   const canonicalCost = skillBook().skills?.[skill.name]?.cost;
-  if (!Number.isSafeInteger(canonicalCost) || canonicalCost < 0) {
+  if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(canonicalCost) || canonicalCost < 0) {
     fail('STRATEGY_SKILL_COST_RULE_MISSING', `${skill.name} has no fixed token cost in the canonical skill book`);
   }
   if (skill.cost !== canonicalCost) {
@@ -622,7 +628,7 @@ function validateCanonicalSkillTokenCost(skill) {
       canonicalCost, suppliedCost: skill.cost
     });
   }
-  return Object.freeze({ source: 'data/skill_book.json', baseCost: canonicalCost,
+  return TOKEN_BOUNDARY_OBJECT_FREEZE({ source: 'data/skill_book.json', baseCost: canonicalCost,
     effectiveCost: canonicalCost, costMultiplier: 1, scaledCost: canonicalCost });
 }
 
@@ -634,7 +640,7 @@ function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
       || actor.tokens < 0) {
     fail('STRATEGY_TOKEN_STATE_INVALID',
       `actor ${actorId} requires an explicit nonnegative safe-integer token balance before legal-action generation`,
-      { actorId: TOKEN_BOUNDARY_STRING(actorId), tokens: actor.tokens, evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice() });
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), tokens: actor.tokens, evidence: tokenBoundaryCopyArray(TOKEN_AFFORDABILITY_EVIDENCE) });
   }
   const requiredTokens = costRef.effectiveCost;
   const affordable = actor.tokens >= requiredTokens;
@@ -643,7 +649,7 @@ function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
     currentTokens: actor.tokens,
     requiredTokens,
     remainingAfterCost: affordable ? actor.tokens - requiredTokens : null,
-    evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice()
+    evidence: tokenBoundaryCopyArray(TOKEN_AFFORDABILITY_EVIDENCE)
   };
 }
 
