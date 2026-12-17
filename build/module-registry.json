@@ -137,8 +137,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 130603,
-      "sha256": "cfd60605c7c27300a754c312bf269917623e67871fa47220fbfd034aeadb3e27"
+      "bytes": 169341,
+      "sha256": "faaa6ed437527704ecf4f2174614dca2136a8da19adfdd1e483ad32c497e0ba9"
     },
     {
       "id": "runtime/adapters/game_client_log_observation.js",
@@ -298,8 +298,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 133241,
-      "sha256": "1196c84dec8372b004d16f2a6ccb503261f9949b0529bd7c2d3dcbf30c2f46b5"
+      "bytes": 133321,
+      "sha256": "962a53252efb99268eb741a6d6f0b4e3b81d3e799b0c3bb74e9d8a5612aaa936"
     },
     {
       "id": "src/core/native_turn_preparation.js",
@@ -326,8 +326,8 @@
       "id": "src/core/sha256.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2566,
-      "sha256": "6758a0b9967e4a9bc50fbcd84b8be8e15467cc6aea00ef39bea8a2e51b3f7a5d"
+      "bytes": 4671,
+      "sha256": "4bde66ed98ce8d23c56a388e4743297b2cbf8bb1b4649292c8e7d26eec76bae3"
     },
     {
       "id": "src/core/shield_ledger.js",
@@ -403,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 65567,
-      "sha256": "c5c5561d7f6820e47e6d96d3d08f60a1f506d6e95a08ec6f2e24d0c39ac1a09e"
+      "bytes": 96388,
+      "sha256": "a3c2a69bce7019725c341c83629a1d575af748b3837af933267ca6037376658d"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 84152,
-      "sha256": "dc599fa4ad70fa0bd25d6913b8298d3fb12ddb77e571405c7f7543e61280dd96"
+      "bytes": 86794,
+      "sha256": "11e3106ac991f155cc7c74c242ea6c856eb228ea3ad7a1bac9cc461dd1c1791b"
     },
     {
       "id": "src/strategy/model_inference.js",
@@ -424,15 +424,15 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 168057,
-      "sha256": "28269e61c826c451ad82017c38b2e3c5b91624fb0858c0d834110cf57960ec3a"
+      "bytes": 173333,
+      "sha256": "f10d2839f27b81903b1d97b60aa871ea9e70180d40b49038c763a6ca75b4aa48"
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
       "oldId": null,
       "type": "js",
-      "bytes": 174223,
-      "sha256": "ece81620f134e1615a52cb974010582f72880cc7849c36adffe38ea6f2080587"
+      "bytes": 226373,
+      "sha256": "02e320f1f4949c6af49c5767868d48f723c387c785e9f930fea09fbc7d097ab4"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_mechanics_r824_continuation_consumer.js",
       "oldId": null,
       "type": "js",
-      "bytes": 45898,
-      "sha256": "a90665194ab2ab471463bb20f5e70b7cd6b6fea09dedbe7e8a850058b8b2dfc7"
+      "bytes": 47998,
+      "sha256": "1f5a25aaba92e5b9639c0514fb9fabffd0a6d4df8c1a948e5bbb5f94686dfbd7"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
@@ -473,15 +473,15 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 49367,
-      "sha256": "b39a535b5282f84c7bbb70cdd52a8aa7952093446d96cf3e4234a06da082927d"
+      "bytes": 65907,
+      "sha256": "860432cee01c8391308be5a82424b27047082aeef6e7a90a0fc6c0a0e3ac0637"
     },
     {
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 121422,
-      "sha256": "f2d7aa0c553da343ff7f50f25f7283e034ab8b9ca0cd1fc9f7e3a280647b2ee8"
+      "bytes": 162621,
+      "sha256": "43e0e4ffa4b56dbd5b9dd60f5caa2658f18e779763694e40fa0e4823e8c58a50"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -494,22 +494,22 @@
       "id": "src/strategy/strategic_value_features.js",
       "oldId": "src/strategic_value_features.js",
       "type": "js",
-      "bytes": 38061,
-      "sha256": "e099e876ee1fbca76845d315196e4d0007ac27be3837475e19730f9fafd63950"
+      "bytes": 53624,
+      "sha256": "4e9e3b2f1d082aef83242b89347741c224ea6ca3025a1ba4b0e9dfc729e40c21"
     },
     {
       "id": "src/strategy/strategic_value_observation.js",
       "oldId": "src/strategic_value_observation.js",
       "type": "js",
-      "bytes": 26902,
-      "sha256": "6f85960763dc1aaf23947ff05bf59ebbaec786e86dd2309bb905e4d29b1e53ae"
+      "bytes": 26912,
+      "sha256": "9766e6f799dce153c684f6f83352db7a6faaf76a9acd2221bff57b5034d13baa"
     },
     {
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 82993,
-      "sha256": "837ef722303b4b4e22d5f3bf60f29529670db3a00fe8f0223d4b6bc78d96321b"
+      "bytes": 82994,
+      "sha256": "1516899ac3769add76eb171f348b0f54ad161a494e99e5b9a84b0c19ff6b510a"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",
@@ -578,15 +578,15 @@
       "id": "training/pipeline/engine_selfplay_runner.js",
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 86961,
-      "sha256": "688b2c20b047cda3c7ac8b4b667d1cb5e900331a3464b96474538d514fa29a4e"
+      "bytes": 87240,
+      "sha256": "dabe613bb72beb8058c0d41acb0d07e106daca80c41ea16f6719528f001ae32b"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
       "oldId": "training/pipeline/engine_simulator_root_source_r557.js",
       "type": "js",
-      "bytes": 49966,
-      "sha256": "16655bcc576586977db97993efdfad3c9e16ea533220f42d5598dea5a5481045"
+      "bytes": 159238,
+      "sha256": "a4aaef453ca665e92abfa6fafd417bf97893b17834d183cac4b9dc9ad350c9f9"
     },
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",
@@ -622,6 +622,13 @@
       "type": "js",
       "bytes": 16792,
       "sha256": "6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b"
+    },
+    {
+      "id": "training/wpr/policy_win_features_r557_v2.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 24045,
+      "sha256": "345effec6b0b7661f9c548b4f90efc27f4aba389188ba36d41d22e7cc5a8f8e9"
     }
   ],
   "modularization": {
