@@ -361,6 +361,57 @@ const IMMUTABLE_RESOLVER_FIELDS = new Set([
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
 ]);
 
+function tokenLedgerError(code, field, reason, cause = null) {
+  const error = new TypeError(`Native token ledger ${field} failed its ${reason} contract`);
+  error.code = code;
+  error.field = field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  return error;
+}
+
+function readTokenLedgerDescriptor(unit, field, {
+  required = true, writable = false, code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+} = {}) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (error) {
+    throw tokenLedgerError(code, field, 'reflection_failed', error);
+  }
+  if (!descriptor) {
+    if (required) throw tokenLedgerError(code, field, 'missing_own_data');
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw tokenLedgerError(code, field, 'accessor');
+  }
+  if (writable && descriptor.writable !== true) {
+    throw tokenLedgerError(code, field, 'not_writable');
+  }
+  return descriptor;
+}
+
+function sameTokenLedgerDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  for (const key of ['value', 'writable', 'enumerable', 'configurable']) {
+    if (!Object.prototype.hasOwnProperty.call(actual, key)
+        || !Object.prototype.hasOwnProperty.call(expected, key)
+        || !Object.is(actual[key], expected[key])) return false;
+  }
+  return true;
+}
+
+function sameTokenLedgerDescriptorFlags(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  for (const key of ['writable', 'enumerable', 'configurable']) {
+    if (!Object.prototype.hasOwnProperty.call(actual, key)
+        || !Object.prototype.hasOwnProperty.call(expected, key)
+        || !Object.is(actual[key], expected[key])) return false;
+  }
+  return true;
+}
+
 function resourceSignature(unit, label) {
   const state = readAdvancedResource(unit);
   return { value: state.value, max: state.max };
@@ -431,6 +482,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     allowed.set(id, fields);
   }
 
+  const tokenLedgerSnapshotsById = new Map();
   for (const [id, before] of beforeById) {
     const after = afterById.get(id);
     for (const field of ['side', 'class', 'maxHP']) {
@@ -456,8 +508,34 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       error.unitId = id;
       throw error;
     }
-    if (typeof after.tokens !== 'number' || !Number.isFinite(after.tokens) || after.tokens < 0
-        || after.tokens !== before.tokens) {
+    // Token fields cross a later bridge-managed settlement boundary. Inspect
+    // own descriptors instead of reading caller-controlled accessors: a resolver
+    // cannot disguise a getter/setter as an unchanged token balance.
+    const beforeTokens = readTokenLedgerDescriptor(before, 'tokens');
+    const afterTokens = readTokenLedgerDescriptor(after, 'tokens', { writable: true });
+    const beforeTokensMax = readTokenLedgerDescriptor(before, 'tokensMax', { required: false });
+    const afterTokensMax = readTokenLedgerDescriptor(after, 'tokensMax', { required: false });
+    tokenLedgerSnapshotsById.set(id, {
+      beforeTokens, afterTokens, beforeTokensMax, afterTokensMax
+    });
+    // A resolver must preserve the complete token-ledger descriptors, not
+    // merely their enumerable values. In particular, changing a teammate's
+    // tokensMax to non-writable/non-configurable can evade Object.keys() and
+    // make a later Engine transition unable to restore the original ledger.
+    const tokenDescriptorChanged =
+      !sameTokenLedgerDescriptorFlags(afterTokens, beforeTokens);
+    const tokenMaxDescriptorChanged =
+      !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax);
+    if (tokenDescriptorChanged || tokenMaxDescriptorChanged) {
+      const field = tokenDescriptorChanged ? 'tokens' : 'tokensMax';
+      const error = tokenLedgerError(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION', field, 'descriptor_changed'
+      );
+      error.unitId = id;
+      throw error;
+    }
+    if (typeof afterTokens.value !== 'number' || !Number.isFinite(afterTokens.value)
+        || afterTokens.value < 0 || !Object.is(afterTokens.value, beforeTokens.value)) {
       const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
       error.code = 'STRATEGY_RESOLVER_TOKEN_MUTATION';
       error.unitId = id;
@@ -479,7 +557,13 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     for (const field of fields) {
       const beforeHas = beforeKeys.has(field);
       const afterHas = afterKeys.has(field);
-      const changed = beforeHas !== afterHas || !isDeepStrictEqual(before[field], after[field]);
+      // Token values come from the descriptor snapshots above; never invoke a
+      // resolver-owned Proxy [[Get]] after its own-data ledger has been checked.
+      const beforeValue = field === 'tokens' ? beforeTokens.value
+        : field === 'tokensMax' ? beforeTokensMax?.value : before[field];
+      const afterValue = field === 'tokens' ? afterTokens.value
+        : field === 'tokensMax' ? afterTokensMax?.value : after[field];
+      const changed = beforeHas !== afterHas || !isDeepStrictEqual(beforeValue, afterValue);
       if (!changed) continue;
       if (IMMUTABLE_RESOLVER_FIELDS.has(field)) {
         const error = new Error(`resolver for ${action.skill.name} changed protected field ${id}.${field}`);
@@ -499,12 +583,14 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   }
 
   const afterActor = afterById.get(String(action.actorId));
+  const actorTokenSnapshot = tokenLedgerSnapshotsById.get(String(action.actorId));
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
-  if (afterActor.tokens !== expectedTokens) {
+  const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
+  if (!actorTokenSnapshot || !Object.is(actualActorTokens, expectedTokens)) {
     const error = new Error(`resolver for ${action.skill.name} changed actor token ledger before settlement`);
     error.code = 'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT';
     error.expected = expectedTokens;
-    error.actual = afterActor.tokens;
+    error.actual = actualActorTokens;
     throw error;
   }
   return afterRoster;
@@ -600,8 +686,8 @@ function validateTokenTransition(actor, transition, skillName) {
   const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
   for (const key of ['cost', 'gain', 'max']) {
-    if (typeof transition[key] !== 'number' || !Number.isFinite(transition[key]) || transition[key] < 0) {
-      throw new TypeError(`tokenTransition.${key} must be a finite nonnegative number`);
+    if (!Number.isSafeInteger(transition[key]) || transition[key] < 0) {
+      throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
   if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
@@ -614,8 +700,8 @@ function validateTokenTransition(actor, transition, skillName) {
   if (typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
   }
-  if (typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
-    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max`);
+  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
+    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
     const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
@@ -640,21 +726,176 @@ function validateTokenTransition(actor, transition, skillName) {
 }
 
 function applyTokenGain(actor, token) {
-  const expectedBeforeSettlement = token.costPhase === 'before_action' ? token.afterCost : token.before;
-  if (actor.tokens !== expectedBeforeSettlement) {
+  const tokensBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokens', { writable: true });
+  const tokensMaxBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
+  const expectedBeforeSettlement = token.costPhase === 'before_action'
+    ? token.afterCost : token.before;
+  if (!Object.is(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
     const error = new Error(`actor ${actor.id} token value changed outside the declared action ledger`);
     error.code = 'STRATEGY_TOKEN_LEDGER_CONFLICT';
     error.expected = expectedBeforeSettlement;
-    error.actual = actor.tokens;
+    error.actual = tokensBeforeDescriptor.value;
     throw error;
   }
-  const beforeGain = token.costPhase === 'after_action' ? actor.tokens - token.cost : actor.tokens;
+  if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
+      && tokensMaxBeforeDescriptor.value !== token.max) {
+    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
+    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
+    error.expected = token.max;
+    error.actual = tokensMaxBeforeDescriptor.value;
+    throw error;
+  }
+  const aliveDescriptor = token.gainOnlyIfActorAlive
+    ? readTokenLedgerDescriptor(actor, 'alive') : null;
+  const beforeGain = token.costPhase === 'after_action'
+    ? tokensBeforeDescriptor.value - token.cost : tokensBeforeDescriptor.value;
   if (beforeGain < 0) throw new RangeError(`actor ${actor.id} token balance became negative after action cost`);
-  const gainAllowed = !token.gainOnlyIfActorAlive || actor.alive === true;
+  const gainAllowed = !token.gainOnlyIfActorAlive || aliveDescriptor.value === true;
   const requestedGain = gainAllowed ? token.gain : 0;
   const after = Math.min(token.max, beforeGain + requestedGain);
-  actor.tokens = after;
-  if (actor.tokensMax == null) actor.tokensMax = token.max;
+  const tokensAfterDescriptor = { ...tokensBeforeDescriptor, value: after };
+  const writeTokenMax = !tokensMaxBeforeDescriptor || tokensMaxBeforeDescriptor.value == null;
+  if (writeTokenMax && tokensMaxBeforeDescriptor
+      && tokensMaxBeforeDescriptor.writable !== true) {
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_writable');
+  }
+  const tokensMaxAfterDescriptor = writeTokenMax
+    ? (tokensMaxBeforeDescriptor
+      ? { ...tokensMaxBeforeDescriptor, value: token.max }
+      : { value: token.max, writable: true, enumerable: true, configurable: true })
+    : tokensMaxBeforeDescriptor;
+
+  // The token balance and optional maximum are one bridge-owned ledger write.
+  // A Proxy may acknowledge a set/define/delete without changing storage, or a
+  // later rollback trap may mutate an already-restored field. Verify the whole
+  // descriptor pair after forward writes and again after every rollback trap.
+  const originalDescriptors = {
+    tokens: tokensBeforeDescriptor,
+    tokensMax: tokensMaxBeforeDescriptor
+  };
+  const expectedDescriptors = {
+    tokens: tokensAfterDescriptor,
+    tokensMax: tokensMaxAfterDescriptor
+  };
+  const attempted = [];
+  let writeFailure = null;
+  const performWrite = (field, operation) => {
+    attempted.push(field);
+    let accepted;
+    try {
+      accepted = operation();
+    } catch (error) {
+      writeFailure = { field, reason: 'write_threw', cause: error };
+      return false;
+    }
+    if (accepted !== true) {
+      writeFailure = { field, reason: 'write_rejected' };
+      return false;
+    }
+    let actual;
+    try {
+      actual = readTokenLedgerDescriptor(actor, field, {
+        code: 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+      });
+    } catch (error) {
+      writeFailure = { field, reason: error.reason || 'post_write_reflection_failed', cause: error };
+      return false;
+    }
+    if (!sameTokenLedgerDescriptor(actual, expectedDescriptors[field])) {
+      writeFailure = { field, reason: 'postcondition_mismatch' };
+      return false;
+    }
+    return true;
+  };
+
+  performWrite('tokens', () => Reflect.set(actor, 'tokens', after));
+  if (!writeFailure && writeTokenMax) {
+    if (tokensMaxBeforeDescriptor) {
+      performWrite('tokensMax', () => Reflect.set(actor, 'tokensMax', token.max));
+    } else {
+      performWrite('tokensMax', () => Reflect.defineProperty(actor, 'tokensMax',
+        expectedDescriptors.tokensMax));
+    }
+  }
+
+  if (!writeFailure) {
+    for (const field of ['tokens', 'tokensMax']) {
+      let actual;
+      try {
+        actual = readTokenLedgerDescriptor(actor, field, {
+          required: originalDescriptors[field] !== null || expectedDescriptors[field] !== null,
+          code: 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+        });
+      } catch (error) {
+        writeFailure = { field, reason: error.reason || 'final_pair_reflection_failed', cause: error };
+        break;
+      }
+      if (!sameTokenLedgerDescriptor(actual, expectedDescriptors[field])) {
+        writeFailure = { field, reason: 'final_pair_postcondition_mismatch' };
+        break;
+      }
+    }
+  }
+
+  if (writeFailure) {
+    let rollbackFailure = null;
+    // Restore the complete snapshotted ledger pair, not only the field whose
+    // setter the bridge called. A Proxy setter for tokens may mutate tokensMax
+    // as a side effect even when tokensMax was already equal to the declared
+    // cap and therefore needed no direct forward write.
+    for (const field of ['tokensMax', 'tokens']) {
+      const original = originalDescriptors[field];
+      let alreadyRestored = false;
+      try {
+        const current = readTokenLedgerDescriptor(actor, field, {
+          required: original !== null,
+          code: 'STRATEGY_TOKEN_LEDGER_ROLLBACK_FAILED'
+        });
+        alreadyRestored = sameTokenLedgerDescriptor(current, original);
+      } catch (_reflectionError) {
+        alreadyRestored = false;
+      }
+      if (alreadyRestored) continue;
+      try {
+        const restored = original
+          ? Reflect.defineProperty(actor, field, original)
+          : Reflect.deleteProperty(actor, field);
+        if (restored !== true && rollbackFailure === null) {
+          rollbackFailure = { field, reason: 'restore_rejected' };
+        }
+      } catch (error) {
+        if (rollbackFailure === null) {
+          rollbackFailure = { field, reason: 'restore_threw', cause: error };
+        }
+      }
+    }
+    // Re-read the complete original ledger only after all reverse restores have
+    // run. A later Proxy trap must not be able to silently corrupt an earlier
+    // field whose individual restore had already appeared successful.
+    for (const field of ['tokens', 'tokensMax']) {
+      try {
+        const actual = readTokenLedgerDescriptor(actor, field, {
+          required: originalDescriptors[field] !== null,
+          code: 'STRATEGY_TOKEN_LEDGER_ROLLBACK_FAILED'
+        });
+        if (!sameTokenLedgerDescriptor(actual, originalDescriptors[field])
+            && rollbackFailure === null) {
+          rollbackFailure = { field, reason: 'final_restore_postcondition_mismatch' };
+        }
+      } catch (error) {
+        if (rollbackFailure === null) {
+          rollbackFailure = { field, reason: error.reason || 'final_restore_reflection_failed', cause: error };
+        }
+      }
+    }
+    if (rollbackFailure) {
+      throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_ROLLBACK_FAILED',
+        rollbackFailure.field, rollbackFailure.reason, rollbackFailure.cause || null);
+    }
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_WRITE_FAILED',
+      writeFailure.field, writeFailure.reason, writeFailure.cause || null);
+  }
+
   return {
     before: token.before,
     cost: token.cost,
@@ -683,7 +924,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
     actorAliveAfter: actorAfter.alive,
     actorHpDelta: actorAfter.hp - actorBefore.hp,
     actorShieldDelta: Number(actorAfter.shield || 0) - Number(actorBefore.shield || 0),
-    tokensAfter: actorAfter.tokens,
+    tokensAfter: tokenResult.after,
     tokenCost: tokenResult.cost,
     tokenGain: tokenResult.appliedGain
   };

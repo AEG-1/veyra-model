@@ -298,8 +298,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 68203,
-      "sha256": "695466c2d080121143429f18dc2ba6b2125b0e38e0e6a5274b9cc3c0163c45c3"
+      "bytes": 78537,
+      "sha256": "9a7ef81d133c27f99f6062a37a2e04be049417841d24e1cf6958474a17180cd9"
     },
     {
       "id": "src/core/native_turn_preparation.js",
@@ -403,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 64334,
-      "sha256": "5421de153ca3035657b17289493a54b54e63f9b7745de269b34b374294009751"
+      "bytes": 58146,
+      "sha256": "64753facb65379cad87a9683c2f8e4bf69999b3af5aa37131ea4db65282fd7f7"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 79000,
-      "sha256": "b8e5e3cd8a8c43bc50c97401606a443696572b6f22c0a53b674baf173ce0847d"
+      "bytes": 64865,
+      "sha256": "2dbff2921f9577f6327f786ec5c8f02fb7de25c1af7eeaafd88a9dd4cea4443a"
     },
     {
       "id": "src/strategy/model_inference.js",

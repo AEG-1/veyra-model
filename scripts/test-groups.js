@@ -10,6 +10,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/keraunion-amount-helper-own-input-contract.cjs',
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
+    'tests/native-token-ledger-settlement-transaction-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
     'tests/native-turn-support-shield-transaction-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
