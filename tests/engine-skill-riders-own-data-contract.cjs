@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { inspectShieldLedger } = require('../src/core/shield_ledger.js');
 
 function fighter({ id, side, className = 'Paladin', hp = 100000, resource = 25,
   advancedResourceName = side === 'ally' ? 'Focus' : 'Oath' }) {
@@ -690,6 +691,42 @@ for (const row of [
   }), error => error && error.code === 'ACTION_ACTOR_NOT_ALIVE');
   assert.deepEqual([deadAttacker, defender], before,
     'rejecting a dead actor must preserve its HP/alive state and the target before any mutation');
+}
+
+// Shield-ledger projection can follow Engine-owned Proxy descriptor reads.
+// Its generic remainder clamp must use the intrinsic captured at module load,
+// not a Math.max replaced by the caller while a layer is being inspected.
+{
+  const originalMax = Math.max;
+  let poisoned = false;
+  let report = null;
+  let failure = null;
+  const proxy = new Proxy({ id: 'shield-max-intrinsic', shield: 100 }, {
+    get(target, field, receiver) {
+      if (field === 'oathShieldLayer' && !poisoned) {
+        poisoned = true;
+        Math.max = function () {
+          throw new Error('poisoned Math.max during shield ledger inspection');
+        };
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  try {
+    report = inspectShieldLedger(proxy);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Math.max = originalMax;
+  }
+  assert.equal(poisoned, true,
+    'a shield-layer property trap must replace ambient Math.max during inspection');
+  assert.equal(failure, null,
+    'shield ledger inspection must use its module-captured Math.max after the proxy trap');
+  assert.equal(report.aggregate, 100);
+  assert.equal(report.trackedTotal, 0);
+  assert.equal(report.genericRemaining, 100);
+  assert.equal(report.reconciled, true);
 }
 
 console.log('Engine skill-rider own-data snapshot contract passed: late own/inherited accessors, coercion objects and Proxy reflection exceptions reject before mutation; Fireball diagnostics, valid catalog marks and ignored extension keys remain compatible');
