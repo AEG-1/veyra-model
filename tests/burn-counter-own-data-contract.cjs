@@ -14,6 +14,14 @@ function makeTarget(id, overrides = {}) {
   });
 }
 
+function snapshotBurnDescriptors(target) {
+  const descriptors = {};
+  for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
+    descriptors[field] = Object.getOwnPropertyDescriptor(target, field);
+  }
+  return descriptors;
+}
+
 function assertBurnFailure(target, field, reason) {
   let error;
   try {
@@ -405,4 +413,111 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnDamagePenaltyActive, 1);
   assert.equal(target.burnActionPending, true);
 }
+// Proxy setters that claim success without storing the full grant are rejected
+// and the original three-field tuple is restored.
+{
+  const raw = makeTarget('burn-set-no-op', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnDamagePenaltyActive' && value === true) return true;
+      return Reflect.set(target, field, value);
+    }
+  });
+  assert.throws(() => effects.addBurn(proxy, 3), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnDamagePenaltyActive'
+      && error.reason === 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a swallowed Burn grant write must restore the complete original tuple');
+}
+
+// A later setter can re-enter and mutate an earlier counter after its local
+// postcondition passed. The complete tuple sweep detects it and rolls back.
+{
+  const raw = makeTarget('burn-set-reentrant-mutation', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnDamagePenaltyActive' && value === true) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, 'burnTurns');
+        Reflect.defineProperty(target, 'burnTurns', { ...descriptor, value: 9 });
+      }
+      return Reflect.set(target, field, value);
+    }
+  });
+  assert.throws(() => effects.addBurn(proxy, 3), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns'
+      && error.reason === 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a later Burn setter must not invalidate an earlier counter');
+}
+
+// Rollback itself is adversarial: a later defineProperty trap mutates a latch
+// that has already been restored. The final complete-tuple check must report
+// rollback_failure rather than claiming the original state was recovered.
+{
+  const raw = makeTarget('burn-rollback-reentrant-mutation', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  let rollbackArmed = false;
+  let rollbackMutationApplied = false;
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnActionPending' && value === false) {
+        rollbackArmed = true;
+        return true;
+      }
+      return Reflect.set(target, field, value);
+    },
+    defineProperty(target, field, descriptor) {
+      if (rollbackArmed && field === 'burnTurns'
+          && descriptor.value === before.burnTurns.value
+          && !rollbackMutationApplied) {
+        rollbackMutationApplied = true;
+        Reflect.defineProperty(target, 'burnDamagePenaltyActive', {
+          ...before.burnDamagePenaltyActive, value: true
+        });
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+  assert.throws(() => effects.addBurn(proxy, 3), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnDamagePenaltyActive'
+      && error.reason === 'rollback_failure');
+  assert.equal(rollbackMutationApplied, true);
+  assert.deepEqual(snapshotBurnDescriptors(raw), {
+    ...before,
+    burnDamagePenaltyActive: { ...before.burnDamagePenaltyActive, value: true }
+  }, 'rollback failure identifies the exact residual descriptor state');
+}
+
+// Cleansing is covered by the same transaction protocol; a swallowed second
+// latch write cannot leave the first latch cleared on its own.
+{
+  const raw = makeTarget('burn-cleanse-set-no-op', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnActionPending' && value === false) return true;
+      return Reflect.set(target, field, value);
+    }
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(proxy, { source: 'proxy-contract' }), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a partial Burn cleanse must restore both latches and the unchanged clock');
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
