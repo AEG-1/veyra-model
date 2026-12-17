@@ -255,9 +255,8 @@ function summarizeEffectRows(effectRows, {
   };
 }
 
-function readMaterialDebuffCount(unit, weights, effectsSummary) {
+function readMaterialDebuffCount(unit, weights, effectsSummary, explicit) {
   const required = weights.debuffCountPenalty > 0;
-  const explicit = inspectMaterialOwnField(unit, 'debuffCount');
   if (explicit.state === 'value') {
     if (typeof explicit.value === 'number' && Number.isFinite(explicit.value) && explicit.value >= 0) {
       return explicit.value;
@@ -327,12 +326,10 @@ function readTargetMarkCount(unit) {
   for (let index = 0; index < marks.length; index += 1) {
     const mark = marks[index];
     if (!mark || typeof mark !== 'object') return null;
-    const turns = readMaterialOwnNumber(mark, 'turns', {
-      required: false,
-      code: 'STRATEGY_MATERIAL_TARGET_MARK_STATE_INVALID'
-    });
-    if (turns != null && turns > 0) count += 1;
-    else if (inspectMaterialOwnField(mark, 'turns').state !== 'value') return null;
+    const turns = inspectMaterialOwnField(mark, 'turns');
+    if (turns.state !== 'value' || typeof turns.value !== 'number'
+        || !Number.isFinite(turns.value) || turns.value < 0) return null;
+    if (turns.value > 0) count += 1;
   }
   return count;
 }
@@ -373,7 +370,7 @@ function snapshotMaterialStatus(unit, weights) {
   const effectsSummary = summarizeEffectRows(effectsArray, {
     requiredForDebuffs: weights.debuffCountPenalty > 0 && explicitDebuff.state === 'missing'
   });
-  const debuffCount = readMaterialDebuffCount(unit, weights, effectsSummary);
+  const debuffCount = readMaterialDebuffCount(unit, weights, effectsSummary, explicitDebuff);
 
   return {
     poisonTurns,
@@ -494,11 +491,12 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
     const shieldFraction = snapshot.shield == null ? null : snapshot.shield / snapshot.maxHP;
     const resourceFraction = snapshot.rawResource == null || snapshot.resourceMax == null
       ? null : snapshot.rawResource / snapshot.resourceMax;
-    const status = snapshot.status;
+    const statusInputs = snapshot.status;
+    const status = unitStatusLoad(statusInputs);
     if (weights.dotDamageFraction > 0) {
       status.dotDamagePotential = snapshot.alive
         ? Math.round(snapshot.maxHP * 0.01) * (status.poisonTicksRemaining + status.burnTicksRemaining)
-          + Math.round(snapshot.maxHP * 0.01 * Math.max(0, status.bleedStacks ?? 0)) * status.bleedTicksRemaining
+          + Math.round(snapshot.maxHP * 0.01 * Math.max(0, statusInputs.bleedStacks ?? 0)) * status.bleedTicksRemaining
           + status.frostfireDamageRemaining
         : 0;
     }
