@@ -25,6 +25,7 @@ const R824_CAPTURED_REFLECT_APPLY = Reflect.apply;
 const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const R824_CAPTURED_OBJECT_IS = Object.is;
 const R824_INTRINSIC_GLOBAL = globalThis;
+const R824_CAPTURED_ERROR = Error;
 
 function r824CaptureOwnDescriptorSet(target, label) {
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(target);
@@ -40,14 +41,17 @@ function r824CaptureOwnDescriptorSet(target, label) {
 
 const R824_GUARDED_PROTOTYPES = [
   Object.prototype, Array.prototype, String.prototype, RegExp.prototype,
-  Function.prototype, Map.prototype, Set.prototype
+  Function.prototype, Map.prototype, Set.prototype,
+  Error.prototype, TypeError.prototype, RangeError.prototype
 ];
 const R824_GUARDED_CONSTRUCTORS = [
-  Object, Array, String, RegExp, Function, Number, Map, Set, Math, JSON, Reflect, Symbol
+  Object, Array, String, RegExp, Function, Number, Map, Set, Math, JSON, Reflect, Symbol,
+  Error, TypeError, RangeError
 ];
 const R824_GUARDED_GLOBAL_BINDING_NAMES = [
   'Object', 'Array', 'String', 'RegExp', 'Function', 'Number',
-  'Map', 'Set', 'Math', 'JSON', 'Reflect', 'Symbol'
+  'Map', 'Set', 'Math', 'JSON', 'Reflect', 'Symbol',
+  'Error', 'TypeError', 'RangeError'
 ];
 const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
 for (let index = 0; index < R824_GUARDED_PROTOTYPES.length; index += 1) {
@@ -162,8 +166,10 @@ const CONTEXT_KEYS = new Set([
 ]);
 
 function fail(code, message) {
-  const error = new Error(message);
-  error.code = code;
+  const error = new R824_CAPTURED_ERROR(message);
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, enumerable: true, configurable: true, writable: true
+  });
   throw error;
 }
 
