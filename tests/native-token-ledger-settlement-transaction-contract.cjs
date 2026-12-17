@@ -888,4 +888,77 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   });
 }
 
+
+ 
+// A nested caller Proxy may poison WeakSet.prototype methods after the
+// snapshot has checked the current ancestor but before it records and walks
+// that object. The Native bridge must use the intrinsic methods it captured at
+// module load, then preserve its fixed descriptor-failure contract when a
+// deeper own-data inspection rejects the graph.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let resolverCalls = 0;
+  let getterCalls = 0;
+  let poisonInstalled = false;
+  const originalHas = WeakSet.prototype.has;
+  const originalAdd = WeakSet.prototype.add;
+  const originalDelete = WeakSet.prototype.delete;
+  const nestedDamage = {};
+  Object.defineProperty(nestedDamage, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  supplied.modifiers = new Proxy({ damage: nestedDamage }, {
+    ownKeys(target) {
+      WeakSet.prototype.has = function () {
+        throw new Error('poisoned WeakSet.has');
+      };
+      WeakSet.prototype.add = function () {
+        throw new Error('poisoned WeakSet.add');
+      };
+      WeakSet.prototype.delete = function () {
+        throw new Error('poisoned WeakSet.delete');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    assert.throws(() => transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(757),
+      eventKey: 'native-token-poisoned-weakset-snapshot'
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === 'action.modifiers.damage.value'
+      && error.reason === 'accessor',
+    'WeakSet prototype poisoning must not mask the normalized nested accessor failure');
+  } catch (error) {
+    failure = error;
+  } finally {
+    WeakSet.prototype.has = originalHas;
+    WeakSet.prototype.add = originalAdd;
+    WeakSet.prototype.delete = originalDelete;
+  }
+  assert.equal(failure, null,
+    'captured WeakSet operations must keep the descriptor rejection inside the fixed input boundary');
+  assert.equal(poisonInstalled, true,
+    'the nested Proxy must poison WeakSet methods during the recursive snapshot');
+  assert.equal(getterCalls, 0,
+    'the nested accessor must be rejected from its descriptor without invocation');
+  assert.equal(resolverCalls, 0,
+    'a descriptor-invalid action must never reach the resolver');
+  assert.deepEqual(roster, before,
+    'poisoned WeakSet operations and nested snapshot failure must leave roster, token and resource state unchanged');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
