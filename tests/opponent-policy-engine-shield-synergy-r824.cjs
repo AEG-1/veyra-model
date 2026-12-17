@@ -226,16 +226,16 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     const initialState = [
       makeR386Combatant({
         id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
-        hp: 100, maxHP: 1000, shield: 0, attackCore: 100
+        hp: 10000, maxHP: 100000, shield: 0, attackCore: 100
       }),
       makeR386Combatant({
         id: ENEMY_ID, side: 'enemy', className: 'Grand Mage', position: 1,
         hp: 100000, maxHP: 100000, shield: 0,
-        attackCore: 3000, attackEquipment: enemyAttackEquipment
+        attackCore: 100, attackEquipment: enemyAttackEquipment
       }),
       makeR386Combatant({
         id: SHIELDED_ID, side: 'ally', className: 'Paladin', position: 2,
-        hp: 800, maxHP: 1000, shield: 500, attackCore: 100
+        hp: 80000, maxHP: 100000, shield: 500, attackCore: 100
       })
     ];
     return {
@@ -466,6 +466,11 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     );
     assert.ok(firstResponse, 'the simulated Grand Mage must execute its legal Mana Collapse response');
     assert.equal(firstResponse.skill, 'Mana Collapse');
+    const rootAfterResponse = firstResponse.stateAfterSnapshot.find(unit =>
+      String(unit.id) === ROOT_ID
+    );
+    assert.ok(rootAfterResponse && rootAfterResponse.alive === true && rootAfterResponse.hp > 0,
+      'the controlled actor must survive the simulated response so a later same-actor decision can produce a continuation receipt');
     const selectedByR386 = cell.opponentPolicyIdentity.id === synergy.id;
     const expectedTarget = selectedByR386 ? SHIELDED_ID : ROOT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
