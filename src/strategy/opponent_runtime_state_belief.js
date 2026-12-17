@@ -3263,7 +3263,8 @@ function buildOpponentRuntimeStateBelief({
       throw new TypeError('normalizer-owned R244 current-viewer capability must match the R246 match, turn, cursor and actor');
     }
     const callerBindingFields = ['source', 'currentViewerTurnVerified', 'unitKey', 'side'];
-    for (const field of callerBindingFields) {
+    for (let fieldIndex = 0; fieldIndex < callerBindingFields.length; fieldIndex += 1) {
+      const field = callerBindingFields[fieldIndex];
       const read = ownField(currentViewerBinding, field);
       if (!read.present || read.status !== 'present'
           || read.value !== trustedCurrentViewerBinding[field]) {
