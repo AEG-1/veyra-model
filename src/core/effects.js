@@ -117,6 +117,10 @@ function assertRealCombatantTarget(target, operation = 'effect') {
       fail('reflection_failure', `${operation} slotVacant descriptor inspection failed`);
     }
     if (!descriptor) {
+      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+        fail('untrusted_missing_own_data',
+          `${operation} slotVacant must be an own data property on a non-Engine-owned target`);
+      }
       const inherited = effectsHasInheritedOwnDescriptor(target, 'slotVacant');
       if (inherited.status === 'reflection_failure') {
         fail('reflection_failure', `${operation} slotVacant prototype descriptor inspection failed`);
@@ -491,6 +495,7 @@ function makeCombatant(options = {}) {
     throw new RangeError('Combatant resource must be finite and within its positive maximum');
   }
   const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: Math.max(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
+    slotVacant: false,
     poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
     // Taunt is a caster-owned aura. It remains active through the full opposing
     // turn and expires at the end of the caster's next own action. The fresh
@@ -1620,6 +1625,14 @@ function inspectPoisonStatus(unit) {
         { field, reason: 'reflection_failure' });
     }
     if (!descriptor) {
+      // A prototype walk is authoritative only for the exact Engine-owned
+      // object recorded by this module. A Proxy around a combatant is a
+      // distinct identity and its getPrototypeOf trap cannot prove absence.
+      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          `Poison ${field} must be an own data property on a non-Engine-owned target`,
+          { field, reason: 'untrusted_missing_own_data' });
+      }
       const inherited = effectsHasInheritedOwnDescriptor(unit, field);
       if (inherited.status === 'reflection_failure') {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
