@@ -55,6 +55,37 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   const { RandomStream } = global.__require('src/core/random_triggers.js');
   const { getSkill } = global.__require('src/core/skill_rules.js');
   const advancedResource = global.__require('src/core/advanced_resource.js');
+  const strategicValueFeatures = global.__require('src/strategy/strategic_value_features.js');
+  const strategicValueObservation = {
+    schema: strategicValueFeatures.VALUE_OBSERVATION_SCHEMA,
+    perspectiveSide: 'ally',
+    units: [
+      {
+        id: 'value-feature-self',
+        side: 'ally',
+        class: 'Warrior',
+        role: 'frontline',
+        alive: true,
+        hp: 75,
+        maxHP: 100,
+        shield: 0,
+        effects: []
+      },
+      {
+        id: 'value-feature-opponent',
+        side: 'enemy',
+        class: 'Mage',
+        role: 'backline',
+        alive: true,
+        hp: 40,
+        maxHP: 80,
+        shield: 0,
+        effects: []
+      }
+    ]
+  };
+  const ordinaryStrategicValueFeatures =
+    strategicValueFeatures.buildStrategicValueFeatures(strategicValueObservation);
   const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
   const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
   const kaelanTarget = makeIteratorPoisonCombatant('iterator-kaelan-retaliation-target', 'enemy');
@@ -118,10 +149,15 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let unknownResourceError = null;
   let resourceAliasConflictError = null;
   let resourceMaxAliasConflictError = null;
+  let poisonedStrategicValueFeatures = null;
+  let pageArrayIteratorCalls = 0;
   try {
     Array.prototype[Symbol.iterator] = function () {
+      pageArrayIteratorCalls += 1;
       throw new Error('page Array iterator remained poisoned during Engine attack resolution');
     };
+    poisonedStrategicValueFeatures =
+      strategicValueFeatures.buildStrategicValueFeatures(strategicValueObservation);
     assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
@@ -247,6 +283,24 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'resource-maximum alias disagreement keeps its typed error under a poisoned Array iterator');
   assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
     { resourceMax: 100, advanced_resource_max: 99 });
+  assert.equal(pageArrayIteratorCalls, 0,
+    'public strategic value feature projection must not use the poisoned page Array iterator');
+  assert.equal(poisonedStrategicValueFeatures['self.hp_fraction_min_alive'],
+    ordinaryStrategicValueFeatures['self.hp_fraction_min_alive'],
+    'self alive HP minimum remains identical under the poisoned page iterator');
+  assert.equal(poisonedStrategicValueFeatures['self.hp_fraction_max_alive'],
+    ordinaryStrategicValueFeatures['self.hp_fraction_max_alive'],
+    'self alive HP maximum remains identical under the poisoned page iterator');
+  assert.equal(poisonedStrategicValueFeatures['opponent.hp_fraction_min_alive'],
+    ordinaryStrategicValueFeatures['opponent.hp_fraction_min_alive'],
+    'opponent alive HP minimum remains identical under the poisoned page iterator');
+  assert.equal(poisonedStrategicValueFeatures['opponent.hp_fraction_max_alive'],
+    ordinaryStrategicValueFeatures['opponent.hp_fraction_max_alive'],
+    'opponent alive HP maximum remains identical under the poisoned page iterator');
+  assert.equal(poisonedStrategicValueFeatures['self.hp_fraction_min_alive'], 0.75);
+  assert.equal(poisonedStrategicValueFeatures['self.hp_fraction_max_alive'], 0.75);
+  assert.equal(poisonedStrategicValueFeatures['opponent.hp_fraction_min_alive'], 0.5);
+  assert.equal(poisonedStrategicValueFeatures['opponent.hp_fraction_max_alive'], 0.5);
   assert.equal(kaelanRetaliationResult?.dealt, 250,
     'Kaelan Last Dawn operand projection remains available without Object.fromEntries under a poisoned iterator');
 
