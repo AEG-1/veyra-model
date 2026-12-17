@@ -447,9 +447,17 @@ function validateTauntState(unit, label = 'combatant') {
 }
 function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('Taunt requires a combatant object');
-  if (!['Taunt', 'Rampage Howl'].includes(source)) throw new TypeError('Taunt source must be Taunt or Rampage Howl');
-  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) throw new TypeError('Taunt duration must be one or two owner actions');
+  if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
+    throw new TypeError('Taunt requires a combatant object');
+  }
+  // The target preflight may execute a caller Proxy getter. Do not consult
+  // mutable Array statics or prototype methods after that boundary.
+  if (source !== 'Taunt' && source !== 'Rampage Howl') {
+    throw new TypeError('Taunt source must be Taunt or Rampage Howl');
+  }
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
+    throw new TypeError('Taunt duration must be one or two owner actions');
+  }
   unit.tauntTurnsRemaining = turns;
   unit.tauntSkipNextOwnerEnd = true;
   unit.tauntSource = source;
