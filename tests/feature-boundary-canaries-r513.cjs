@@ -105,6 +105,8 @@ assert.equal(Object.hasOwn(valueObservation.units[0], 'attackCore'), false);
 assert.equal(Object.hasOwn(valueObservation.units[1], 'attackCore'), false);
 
 const valueFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(valueObservation);
+assert.equal(api.strategicValueFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v4',
+  'the expanded actor-known skill feature vector must advertise its new schema version');
 const valueFeatureJson = JSON.stringify(valueFeatures);
 for (const secret of secretValues) assert.equal(valueFeatureJson.includes(secret), false);
 assert.equal(valueFeatures['context.phase.other'], 1);

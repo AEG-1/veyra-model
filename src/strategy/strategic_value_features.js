@@ -8,7 +8,7 @@
 const VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v3';
 const PREVIOUS_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v2';
 const LEGACY_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v1';
-const FEATURE_SCHEMA = 'veyra_strategic_value_features_v3';
+const FEATURE_SCHEMA = 'veyra_strategic_value_features_v4';
 
 function finiteNonnegative(value, label, { optional = false } = {}) {
   if (value == null && optional) return null;
