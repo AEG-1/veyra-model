@@ -126,14 +126,90 @@ for (const key of MAX_KEYS) {
   }
 }
 
-// Only genuinely absent fields retain the legacy synthetic-caller defaults
-// when no browser source-state contract is present.
-assert.deepEqual(readAdvancedResource({}), {
+// Missing resource state is unknown by default. A synthetic caller may
+// explicitly opt into the legacy 0/100 construction defaults; the live
+// Engine path never opts in.
+assert.throws(() => readAdvancedResource({}), error =>
+  error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownResourceFields.includes('resource'));
+assert.throws(() => readAdvancedResource({ resource: 25 }), error =>
+  error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownResourceMaxFields.includes('resourceMax'));
+assert.throws(() => readAdvancedResource({ resourceMax: 100 }), error =>
+  error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownResourceFields.includes('resource'));
+
+assert.deepEqual(readAdvancedResource({}, { allowLegacyAbsentDefaults: true }), {
   value: 0, max: 100, sourceKey: 'resource'
 });
-assert.deepEqual(readAdvancedResource({ resource: 25 }), {
+assert.deepEqual(readAdvancedResource({ resource: 25 }, { allowLegacyAbsentDefaults: true }), {
   value: 25, max: 100, sourceKey: 'resource'
 });
+assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
+  value: 25, max: 100, sourceKey: 'resource'
+});
+
+// A Proxy has trap cannot hide an inherited resource alias and turn it into
+// a zero default. Resource reads use own descriptors only; missing own state
+// remains unknown without invoking either the getter or the trap.
+{
+  let hasCalls = 0;
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'resource', {
+    configurable: true,
+    get() { getterCalls += 1; return 50; }
+  });
+  const backing = Object.assign(Object.create(prototype), { resourceMax: 100 });
+  const unit = new Proxy(backing, {
+    has(target, key) {
+      if (key === 'resource') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  const before = { resourceMax: backing.resourceMax };
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource'));
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource'));
+  assert.equal(hasCalls, 0, 'resource reads never invoke a caller Proxy has trap');
+  assert.equal(getterCalls, 0, 'inherited resource getters are never invoked');
+  assert.deepEqual({ resourceMax: backing.resourceMax }, before,
+    'failed reads/transitions preserve the source state');
+}
+
+// The same rule applies to missing maximum aliases. An inherited maximum is
+// not promoted to the current actor capacity, even when a Proxy lies that
+// the property does not exist.
+{
+  let hasCalls = 0;
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'advancedResourceMax', {
+    configurable: true,
+    get() { getterCalls += 1; return 80; }
+  });
+  const backing = Object.assign(Object.create(prototype), { resource: 25 });
+  const unit = new Proxy(backing, {
+    has(target, key) {
+      if (key === 'advancedResourceMax') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  assert.throws(() => readAdvancedResource(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceMaxFields.includes('resourceMax'));
+  assert.equal(hasCalls, 0, 'maximum alias reads never invoke a caller Proxy has trap');
+  assert.equal(getterCalls, 0, 'inherited maximum getters are never invoked');
+}
 
 // R244 current-viewer actors preserve the original JSON wire type separately
 // from their Number()-normalized display projection. Resource consumption must

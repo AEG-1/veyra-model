@@ -151,13 +151,9 @@ function readOwnResourceField(record, key, field = key) {
     unknownResourceField(field);
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = key in record;
-    } catch (_reflectionError) {
-      unknownResourceField(field);
-    }
-    if (inherited) unknownResourceField(field);
+    // Only own data properties are resource observations. Do not use the
+    // `in` operator here: a caller Proxy can lie through its has trap, and an
+    // inherited value is never a valid same-actor resource source.
     return { present: false, value: undefined, descriptor: null };
   }
   if (!resourceTransitionHasOwn(descriptor, 'value')) {
@@ -195,15 +191,21 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 }
 
 /** Read one canonical resource value without guessing when aliases conflict. */
-function readAdvancedResource(unit, { max: maxOverride } = {}) {
+function readAdvancedResource(unit, {
+  max: maxOverride,
+  allowLegacyAbsentDefaults = false
+} = {}) {
   if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) throw new TypeError('unit must be a combatant object');
+  if (typeof allowLegacyAbsentDefaults !== 'boolean') {
+    throw new TypeError('allowLegacyAbsentDefaults must be boolean');
+  }
   const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
-  // Null and undefined are explicit unknown observations when the caller
-  // supplied the alias. Only a truly absent field may use the legacy default.
-  // Own data descriptors are read exactly once; inherited and accessor-backed
-  // aliases fail closed without invoking their getters.
+  // Null and undefined are explicit unknown observations. Missing aliases
+  // are not observations either: require an explicit current value and
+  // maximum by default. Legacy synthetic callers may opt into 0/100 defaults
+  // with allowLegacyAbsentDefaults; inherited/accessor-backed values are never read.
   const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
   const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
   const unknownResourceFields = [];
@@ -256,6 +258,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     error.resourceFields = resourceFields;
     throw error;
   }
+  if (!values.length && !allowLegacyAbsentDefaults) unknownResourceField('resource');
   const value = values.length ? values[0] : 0;
   // Validate every populated maximum alias just as we validate the current
   // resource aliases. Choosing the first value silently hides conflicting
@@ -286,6 +289,9 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     throw error;
   }
   const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;
+  if (!maxField && maxOverride == null && !allowLegacyAbsentDefaults) {
+    unknownResourceField('resourceMax');
+  }
   const storedMax = maxField ? maxField.value : 100;
   const max = maxOverride == null ? storedMax : finiteNonnegative(maxOverride, 'max');
   if (max <= 0) throw new RangeError('resource maximum must be greater than zero');
