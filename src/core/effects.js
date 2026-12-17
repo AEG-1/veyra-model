@@ -6,6 +6,8 @@
 // recognize the Engine's pre-action row set even if the ambient constructor is
 // subsequently replaced.
 const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
+const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
+const EFFECTS_ARRAY_FROM = Array.from;
 
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (operation === 'Poison') {
@@ -1106,7 +1108,15 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const unitList = Array.from(units || []);
+  let unitList;
+  if (EFFECTS_ARRAY_IS_ARRAY(units)) {
+    unitList = [];
+    for (let index = 0; index < units.length; index += 1) {
+      unitList[index] = units[index];
+    }
+  } else {
+    unitList = EFFECTS_ARRAY_FROM(units || []);
+  }
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -6624,7 +6634,9 @@ function activeModifier(unit, key) {
 function activeOutgoingDamageModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
   const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  const effectRows = EFFECTS_ARRAY_IS_ARRAY(unit.effects) ? unit.effects : [];
+  for (let effectIndex = 0; effectIndex < effectRows.length; effectIndex += 1) {
+    const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'outgoing_damage' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
@@ -6895,10 +6907,17 @@ function advanceApplierAction(units, applierId, {
   // resolveAttack() runs this consumer once on its detached preview graph
   // before committing the real exchange, so malformed persisted timers fail
   // before live participant mutation as well.
-  for (const plan of plans) {
-    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      update.effect.turns = update.nextTurns;
+    }
   }
-  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    plan.unit.effects = plan.nextEffects;
+  }
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
