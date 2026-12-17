@@ -262,6 +262,92 @@ assert.ok(poisonedMechanicFeatures.every(row => row.decisionEligible === false
   && row.temporalScope === 'current_same_response_roster'),
 'current mechanic values remain same-response observations, never decision-time action evidence');
 
+
+const poisonableArrayMethods = [
+  'includes', 'map', 'filter', 'forEach', 'slice', 'sort', 'some', 'every',
+  'find', 'reduce', 'flatMap', 'concat', 'push', 'pop', 'join'
+];
+const originalArrayMethodDescriptors = Object.create(null);
+let arrayMethodPoisonInstalled = false;
+let poisonedArrayMethodCalls = 0;
+let methodPoisonFailure = null;
+let methodPoisonedBelief = null;
+let methodPoisonedFeatures = null;
+const methodPoisonedBinding = new Proxy(projectionInput.currentViewerBinding, {
+  getOwnPropertyDescriptor(target, property) {
+    if (property === 'r244NormalizedState' && !arrayMethodPoisonInstalled) {
+      arrayMethodPoisonInstalled = true;
+      for (let index = 0; index < poisonableArrayMethods.length; index += 1) {
+        const method = poisonableArrayMethods[index];
+        const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, method);
+        originalArrayMethodDescriptors[method] = descriptor;
+        Object.defineProperty(Array.prototype, method, {
+          configurable: descriptor.configurable,
+          enumerable: descriptor.enumerable,
+          writable: descriptor.writable,
+          value: function () {
+            poisonedArrayMethodCalls += 1;
+            if (method === 'includes' || method === 'some') return true;
+            if (method === 'every') return false;
+            if (method === 'find' || method === 'pop') return undefined;
+            if (method === 'reduce') return 0;
+            if (method === 'join') return 'poisoned';
+            if (method === 'push') return -1;
+            return [];
+          }
+        });
+      }
+    }
+    return Reflect.getOwnPropertyDescriptor(target, property);
+  }
+});
+try {
+  methodPoisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief({
+    ...projectionInput,
+    currentViewerBinding: methodPoisonedBinding
+  });
+  methodPoisonedFeatures = liveBeliefProvider.projectOpponentRuntimeStateFeatures(methodPoisonedBelief);
+} catch (error) {
+  methodPoisonFailure = error;
+} finally {
+  for (let index = poisonableArrayMethods.length - 1; index >= 0; index -= 1) {
+    const method = poisonableArrayMethods[index];
+    const descriptor = originalArrayMethodDescriptors[method];
+    if (descriptor) Object.defineProperty(Array.prototype, method, descriptor);
+    else delete Array.prototype[method];
+  }
+}
+assert.equal(arrayMethodPoisonInstalled, true,
+  'the hostile descriptor trap must poison Array methods after module initialization');
+assert.equal(methodPoisonFailure, null,
+  'the real belief build and feature projection must tolerate page-poisoned Array methods');
+assert.equal(poisonedArrayMethodCalls, 0,
+  'the R246-to-R173-to-feature path must not invoke page-owned Array methods');
+const methodPoisonedEnemy = methodPoisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.ok(methodPoisonedEnemy);
+assert.deepEqual(methodPoisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
+  'indexed mechanic normalization preserves exact row order, values and knownness');
+assert.deepEqual(
+  methodPoisonedEnemy.engineRosterProjection.nativeCombatant.missingFields,
+  enemyActor.engineRosterProjection.nativeCombatant.missingFields,
+  'a poisoned filter cannot suppress the Native required-field list'
+);
+assert.deepEqual(
+  methodPoisonedEnemy.engineRosterProjection.missingRequiredFields,
+  enemyActor.engineRosterProjection.missingRequiredFields,
+  'R173 missingRequiredFields remain identical under Array-method poisoning'
+);
+assert.equal(methodPoisonedEnemy.engineRosterProjection.engineRosterReady,
+  enemyActor.engineRosterProjection.engineRosterReady,
+  'R173 readiness remains identical under Array-method poisoning'
+);
+assert.equal(methodPoisonedEnemy.engineRosterProjection.engineRosterReady, false,
+  'an opponent missing the observed combat profile must not become Engine-ready');
+assert.ok(methodPoisonedEnemy.engineRosterProjection.missingRequiredFields.includes('attackCore'),
+  'the omitted current attack stat remains a required Native input');
+assert.deepEqual(methodPoisonedFeatures, expectedProjection,
+  'the full ordered public feature projection is unchanged under Array-method poisoning');
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
