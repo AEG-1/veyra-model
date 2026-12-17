@@ -286,6 +286,11 @@ const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCand
   directNativeEmptyProvided.actions._nativeDecisionMetadata,
   actorId
 );
+const directNativeProofRow = directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport.find(row =>
+  row.skillName === (typeof baselineLegalActions[0].skill === 'string'
+    ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
+assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+  'the issuer proof report must retain its Native-specific exclusion reason');
 const directNativeMetadata = directNativeEmptyProvided.actions._nativeDecisionMetadata;
 const directNativeInventory = directNativeMetadata?.runtimeInventory;
 const directNativeDecisionBinding = directNativeMetadata?.decisionBinding;
@@ -570,8 +575,14 @@ assert.equal(nativeEmptyWorldCandidate.availabilityByWorld[0].nativeEmptySetDisp
 const nativeEmptyCandidateDisposition =
   nativeEmptyWorldCandidate.availabilityByWorld[0].candidateDisposition;
 assert.equal(nativeEmptyCandidateDisposition.skillStatus, 'excluded');
-assert.equal(nativeEmptyCandidateDisposition.reasonCode,
-  'test_native_empty_set_no_legal_candidate');
+const issuerProofForCandidate = nativeEmptyWorldCandidate.availabilityByWorld[0]
+  .nativeEmptySetDisposition.excludedSkillDispositions.find(row =>
+    row.skillName === (typeof baselineLegalActions[0].skill === 'string'
+      ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
+assert.equal(issuerProofForCandidate?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+  'the explicit-empty proof summary must retain the issuer reason code');
+assert.equal(nativeEmptyCandidateDisposition.reasonCode, 'test_fixture_inventory_exclusion',
+  'candidate diagnostics must use the separate R824 target/availability projection, not rewrite the Native proof reason');
 assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'eligible' },
   'the scorer must use R824\'s separate target-disposition report without replacing the issuer proof report');
 assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
