@@ -348,8 +348,9 @@ function snapshotActorObservablePublicRosterUnit(unit, index) {
   for (let fieldIndex = 0; fieldIndex < PUBLIC_UNIT_FIELDS.length; fieldIndex += 1) {
     allowedFields[PUBLIC_UNIT_FIELDS[fieldIndex]] = true;
   }
-  for (const field of ['id', 'side', 'position', 'slot', 'sourceFieldStates']) {
-    allowedFields[field] = true;
+  const structuralFields = ['id', 'side', 'position', 'slot', 'sourceFieldStates'];
+  for (let fieldIndex = 0; fieldIndex < structuralFields.length; fieldIndex += 1) {
+    allowedFields[structuralFields[fieldIndex]] = true;
   }
   const safeSource = Object.create(prototype);
   const keys = Reflect.ownKeys(descriptors);
