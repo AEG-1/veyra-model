@@ -2442,8 +2442,93 @@ try {
     maxCells: 4
   });
   const result = bindingEnvelope.output;
+  let worldInventoryGetterCalls = 0;
+  const accessorWorldInventory = {};
+  Object.defineProperty(accessorWorldInventory, 'complete', {
+    enumerable: true,
+    get() {
+      worldInventoryGetterCalls += 1;
+      return false;
+    }
+  });
+  const providerInvocationsBeforeInvalidInventory = invocation;
+  assert.throws(() => Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: accessorWorldInventory,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  }), /worldInventory.complete must be an enumerable own-data property/);
+  assert.equal(worldInventoryGetterCalls, 0,
+    'normalizing the world-inventory envelope must not invoke caller-owned getters');
+  assert.equal(invocation, providerInvocationsBeforeInvalidInventory,
+    'invalid inventory descriptors must fail before any rollout work starts');
+
+  let inheritedCompleteGetterCalls = 0;
+  const originalCompletePrototypeDescriptor =
+    Object.getOwnPropertyDescriptor(Object.prototype, 'complete');
+  const proxyWorldInventory = new Proxy({}, {
+    ownKeys() {
+      Object.defineProperty(Object.prototype, 'complete', {
+        configurable: true,
+        get() {
+          inheritedCompleteGetterCalls += 1;
+          return false;
+        }
+      });
+      return ['unexpected'];
+    },
+    getOwnPropertyDescriptor(_target, key) {
+      return key === 'unexpected'
+        ? { configurable: true, enumerable: true, writable: true, value: 'ignored' }
+        : undefined;
+    }
+  });
+  const providerInvocationsBeforeProxyInventory = invocation;
+  try {
+    assert.throws(() => Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+      worlds,
+      opponentPolicies: policies,
+      legalActionsProvider: testLegalActionsProvider,
+      verifiedRootLegalActions: rootActions,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: proxyWorldInventory,
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 8,
+      maxCandidates: 2,
+      maxCells: 4
+    }), /worldInventory.complete must be an enumerable own-data property/);
+  } finally {
+    if (originalCompletePrototypeDescriptor) {
+      Object.defineProperty(Object.prototype, 'complete', originalCompletePrototypeDescriptor);
+    } else {
+      delete Object.prototype.complete;
+    }
+  }
+  assert.equal(inheritedCompleteGetterCalls, 0,
+    'a Proxy trap that poisons Object.prototype must not turn descriptor lookup into an inherited getter read');
+  assert.equal(invocation, providerInvocationsBeforeProxyInventory,
+    'Proxy-poisoned inventory input must fail before any rollout work starts');
   assert.equal(bindingEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
+  assert.equal(bindingEnvelope.receipt.worldInventorySha256,
+    runner.hashJson(result.evaluation.worldInventory),
+    'the candidate-binding receipt must commit the producer world-inventory completeness envelope');
+  assert.equal(bindingEnvelope.receipt.evaluationCoverageSha256, runner.hashJson({
+    coverage: result.evaluation.coverage,
+    continuationReceiptCoverage: result.evaluation.continuationReceiptCoverage
+  }), 'the candidate-binding receipt must commit both aggregate coverage summaries');
   assert.equal(invocation,
   4);
   assert.equal(policyFactoryCalls,
@@ -2647,6 +2732,67 @@ try {
     }),
     error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
     'the opt-in receipt validator must reject a substituted original verified action even if execution identity is unchanged'
+  );
+
+  const changedWorldInventoryEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        worldInventory: {
+          complete: true,
+          completenessEvidenceRef: 'fixture://r824/forged-complete-world-inventory',
+          completenessEvidenceSha256: DIGEST('f')
+        }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedWorldInventoryEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the opt-in receipt validator must reject a changed world-inventory completeness claim even when every world-policy cell is unchanged'
+  );
+
+  const changedGridCoverageEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        coverage: { ...result.evaluation.coverage, gridComplete: !result.evaluation.coverage.gridComplete }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedGridCoverageEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the candidate-binding receipt must reject a changed world-policy grid summary when cells are unchanged'
+  );
+
+  const changedReceiptCoverageEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        continuationReceiptCoverage: {
+          ...result.evaluation.continuationReceiptCoverage,
+          complete: !result.evaluation.continuationReceiptCoverage.complete
+        }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedReceiptCoverageEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the candidate-binding receipt must reject a changed continuation-receipt coverage claim when cells are unchanged'
   );
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
     row.terminalOutcome
