@@ -179,6 +179,14 @@ assert.equal(poisonedProjection.decisionPointReady, false);
 assert.ok(poisonedProjection.features.some(row =>
   row.actorRef === 'enemy:1' && row.field === 'private_skill_inventory.status'
     && row.knownness === 'not_observed_private_opponent_inventory'));
+const absentOpponentStat = poisonedProjection.features.find(row =>
+  row.actorRef === 'enemy:1' && row.field === 'observed_combat_stat.attack_core_effective');
+assert.ok(absentOpponentStat);
+assert.equal(absentOpponentStat.value, null,
+  'unobserved opponent combat stats must not be filled with a model default');
+assert.equal(absentOpponentStat.knownness, 'source_field_absent');
+assert.equal(absentOpponentStat.presenceKnownness, 'source_field_absent');
+assert.equal(absentOpponentStat.sourceFieldState, 'absent');
 assert.ok(poisonedProjection.features.some(row =>
   row.actorRef === 'ally:1' && row.field === 'actor_skill.0.tokenCost' && row.value === 0),
 'the iterator-safe projection must preserve observed zero token costs');
