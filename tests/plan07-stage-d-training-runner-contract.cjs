@@ -26,13 +26,13 @@ assert.ok(stageDValidationJob.includes(expectedValidationCondition),
   'the full Stage-D matrix must run on main and review-ready PRs, not every intermediate Draft push');
 const pushOnlyCondition = 'if: $' + "{{ github.event_name == 'push' }}";
 assert.ok(stageDValidationJob.includes(
-  '- name: Exercise live mechanics, Engine action and browser lifecycle contracts\\n'
-    + '        ' + pushOnlyCondition + '\\n'
+  '- name: Exercise live mechanics, Engine action and browser lifecycle contracts\n'
+    + '        ' + pushOnlyCondition + '\n'
     + '        run: npm run test:action-runtime'
 ), 'PRs must not duplicate action-runtime tests already owned by Engine validation');
 assert.ok(stageDValidationJob.includes(
-  '- name: Exercise R550, R273, R369 and automatic training preregistration\\n'
-    + '        ' + pushOnlyCondition + '\\n'
+  '- name: Exercise R550, R273, R369 and automatic training preregistration\n'
+    + '        ' + pushOnlyCondition + '\n'
     + '        env:'
 ), 'PRs must not duplicate training-evaluation tests already owned by Engine validation');
 assert.ok(stageDValidationJob.includes('Generate exact v3 training preregistration'),
