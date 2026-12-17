@@ -577,7 +577,10 @@ function exercisePagehideStopsShadowSession() {
   const documentRef = { body, createElement: tag => new Element(tag) };
   const listeners = new Map();
   let running = false;
+  let matchmakingRunning = false;
   let startCalls = 0;
+  let matchmakingStartCalls = 0;
+  let matchmakingStopCalls = 0;
   let client = null;
   let stopCalls = 0;
   let panelDestroyCalls = 0;
@@ -585,7 +588,19 @@ function exercisePagehideStopsShadowSession() {
     createVeyraBrowserShadowHost() {
       return {
         startShadow() { startCalls += 1; running = true; return true; },
-        stop() { stopCalls += 1; const wasRunning = running; running = false; return wasRunning; },
+        startUnattendedMatchmaking() {
+          matchmakingStartCalls += 1;
+          matchmakingRunning = true;
+          return true;
+        },
+        stop() {
+          stopCalls += 1;
+          const wasRunning = running || matchmakingRunning;
+          running = false;
+          if (matchmakingRunning) matchmakingStopCalls += 1;
+          matchmakingRunning = false;
+          return wasRunning;
+        },
         getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
         tickNow() { return false; }
       };
@@ -627,24 +642,47 @@ function exercisePagehideStopsShadowSession() {
   assert.ok(installed, 'the userscript installs normally when page lifecycle events are available');
   const pagehide = listeners.get('pagehide');
   assert.equal(typeof pagehide?.callback, 'function', 'the userscript observes pagehide');
-  assert.equal(pagehide.once, true, 'the pagehide listener is one-shot');
+  assert.equal(pagehide.once, false, 'the pagehide listener persists across bfcache restores');
   assert.equal(startCalls, 0, 'installation never starts a shadow session implicitly');
   assert.equal(client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' }), true,
     'the test starts through the same explicit panel client path');
   assert.equal(startCalls, 1, 'the host starts only after an explicit Start call');
   assert.equal(running, true);
+  assert.equal(client.startUnattendedMatchmaking(), true,
+    'the separate matchmaking controller can be explicitly started');
+  assert.equal(matchmakingRunning, true);
+  assert.equal(matchmakingStartCalls, 1);
   assert.equal(listeners.has('pageshow'), false, 'restoration never installs an auto-resume handler');
 
   const listener = pagehide.callback;
   listener({ persisted: true });
-  if (pagehide.once && listeners.get('pagehide') === pagehide) listeners.delete('pagehide');
-  assert.equal(stopCalls, 1, 'pagehide stops the in-flight shadow session exactly once');
+  assert.equal(stopCalls, 1, 'pagehide stops the active Shadow and matchmaking controllers');
   assert.equal(running, false, 'pagehide leaves the browser host stopped');
+  assert.equal(matchmakingRunning, false, 'pagehide cancels the unattended controller');
+  assert.equal(matchmakingStopCalls, 1);
   assert.equal(startCalls, 1, 'pagehide does not start or resume a session');
+  assert.equal(listeners.get('pagehide'), pagehide,
+    'the pagehide guard remains installed after the first navigation into the bfcache');
+
+  // Model a bfcache restore followed by a deliberate user restart. There is no
+  // pageshow auto-resume, but a second pagehide must still cancel new work.
+  assert.equal(client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' }), true);
+  assert.equal(startCalls, 2);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  assert.equal(matchmakingRunning, true);
+  assert.equal(matchmakingStartCalls, 2);
+  listener({ persisted: false });
+  assert.equal(stopCalls, 2, 'a subsequent pagehide also performs a full shutdown');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false,
+    'a matchmaking session started after bfcache restoration cannot leak across navigation');
+  assert.equal(matchmakingStopCalls, 2);
+  assert.equal(listeners.get('pagehide'), pagehide,
+    'the listener remains available until explicit userscript destruction');
 
   installed.destroy();
-  assert.equal(listeners.has('pagehide'), false, 'destroy removes any remaining lifecycle listener');
-  assert.equal(stopCalls, 2, 'destroy remains idempotently safe after pagehide');
+  assert.equal(listeners.has('pagehide'), false, 'destroy removes the persistent pagehide listener');
+  assert.equal(stopCalls, 3, 'destroy still performs its normal final global Stop');
   assert.equal(panelDestroyCalls, 1, 'normal teardown still destroys the status panel');
 }
 exercisePagehideStopsShadowSession();
