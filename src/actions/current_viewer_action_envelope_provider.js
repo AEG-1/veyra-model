@@ -8,6 +8,12 @@
  * module and callable names describe the maintained responsibility.
  */
 const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
+
+// Capture the operations used by source-field completeness checks before page
+// code can poison same-realm built-ins between bootstrap and lazy provider use.
+const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
 const Shared = (() => {
 'use strict';
 
@@ -22,6 +28,22 @@ function unresolved(binding, inputs, evidence) {
     unresolvedInputs: [...new Set(inputs)].sort(),
     evidence
   };
+}
+
+function hasOwnTokenLifecycleField(value, key) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  let descriptor;
+  try {
+    descriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+  } catch (_reflectionError) {
+    // Unknown field presence is not evidence that the canonical zero-gain
+    // default is safe; keep the action unresolved on reflection failure.
+    return true;
+  }
+  if (descriptor === undefined) return false;
+  return ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['value'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['get'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['set']);
 }
 
 function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
@@ -42,9 +64,13 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
     || (currentViewerSkillDescriptor != null
       && (!rawDescriptor || typeof rawDescriptor !== 'object' || Array.isArray(rawDescriptor)));
   if (boundDescriptorUnknown) return true;
-  return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
-    || Object.prototype.hasOwnProperty.call(riderRow || {}, key)
-    || (rawDescriptor && Object.prototype.hasOwnProperty.call(rawDescriptor, key)));
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (hasOwnTokenLifecycleField(skillRow, key)
+        || hasOwnTokenLifecycleField(riderRow, key)
+        || hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
+  }
+  return false;
 }
 
 function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
