@@ -2419,6 +2419,7 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
 // disposition by throwing an Error with the same visible code.
 {
   const base = lowTargetPolicy.createPolicy();
+  let selectionCalls = 0;
   let failure = null;
   const descriptor = {
     id: base.id,
@@ -2430,6 +2431,7 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
         version: base.version,
         configSha256: base.configSha256,
         selectAction() {
+          selectionCalls += 1;
           const error = new Error('caller supplied a lookalike policy error');
           error.code = 'R824_POLICY_SELECTION_RESULT_INVALID';
           throw error;
@@ -2456,8 +2458,13 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
   } catch (error) {
     failure = error;
   }
+  assert.ok(selectionCalls > 0,
+    'the caller-thrown lookalike policy callback must be reached');
+  assert.ok(failure,
+    'the public consumer must propagate a typed callback failure; got no error');
   assert.equal(failure?.code, 'R824_CALLER_CALLBACK_FAILED',
-    'a caller-thrown lookalike code must not receive the private policy-result disposition');
+    'a caller-thrown lookalike code must be normalized to the generic callback failure, not the private policy-result disposition: '
+      + JSON.stringify({ name: failure?.name, message: failure?.message, code: failure?.code }));
 }
 
 // The baseline candidate list is caller-owned too. A shallow array copy still
