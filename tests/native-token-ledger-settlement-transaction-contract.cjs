@@ -2209,6 +2209,134 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'rejected nested state must leave caller token/resource/HP state unchanged');
 }
 
+// The Aegis Effects validator and expiry transaction execute after the Native
+// roster snapshot has run caller-owned reflection traps. Keep their descriptor,
+// knownness, numeric and identity checks independent from mutable same-realm
+// Object/Array/Number/Set/WeakSet/Function intrinsics.
+{
+  const protector = effects.makeCombatant({
+    id: 'aegis-intrinsic-protector',
+    side: 'ally',
+    class: 'Cleric',
+    hp: 1000,
+    maxHP: 1000,
+    tokens: 8,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    advancedResourceName: 'Grace'
+  });
+  const recipient = effects.makeCombatant({
+    id: 'aegis-intrinsic-recipient',
+    side: 'ally',
+    class: 'Warrior',
+    hp: 700,
+    maxHP: 1000,
+    tokens: 8,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    advancedResourceName: 'Rage'
+  });
+  effects.applyAegisProtection(recipient, protector);
+  assert.equal(effects.validateAegisProtectionState(recipient).length, 1);
+
+  const slots = [
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'defineProperty'],
+    [Object, 'create'],
+    [Object, 'freeze'],
+    [Object, 'isExtensible'],
+    [Object, 'getPrototypeOf'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Array, 'isArray'],
+    [Number, 'isInteger'],
+    [Number, 'isFinite'],
+    [Set.prototype, 'has'],
+    [Set.prototype, 'add'],
+    [WeakSet.prototype, 'has'],
+    [WeakSet.prototype, 'add'],
+    [Reflect, 'apply'],
+    [Function.prototype, 'call']
+  ];
+  const descriptors = [];
+  const poisonedCalls = {};
+  for (let index = 0; index < slots.length; index += 1) {
+    const [owner, key] = slots[index];
+    descriptors.push(Reflect.getOwnPropertyDescriptor(owner, key));
+    poisonedCalls[String(index)] = 0;
+  }
+  const originalReflectApply = Reflect.apply;
+  const poisonProxy = new Proxy({}, {
+    ownKeys() {
+      const poisonValues = [
+        () => undefined,
+        () => undefined,
+        () => ({}),
+        value => value,
+        () => false,
+        () => null,
+        () => true,
+        () => false,
+        () => true,
+        () => true,
+        () => false,
+        function () { return this; },
+        () => false,
+        function () { return this; },
+        (...args) => originalReflectApply(...args),
+        () => { throw new Error('Aegis Effects must not call Function.prototype.call after a source trap'); }
+      ];
+      for (let index = 0; index < slots.length; index += 1) {
+        const [owner, key] = slots[index];
+        const poison = poisonValues[index];
+        Reflect.defineProperty(owner, key, {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value: function () {
+            poisonedCalls[String(index)] += 1;
+            return poison.apply(this, arguments);
+          }
+        });
+      }
+      return [];
+    }
+  });
+  let validation = null;
+  let expired = null;
+  let failure = null;
+  try {
+    Reflect.ownKeys(poisonProxy);
+    validation = effects.validateAegisProtectionState(recipient);
+    expired = effects.advanceAegisProtectionAction([recipient], protector.id);
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < slots.length; index += 1) {
+      const [owner, key] = slots[index];
+      Reflect.defineProperty(owner, key, descriptors[index]);
+    }
+  }
+  assert.equal(failure, null,
+    'Aegis validation and expiry must remain executable after a later-row reflection trap');
+  assert.equal(validation.length, 1);
+  assert.equal(expired.length, 1);
+  assert.equal(expired[0].recipientId, recipient.id);
+  assert.equal(expired[0].protectorId, protector.id);
+  assert.equal(recipient.aegisProtections.length, 0,
+    'the protected ledger must expire after exactly one owner action');
+  for (let index = 0; index < slots.length; index += 1) {
+    assert.equal(poisonedCalls[String(index)], 0,
+      'Aegis Effects must not dispatch through poisoned intrinsic ' + slots[index][1]);
+    assert.deepEqual(
+      Reflect.getOwnPropertyDescriptor(slots[index][0], slots[index][1]),
+      descriptors[index],
+      'restore the exact poisoned intrinsic descriptor for ' + slots[index][1]
+    );
+  }
+}
+
 // Positive control: the proxy-free roster continues through the same bridge.
 {
   const { result } = execute(noMutationResolver);
