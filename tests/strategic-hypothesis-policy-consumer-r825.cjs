@@ -785,7 +785,7 @@ function materialScore(units, weights = {}) {
   const fallback = forecast(hostile);
   const fallbackReport = fallback.rankedActions[0].deterministic;
   assert.equal(fallback.selectionStatus, ordinary.selectionStatus);
-  assert.equal(fallbackReport.targetDamage, ordinaryReport.targetDamage,
+  assert.deepEqual(fallbackReport.targetDamage, ordinaryReport.targetDamage,
     'bounded fallback preserves the actual attack damage formula');
   assert.deepEqual(fallbackReport.statMatchup, ordinaryReport.statMatchup,
     'bounded fallback preserves both armor-penetration channels and clash inputs');
