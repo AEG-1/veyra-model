@@ -893,6 +893,10 @@ function compose(enginePolicy, gameManagedPolicy) {
       capturedComparisons.push({
         scenarioId: args.scenarios[0].scenarioId,
         policyId: args.opponentPolicyId,
+        chaosEruptionInputsProvider: args.chaosEruptionInputsProvider,
+        chaosRecoveryHealMultiplierProvider: args.chaosRecoveryHealMultiplierProvider,
+        chaosOwnerStartProviderId: args.chaosOwnerStartProviderId,
+        chaosOwnerStartProviderConfigHash: args.chaosOwnerStartProviderConfigHash,
         comparison
       });
       return comparison;
@@ -939,6 +943,16 @@ function compose(enginePolicy, gameManagedPolicy) {
     + JSON.stringify(evaluation.diagnostics.cells));
   assert.equal(evaluation.evaluation.worldCells.length, 6);
   assert.equal(capturedComparisons.length, 6);
+  assert.ok(capturedComparisons.every(row =>
+    row.chaosEruptionInputsProvider === chaosEruptionInputsProvider
+      && row.chaosRecoveryHealMultiplierProvider === chaosRecoveryHealMultiplierProvider
+      && row.chaosOwnerStartProviderId === chaosOwnerStartProviderId
+      && row.chaosOwnerStartProviderConfigHash === chaosOwnerStartProviderConfigHash),
+  'each world-policy cell must receive the exact same provider capabilities and immutable provider identity');
+  assert.deepEqual(evaluation.evaluation.rolloutConfiguration.chaosOwnerStartProviderIdentity, {
+    id: chaosOwnerStartProviderId,
+    configSha256: chaosOwnerStartProviderConfigHash
+  }, 'the owner-start provider identity must be included in the cross-cell rollout configuration');
   const receiptCoverage = evaluation.evaluation.continuationReceiptCoverage;
   const candidateOutcomes = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => ({
