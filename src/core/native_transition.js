@@ -960,8 +960,11 @@ const NATIVE_MECHANIC_STATE_FIELDS = Object.freeze({
   burnDamagePenaltyActive: 'boolean',
   burnActionPending: 'boolean'
 });
+const NATIVE_MECHANIC_STATE_FIELD_NAMES = Object.freeze([
+  'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+]);
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
-  'chaosMarks', ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS)
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
 // The maintained R244 Native producer emits at most 22 source tags:
 // 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
@@ -972,9 +975,8 @@ const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
 // envelope; only the fixed mechanic/source fields below receive descriptors.
 const NATIVE_COMBATANT_MAX_KEYS = 128;
 const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
-  ...Object.keys(NATIVE_MECHANIC_STATE_FIELDS),
-  'chaosMarks',
-  'sourceFieldStates'
+  'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  'chaosMarks', 'sourceFieldStates'
 ]);
 
 function nativeMechanicStateFailure(field, reason) {
