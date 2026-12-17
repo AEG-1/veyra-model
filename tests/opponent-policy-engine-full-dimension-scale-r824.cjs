@@ -404,6 +404,13 @@ function runWorkload({
   const candidateOutcomeCount = allCells.reduce(
     (total, cell) => total + cell.candidateOutcomes.length, 0
   );
+  const completedPlies = allCells.flatMap(cell =>
+    cell.candidateOutcomes.map(outcome => outcome.completedPlies)
+  );
+  assert.equal(completedPlies.length, candidateOutcomeCount);
+  assert.ok(completedPlies.every(value =>
+    Number.isSafeInteger(value) && value > 0 && value <= horizonPlies
+  ), 'every completed candidate branch must expose a valid action-ply count bounded by the configured horizon');
   const issuedReceipts = allCells.flatMap(cell => cell.candidateOutcomes)
     .filter(row => row.continuationReceiptStatus === 'issued'
       && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
@@ -491,6 +498,14 @@ function runWorkload({
       powerSlashHypothesis: 6
     },
     candidateOutcomeCount,
+    completedPlies: {
+      min: Math.min(...completedPlies),
+      p50: percentile(completedPlies, 0.50),
+      p95: percentile(completedPlies, 0.95),
+      p99: percentile(completedPlies, 0.99),
+      max: Math.max(...completedPlies),
+      maxHorizonUtilization: Math.max(...completedPlies) / horizonPlies
+    },
     expectedContinuationReceiptCount: expectedCandidateOutcomes,
     issuedContinuationReceiptCount: issuedReceipts.length,
     unavailableContinuationReceiptCount: unavailableReceipts.length,
@@ -523,8 +538,70 @@ function runWorkload({
   return metrics;
 }
 
+// A one-ply cap cannot terminalize the fixture after a single root attack.
+// The producer must omit that incomplete cell, preserve its exact error code,
+// and issue no partial/fabricated continuation receipt.
+function runHorizonBoundaryProbe() {
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.slice(0, 2),
+    opponentPolicies: policies.slice(0, 2),
+    legalActionsProvider,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: verifiedRootCandidateSetsByWorld.slice(0, 2),
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 1,
+    maxCandidates: 32,
+    maxCells: 1,
+    maxTotalBranches: 800,
+    enableCellResultCache: false
+  });
+  assert.equal(result.diagnostics.cells.length, 1);
+  assert.equal(result.diagnostics.cells[0].status, 'omitted');
+  assert.equal(result.diagnostics.cells[0].errorCode, 'COUNTERFACTUAL_BRANCH_INCOMPLETE');
+  assert.equal(result.evaluation.worldCells.length, 0);
+  assert.deepEqual({
+    expectedReceiptCount: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    scheduledReceiptCount: result.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
+    completedCellReceiptCount: result.evaluation.continuationReceiptCoverage.completedCellReceiptCount,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    omittedCellReceiptCount: result.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
+    notScheduledReceiptCount: result.evaluation.continuationReceiptCoverage.notScheduledReceiptCount,
+    complete: result.evaluation.continuationReceiptCoverage.complete
+  }, {
+    expectedReceiptCount: 12,
+    scheduledReceiptCount: 3,
+    completedCellReceiptCount: 0,
+    issuedReceiptCount: 0,
+    omittedCellReceiptCount: 3,
+    notScheduledReceiptCount: 9,
+    complete: false
+  }, 'a horizon-truncated cell must not publish outcomes or continuation receipts');
+  assert.ok(result.diagnostics.performance.schedule.nextCursor,
+    'the omitted horizon-bound cell must remain represented in the resumable schedule');
+
+  const metrics = {
+    label: 'one-ply-incomplete-boundary',
+    configuredHorizonPlies: 1,
+    omittedCellCount: 1,
+    errorCode: result.diagnostics.cells[0].errorCode,
+    expectedReceiptCount: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    omittedCellReceiptCount: result.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
+    resumeCursorPreserved: true
+  };
+  process.stdout.write('R824 horizon-boundary probe: ' + JSON.stringify(metrics) + '\n');
+  return metrics;
+}
+
 const typicalWorlds = worlds.slice(0, 16);
 const typicalCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 16);
+const horizonBoundaryProbe = runHorizonBoundaryProbe();
 const typical = runWorkload({
   label: 'typical',
   selectedWorlds: typicalWorlds,
