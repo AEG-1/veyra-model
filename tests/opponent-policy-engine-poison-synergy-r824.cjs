@@ -160,6 +160,47 @@ const targetRows = [
     'R384 must preserve the underlying R376 actor-local rotation and sticky-target state contract');
 }
 
+// Re-evaluate public Poison state on every turn while retaining the same
+// actor-local policy instance. When the previous target's Poison expires and
+// another current legal target becomes poisoned, R384 must abandon its sticky
+// target rather than reuse stale status from the prior decision.
+{
+  const { policy } = makeR384Policy('Venom Rend');
+  const firstTurn = makeInput('Venom Rend', [
+    {
+      id: 'r384-multiturn-previous-target',
+      hp: 80,
+      poisonTurns: 2,
+      poisoned: true
+    },
+    {
+      id: 'r384-multiturn-new-target',
+      hp: 10,
+      poisonTurns: 0,
+      poisoned: false
+    }
+  ]);
+  const secondTurn = makeInput('Venom Rend', [
+    {
+      id: 'r384-multiturn-previous-target',
+      hp: 80,
+      poisonTurns: 0,
+      poisoned: false
+    },
+    {
+      id: 'r384-multiturn-new-target',
+      hp: 10,
+      poisonTurns: 2,
+      poisoned: true
+    }
+  ]);
+
+  assertSelectedLegalTarget(policy, firstTurn, 'candidate:0',
+    'R384 must initially select the only known-poisoned legal target');
+  assertSelectedLegalTarget(policy, secondTurn, 'candidate:1',
+    'R384 must refresh Poison status and switch away from the prior sticky target when it expires');
+}
+
 // The preference is derived from the maintained rider catalog, not a
 // duplicated R384 skill-name list.
 for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
