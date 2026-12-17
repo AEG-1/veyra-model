@@ -784,7 +784,8 @@ function makeBelief(source, options = {}) {
   assert.equal(advancedEffect.sourcePath, 'me.skills[0].advanced_effect_json');
 
   const allowedModes = row('ally:1', 'actor_skill.0.descriptor.allowedModes');
-  assert.deepEqual(allowedModes.value, ['ranked', 'duel']);
+  assert.deepEqual(allowedModes.value, ['duel', 'ranked'],
+    'R420 canonicalizes descriptor mode arrays lexically before feature projection');
   assert.equal(allowedModes.knownness, 'observed_nonempty_array');
 
   const unmodeled = row('ally:1', 'actor_skill.0.descriptor.unmodeledSourceFields');
