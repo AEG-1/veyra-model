@@ -114,6 +114,65 @@ assert.equal(valueFeatures['self.poison_turns_sum'], 0,
   'boolean-only status must not invent a remaining-duration counter');
 assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), false);
 
+// Runtime-known skill fields preserve explicit zero separately from absence.
+// Each finite fallback zero has an accompanying knownness channel, allowing
+// the future value model to distinguish zero cooldown/charges/cost from unknown.
+{
+  const decisionObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster,
+    'ally',
+    null,
+    {
+      complete: true,
+      actorId,
+      evidence: 'same-response runtime-known skill inventory',
+      legalActions: [{
+        actorId,
+        skill: { name: 'Slash', kind: 'atk' },
+        kind: 'attack',
+        targetId: opponentId
+      }],
+      actorKnownSkills: [
+        {
+          skillName: 'Slash', available: true,
+          cooldownRemaining: 0, chargesRemaining: 0, tokenCost: 0, resourceCost: 0
+        },
+        {
+          skillName: 'Power Slash', available: false,
+          cooldownRemaining: 2, tokenCost: 9
+        },
+        {
+          skillName: 'Fireball', available: true, resourceCost: 6
+        }
+      ]
+    }
+  );
+  const knownSkillFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(decisionObservation);
+  assert.equal(knownSkillFeatures['decision.actor_known_cooldown_sum'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_cooldown_observed_count'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_charges_sum'], 0);
+  assert.equal(knownSkillFeatures['decision.actor_known_charges_observed_count'], 1);
+  assert.equal(knownSkillFeatures['decision.actor_known_token_cost_sum'], 9);
+  assert.equal(knownSkillFeatures['decision.actor_known_token_cost_observed_count'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_resource_cost_sum'], 6);
+  assert.equal(knownSkillFeatures['decision.actor_known_resource_cost_observed_count'], 2);
+
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.cooldown'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.cooldown_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.charges_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.token_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.resource_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.cooldown'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.cooldown_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.charges_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.token_cost_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.resource_cost'], 6);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.resource_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown'], 2);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.resource_cost_known'], 0);
+}
+
 const conflictingPoisonRoster = structuredClone(roster);
 conflictingPoisonRoster[0].poisonTurns = 2;
 conflictingPoisonRoster[0].poisoned = false;

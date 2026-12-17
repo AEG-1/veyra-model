@@ -390,23 +390,79 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
 
 function projectActorKnownSkills(skills) {
   if (skills == null) return [];
-  if (!Array.isArray(skills)) throw new TypeError('actorKnownSkills must be an array when supplied');
-  return skills.map((skill, index) => {
-    if (typeof skill === 'string') return { index, name: skill };
-    if (!isRecord(skill)) {
-      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+
+  // This optional provider is an ingress boundary, not a trusted POJO.
+  // Snapshot only the dense array slots and the seven supported skill fields
+  // as own data descriptors; never invoke array-index, name or cooldown
+  // accessors, and never promote inherited values into current skill state.
+  let isSkillArray;
+  let lengthDescriptor;
+  try {
+    isSkillArray = Array.isArray(skills);
+    if (isSkillArray) lengthDescriptor = Object.getOwnPropertyDescriptor(skills, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('actorKnownSkills could not be descriptor-snapshotted');
+  }
+  if (!isSkillArray || !lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) {
+    throw new TypeError('actorKnownSkills must be a bounded dense array of own-data entries');
+  }
+
+  const ownDataValue = (record, field, label) => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, field);
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
     }
-    const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return undefined;
+    return descriptor.value;
+  };
+
+  const projectedSkills = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const label = 'actorKnownSkills[' + index + ']';
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(skills, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
+    }
+    if (!slot || !slot.enumerable || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError(label + ' must be a dense own-data entry');
+    }
+
+    const skill = slot.value;
+    if (typeof skill === 'string') {
+      projectedSkills.push({ index, name: skill });
+      continue;
+    }
+    let skillIsArray;
+    try {
+      skillIsArray = Array.isArray(skill);
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
+    }
+    if (skill == null || typeof skill !== 'object' || skillIsArray) {
+      throw new TypeError(label + ' must be a skill name or object with own data name');
+    }
+
+    const name = ownDataValue(skill, 'name', label) ?? ownDataValue(skill, 'skillName', label);
     if (typeof name !== 'string' || !name.trim()) {
-      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+      throw new TypeError(label + ' must be a skill name or object with own data name');
     }
+
     const projected = { index, skillName: name };
     for (const field of ['available', 'cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost', 'mode']) {
-      const value = safeScalar(skill[field]);
+      const value = safeScalar(ownDataValue(skill, field, label));
       if (value !== undefined) projected[field] = value;
     }
-    return projected;
-  });
+    projectedSkills.push(projected);
+  }
+  return projectedSkills;
 }
 
 function targetRef(targetId, refs) {
