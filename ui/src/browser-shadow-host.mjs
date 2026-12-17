@@ -1419,12 +1419,14 @@ export function createVeyraBrowserShadowHost({
           // source contract does not map their values to canonical sides.
           const sourceMatch = ownDataValue(payload, 'match');
           if (ownDataValue(sourceMatch, 'ended') === true) {
+            // Invalidate the poller and engage the submission interlock before
+            // diagnostic projection or callbacks can execute.
+            stopShadow();
             reportResult({
               status: 'not_ready',
               reasons: ['match_ended'],
               turnNo: lastStateReadTurnNo
             });
-            stopShadow();
           }
           return payload;
         },
