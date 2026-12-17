@@ -449,6 +449,60 @@ function cloneAegisEngineOwnedCombatants(value) {
 function cloneNativeSnapshotCombatants(value) {
   return cloneEngineOwnedCombatantSnapshot(value, false, true);
 }
+
+// Engine preview graphs sometimes need to retain a legacy-only status
+// observation (for example a boolean Poison flag without a DOT clock).
+// Preserve the private ownership marker only for exact source identities that
+// already belong to this Engine module. A Proxy wrapper or caller-created
+// record never inherits that trust merely because it is included in a roster.
+function cloneCombatantsPreservingExistingOwnership(value) {
+  let isArray;
+  try {
+    isArray = EFFECTS_ARRAY_IS_ARRAY(value);
+  } catch (_reflectionError) {
+    return null;
+  }
+  const sourceParticipants = [];
+  try {
+    if (isArray) {
+      const lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+      if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+          || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 1) return null;
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+        if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
+        sourceParticipants.push(slot.value);
+      }
+    } else {
+      sourceParticipants.push(value);
+    }
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (sourceParticipants.some(participant =>
+      !participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant))) {
+    return null;
+  }
+  const ownership = sourceParticipants.map(participant =>
+    effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant));
+  if (!ownership.some(Boolean)) return null;
+  const cloned = cloneAegisEngineSnapshotValue(value, {
+    active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
+  }, 'enginePreviewCombatants', 0, true);
+  const clonedParticipants = EFFECTS_ARRAY_IS_ARRAY(cloned) ? cloned : [cloned];
+  if (clonedParticipants.length !== ownership.length) {
+    throw new TypeError('Engine preview snapshot participant identity changed');
+  }
+  for (let index = 0; index < clonedParticipants.length; index += 1) {
+    const participant = clonedParticipants[index];
+    if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
+      throw new TypeError('Engine preview snapshot must contain combatant records');
+    }
+    if (ownership[index]) effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+  }
+  return cloned;
+}
 function validateTauntState(unit, label = 'combatant') {
   const turns = unit.tauntTurnsRemaining ?? 0;
   const skip = unit.tauntSkipNextOwnerEnd ?? false;
@@ -7771,7 +7825,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
