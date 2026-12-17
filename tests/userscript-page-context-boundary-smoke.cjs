@@ -1898,12 +1898,14 @@ exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
 function evaluateAdapterWithPoisonedPageIterator(sourcePath, dependencyMap, label) {
   const context = vm.createContext({
     module: { exports: {} },
-    structuredClone,
     __require(moduleId) {
       return dependencyMap[moduleId] || {};
     }
   });
   vm.runInContext(`
+    // Keep the clone implementation inside this VM realm so plain-object
+    // prototype identity matches the page realm being simulated.
+    globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
     globalThis.__VEYRA_RESEARCH_ARRAY_ITERATOR_CALLS__ = 0;
     Array.prototype[Symbol.iterator] = function () {
       globalThis.__VEYRA_RESEARCH_ARRAY_ITERATOR_CALLS__ += 1;
