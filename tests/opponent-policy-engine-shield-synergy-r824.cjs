@@ -230,7 +230,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     const initialState = [
       makeR386Combatant({
         id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
-        hp: 10000, maxHP: 100000, shield: 0, attackCore: 3000
+        hp: 25000, maxHP: 100000, shield: 0, attackCore: 3000
       }),
       makeR386Combatant({
         id: ENEMY_ID, side: 'enemy', className: 'Grand Mage', position: 1,
