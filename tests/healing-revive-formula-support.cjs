@@ -185,6 +185,7 @@ async function main() {
   const poisonedActor = makeCombatant('poisoned-heal-actor', 'ally', { className: 'Cleric' });
   const poisonedTarget = makeCombatant('poisoned-heal-target', 'ally', { hp: 200, className: 'Paladin' });
   poisonedTarget.poisonTurns = 1;
+  poisonedTarget.poisoned = true;
   const poisonedAction = baseAction({
     actorId: poisonedActor.id, targetId: poisonedTarget.id, name: 'Heal', kind: 'heal', cost: 5
   });
