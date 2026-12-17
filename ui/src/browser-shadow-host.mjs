@@ -10,6 +10,9 @@ const HOST_WEAK_MAP = WeakMap;
 const HOST_WEAK_SET = WeakSet;
 const HOST_STRING = String;
 const HOST_NUMBER = Number;
+const HOST_MATH = Math;
+const HOST_DATE = Date;
+const HOST_PROMISE = Promise;
 const HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const HOST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const HOST_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
@@ -100,9 +103,9 @@ function hostRegExpTest(expression, value) { return hostApply(HOST_REGEXP_TEST, 
 function hostNumberIsSafeInteger(value) { return hostApply(HOST_NUMBER_IS_SAFE_INTEGER, HOST_NUMBER, [value]); }
 function hostNumberIsInteger(value) { return hostApply(HOST_NUMBER_IS_INTEGER, HOST_NUMBER, [value]); }
 function hostNumberIsFinite(value) { return hostApply(HOST_NUMBER_IS_FINITE, HOST_NUMBER, [value]); }
-function hostMathMax(left, right) { return hostApply(HOST_MATH_MAX, Math, [left, right]); }
-function hostMathMin(left, right) { return hostApply(HOST_MATH_MIN, Math, [left, right]); }
-function hostMathRound(value) { return hostApply(HOST_MATH_ROUND, Math, [value]); }
+function hostMathMax(left, right) { return hostApply(HOST_MATH_MAX, HOST_MATH, [left, right]); }
+function hostMathMin(left, right) { return hostApply(HOST_MATH_MIN, HOST_MATH, [left, right]); }
+function hostMathRound(value) { return hostApply(HOST_MATH_ROUND, HOST_MATH, [value]); }
 function hostUrlField(url, field, URLCtor) {
   let getter = URLCtor === HOST_URL ? HOST_URL_GETTERS[field] : undefined;
   if (!getter) {
@@ -722,7 +725,7 @@ export function createVeyraBrowserShadowHost({
   setTimeoutImpl = HOST_SET_TIMEOUT,
   clearTimeoutImpl = HOST_CLEAR_TIMEOUT,
   nowImpl = () => typeof HOST_PERFORMANCE_NOW === 'function'
-    ? hostApply(HOST_PERFORMANCE_NOW, HOST_PERFORMANCE, []) : hostApply(HOST_DATE_NOW, Date, []),
+    ? hostApply(HOST_PERFORMANCE_NOW, HOST_PERFORMANCE, []) : hostApply(HOST_DATE_NOW, HOST_DATE, []),
   onResult = () => {},
   onError = () => {},
   matchmakingApi = null,
@@ -1484,7 +1487,7 @@ export function createVeyraBrowserShadowHost({
           throw error;
         }
         if (provided && typeof provided.then === 'function') {
-          return hostApply(HOST_PROMISE_RESOLVE, Promise, [provided]).then(value => {
+          return hostApply(HOST_PROMISE_RESOLVE, HOST_PROMISE, [provided]).then(value => {
             enforceCurrentPageContext();
             return value;
           }, error => {
