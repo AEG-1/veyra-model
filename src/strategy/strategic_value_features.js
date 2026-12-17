@@ -27,14 +27,16 @@ const TAUNT_SOURCE_FEATURE_VALUES = Object.freeze({
 // Optional current mechanic fields remain unknown when absent. When supplied,
 // they must be enumerable own data properties; inherited values and accessors
 // never become model features and their getters are never invoked.
-function readOptionalOwnRuntimeState(unit, field, acceptsValue) {
-  const fail = reason => {
-    const error = new TypeError(`observation runtime state ${field} is not a valid own-data value: ${reason}`);
-    error.code = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID';
-    error.field = field;
-    error.reason = reason;
-    throw error;
-  };
+function runtimeStateFailure(field, reason, errorCode = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID') {
+  const error = new TypeError(`observation runtime state ${field} is not a valid own-data value: ${reason}`);
+  error.code = errorCode;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function readOptionalOwnRuntimeState(unit, field, acceptsValue, errorCode = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID') {
+  const fail = reason => runtimeStateFailure(field, reason, errorCode);
   let descriptor;
   try {
     descriptor = Object.getOwnPropertyDescriptor(unit, field);
@@ -353,41 +355,31 @@ function normalizeUnit(unit, index) {
   }
   const tokens = finiteNonnegative(unit.tokens, `observation.units[${index}].tokens`, { optional: true });
   const damageDealt = finiteNonnegative(unit.damageDealt, `observation.units[${index}].damageDealt`, { optional: true });
-  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(unit, 'poisonTurns');
-  const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(unit, 'poisoned');
-  const turnsDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisonTurns');
-  const poisonedDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisoned');
-  if ((!turnsDescriptor && 'poisonTurns' in unit) || (turnsDescriptor
-      && !Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value'))
-      || (!poisonedDescriptor && 'poisoned' in unit) || (poisonedDescriptor
-        && !Object.prototype.hasOwnProperty.call(poisonedDescriptor, 'value'))) {
-    const error = new TypeError(`observation.units[${index}] Poison state must use own data properties`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
-  const poisonTurns = finiteNonnegative(hasPoisonTurns ? turnsDescriptor.value : 0,
-    `observation.units[${index}].poisonTurns`);
-  if (hasPoisonTurns && !Number.isSafeInteger(poisonTurns)) {
-    const error = new TypeError(`observation.units[${index}].poisonTurns must be a nonnegative integer`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
-  const poisoned = hasPoisonedFlag ? poisonedDescriptor.value : undefined;
-  if (hasPoisonedFlag && typeof poisoned !== 'boolean') {
-    const error = new TypeError(`observation.units[${index}].poisoned must be boolean`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
+  const poisonTurnsState = readOptionalOwnRuntimeState(unit, 'poisonTurns',
+    value => Number.isSafeInteger(value) && value >= 0, 'STRATEGIC_VALUE_POISON_STATE_INVALID');
+  const poisonedState = readOptionalOwnRuntimeState(unit, 'poisoned',
+    value => typeof value === 'boolean', 'STRATEGIC_VALUE_POISON_STATE_INVALID');
+  const hasPoisonTurns = poisonTurnsState.known;
+  const hasPoisonedFlag = poisonedState.known;
+  const poisonTurns = hasPoisonTurns ? poisonTurnsState.value : 0;
+  const poisoned = hasPoisonedFlag ? poisonedState.value : undefined;
   if (hasPoisonTurns && hasPoisonedFlag && ((poisonTurns > 0) !== poisoned)) {
-    const error = new TypeError(`observation.units[${index}] Poison counter and boolean state disagree`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_CONFLICT';
-    throw error;
+    runtimeStateFailure('poisoned', 'counter_boolean_conflict', 'STRATEGIC_VALUE_POISON_STATE_CONFLICT');
   }
   const poisonActive = hasPoisonTurns ? poisonTurns > 0 : hasPoisonedFlag && poisoned;
-  const bleedStacks = finiteNonnegative(unit.bleedStacks ?? 0, `observation.units[${index}].bleedStacks`);
-  const bleedTurns = finiteNonnegative(unit.bleedTurns ?? 0, `observation.units[${index}].bleedTurns`);
-  const burnTurns = finiteNonnegative(unit.burnTurns ?? 0, `observation.units[${index}].burnTurns`);
-  const stunTurns = finiteNonnegative(unit.stunTurns ?? 0, `observation.units[${index}].stunTurns`);
+
+  const bleedStacksState = readOptionalOwnRuntimeState(unit, 'bleedStacks',
+    value => Number.isSafeInteger(value) && value >= 0 && value <= 3);
+  const bleedTurnsState = readOptionalOwnRuntimeState(unit, 'bleedTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const burnTurnsState = readOptionalOwnRuntimeState(unit, 'burnTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const stunTurnsState = readOptionalOwnRuntimeState(unit, 'stunTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const bleedStacks = bleedStacksState.known ? bleedStacksState.value : 0;
+  const bleedTurns = bleedTurnsState.known ? bleedTurnsState.value : 0;
+  const burnTurns = burnTurnsState.known ? burnTurnsState.value : 0;
+  const stunTurns = stunTurnsState.known ? stunTurnsState.value : 0;
   const debuffCount = finiteNonnegative(unit.debuffCount ?? 0, `observation.units[${index}].debuffCount`);
   const frostfireRemaining = finiteNonnegative(unit.frostfireRemaining ?? 0, `observation.units[${index}].frostfireRemaining`);
   const reviveShieldAmount = readOptionalOwnRuntimeState(unit, 'reviveShieldAmount',
@@ -400,6 +392,14 @@ function normalizeUnit(unit, index) {
     value => typeof value === 'boolean');
   const burnActionPending = readOptionalOwnRuntimeState(unit, 'burnActionPending',
     value => typeof value === 'boolean');
+  if (burnTurnsState.known && burnDamagePenaltyActive.known && burnActionPending.known) {
+    const validPendingBurnTuple = (burnTurns === 0 && burnDamagePenaltyActive.value === false)
+      || (burnTurns === 1 && burnDamagePenaltyActive.value === true);
+    if ((burnTurns === 0 && burnDamagePenaltyActive.value === true)
+        || (burnActionPending.value === true && !validPendingBurnTuple)) {
+      runtimeStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+    }
+  }
   const tauntTurnsRemaining = readOptionalOwnRuntimeState(unit, 'tauntTurnsRemaining',
     value => Number.isSafeInteger(value) && value >= 0 && value <= 2);
   const tauntSkipNextOwnerEnd = readOptionalOwnRuntimeState(unit, 'tauntSkipNextOwnerEnd',
@@ -407,6 +407,14 @@ function normalizeUnit(unit, index) {
   const tauntSource = readOptionalOwnRuntimeState(unit, 'tauntSource',
     value => value === null || (typeof value === 'string'
       && Object.prototype.hasOwnProperty.call(TAUNT_SOURCE_FEATURE_VALUES, value)));
+  if (tauntTurnsRemaining.known && tauntSkipNextOwnerEnd.known && tauntSource.known) {
+    const validTauntTuple = tauntTurnsRemaining.value === 0
+      ? tauntSkipNextOwnerEnd.value === false && tauntSource.value === null
+      : typeof tauntSource.value === 'string';
+    if (!validTauntTuple) {
+      runtimeStateFailure('tauntSource', 'inconsistent_taunt_lifecycle_tuple');
+    }
+  }
   const effects = unit.effects == null ? [] : unit.effects;
   if (!Array.isArray(effects)) throw new TypeError(`observation.units[${index}].effects must be an array`);
   return {
