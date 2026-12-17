@@ -579,4 +579,60 @@ function noMutationResolver({ state }) {
   assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
 }
 
+
+function assertResourceTransitionReflectionFailure(label, resourceTransition) {
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const invalidAction = action();
+  invalidAction.resourceTransition = resourceTransition;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(
+    () => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(748),
+      eventKey: 'native-token-resource-transition-reflection-' + label
+    }),
+    error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    label + ': nested resource-transition reflection errors must be normalized'
+  );
+  assert.equal(resolverCalls, 0,
+    label + ': the resolver must not run after resource-transition reflection fails');
+  assert.deepEqual(roster, before,
+    label + ': reflection failures must leave token and advanced-resource state unchanged');
+}
+
+// Advanced Resource snapshots nested transition descriptors and own-field
+// presence. Prove both descriptor and [[Has]] traps fail closed before the
+// Native resolver or any token/resource mutation.
+{
+  const descriptorTrap = new Proxy({ gain: 2 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'gain') throw new Error('resourceTransition descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('gain-descriptor', descriptorTrap);
+
+  const hasTrap = new Proxy({}, {
+    has(target, key) {
+      if (key === 'gain') throw new Error('resourceTransition has trap');
+      return Reflect.has(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('gain-has', hasTrap);
+
+  const formulaDescriptorTrap = new Proxy({ before: 4, after: 5 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'before') throw new Error('resourceTransition formula descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('formula-before-descriptor', {
+    formula: formulaDescriptorTrap
+  });
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');

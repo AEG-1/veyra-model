@@ -277,15 +277,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 307671,
-      "sha256": "e1447afbd33b65707b4b22eaa358b12aef8d10c6bcda44bf309f48e1cec4e3ae"
+      "bytes": 318580,
+      "sha256": "cde73c673313de6296bb652ee922f99d6245012a94e704ed003b7e08081ed6eb"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 172921,
-      "sha256": "85719d3bc2d10d5699f619d56d620699dc05e04cf734008a93df65531b5da1c8"
+      "bytes": 172875,
+      "sha256": "8a5230a8b52a0e195743b77eaa6fbac70fa3ca27641f300a9a5dd68da1f660e7"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -298,8 +298,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 82700,
-      "sha256": "ec89c0722d8769bafb35807be70f24fe6fa58871de7a8b65eef2db2a45b3cc63"
+      "bytes": 78537,
+      "sha256": "9a7ef81d133c27f99f6062a37a2e04be049417841d24e1cf6958474a17180cd9"
     },
     {
       "id": "src/core/native_turn_preparation.js",
