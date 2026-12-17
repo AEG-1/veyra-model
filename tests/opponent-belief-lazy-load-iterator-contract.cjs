@@ -600,6 +600,51 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.equal(typeof actionTransport.createGameClientActionTransport, 'function');
   assert.equal(typeof actionTransport.createGameClientAutoPlayer, 'function');
 }
+
+{
+  const tickModule = 'research/capture/capture_tick_reconciler.js';
+  const tickSource = fs.readFileSync(path.join(ROOT, tickModule), 'utf8');
+  const tickContext = vm.createContext({});
+  const tickFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + tickSource + '\\n})',
+    tickContext,
+    { timeout: 30000 }
+  );
+  const tickFactories = Object.create(null);
+  tickFactories[tickModule] = tickFactory;
+  const tickCache = Object.create(null);
+  tickCache['research/capture/capture_observation_adapter.js'] = { exports: {} };
+  tickContext.__VEYRA_TEST_FACTORIES__ = tickFactories;
+  tickContext.__VEYRA_TEST_CACHE__ = tickCache;
+  const tickLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during capture tick reconciler lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_TICK__ = __require('" + tickModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(tickLoadSource, tickContext, { timeout: 30000 });
+  assert.equal(tickContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual capture tick reconciler must initialize while the page iterator is poisoned');
+  assert.equal(tickContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'capture tick token action/status allowlists must not consume the page Array iterator');
+  const tick = tickContext.__VEYRA_TEST_CAPTURE_TICK__;
+  assert.ok(tick && typeof tick === 'object');
+  assert.equal(typeof tick.buildCaptureTickLedgerResearch430, 'function');
+  assert.equal(typeof tick.buildCaptureObservationTickBundleResearch430, 'function');
+}
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
