@@ -8323,8 +8323,9 @@ async function main() {
           return poisonGetOwn(target, key);
         }
       });
+      let poisonedFailure = null;
       try {
-        await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        await actionTransport.runGameClientEngineTurn({
           payload: structuredClone(partialPayload),
           pageUserId: 'u-1',
           myBattleSide: 'ally',
@@ -8347,14 +8348,17 @@ async function main() {
               throw new Error('poisoned Native provider must not reach submit');
             }
           }
-        }), error => error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-        'R250 must fail closed when a Native provider Proxy leaves page-realm intrinsics mutated');
+        });
+      } catch (error) {
+        poisonedFailure = error;
       } finally {
         for (let index = 0; index < originalPoisonDescriptors.length; index += 1) {
           const entry = originalPoisonDescriptors[index];
           poisonDefine(entry[0], entry[1], entry[2]);
         }
       }
+      assert.equal(poisonedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'R250 must fail closed when a Native provider Proxy leaves page-realm intrinsics mutated');
       assert.equal(poisoned, true, 'the Native provider Proxy must actually poison same-realm intrinsics');
       assert.equal(chooserCount, 0, 'policy scoring must not run after a provider leaves poisoned intrinsics');
       assert.equal(submitCount, 0, 'a poisoned provider realm must never reach the transport write seam');
