@@ -427,6 +427,13 @@ function normalizeContext(value, label) {
       if (typeof descriptor.createPolicy !== 'function') {
         throw new TypeError(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
       }
+      const suppliedCreatePolicy = descriptor.createPolicy;
+      descriptor.createPolicy = function (...args) {
+        assertR824CallerIntrinsicsIntact();
+        const created = R824_CAPTURED_REFLECT_APPLY(suppliedCreatePolicy, undefined, args);
+        assertR824CallerIntrinsicsIntact();
+        return created;
+      };
       return descriptor;
     });
   if (typeof context.legalActionsProvider !== 'function') {
@@ -446,10 +453,17 @@ function normalizeContext(value, label) {
       label + '.decisionPointIdentity does not match the supplied exclusive decision cursor');
   }
   const rolloutOptions = normalizeRolloutOptions(context.rolloutOptions);
+  const suppliedLegalActionsProvider = context.legalActionsProvider;
+  const guardedLegalActionsProvider = function (...args) {
+    assertR824CallerIntrinsicsIntact();
+    const result = R824_CAPTURED_REFLECT_APPLY(suppliedLegalActionsProvider, undefined, args);
+    assertR824CallerIntrinsicsIntact();
+    return result;
+  };
   return {
     worlds,
     opponentPolicies: policies,
-    legalActionsProvider: context.legalActionsProvider,
+    legalActionsProvider: guardedLegalActionsProvider,
     legalActionProviderIdentity,
     beliefProviderIdentity,
     worldInventory,
@@ -987,6 +1001,7 @@ function evaluateMechanicsWorldWithR824({
     worldInventory: context.worldInventory,
     ...rolloutOptions
   });
+  assertR824CallerIntrinsicsIntact();
   Ensemble.validateCandidateSetBindingEnvelope(rolloutResult, {
     verifiedRootLegalActions: preflight.legalActions,
     decisionPointIdentity
@@ -1076,6 +1091,7 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         continuationPolicy: context.rolloutOptions.continuationPolicy,
         maxCandidates: context.rolloutOptions.maxCandidates
       });
+      assertR824CallerIntrinsicsIntact();
       if (preflight.actorId !== actorId || preflight.side !== side) {
         fail('STRATEGIC_R824_MECHANICS_ROOT_ACTOR_MISMATCH',
           'R173 preflight returned a different controlled root actor or side');
