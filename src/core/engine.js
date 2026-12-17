@@ -976,7 +976,9 @@ function cloneCombatantSnapshot(value) {
     }
     const safe = {};
     safeCopies.set(unit, safe);
-    for (const key of Reflect.ownKeys(unit)) {
+    const ownKeys = Reflect.ownKeys(unit);
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, key);
