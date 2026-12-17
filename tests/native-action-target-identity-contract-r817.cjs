@@ -71,7 +71,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -98,7 +98,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       return targetSet;
     },
     actionEnvelopeProvider({ actor, skill }) {
-      return {
+      const envelope = {
         turnBonus: 0,
         resourceTransition: null,
         tokenTransition: {
@@ -118,6 +118,9 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
         },
         ...envelopeOverrides
       };
+      return typeof envelopeTransform === 'function'
+        ? envelopeTransform(envelope, { actor, skill })
+        : envelope;
     }
   });
   return provider(roster, actorId, decisionContext);
@@ -1660,6 +1663,256 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(recipientDescriptorReads, 1, 'the recipient identity descriptor must be captured once');
   assert.equal(getCalls, 0, 'metadata snapshotting must never use ordinary property reads');
   assert.deepEqual(fixture.roster, before, 'untrusted Aegis metadata must fail before roster mutation');
+}
+
+// Native action admission shares the simulator's safe-integer token ledger
+// contract. Keep a positive-cost control, and reject fractional/unsafe costs,
+// gains and caps plus fractional current actor balances.
+{
+  const fixture = baseRoster();
+  const skillName = 'Power Slash';
+  const cost = skillBook().skills[skillName].cost;
+  const valid = makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  });
+  assert.equal(valid.length, 1, 'a canonical safe-integer token ledger remains admissible');
+  assert.equal(valid[0].tokenTransition.cost, cost);
+  assert.equal(valid[0].tokenTransition.gain, 0);
+  assert.equal(valid[0].tokenTransition.max, 100);
+
+  function assertUnsafeTokenField(field, value, actorMax = null) {
+    const candidateFixture = baseRoster();
+    const max = actorMax === null ? candidateFixture.roster[0].tokensMax : actorMax;
+    candidateFixture.roster[0].tokensMax = max;
+    const tokenTransition = {
+      cost, gain: 0, max, costPhase: 'before_action',
+      gainPhase: 'after_action', gainOnlyIfActorAlive: true
+    };
+    tokenTransition[field] = value;
+    assert.throws(() => makeProvider({
+      ...candidateFixture,
+      skillName,
+      targetSpec: { targetId: candidateFixture.enemyId },
+      coverage: coverageFor(candidateFixture.roster, [candidateFixture.enemyId]),
+      envelopeOverrides: { tokenTransition }
+    }), error => error instanceof TypeError
+      && error.message === `Power Slash tokenTransition.${field} must be a nonnegative safe integer`,
+    `${field}=${String(value)} must be rejected before Native candidate admission`);
+  }
+
+  assertUnsafeTokenField('cost', 0.5);
+  assertUnsafeTokenField('cost', Number.MAX_SAFE_INTEGER + 1);
+  assertUnsafeTokenField('gain', 0.5);
+  assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
+  // Match the actor's declared cap to the bad ledger value so the existing
+  // cap-mismatch guard cannot mask the safe-integer boundary under test.
+  assertUnsafeTokenField('max', 100.5, 100.5);
+  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1);
+
+  const fractionalActor = baseRoster();
+  fractionalActor.roster[0].tokens = 0.5;
+  // Slash costs zero tokens, ensuring this malformed balance reaches the
+  // safe-integer state check instead of being filtered as merely unaffordable.
+  const fractionalBalanceSkill = 'Slash';
+  assert.throws(() => makeProvider({
+    ...fractionalActor,
+    skillName: fractionalBalanceSkill,
+    targetSpec: { targetId: fractionalActor.enemyId },
+    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId])
+  }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
+  'a fractional own-data actor balance must not enter Native candidate admission');
+}
+
+// The top-level tokenTransition slot must be captured as an own data
+// descriptor before any normal property read can invoke a provider getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      Object.defineProperty(envelope, 'tokenTransition', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return ledger;
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'an accessor-backed top-level tokenTransition must be rejected before candidate creation');
+  assert.equal(getterCalls, 0, 'top-level tokenTransition getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an invalid top-level tokenTransition descriptor must not mutate the source roster');
+}
+
+// An inherited tokenTransition accessor is not a substitute for the
+// required own-data slot. Candidate admission must reject the missing own
+// descriptor without traversing the prototype getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      delete envelope.tokenTransition;
+      const inherited = Object.create(Object.getPrototypeOf(envelope));
+      Object.defineProperty(inherited, 'tokenTransition', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return ledger;
+        }
+      });
+      Object.setPrototypeOf(envelope, inherited);
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'an inherited tokenTransition getter must not satisfy the own-data contract');
+  assert.equal(getterCalls, 0, 'inherited tokenTransition getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an inherited accessor must not mutate the source roster or admit a candidate');
+}
+
+// Nested ledger fields are copied from descriptors, not ordinary property
+// reads. A nested accessor is rejected without invoking its getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      Object.defineProperty(envelope.tokenTransition, 'cost', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 0;
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'a nested token ledger accessor must be rejected before candidate creation');
+  assert.equal(getterCalls, 0, 'nested token ledger getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an invalid nested token ledger descriptor must not mutate the source roster');
+}
+
+// A Proxy [[Get]] trap on the top-level envelope must also stay out of
+// tokenTransition validation and downstream action construction. The
+// descriptor-captured slot is the only value used after preflight.
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  const actions = makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      return new Proxy(envelope, {
+        get(target, key, receiver) {
+          if (key === 'tokenTransition') {
+            getTrapCalls += 1;
+            throw new Error('envelope tokenTransition [[Get]] must not execute');
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+    }
+  });
+  assert.equal(getTrapCalls, 0,
+    'top-level tokenTransition validation and action construction must not invoke Proxy [[Get]]');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].tokenTransition.cost, 0);
+  assert.equal(actions[0].tokenTransition.max, 100);
+}
+
+// A Proxy reflection trap can run as part of descriptor inspection, but a
+// thrown trap must normalize to a fixed invalid-token-ledger result before
+// any candidate or roster mutation. Ordinary [[Get]] is still never used.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let ownKeysCalls = 0;
+  let getTrapCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      envelope.tokenTransition = new Proxy(envelope.tokenTransition, {
+        ownKeys() {
+          ownKeysCalls += 1;
+          throw new Error('tokenTransition ownKeys trap rejected');
+        },
+        get(target, key, receiver) {
+          getTrapCalls += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'a failing token ledger reflection trap must fail closed');
+  assert.equal(ownKeysCalls, 1,
+    'the failing own-key inventory is inspected only once');
+  assert.equal(getTrapCalls, 0,
+    'the invalid Proxy ledger must not fall back to ordinary property reads');
+  assert.deepEqual(fixture.roster, before,
+    'a failing ledger reflection trap must not mutate the source roster');
+}
+
+// A Proxy [[Get]] trap on the nested ledger is never needed. The native
+// descriptor reader snapshots the data values once, then downstream action
+// construction consumes only that detached plain-data snapshot.
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  const actions = makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      envelope.tokenTransition = new Proxy(ledger, {
+        get(target, key, receiver) {
+          if (key === 'cost' || key === 'gain' || key === 'max'
+              || key === 'costPhase' || key === 'gainPhase'
+              || key === 'gainOnlyIfActorAlive') {
+            getTrapCalls += 1;
+            throw new Error('tokenTransition [[Get]] must not execute');
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      return envelope;
+    }
+  });
+  assert.equal(getTrapCalls, 0,
+    'nested token ledger snapshot and action construction must not invoke Proxy [[Get]]');
+  assert.equal(actions.length, 1,
+    'a stable own-data Proxy view may be normalized into a validated plain-data ledger');
+  assert.equal(actions[0].tokenTransition.cost, 0,
+    'downstream action construction must use the descriptor snapshot, not the original Proxy');
+  assert.equal(actions[0].tokenTransition.max, 100);
 }
 
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
