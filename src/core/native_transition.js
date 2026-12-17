@@ -16,7 +16,8 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
-  advanceAegisProtectionAction, advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
+  cloneNativeSnapshotCombatants, advanceAegisProtectionAction,
+  advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
@@ -2371,7 +2372,15 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
     action = actionSnapshot;
-    const { detachedRoster, mechanicStateUncertainty } = snapshotNativeCombatantRoster(rosterInput);
+    const { detachedRoster: detachedSnapshotRoster, mechanicStateUncertainty } =
+      snapshotNativeCombatantRoster(rosterInput);
+    // The Native own-descriptor boundary has detached and validated every
+    // combatant. Re-clone that private graph through Effects' bounded own-data
+    // snapshotter and brand the new identities before any Poison/Bleed
+    // consumer needs to distinguish a trusted missing legacy field from an
+    // untrusted caller Proxy. Source absence is preserved; no status clock or
+    // Aegis ledger is fabricated by this identity handoff.
+    const detachedRoster = cloneNativeSnapshotCombatants(detachedSnapshotRoster);
     // Event projection retains the exact pre-action roster without passing the
     // original caller graph to structuredClone. A combatant Proxy may be valid
     // at this boundary even when the platform's structured clone rejects it.
