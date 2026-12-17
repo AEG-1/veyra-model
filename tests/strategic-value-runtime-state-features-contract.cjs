@@ -34,6 +34,8 @@ function unit(id, side, position, extra = {}) {
 
 const roster = [
   unit('ally-1', 'ally', 1, {
+    poisonTurns: 0, poisoned: false,
+    bleedStacks: 0, bleedTurns: 0, stunTurns: 0, burnTurns: 0,
     reviveShieldAmount: 0,
     reviveShieldTurns: 0,
     chaosMarks: 0,
@@ -44,6 +46,8 @@ const roster = [
     tauntSource: null
   }),
   unit('ally-2', 'ally', 2, {
+    poisonTurns: 2, poisoned: true,
+    bleedStacks: 1, bleedTurns: 2, stunTurns: 1, burnTurns: 2,
     reviveShieldAmount: 2.5,
     reviveShieldTurns: 2,
     chaosMarks: 4,
@@ -55,6 +59,8 @@ const roster = [
   }),
   unit('ally-3', 'ally', 3),
   unit('enemy-1', 'enemy', 1, {
+    poisonTurns: 0, poisoned: false,
+    bleedStacks: 2, bleedTurns: 3, stunTurns: 0, burnTurns: 1,
     reviveShieldAmount: 3.5,
     reviveShieldTurns: 1,
     chaosMarks: 2,
@@ -110,6 +116,11 @@ assert.equal(features['self.taunt_source_null_count'], 1);
 assert.equal(features['self.taunt_source_rampage_howl_count'], 1);
 assert.equal(features['opponent.taunt_source_known_count'], 1);
 assert.equal(features['opponent.taunt_source_taunt_count'], 1);
+assert.equal(features['self.bleed_stack_turns_sum'], 2);
+assert.equal(features['opponent.bleed_stack_turns_sum'], 6);
+assert.equal(features['self.burn_turns_sum'], 2);
+assert.equal(features['opponent.burn_turns_sum'], 1);
+assert.equal(features['self.stun_turns_sum'], 1);
 
 // Feature extraction is another trust boundary: the public observation may
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
@@ -154,6 +165,77 @@ assert.equal(features['opponent.taunt_source_taunt_count'], 1);
   assert.throws(() => buildStrategicValueFeatures(malformed),
     error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
       && error.field === 'reviveShieldAmount' && error.reason === 'inherited');
+}
+
+{
+  let getterCalls = 0;
+  const accessorUnit = { ...observation.units[0] };
+  Object.defineProperty(accessorUnit, 'bleedStacks', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 3; }
+  });
+  const malformed = { ...observation, units: [accessorUnit, ...observation.units.slice(1)] };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'bleedStacks' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor-backed Bleed stack count is rejected without invoking its getter');
+}
+
+{
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(observation.units[2]));
+  Object.defineProperty(inheritedPrototype, 'burnTurns', {
+    configurable: true, enumerable: true, value: 2
+  });
+  const inheritedUnit = Object.create(
+    inheritedPrototype, Object.getOwnPropertyDescriptors(observation.units[2])
+  );
+  const malformed = {
+    ...observation,
+    units: [observation.units[0], observation.units[1], inheritedUnit,
+      observation.units[3], observation.units[4]]
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'inherited');
+}
+
+{
+  const malformed = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 0
+      ? { ...row, bleedTurns: 1.5 }
+      : row)
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'bleedTurns' && error.reason === 'malformed_value');
+}
+
+{
+  const malformed = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 0
+      ? { ...row, burnDamagePenaltyActive: true, burnTurns: 0 }
+      : row)
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'inconsistent_burn_lifecycle_tuple');
+}
+
+{
+  const malformed = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 0
+      ? { ...row, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+      : row)
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'tauntSource'
+      && error.reason === 'inconsistent_taunt_lifecycle_tuple');
 }
 
 {
