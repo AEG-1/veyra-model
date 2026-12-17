@@ -3,6 +3,10 @@
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+
+  const R420_SET = Set;
+  const R420_SET_ADD = R420_SET.prototype.add;
+  const R420_REFLECT_APPLY = Reflect.apply;
   
   function error(code, message, details = {}) {
     const e = new Error(message);
@@ -16,7 +20,8 @@
   }
   
   function firstOwn(value, keys, index = 0) {
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor) continue;
       if (!own(descriptor, 'value')) {
@@ -98,7 +103,8 @@
           field, path: field, present: false, valueType: 'reflection_error'
         });
     }
-    const seen = new Set([value]);
+    const seen = new R420_SET();
+    R420_REFLECT_APPLY(R420_SET_ADD, seen, [value]);
     let depth = 0;
     while (prototype !== null) {
       if (seen.has(prototype)) {
@@ -207,7 +213,9 @@
       }
     } else {
       result = {};
-      for (const key of Object.keys(value)) {
+      const keys = Object.keys(value);
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         const itemField = `${field}.${key}`;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
         if (!descriptor) continue;
@@ -287,10 +295,24 @@
       // later rawDescriptor snapshot could reject them.
       const modesPath = `me.skills[${index}].${allowedModes.key}`;
       const observedModes = jsonValue(allowedModes.value, modesPath);
-      if (!Array.isArray(observedModes) || observedModes.some(v => typeof v !== 'string' || !v.trim())) {
+      if (!Array.isArray(observedModes)) {
         throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID', `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
       }
-      normalizedModes = [...new Set(observedModes.map(v => v.trim()))].sort();
+      const seenModes = new R420_SET();
+      normalizedModes = [];
+      for (let modeIndex = 0; modeIndex < observedModes.length; modeIndex += 1) {
+        const mode = observedModes[modeIndex];
+        if (typeof mode !== 'string' || !mode.trim()) {
+          throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID',
+            `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
+        }
+        const normalizedMode = mode.trim();
+        if (!seenModes.has(normalizedMode)) {
+          R420_REFLECT_APPLY(R420_SET_ADD, seenModes, [normalizedMode]);
+          normalizedModes[normalizedModes.length] = normalizedMode;
+        }
+      }
+      normalizedModes.sort();
     }
     const advancedEffectJson = firstOwn(raw, ['advanced_effect_json'], index);
     const icon = text('icon', ['icon']);
