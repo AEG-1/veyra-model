@@ -531,9 +531,18 @@ function cloneCombatantsPreservingExistingOwnership(value) {
     if (owned) hasOwnedParticipant = true;
   }
   if (!hasOwnedParticipant) return null;
-  const cloned = cloneAegisEngineSnapshotValue(cloneInput, {
-    active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
-  }, 'enginePreviewCombatants', 0, true);
+  let cloned;
+  try {
+    cloned = cloneAegisEngineSnapshotValue(cloneInput, {
+      active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
+    }, 'enginePreviewCombatants', 0, true);
+  } catch (_snapshotError) {
+    // Ownership preservation is an optimization for fully valid private
+    // snapshots, not a reason to bypass the existing descriptor sanitizer.
+    // Unsupported/accessor-bearing preview state falls back to the Engine's
+    // established safe-copy path, which drops private ownership.
+    return null;
+  }
   const clonedParticipants = EFFECTS_ARRAY_IS_ARRAY(cloned)
     ? cloned : new EFFECTS_ARRAY_CONSTRUCTOR(1);
   if (!EFFECTS_ARRAY_IS_ARRAY(cloned)) effectsWriteArrayIndex(clonedParticipants, 0, cloned);
