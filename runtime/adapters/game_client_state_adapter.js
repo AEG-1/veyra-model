@@ -4,6 +4,15 @@
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
+// Array iterators are page-owned in the userscript's same-realm deployment.
+// Build fixed lookup sets by indexed reads so lazy module initialization stays
+// safe when a page replaces Array.prototype[Symbol.iterator] before import.
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
  * Solo PvP Match client. This maps client-visible state, not server-authenticated
@@ -11,8 +20,8 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
  * charges, seven-gate outcomes, or opponent-private skill inventories.
  */
 
-const SIDES = new Set(['ally', 'enemy']);
-const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const SIDES = setFromIndexedValues(['ally', 'enemy']);
+const TARGET_KINDS = setFromIndexedValues(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
@@ -25,7 +34,7 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
-const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const NATIVE_TAUNT_SOURCES = setFromIndexedValues(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page

@@ -397,6 +397,58 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   'the full ordered public feature projection is unchanged under Array-method poisoning');
 
 
+// R244 is another lazily loaded dependency of the current-viewer provider.
+// Its module-scope lookup sets must initialize under the same poisoned page
+// iterator, using the actual R508 loader and the real maintained source module.
+{
+  const adapterModule = 'runtime/adapters/game_client_state_adapter.js';
+  const adapterSource = fs.readFileSync(path.join(ROOT, adapterModule), 'utf8');
+  const adapterContext = vm.createContext({});
+  const adapterFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + adapterSource + '\\n})',
+    adapterContext,
+    { timeout: 30000 }
+  );
+  const adapterFactories = Object.create(null);
+  adapterFactories[adapterModule] = adapterFactory;
+  const adapterCache = Object.create(null);
+  adapterCache['runtime/adapters/source_field_state.js'] = {
+    exports: { classifySourceFieldState() { return 'absent'; } }
+  };
+  adapterCache['runtime/adapters/source_response_identity.js'] = { exports: {} };
+  adapterContext.__VEYRA_TEST_FACTORIES__ = adapterFactories;
+  adapterContext.__VEYRA_TEST_CACHE__ = adapterCache;
+
+  const adapterLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during R244 state adapter lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_R244_ADAPTER__ = __require('" + adapterModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(adapterLoadSource, adapterContext, { timeout: 30000 });
+  assert.equal(adapterContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual R244 adapter module factory must initialize while the page iterator is poisoned');
+  assert.equal(adapterContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'R244 module-scope lookup sets must not consume the page-owned Array iterator');
+  const adapter = adapterContext.__VEYRA_TEST_R244_ADAPTER__;
+  assert.ok(adapter && typeof adapter === 'object');
+  assert.equal(typeof adapter.normalizeGameClientBattleState, 'function');
+  assert.equal(typeof adapter.buildGameClientNativeEngineInput, 'function');
+}
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
