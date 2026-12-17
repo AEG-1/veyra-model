@@ -165,9 +165,11 @@ function assertEngineOwnedAegisParticipant(participant, label) {
   };
   // WeakSet membership is an identity-only check: a Proxy around a valid
   // combatant is not admitted and no property/descriptor trap is invoked.
+  const participantPrototype = participant && typeof participant === 'object'
+    ? EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant) : undefined;
   if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)
       || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)
-      || EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant) !== EFFECTS_OBJECT_PROTOTYPE) reject();
+      || (participantPrototype !== EFFECTS_OBJECT_PROTOTYPE && participantPrototype !== null)) reject();
 
   // Constructor-owned state is expected to remain ordinary own data. Reject a
   // later accessor/prototype rewrite before direct field reads can execute any
