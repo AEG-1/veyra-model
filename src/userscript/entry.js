@@ -82,14 +82,23 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
+  // Object's static descriptor methods do not need a receiver. Capture the
+  // functions directly so fallback teardown still has them when Reflect.apply
+  // itself is the bootstrap capability that failed.
+  function captureObjectStaticMethod(target, name) {
+    const snapshot = readDataProperty(target, name);
+    if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
+    return snapshot.value;
+  }
+
   // Capture the descriptor APIs used to install/restore optional History
   // method wrappers. Do not look them up again after page scripts can replace
   // globals during the userscript lifetime.
   const objectCtor = ownDataGlobal('Object');
   const objectDefinePropertyImpl = objectCtor
-    ? captureObjectMethod(objectCtor, 'defineProperty') : null;
+    ? captureObjectStaticMethod(objectCtor, 'defineProperty') : null;
   const objectGetOwnPropertyDescriptorImpl = objectCtor
-    ? captureObjectMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
+    ? captureObjectStaticMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
 
   // Inspect native descriptor records through the captured API rather than
   // consulting Object.prototype, which page scripts can replace at any time.
