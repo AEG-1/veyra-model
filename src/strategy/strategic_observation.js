@@ -390,23 +390,79 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
 
 function projectActorKnownSkills(skills) {
   if (skills == null) return [];
-  if (!Array.isArray(skills)) throw new TypeError('actorKnownSkills must be an array when supplied');
-  return skills.map((skill, index) => {
-    if (typeof skill === 'string') return { index, name: skill };
-    if (!isRecord(skill)) {
-      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+
+  // This optional provider is an ingress boundary, not a trusted POJO.
+  // Snapshot only the dense array slots and the seven supported skill fields
+  // as own data descriptors; never invoke array-index, name or cooldown
+  // accessors, and never promote inherited values into current skill state.
+  let isSkillArray;
+  let lengthDescriptor;
+  try {
+    isSkillArray = Array.isArray(skills);
+    if (isSkillArray) lengthDescriptor = Object.getOwnPropertyDescriptor(skills, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('actorKnownSkills could not be descriptor-snapshotted');
+  }
+  if (!isSkillArray || !lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) {
+    throw new TypeError('actorKnownSkills must be a bounded dense array of own-data entries');
+  }
+
+  const ownDataValue = (record, field, label) => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, field);
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
     }
-    const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return undefined;
+    return descriptor.value;
+  };
+
+  const projectedSkills = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const label = 'actorKnownSkills[' + index + ']';
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(skills, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
+    }
+    if (!slot || !slot.enumerable || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError(label + ' must be a dense own-data entry');
+    }
+
+    const skill = slot.value;
+    if (typeof skill === 'string') {
+      projectedSkills.push({ index, name: skill });
+      continue;
+    }
+    let skillIsArray;
+    try {
+      skillIsArray = Array.isArray(skill);
+    } catch (_reflectionError) {
+      throw new TypeError(label + ' could not be descriptor-snapshotted');
+    }
+    if (skill == null || typeof skill !== 'object' || skillIsArray) {
+      throw new TypeError(label + ' must be a skill name or object with own data name');
+    }
+
+    const name = ownDataValue(skill, 'name', label) ?? ownDataValue(skill, 'skillName', label);
     if (typeof name !== 'string' || !name.trim()) {
-      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+      throw new TypeError(label + ' must be a skill name or object with own data name');
     }
+
     const projected = { index, skillName: name };
     for (const field of ['available', 'cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost', 'mode']) {
-      const value = safeScalar(skill[field]);
+      const value = safeScalar(ownDataValue(skill, field, label));
       if (value !== undefined) projected[field] = value;
     }
-    return projected;
-  });
+    projectedSkills.push(projected);
+  }
+  return projectedSkills;
 }
 
 function targetRef(targetId, refs) {
@@ -569,7 +625,7 @@ function projectVeyraDecisionObservation({
   legalActions = [],
   turnObservation = null,
   publicHistory = [],
-  actorKnownSkills = [],
+  actorKnownSkills,
   schedulerState = null,
   publicUnitFields = null,
   actorPrivateFields = null
@@ -591,6 +647,13 @@ function projectVeyraDecisionObservation({
       side: String(actor.side)
     },
     units: roster.map((unit, index) => projectUnit(unit, index, actorId, safePublicFields, safeActorFields, refs)),
+    actorKnownSkillsObserved: (() => {
+      try {
+        return Array.isArray(actorKnownSkills);
+      } catch (_reflectionError) {
+        throw new TypeError('actorKnownSkills could not be descriptor-snapshotted');
+      }
+    })(),
     actorKnownSkills: projectActorKnownSkills(actorKnownSkills),
     legalActions: projectLegalActions(legalActions, refs, String(actor.side)),
     publicHistory: publicHistory.map(event => projectPublicEvent(event, refs)).filter(Boolean),
@@ -690,7 +753,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
     return projected;
   })();
   const observation = projectVeyraDecisionObservation({
-    roster: safeRoster, actorId: safeActorId, legalActions: safeActions, actorKnownSkills: [],
+    roster: safeRoster, actorId: safeActorId, legalActions: safeActions, actorKnownSkills: null,
     schedulerState: safeSchedulerState
   });
   return deepFreezeSelectorInput({
@@ -721,13 +784,33 @@ function createVeyraObservationKeyProvider({
     // projected runtime-known skill channel, structural action handles and
     // sanitized public history. They never receive the complete roster or
     // native participant/action IDs.
+    let runtimeKnownSkillsDescriptor;
+    try {
+      runtimeKnownSkillsDescriptor = Object.getOwnPropertyDescriptor(actorUnit, 'runtimeKnownSkills');
+    } catch (_reflectionError) {
+      throw new TypeError('actor runtime-known skills could not be descriptor-snapshotted');
+    }
+    const runtimeKnownSkillsSource = runtimeKnownSkillsDescriptor
+      && runtimeKnownSkillsDescriptor.enumerable
+      && Object.prototype.hasOwnProperty.call(runtimeKnownSkillsDescriptor, 'value')
+        ? runtimeKnownSkillsDescriptor.value : undefined;
+    let runtimeKnownSkillsObserved = false;
+    try {
+      runtimeKnownSkillsObserved = Array.isArray(runtimeKnownSkillsSource);
+    } catch (_reflectionError) {
+      throw new TypeError('actor runtime-known skills could not be inspected');
+    }
+    const runtimeKnownSkills = projectActorKnownSkills(
+      runtimeKnownSkillsObserved ? runtimeKnownSkillsSource : null
+    );
     const actorRuntimeView = {
       side: actorUnit.side,
       position: Number.isInteger(actorUnit.position) ? actorUnit.position
         : Number.isInteger(actorUnit.slot) ? actorUnit.slot
           : context.roster.slice(0, actorIndex).filter(unit => String(unit.side) === String(actorUnit.side)).length + 1,
       class: actorUnit.class,
-      runtimeKnownSkills: projectActorKnownSkills(actorUnit.runtimeKnownSkills)
+      runtimeKnownSkills,
+      runtimeKnownSkillsObserved
     };
     const refs = makeUnitRefs(context.roster);
     const callbackContext = {
@@ -745,7 +828,9 @@ function createVeyraObservationKeyProvider({
       legalActions: context.legalActions,
       turnObservation: context.turnObservation,
       publicHistory: publicHistoryProvider ? publicHistoryProvider(callbackContext) : [],
-      actorKnownSkills: actorKnownSkillsProvider ? actorKnownSkillsProvider(callbackContext) : actorRuntimeView.runtimeKnownSkills,
+      actorKnownSkills: actorKnownSkillsProvider
+        ? actorKnownSkillsProvider(callbackContext)
+        : (actorRuntimeView.runtimeKnownSkillsObserved ? actorRuntimeView.runtimeKnownSkills : null),
       publicUnitFields,
       actorPrivateFields
     });

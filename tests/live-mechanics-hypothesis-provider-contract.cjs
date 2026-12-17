@@ -1742,6 +1742,36 @@ assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
   'a same-response Judgment Seal status event makes an attack-only application identity ambiguous');
 assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
 
+// A status observation for a different pair must not suppress the independent
+// candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
+// the final attack pair is enemy:1 -> ally:2.
+const judgmentSealIndependentStatusPairEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    effect: 'Judgment Seal'
+  }]
+};
+const independentSealStatusPair = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealIndependentStatusPairEvidence
+});
+assert.equal(independentSealStatusPair.coverage.hypothesisGroupCount, 1,
+  'a different source/recipient pair does not suppress an independent final attack sensitivity');
+assert.equal(independentSealStatusPair.coverage.generatedScenarioCount, 2);
+assert.equal(independentSealStatusPair.scenarios[0].initialState.find(unit => unit.id === 'warrior-2').effects.length, 0);
+assert.deepEqual(independentSealStatusPair.coverage.unmodeledMechanics.map(row => [row.recipientId,row.sourceActorId,row.eventLogIds]), [
+  ['rogue-1','paladin-1',[43]],
+  ['warrior-2','rogue-1',[44]]
+]);
+
 const judgmentSealMultipleRecipientsEvidence = {
   ...judgmentSealSingleEvidence,
   cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
