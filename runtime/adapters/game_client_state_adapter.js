@@ -63,7 +63,9 @@ function freezeNormalizedSnapshot(value) {
   }
   if (value !== null && typeof value === 'object') {
     const snapshot = {};
-    for (const key of Object.keys(value)) {
+    const snapshotKeys = Object.keys(value);
+    for (let keyIndex = 0; keyIndex < snapshotKeys.length; keyIndex += 1) {
+      const key = snapshotKeys[keyIndex];
       Object.defineProperty(snapshot, key, {
         value: freezeNormalizedSnapshot(value[key]),
         enumerable: true,
@@ -92,7 +94,8 @@ function freezeNormalizedR244State(normalizedState) {
       fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
         field + ' could not be inspected while freezing the pre-callback snapshot');
     }
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (typeof key !== 'string') {
         fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
           field + ' may not contain symbol-keyed members');
@@ -361,7 +364,8 @@ function readOwnClientStateField(record, field, path) {
 function snapshotOwnClientStateFields(record, fields, path) {
   const values = Object.create(null);
   const reads = Object.create(null);
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const read = readOwnClientStateField(record, field, path + '.' + field);
     reads[field] = read;
     if (read.present) {
@@ -423,7 +427,9 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet(), mode = 
       { path, valueType: 'custom_array_prototype' });
   }
 
-  for (const field of ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]) {
+  const coercionFields = ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag];
+  for (let fieldIndex = 0; fieldIndex < coercionFields.length; fieldIndex += 1) {
+    const field = coercionFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -892,7 +898,8 @@ function normalizeClientUnitMap(rawMap, side) {
   const slots = safeEnumerableObjectKeys(rawMap, mapPath);
   const units = [];
 
-  for (const slot of slots) {
+  for (let slotIndex = 0; slotIndex < slots.length; slotIndex += 1) {
+    const slot = slots[slotIndex];
     const rowPath = mapPath + '.' + slot;
     const rowField = readOwnClientStateField(rawMap, slot, rowPath);
     if (!rowField.present) {
@@ -984,7 +991,8 @@ function normalizeClientUnitMap(rawMap, side) {
       });
     }
     const nativeEngineSourceFieldStates = Object.create(null);
-    for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < NATIVE_ENGINE_SOURCE_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_ENGINE_SOURCE_FIELDS[fieldIndex];
       nativeEngineSourceFieldStates[field] = field === 'role' && !roleConsumed
         ? 'not_consumed'
         : classifySourceFieldState(nativeSourceValues, field);
@@ -1133,11 +1141,14 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
   const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
   const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
-  for (const [source, field, code, path] of [
+  const requiredSourceFields = [
     [matchSource, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
     [meSource, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
     [meSource, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
-  ]) {
+  ];
+  for (let index = 0; index < requiredSourceFields.length; index += 1) {
+    const item = requiredSourceFields[index];
+    const source = item[0], field = item[1], code = item[2], path = item[3];
     if (!Object.prototype.hasOwnProperty.call(source, field)) {
       fail(code, `${path} must be present because the frontend consumes it`);
     }
@@ -1263,7 +1274,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const uiAdvancedResource = clientStateNumber(meSource.advanced_resource || 0, 'me.advanced_resource');
   const uiAdvancedResourceMax = Math.max(1, clientStateNumber(meSource.advanced_resource_max || 100, 'me.advanced_resource_max'));
   const clientActionCandidates = [];
-  for (const skill of skillInventory) {
+  for (let skillIndex = 0; skillIndex < skillInventory.length; skillIndex += 1) {
+    const skill = skillInventory[skillIndex];
     if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(skill.targetType)) continue;
     const isAttackPanel = skill.panel === 'skillsGrid';
     const actionBaseReasons = [];
@@ -1284,7 +1296,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     const pool = targetPools.find(row => row.skillId === skill.id)?.clientActionCandidateTargetKeys || [];
     const targetRows = skill.targetType === 'self' ? [''] : pool;
     if (targetRows.length === 0) actionBaseReasons.push('client_target_pool_empty');
-    for (const targetKey of targetRows) {
+    for (let targetIndex = 0; targetIndex < targetRows.length; targetIndex += 1) {
+      const targetKey = targetRows[targetIndex];
       clientActionCandidates.push({
         skillId: skill.id,
         skillName: skill.name,
@@ -1492,11 +1505,14 @@ function createGameClientRuntimeSkillInventoryProvider({
   enemyLayoutContextKey = 'gameClientEnemyLayout',
   isSoloBattleContextKey = 'gameClientIsSoloBattle'
 } = {}) {
-  for (const [name, key] of Object.entries({
+  const configuredContextKeys = Object.entries({
     stateContextKey, normalizedStateContextKey, actorIdContextKey, actorUserIdContextKey,
     actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey,
     allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey
-  })) {
+  });
+  for (let index = 0; index < configuredContextKeys.length; index += 1) {
+    const entry = configuredContextKeys[index];
+    const name = entry[0], key = entry[1];
     if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
   }
   return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
@@ -1670,12 +1686,15 @@ function buildGameClientNativeEngineInput({
     ['role', 'role', 'role']
   ];
 
-  for (const side of ['ally', 'enemy']) {
+  const sides = ['ally', 'enemy'];
+  for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+    const side = sides[sideIndex];
     const normalizedRows = normalized.teams[side];
     if (!Array.isArray(normalizedRows)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
     }
-    for (const unit of normalizedRows) {
+    for (let unitIndex = 0; unitIndex < normalizedRows.length; unitIndex += 1) {
+      const unit = normalizedRows[unitIndex];
       const battleKey = nonEmpty(unit.key, side + ' battle key');
       if (nativeIdByBattleKey.has(battleKey)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
@@ -1727,11 +1746,15 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
-      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
-        sourceFieldStates[field] = snapshot.state;
+      const mechanicStateEntries = Object.entries(mechanicStateSources);
+      for (let entryIndex = 0; entryIndex < mechanicStateEntries.length; entryIndex += 1) {
+        const entry = mechanicStateEntries[entryIndex];
+        sourceFieldStates[entry[0]] = entry[1].state;
       }
-      for (const [field, snapshot] of Object.entries(tauntStateSources)) {
-        sourceFieldStates[field] = snapshot.state;
+      const tauntStateEntries = Object.entries(tauntStateSources);
+      for (let entryIndex = 0; entryIndex < tauntStateEntries.length; entryIndex += 1) {
+        const entry = tauntStateEntries[entryIndex];
+        sourceFieldStates[entry[0]] = entry[1].state;
       }
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
@@ -1753,7 +1776,9 @@ function buildGameClientNativeEngineInput({
       }
       nativeUnit.position = numericSlot;
 
-      for (const [rawField, normalizedField, nativeField] of unitObservedFields) {
+      for (let fieldIndex = 0; fieldIndex < unitObservedFields.length; fieldIndex += 1) {
+        const observedField = unitObservedFields[fieldIndex];
+        const rawField = observedField[0], normalizedField = observedField[1], nativeField = observedField[2];
         const state = sourceFieldStates[rawField];
         if (state === 'absent') continue;
         if (state === 'null') nativeUnit[nativeField] = null;
@@ -1776,8 +1801,10 @@ function buildGameClientNativeEngineInput({
       if (reviveShieldTurnsSource.hasOwnDataValue) {
         nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
       }
-      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
-        if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
+      const mechanicValueEntries = Object.entries(mechanicStateSources);
+      for (let entryIndex = 0; entryIndex < mechanicValueEntries.length; entryIndex += 1) {
+        const entry = mechanicValueEntries[entryIndex];
+        if (entry[1].hasOwnDataValue) nativeUnit[entry[0]] = entry[1].value;
       }
       // Taunt's clock, fresh-owner-end latch and source are one Engine state.
       // A partial or malformed page projection must not be completed with the
@@ -1829,7 +1856,8 @@ function buildGameClientNativeEngineInput({
   // roster sizes remain unclassified; no page-layout hint or inferred mode is
   // promoted into the native decision context.
   const sideCounts = { ally: 0, enemy: 0 };
-  for (const unit of roster) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
     if (!Object.prototype.hasOwnProperty.call(sideCounts, unit.side)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID',
         'native Engine roster side must be ally or enemy');
