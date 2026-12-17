@@ -1741,11 +1741,14 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
       highTargetPolicy
     ],
     legalActionsProvider(roster, currentActorId) {
-      const result = standardProvider(roster, currentActorId);
-      if (!densePayloadAttached) {
-        densePayloadAttached = true;
-        result.densePrimitiveProbe = Array.from({ length: 4096 }, (_, index) => index);
-      }
+      const actionSet = standardProvider(roster, currentActorId);
+      const result = densePayloadAttached
+        ? actionSet
+        : {
+          ...actionSet,
+          densePrimitiveProbe: Array.from({ length: 4096 }, (_, index) => index)
+        };
+      densePayloadAttached = true;
       return new Proxy(result, {
         get() {
           providerGetCalls += 1;
