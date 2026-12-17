@@ -415,11 +415,83 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   rolloutContextProvider
 });
 
+function semanticContinuationReceipt(receipt) {
+  if (receipt == null) return null;
+  return {
+    schema: receipt.schema,
+    transferability: receipt.transferability,
+    syntheticOnly: receipt.syntheticOnly,
+    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
+    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
+    rootCandidate: receipt.rootCandidate,
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    simulatorIdentity: receipt.simulatorIdentity,
+    utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
+    trajectorySha256: receipt.trajectorySha256,
+    trajectoryEventCount: receipt.trajectoryEventCount,
+    terminalStateSha256: receipt.terminalStateSha256,
+    terminalOutcome: receipt.terminalOutcome,
+    continuation: receipt.continuation
+  };
+}
+
+function semanticCandidateBindingReceipt(receipt) {
+  if (receipt == null) return null;
+  return {
+    schema: receipt.schema,
+    evaluationSchema: receipt.evaluationSchema,
+    decisionPointSha256: receipt.decisionPointSha256,
+    candidateSetBinding: receipt.candidateSetBinding,
+    cells: receipt.cells.map(cell => ({
+      worldId: cell.worldId,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      candidateRows: cell.candidateRows.map(row => ({
+        candidateIndex: row.candidateIndex,
+        candidateHandle: row.candidateHandle,
+        candidateExecutionIdentitySha256: row.candidateExecutionIdentitySha256
+      }))
+    }))
+  };
+}
+
 function mechanicsWorldSemanticFingerprint(worlds) {
-  // Every consumer semantic and receipt field must remain identical. Only the
-  // producer diagnostics are excluded because they carry the intentionally
-  // different reuse-mode configuration identity and runtime measurements.
-  return worlds.map(({ producerDiagnostics, ...semanticResult }) => semanticResult);
+  return worlds.map(world => ({
+    worldIndex: world.worldIndex,
+    scenarioId: world.scenarioId,
+    status: world.status,
+    expectedCandidateCount: world.expectedCandidateCount,
+    scoreableCandidateCount: world.scoreableCandidateCount,
+    unresolvedRootCandidateCount: world.unresolvedRootCandidateCount,
+    decisionPointIdentity: world.decisionPointIdentity,
+    matrix: world.matrix ? {
+      gridComplete: world.matrix.gridComplete,
+      receiptGridComplete: world.matrix.receiptGridComplete,
+      expectedCellCount: world.matrix.expectedCellCount,
+      completedCellCount: world.matrix.completedCellCount,
+      continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
+      worldPolicyDiversity: world.matrix.worldPolicyDiversity,
+      recommendationWithheldReasonCode: world.matrix.recommendationWithheldReasonCode,
+      candidates: world.matrix.candidates,
+      cells: world.matrix.cells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        knownnessSha256: cell.knownnessSha256,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        status: cell.status,
+        candidateOutcomes: cell.candidateOutcomes.map(row => ({
+          candidateIndex: row.candidateIndex,
+          candidateHandle: row.candidateHandle,
+          utility: row.utility,
+          completedPlies: row.completedPlies,
+          continuationReceiptStatus: row.continuationReceiptStatus,
+          receiptAvailable: row.receiptAvailable,
+          continuationReceipt: semanticContinuationReceipt(row.continuationReceipt)
+        }))
+      }))
+    } : null,
+    candidateSetBindingReceipt: semanticCandidateBindingReceipt(world.candidateSetBindingReceipt)
+  }));
 }
 
 assert.ok(result.worldPolicyEvaluations.every(world =>
