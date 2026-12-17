@@ -543,6 +543,63 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.equal(typeof policyRuntime.buildActionValueFeatures, 'function');
   assert.equal(typeof policyRuntime.chooseMechanicsMove, 'function');
 }
+
+{
+  const transportModule = 'runtime/adapters/game_client_action_transport.js';
+  const transportSource = fs.readFileSync(path.join(ROOT, transportModule), 'utf8');
+  const transportContext = vm.createContext({});
+  const transportFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + transportSource + '\\n})',
+    transportContext,
+    { timeout: 30000 }
+  );
+  const transportFactories = Object.create(null);
+  transportFactories[transportModule] = transportFactory;
+  const transportCache = Object.create(null);
+  const transportDependencies = [
+    'src/strategy/strategic_policy.js',
+    'src/core/native_transition.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'runtime/adapters/source_response_identity.js',
+    'src/actions/current_viewer_skill_descriptor_metadata.js',
+    'runtime/adapters/live_combat_stat_observation.js',
+    'src/strategy/live_hypothesis_decision.js',
+    'runtime/safety/production_runtime_controls.js'
+  ];
+  for (let index = 0; index < transportDependencies.length; index += 1) {
+    transportCache[transportDependencies[index]] = { exports: {} };
+  }
+  transportContext.__VEYRA_TEST_FACTORIES__ = transportFactories;
+  transportContext.__VEYRA_TEST_CACHE__ = transportCache;
+  const transportLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during action transport lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_ACTION_TRANSPORT__ = __require('" + transportModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(transportLoadSource, transportContext, { timeout: 30000 });
+  assert.equal(transportContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual game-client action transport must initialize while the page iterator is poisoned');
+  assert.equal(transportContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the action transport static status/kind sets must not consume the page Array iterator');
+  const actionTransport = transportContext.__VEYRA_TEST_ACTION_TRANSPORT__;
+  assert.ok(actionTransport && typeof actionTransport === 'object');
+  assert.equal(typeof actionTransport.createGameClientActionTransport, 'function');
+  assert.equal(typeof actionTransport.createGameClientAutoPlayer, 'function');
+}
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
