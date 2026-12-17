@@ -9,6 +9,7 @@ const {
 } = require('../src/strategy/strategic_observation.js');
 
 const OBSERVED_STATE_FIELDS = [
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining',
@@ -173,6 +174,10 @@ function projectedOpponent(input) {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
     sourceFieldStates: {
+      poisonTurns: 'inherited',
+      poisoned: 'inherited',
+      bleedStacks: 'inherited',
+      bleedTurns: 'inherited',
       reviveShieldAmount: 'inherited',
       reviveShieldTurns: 'inherited',
       chaosMarks: 'inherited',
@@ -188,6 +193,16 @@ function projectedOpponent(input) {
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperties(prototype, {
+    poisonTurns: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 2; }
+    },
+    poisoned: { configurable: true, enumerable: true, value: true },
+    bleedStacks: { configurable: true, enumerable: true, value: 2 },
+    bleedTurns: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 3; }
+    },
     reviveShieldAmount: { configurable: true, enumerable: true, value: 2.5 },
     reviveShieldTurns: { configurable: true, enumerable: true, value: 2 },
     chaosMarks: { configurable: true, enumerable: true, value: 4 },
@@ -223,6 +238,10 @@ function projectedOpponent(input) {
 {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 3,
     reviveShieldAmount: 2.5,
     reviveShieldTurns: 2,
     chaosMarks: 0,
@@ -234,6 +253,10 @@ function projectedOpponent(input) {
     tauntSkipNextOwnerEnd: true,
     tauntSource: 'Rampage Howl',
     sourceFieldStates: {
+      poisonTurns: 'number_positive',
+      poisoned: 'boolean_true',
+      bleedStacks: 'number_positive',
+      bleedTurns: 'number_positive',
       reviveShieldAmount: 'number_positive',
       reviveShieldTurns: 'number_positive',
       chaosMarks: 'number_zero',
@@ -248,6 +271,10 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], target]);
   const opponent = projectedOpponent(input);
+  assert.equal(opponent.public.poisonTurns, 2);
+  assert.equal(opponent.public.poisoned, true);
+  assert.equal(opponent.public.bleedStacks, 2);
+  assert.equal(opponent.public.bleedTurns, 3);
   assert.equal(opponent.public.reviveShieldAmount, 2.5,
     'the observed fractional Revive shield amount must reach the actor-observable selector');
   assert.equal(opponent.public.reviveShieldTurns, 2,
@@ -273,12 +300,20 @@ function projectedOpponent(input) {
 {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: 0,
+    poisoned: false,
+    bleedStacks: 0,
+    bleedTurns: 0,
     reviveShieldAmount: 0,
     reviveShieldTurns: 0,
     tauntTurnsRemaining: 0,
     tauntSkipNextOwnerEnd: false,
     tauntSource: null,
     sourceFieldStates: {
+      poisonTurns: 'number_zero',
+      poisoned: 'boolean_false',
+      bleedStacks: 'number_zero',
+      bleedTurns: 'number_zero',
       reviveShieldAmount: 'number_zero',
       reviveShieldTurns: 'number_zero',
       tauntTurnsRemaining: 'number_zero',
@@ -287,6 +322,10 @@ function projectedOpponent(input) {
     }
   });
   const opponent = projectedOpponent(build([makeRoster()[0], target]));
+  assert.equal(opponent.public.poisonTurns, 0);
+  assert.equal(opponent.public.poisoned, false);
+  assert.equal(opponent.public.bleedStacks, 0);
+  assert.equal(opponent.public.bleedTurns, 0);
   assert.equal(opponent.public.reviveShieldAmount, 0);
   assert.equal(opponent.public.reviveShieldTurns, 0);
   assert.equal(opponent.public.tauntTurnsRemaining, 0);
@@ -299,6 +338,10 @@ function projectedOpponent(input) {
 {
   const malformed = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: '2',
+    poisoned: 'true',
+    bleedStacks: -1,
+    bleedTurns: 1.5,
     reviveShieldAmount: '2.5',
     reviveShieldTurns: 1.5,
     chaosMarks: '0',
@@ -310,6 +353,10 @@ function projectedOpponent(input) {
     tauntSkipNextOwnerEnd: 1,
     tauntSource: 'Untrusted Source',
     sourceFieldStates: {
+      poisonTurns: 'nonempty_string',
+      poisoned: 'nonempty_string',
+      bleedStacks: 'number_negative',
+      bleedTurns: 'number_positive',
       reviveShieldAmount: 'nonempty_string',
       reviveShieldTurns: 'number_positive',
       chaosMarks: 'nonempty_string',
@@ -335,6 +382,38 @@ function projectedOpponent(input) {
 {
   let stateGetterCalls = 0;
   const sourceFieldStates = {};
+  Object.defineProperty(sourceFieldStates, 'poisonTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'poisoned', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'boolean_true';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'bleedStacks', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'bleedTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
   Object.defineProperty(sourceFieldStates, 'reviveShieldAmount', {
     configurable: true,
     enumerable: true,
@@ -385,6 +464,10 @@ function projectedOpponent(input) {
   });
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 3,
     reviveShieldAmount: 2.5,
     reviveShieldTurns: 2,
     stunTurns: 0,
@@ -395,6 +478,14 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], target]);
   assert.equal(stateGetterCalls, 0);
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'poisonTurns'), false,
+    'an accessor-backed Poison clock tag cannot authorize the raw clock');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'poisoned'), false,
+    'an accessor-backed Poison flag tag cannot authorize the raw flag');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'bleedStacks'), false,
+    'an accessor-backed Bleed stack tag cannot authorize the raw stacks');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'bleedTurns'), false,
+    'an accessor-backed Bleed clock tag cannot authorize the raw clock');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldAmount'), false,
     'an accessor-backed Revive amount tag cannot authorize the raw amount');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldTurns'), false,
