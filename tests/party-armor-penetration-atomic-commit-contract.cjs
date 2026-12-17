@@ -67,7 +67,7 @@ function applyPartyGrant(units, options = {}) {
 
   assert.throws(() => applyPartyGrant([first, later]), error =>
     error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
-      && error.unitId === 'recipient'
+      && (error.recipientId ?? error.unitId) === 'recipient'
       && error.field === 'partyArmorPenTurns'
       && error.reason === 'postcondition_mismatch');
   assert.deepEqual(descriptors(first), beforeFirst,
@@ -131,7 +131,7 @@ function applyPartyGrant(units, options = {}) {
 
   assert.throws(() => applyPartyGrant([first, later]), error =>
     error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
-      && error.unitId === 'recipient'
+      && (error.recipientId ?? error.unitId) === 'recipient'
       && error.field === 'partyArmorPenTurns'
       && error.reason === 'postcondition_mismatch');
   assert.deepEqual(descriptors(first), beforeFirst);
@@ -171,7 +171,7 @@ function applyPartyGrant(units, options = {}) {
 
   assert.throws(() => applyPartyGrant([first, later]), error =>
     error?.code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED'
-      && error.unitId === 'recipient'
+      && (error.recipientId ?? error.unitId) === 'recipient'
       && error.field === 'partyArmorPenTurns'
       && error.reason === 'final_restore_postcondition_mismatch');
   assert.equal(rollbackSideEffect, true);
@@ -209,7 +209,7 @@ function applyPartyGrant(units, options = {}) {
     });
     assert.throws(() => applyPartyGrant([applier, recipient]), error =>
       error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
-        && error.unitId === 'recipient'
+        && (error.recipientId ?? error.unitId) === 'recipient'
         && error.field === field
         && error.reason === 'invalid_value');
   }
@@ -242,7 +242,7 @@ function applyPartyGrant(units, options = {}) {
     });
     assert.throws(() => applyPartyGrant([applier, recipient]), error =>
       error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
-        && error.unitId === 'recipient'
+        && (error.recipientId ?? error.unitId) === 'recipient'
         && error.field === field
         && error.reason === 'invalid_value');
     assert.equal(coercionCalls, 0);
