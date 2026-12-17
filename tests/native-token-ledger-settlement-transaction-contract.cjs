@@ -2458,6 +2458,132 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
 }
 
+// Native mechanic validation must not be suppressible by an Object.entries
+// replacement installed from a later-row caller Proxy trap. The field type
+// schema is a fixed module-owned contract, so every supplied Stun/Burn value
+// is still checked by bounded descriptor reads.
+{
+  const roster = makeRoster();
+  roster[0].chaosMarks = 0;
+  roster[0].stunTurns = -1;
+  const originalLaterRow = roster[1];
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  let ownKeysCalls = 0;
+  let poisonedEntriesCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  roster[1] = new Proxy(originalLaterRow, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      Object.defineProperty(Object, 'entries', {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value() {
+          poisonedEntriesCalls += 1;
+          return [];
+        }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    const transition = NativeTransition.createNativeActionTransition({
+      actionResolvers: {
+        'Native Object.entries Poison Probe': ({ state }) => {
+          resolverCalls += 1;
+          return { afterState: state, mutations: [], uncertainty: [] };
+        }
+      }
+    });
+    const suppliedAction = action();
+    suppliedAction.skill = { name: 'Native Object.entries Poison Probe', kind: 'support' };
+    transition(roster, suppliedAction, {
+      rng: new RandomStream(868),
+      eventKey: 'native-mechanic-object-entries-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Object, 'entries', originalEntries);
+    roster[1] = originalLaterRow;
+  }
+  assert.ok(ownKeysCalls > 0, 'later-row ownKeys trap must execute before mechanic validation');
+  assert.equal(poisonedEntriesCalls, 0,
+    'Native mechanic field schema must not dispatch through poisoned Object.entries');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID');
+  assert.equal(failure?.field, 'stunTurns');
+  assert.equal(failure?.reason, 'invalid_value',
+    'a malformed own Stun value must be rejected even when Object.entries returns an empty array');
+  assert.equal(resolverCalls, 0,
+    'invalid mechanic state must be rejected before action resolver execution');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'entries'), originalEntries,
+    'restore the exact Object.entries descriptor');
+}
+
+// Missing optional mechanic fields require a bounded prototype walk. The
+// visited set is a fixed-depth array rather than mutable Set.prototype state;
+// caller traps cannot replace Set.has/add and alter the missing/inherited result.
+{
+  const roster = makeRoster();
+  roster[0].chaosMarks = 0;
+  const originalLaterRow = roster[1];
+  const originals = {
+    has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
+    add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
+  };
+  const poisonedCalls = { has: 0, add: 0 };
+  let ownKeysCalls = 0;
+  let failure = null;
+  let result = null;
+  roster[1] = new Proxy(originalLaterRow, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      for (const method of ['has', 'add']) {
+        Object.defineProperty(Set.prototype, method, {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value() {
+            poisonedCalls[method] += 1;
+            return method === 'has' ? false : this;
+          }
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    const transition = NativeTransition.createNativeActionTransition({
+      actionResolvers: {
+        'Native Set Poison Probe': ({ state }) => ({
+          afterState: state, mutations: [], uncertainty: []
+        })
+      }
+    });
+    const suppliedAction = action();
+    suppliedAction.skill = { name: 'Native Set Poison Probe', kind: 'support' };
+    result = transition(roster, suppliedAction, {
+      rng: new RandomStream(869),
+      eventKey: 'native-mechanic-set-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Set.prototype, 'has', originals.has);
+    Object.defineProperty(Set.prototype, 'add', originals.add);
+    roster[1] = originalLaterRow;
+  }
+  assert.ok(ownKeysCalls > 0, 'later-row ownKeys trap must execute before optional-field validation');
+  assert.equal(failure, null,
+    'valid state with absent optional mechanics remains accepted after Set method poisoning');
+  assert.ok(result && result.afterState);
+  assert.deepEqual(poisonedCalls, { has: 0, add: 0 },
+    'bounded prototype walk must not call mutable Set methods');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originals.has);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originals.add);
+}
+
 // Exercise the Engine-owned Aegis graph clone directly. Both the participant
 // roster and its nested Aegis ledger contain Array index zero; cloning must
 // define those own slots without consulting the page's inherited setter.
