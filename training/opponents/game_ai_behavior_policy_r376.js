@@ -34,7 +34,7 @@ const TARGET_TYPES = Object.freeze([
   'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
 ]);
 const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
-  'poisonedTargetMaxHpDamage', 'poisonedTargetRainMultiplier'
+  'poisonedTargetMaxHpDamage'
 ]);
 const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
@@ -1445,7 +1445,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
-          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit'
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit'
           : 'disabled',
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
