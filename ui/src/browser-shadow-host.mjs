@@ -254,6 +254,16 @@ function safeThrownErrorCode(error) {
     return undefined;
   }
 }
+function safeThrownErrorName(error) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
+  try {
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'name');
+    return descriptor && hostHasOwn(descriptor, 'value') && typeof descriptor.value === 'string'
+      ? descriptor.value : undefined;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
 
 function browserRunStoppedError() {
   const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
@@ -1307,7 +1317,9 @@ export function createVeyraBrowserShadowHost({
     // an error after the stopped session's pending provider promise settles.
     if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
     const thrownCode = safeThrownErrorCode(error);
-    if (!running && thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') return;
+    const thrownName = safeThrownErrorName(error);
+    if (!running && (thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+        || thrownName === 'AbortError')) return;
     const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
