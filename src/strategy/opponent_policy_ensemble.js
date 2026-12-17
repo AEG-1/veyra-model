@@ -3615,10 +3615,12 @@ function runOpponentPolicyEnsemble({
   );
   // Keep this queue ordered: unattempted/deferred work stays ahead of
   // attempted failures, which rotate to the tail and cannot monopolize retries.
-  const pendingQueueKeys = remainingPendingKeys.slice();
+  // Branch-budget deferrals were not executed. Put them back at the queue
+  // head, ahead of older failures, while preserving their selected-pair order.
+  const pendingQueueKeys = budgetDeferredCellKeys.slice();
   const queuedPendingKeys = new Set(pendingQueueKeys);
-  for (let index = 0; index < budgetDeferredCellKeys.length; index += 1) {
-    const key = budgetDeferredCellKeys[index];
+  for (let index = 0; index < remainingPendingKeys.length; index += 1) {
+    const key = remainingPendingKeys[index];
     if (!queuedPendingKeys.has(key)) {
       queuedPendingKeys.add(key);
       pendingQueueKeys.push(key);
