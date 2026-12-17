@@ -92,6 +92,28 @@ function expectPoisonReflectionFailure(target, field) {
 // deliberately opaque and must not escape or be copied into diagnostics.
 {
   const target = makeCombatant({
+    id: 'poison-revoked-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  let error;
+  try {
+    api.effects.isPoisonActive(revocable.proxy);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'revoked Proxy type inspection must fail closed');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'unit');
+  assert.equal(error.reason, 'reflection_failure');
+  assert.equal(error.message, 'Poison status type inspection failed');
+  assert.equal(target.poisonTurns, 0, 'revoked Proxy inspection cannot mutate the original combatant');
+}
+
+{
+  const target = makeCombatant({
     id: 'poison-descriptor-proxy', side: 'enemy', className: 'Paladin',
     position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
   });
