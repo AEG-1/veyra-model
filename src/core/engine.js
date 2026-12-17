@@ -3,7 +3,7 @@
 
 const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, resolveCrit, clashScore, barFactor, jsRound } = __require("src/core/combat_math.js");
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
-const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
+const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, cloneCombatantsPreservingExistingOwnership, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
   applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, validateCompleteShieldLedgerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
@@ -916,6 +916,8 @@ function snapshotAttackCombatantFields(unit, fields) {
 }
 
 function cloneCombatantSnapshot(value) {
+  const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
+  if (ownedSnapshot !== null) return ownedSnapshot;
   const safeCopies = new Map();
   const safeRecord = unit => {
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;

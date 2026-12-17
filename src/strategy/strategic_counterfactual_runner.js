@@ -84,7 +84,7 @@ const ALLOWED_UNIT_FIELDS = new Set([
   ...REQUIRED_UNIT_FIELDS, 'alive', 'position', 'slotVacant',
   'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier', 'evadeChance',
   'damageTakenMultiplier',
-  'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
   'dotOwnerStartTicksApplied', 'burnDamagePenaltyActive', 'burnActionPending', 'effects', 'frostfireEffects', 'targetMarks', 'tokens', 'tokensMax',
   'meteorQueue', 'chaosMarks', 'chaosRecoveryTurns', 'chaosRecoveryChains', 'chaosRecoveryRate', 'witchHuntEnabled', 'witchMarks',
@@ -1122,6 +1122,14 @@ function validateCombatant(unit, index) {
   for (const field of STATUS_COUNTER_FIELDS) {
     requireInteger(unit[field], `combatants[${index}].${field}`);
     if (unit[field] > 20) throw new TypeError(`combatants[${index}].${field} exceeds the bounded status clock (20)`);
+  }
+  if (Object.hasOwn(unit, 'poisoned')) {
+    if (typeof unit.poisoned !== 'boolean') {
+      throw new TypeError(`combatants[${index}].poisoned must be an own boolean projection`);
+    }
+    if ((unit.poisonTurns > 0) !== unit.poisoned) {
+      throw new TypeError(`combatants[${index}] has inconsistent poisonTurns/poisoned state`);
+    }
   }
   for (const field of EMPTY_COLLECTION_FIELDS) {
     if (!Array.isArray(unit[field]) || unit[field].length !== 0) {
