@@ -1726,7 +1726,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     assert.deepEqual(nativeGetOwn(Reflect, 'apply'), reflectApplyDescriptor);
   }
 
-  exercise('length', false);
+  // Exercise the token preflight's own unit-descriptor trap. A Proxy on the
+  // roster length is inspected earlier by validateNativeRosterIdentitiesBeforeClone,
+  // a separate identity boundary; keep that probe in its own contract rather
+  // than attributing its error to this token-ledger validator.
   exercise('unit', false);
   exercise('unit', true);
 }
