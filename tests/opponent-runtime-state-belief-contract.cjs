@@ -758,6 +758,9 @@ function makeBelief(source, options = {}) {
   assert.equal(freeTokenChance.evidenceClass, 'observed_context');
   assert.equal(freeTokenChance.evidenceRef,
     'live-response:7001:me.skills@last_log_id:5');
+  assert.equal(freeTokenChance.sourceActorRef, 'ally:ally-key-1');
+  assert.equal(freeTokenChance.sourceActorUnitKey, 'ally-key-1');
+  assert.equal(freeTokenChance.sourceActorSide, 'ally');
   assert.equal(freeTokenChance.decisionEligible, false);
   assert.equal(freeTokenChance.serverActionAcceptance, 'not_established_by_skill_descriptor');
 
@@ -797,6 +800,9 @@ function makeBelief(source, options = {}) {
     && item.temporalScope === 'current_same_response_actor_inventory'
     && ['observed_context', 'unknown'].includes(item.evidenceClass)
     && item.evidenceRef === 'live-response:7001:me.skills@last_log_id:5'
+    && item.sourceActorRef === 'ally:ally-key-1'
+    && item.sourceActorUnitKey === 'ally-key-1'
+    && item.sourceActorSide === 'ally'
     && item.decisionEligible === false
     && item.serverActionAcceptance === 'not_established_by_skill_descriptor'), true);
 
