@@ -1075,4 +1075,262 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 }
 
 
+
+// Native own-data snapshot must use captured descriptor/shape helpers after a
+// nested Proxy ownKeys trap poisons the ambient Object/Reflect/Array/Number APIs.
+// The poisoned descriptor reader forges the accessor as a data property; the
+// captured reader must reach the Proxy's real descriptor trap and reject it.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    hasOwn: Object.prototype.hasOwnProperty,
+    define: Object.defineProperty,
+    create: Object.create,
+    getPrototypeOf: Object.getPrototypeOf,
+    ownKeys: Reflect.ownKeys,
+    isArray: Array.isArray,
+    safeInteger: Number.isSafeInteger,
+    number: Number,
+    regexpTest: RegExp.prototype.test
+  };
+  const accessorTarget = {};
+  Object.defineProperty(accessorTarget, 'value', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  let accessorProxy;
+  accessorProxy = new Proxy(accessorTarget, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = (candidate, key) => {
+        if (candidate === accessorProxy && key === 'value') {
+          return {
+            value: 99, writable: true, enumerable: true, configurable: true
+          };
+        }
+        return originals.getOwn(candidate, key);
+      };
+      Object.prototype.hasOwnProperty = function () { return true; };
+      Object.defineProperty = function () { throw new Error('poisoned Object.defineProperty'); };
+      Object.create = function () { throw new Error('poisoned Object.create'); };
+      Object.getPrototypeOf = function () { throw new Error('poisoned Object.getPrototypeOf'); };
+      Reflect.ownKeys = function () { throw new Error('poisoned Reflect.ownKeys'); };
+      Array.isArray = function () { throw new Error('poisoned Array.isArray'); };
+      Number.isSafeInteger = function () { return false; };
+      global.Number = function () { throw new Error('poisoned Number'); };
+      RegExp.prototype.test = function () { throw new Error('poisoned RegExp.test'); };
+      return originals.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      // A captured descriptor read enters this trap and restores the ambient
+      // reader. A dynamic call would instead accept the forged data descriptor.
+      Object.getOwnPropertyDescriptor = originals.getOwn;
+      return originals.getOwn(target, key);
+    }
+  });
+  supplied.modifiers = {
+    weights: [0.4, 0.6],
+    damage: accessorProxy
+  };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(761),
+      eventKey: 'native-snapshot-hostile-descriptor-intrinsics'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.getPrototypeOf = originals.getPrototypeOf;
+    Reflect.ownKeys = originals.ownKeys;
+    Array.isArray = originals.isArray;
+    Number.isSafeInteger = originals.safeInteger;
+    global.Number = originals.number;
+    RegExp.prototype.test = originals.regexpTest;
+  }
+  assert.equal(ownKeysPoisoned, true,
+    'the nested modifiers Proxy must poison ambient methods after ownKeys begins');
+  assert.equal(descriptorTrapReached, true,
+    'the trusted descriptor reader must invoke the nested Proxy descriptor trap');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor',
+    'the real accessor descriptor must not be replaced with the poisoned forged data descriptor');
+  assert.equal(getterCalls, 0,
+    'the rejected nested accessor must never be invoked');
+  assert.equal(resolverCalls, 0,
+    'a hostile descriptor snapshot must be rejected before Native resolver execution');
+  assert.deepEqual(roster, before,
+    'descriptor-intrinsic poisoning must leave token, resource and roster state unchanged');
+}
+
+// Positive control: valid action data still snapshots when a nested ownKeys trap
+// replaces Object.getOwnPropertyDescriptor. The captured reader reaches the
+// descriptor trap, after which the ambient method is restored; token validation
+// also survives poisoned Array.filter/includes by using indexed field checks.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  let resolverCalls = 0;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalFilter = Array.prototype.filter;
+  const originalIncludes = Array.prototype.includes;
+  const rawModifiers = { damage: { amount: 2 } };
+  const modifiers = new Proxy(rawModifiers, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = function () {
+        throw new Error('poisoned Object.getOwnPropertyDescriptor');
+      };
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      Object.getOwnPropertyDescriptor = originalGetOwn;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const originalToken = supplied.tokenTransition;
+  supplied.tokenTransition = new Proxy(originalToken, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') {
+        Array.prototype.filter = function () { throw new Error('poisoned Array.filter'); };
+        Array.prototype.includes = function () { throw new Error('poisoned Array.includes'); };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  supplied.modifiers = modifiers;
+  const resolver = ({ state, action: detachedAction }) => {
+    resolverCalls += 1;
+    assert.deepEqual(detachedAction.modifiers, { damage: { amount: 2 } });
+    assert.equal(detachedAction.tokenTransition.cost, 5);
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result = null;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(762),
+      eventKey: 'native-snapshot-hostile-descriptor-positive-control'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+  }
+  assert.equal(ownKeysPoisoned, true);
+  assert.equal(descriptorTrapReached, true);
+  assert.equal(failure, null,
+    'valid data must still be snapshotted using the captured operations: ' + (failure?.message || ''));
+  assert.equal(resolverCalls, 1,
+    'valid data must reach the resolver once after captured token validation');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+  assert.deepEqual(roster, before,
+    'the positive control must preserve detached token/resource/roster semantics');
+}
+
+// The canonical Advanced Resource snapshot shares the same hostile-descriptor
+// boundary. A caller Proxy may poison descriptor operations while publishing
+// the formula row; a nested accessor must still be rejected without a getter
+// or Native resolver invocation.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    hasOwn: Object.prototype.hasOwnProperty,
+    define: Object.defineProperty,
+    create: Object.create,
+    freeze: Object.freeze
+  };
+  const formulaTarget = {};
+  Object.defineProperty(formulaTarget, 'before', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 4;
+    }
+  });
+  formulaTarget.after = 5;
+  const formula = new Proxy(formulaTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'before' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = function () {
+          throw new Error('poisoned resource Object.getOwnPropertyDescriptor');
+        };
+        Object.prototype.hasOwnProperty = function () { return true; };
+        Object.defineProperty = function () { throw new Error('poisoned resource Object.defineProperty'); };
+        Object.create = function () { throw new Error('poisoned resource Object.create'); };
+        Object.freeze = function () { throw new Error('poisoned resource Object.freeze'); };
+      }
+      return originals.getOwn(target, key);
+    }
+  });
+  supplied.resourceTransition = { formula };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(763),
+      eventKey: 'native-resource-hostile-descriptor-intrinsics'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.freeze = originals.freeze;
+  }
+  assert.equal(poisoned, true,
+    'the nested resource formula Proxy must poison ambient methods');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID');
+  assert.equal(failure?.field, 'formula.before');
+  assert.equal(getterCalls, 0,
+    'the resource formula accessor must be detected without executing its getter');
+  assert.equal(resolverCalls, 0,
+    'resource descriptor poisoning must reject before the Native resolver');
+  assert.deepEqual(roster, before,
+    'resource snapshot intrinsic poisoning must leave token/resource/roster state unchanged');
+}
+
+
 console.log('Native token ledger settlement own-data transaction contract passed.');

@@ -31,6 +31,32 @@ const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
 const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
 const NATIVE_SNAPSHOT_WEAKSET_DELETE = NATIVE_SNAPSHOT_WEAKSET.prototype.delete;
 
+ // Keep the Native input snapshot independent of mutable same-realm intrinsics.
+ // Caller-owned Proxy reflection (ownKeys/getPrototypeOf/descriptor traps) may
+ // replace ambient methods before the snapshot has finished reading the graph.
+const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
+const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
+const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const NATIVE_SNAPSHOT_NUMBER = Number;
+const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
+const NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
+
+function nativeSnapshotHasOwn(value, key) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY, value, [key]);
+}
+
+function nativeSnapshotIsArrayIndex(value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(
+    NATIVE_SNAPSHOT_REGEXP_TEST, NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN, [value]
+  );
+}
+
+
 
 const REQUIRED_NATIVE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
@@ -56,14 +82,14 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   if (!['attacker', 'defender', 'both'].includes(role)) {
     throw new TypeError(`unsupported native combatant validation role: ${role}`);
   }
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError(`${label} must be a combatant object`);
+  if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) throw new TypeError(`${label} must be a combatant object`);
   if (typeof unit.class !== 'string' || !unit.class.trim()) {
     const error = new Error(`${label} requires an explicit class for class-specific attack and bar rules`);
     error.code = 'STRATEGY_COMBAT_CLASS_MISSING';
     throw error;
   }
-  if (role !== 'defender' && (!Object.prototype.hasOwnProperty.call(unit, 'chaosMarks')
-      || typeof unit.chaosMarks !== 'number' || !Number.isSafeInteger(unit.chaosMarks)
+  if (role !== 'defender' && (!nativeSnapshotHasOwn(unit, 'chaosMarks')
+      || typeof unit.chaosMarks !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(unit.chaosMarks)
       || unit.chaosMarks < 0)) {
     const error = new TypeError(`${label}.chaosMarks must be an explicit nonnegative safe integer`);
     error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
@@ -75,7 +101,7 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     ? REQUIRED_NATIVE_DEFENDER_STAT_FIELDS
     : REQUIRED_NATIVE_ATTACKER_STAT_FIELDS;
   const missing = requiredStatFields.filter(key =>
-    !Object.prototype.hasOwnProperty.call(unit, key)
+    !nativeSnapshotHasOwn(unit, key)
     || typeof unit[key] !== 'number'
     || !Number.isFinite(unit[key])
     || unit[key] < 0
@@ -93,7 +119,7 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     throw error;
   }
   for (const field of ['shield', 'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
-    if (!Object.prototype.hasOwnProperty.call(unit, field)) {
+    if (!nativeSnapshotHasOwn(unit, field)) {
       const error = new Error(`${label} requires explicit ${field} shield state`);
       error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_MISSING'; error.unitId = unit.id; error.field = field; throw error;
     }
@@ -163,7 +189,7 @@ function capturedHealResolver({ state, action, actor, target }) {
     throw error;
   }
   if (String(target.side) !== String(actor.side)) throw new TypeError('Heal target must be an ally');
-  if (action.targetIds != null && (!Array.isArray(action.targetIds) || action.targetIds.length > 0)) {
+  if (action.targetIds != null && (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.targetIds) || action.targetIds.length > 0)) {
     const error = new Error('Heal requires exactly one targetId and an empty targetIds list');
     error.code = 'STRATEGY_HEAL_TARGET_SPEC_INVALID';
     throw error;
@@ -297,7 +323,7 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     throw error;
   }
   const allowedClasses = Object.entries(skillBook().kits || {})
-    .filter(([, skills]) => Array.isArray(skills) && skills.includes('Sanctified Breach'))
+    .filter(([, skills]) => NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills) && skills.includes('Sanctified Breach'))
     .map(([className]) => className);
   if (!allowedClasses.includes(actor.class)) {
     const error = new Error(`Sanctified Breach is not in the ${actor.class} class kit`);
@@ -387,7 +413,7 @@ function readTokenLedgerDescriptor(unit, field, {
 } = {}) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (error) {
     throw tokenLedgerError(code, field, 'reflection_failed', error);
   }
@@ -395,7 +421,7 @@ function readTokenLedgerDescriptor(unit, field, {
     if (required) throw tokenLedgerError(code, field, 'missing_own_data');
     return null;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!nativeSnapshotHasOwn(descriptor, 'value')) {
     throw tokenLedgerError(code, field, 'accessor');
   }
   if (writable && descriptor.writable !== true) {
@@ -407,8 +433,8 @@ function readTokenLedgerDescriptor(unit, field, {
 function sameTokenLedgerDescriptor(actual, expected) {
   if (actual == null || expected == null) return actual === expected;
   for (const key of ['value', 'writable', 'enumerable', 'configurable']) {
-    if (!Object.prototype.hasOwnProperty.call(actual, key)
-        || !Object.prototype.hasOwnProperty.call(expected, key)
+    if (!nativeSnapshotHasOwn(actual, key)
+        || !nativeSnapshotHasOwn(expected, key)
         || !Object.is(actual[key], expected[key])) return false;
   }
   return true;
@@ -417,8 +443,8 @@ function sameTokenLedgerDescriptor(actual, expected) {
 function sameTokenLedgerDescriptorFlags(actual, expected) {
   if (actual == null || expected == null) return actual === expected;
   for (const key of ['writable', 'enumerable', 'configurable']) {
-    if (!Object.prototype.hasOwnProperty.call(actual, key)
-        || !Object.prototype.hasOwnProperty.call(expected, key)
+    if (!nativeSnapshotHasOwn(actual, key)
+        || !nativeSnapshotHasOwn(expected, key)
         || !Object.is(actual[key], expected[key])) return false;
   }
   return true;
@@ -435,7 +461,7 @@ function resourceSignature(unit, label) {
  * from silently editing unrelated units or action ledgers.
  */
 function validateResolverMutation(beforeRoster, afterRoster, output, action, token) {
-  if (!Array.isArray(afterRoster)) {
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(afterRoster)) {
     throw new TypeError(`resolver for ${action.skill.name} must return an afterState roster array`);
   }
   if (afterRoster.length !== beforeRoster.length) {
@@ -443,7 +469,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
     throw error;
   }
-  if (!Array.isArray(output.mutations)) {
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.mutations)) {
     const error = new Error(`resolver for ${action.skill.name} must return an explicit mutations manifest`);
     error.code = 'STRATEGY_RESOLVER_MUTATION_MANIFEST_MISSING';
     throw error;
@@ -472,7 +498,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
 
   const allowed = new Map();
   for (const row of output.mutations) {
-    if (!row || typeof row !== 'object' || row.unitId == null || !Array.isArray(row.fields) || row.fields.length === 0) {
+    if (!row || typeof row !== 'object' || row.unitId == null || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(row.fields) || row.fields.length === 0) {
       throw new TypeError(`resolver mutation entries require unitId and non-empty fields`);
     }
     const id = String(row.unitId);
@@ -628,10 +654,10 @@ function createCaptureBackedActionResolvers() {
 // overrides. Inspect own descriptors rather than reading properties so
 // accessors, inherited resolver entries and non-function values fail closed.
 function composeCaptureBackedActionResolvers(...resolverTables) {
-  const effective = Object.create(null);
+  const effective = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
   const defaults = createCaptureBackedActionResolvers();
   for (const [name, resolver] of Object.entries(defaults)) {
-    Object.defineProperty(effective, name, {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(effective, name, {
       value: resolver, enumerable: true, writable: true, configurable: true
     });
   }
@@ -639,24 +665,24 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
     // Omitted resolver tables use the canonical defaults. Explicit null is a
     // malformed caller override and must not silently erase that distinction.
     if (table === undefined) continue;
-    if (table === null || typeof table !== 'object' || Array.isArray(table)) {
+    if (table === null || typeof table !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(table)) {
       throw new TypeError('actionResolvers must be an own-data plain object when supplied');
     }
-    const prototype = Object.getPrototypeOf(table);
+    const prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(table);
     if (prototype !== Object.prototype && prototype !== null) {
       throw new TypeError('actionResolvers must not inherit resolver entries');
     }
-    for (const key of Reflect.ownKeys(table)) {
+    for (const key of NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table)) {
       if (typeof key !== 'string' || !key.trim()) {
         throw new TypeError('actionResolvers keys must be nonempty strings');
       }
-      const descriptor = Object.getOwnPropertyDescriptor(table, key);
+      const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, key);
       if (!descriptor || !descriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || !nativeSnapshotHasOwn(descriptor, 'value')
           || typeof descriptor.value !== 'function') {
         throw new TypeError(`actionResolvers.${key} must be an enumerable own data property containing a function`);
       }
-      Object.defineProperty(effective, key, {
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(effective, key, {
         value: descriptor.value, enumerable: true, writable: true, configurable: true
       });
     }
@@ -665,22 +691,22 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
 }
 
 function assertCaptureBackedActionResolverTable(table) {
-  if (!table || typeof table !== 'object' || Array.isArray(table)
-      || Object.getPrototypeOf(table) !== null || !Object.isFrozen(table)) {
+  if (!table || typeof table !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(table)
+      || NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(table) !== null || !Object.isFrozen(table)) {
     throw new TypeError('effective actionResolvers must be a frozen null-prototype resolver table');
   }
   for (const required of ['Heal', 'Revive', 'Sanctified Breach']) {
-    const descriptor = Object.getOwnPropertyDescriptor(table, required);
+    const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, required);
     if (!descriptor || !descriptor.enumerable
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !nativeSnapshotHasOwn(descriptor, 'value')
         || typeof descriptor.value !== 'function') {
       throw new TypeError(`effective actionResolvers must retain the captured ${required} resolver`);
     }
   }
-  for (const key of Reflect.ownKeys(table)) {
-    const descriptor = typeof key === 'string' ? Object.getOwnPropertyDescriptor(table, key) : null;
+  for (const key of NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table)) {
+    const descriptor = typeof key === 'string' ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, key) : null;
     if (!descriptor || !descriptor.enumerable
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !nativeSnapshotHasOwn(descriptor, 'value')
         || typeof descriptor.value !== 'function') {
       throw new TypeError('effective actionResolvers must contain only own enumerable data-function entries');
     }
@@ -693,21 +719,27 @@ const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
 ]);
 
 function validateTokenTransition(actor, transition, skillName) {
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
+  if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
     error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
     throw error;
   }
   const required = NATIVE_TOKEN_TRANSITION_FIELDS;
-  const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
+  const missing = [];
+  for (let fieldIndex = 0; fieldIndex < required.length; fieldIndex += 1) {
+    const key = required[fieldIndex];
+    if (!nativeSnapshotHasOwn(transition, key)) missing[missing.length] = key;
+  }
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
-  for (const key of ['cost', 'gain', 'max']) {
-    if (!Number.isSafeInteger(transition[key]) || transition[key] < 0) {
+  const numericFields = ['cost', 'gain', 'max'];
+  for (let fieldIndex = 0; fieldIndex < numericFields.length; fieldIndex += 1) {
+    const key = numericFields[fieldIndex];
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(transition[key]) || transition[key] < 0) {
       throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
   if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
-  if (!['before_action', 'after_action'].includes(transition.costPhase)) {
+  if (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action') {
     throw new TypeError('tokenTransition.costPhase must be before_action or after_action');
   }
   if (transition.gainPhase !== 'after_action') {
@@ -716,7 +748,7 @@ function validateTokenTransition(actor, transition, skillName) {
   if (typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
   }
-  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
     throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
@@ -1001,13 +1033,13 @@ function validateNativeMechanicState(roster) {
   const uncertainty = [];
   for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
     const unit = roster[unitIndex];
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) {
       nativeMechanicStateFailure('roster', 'unit_not_record');
     }
 
     let ownKeys;
     try {
-      ownKeys = Reflect.ownKeys(unit);
+      ownKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(unit);
     } catch (_reflectionError) {
       nativeMechanicStateFailure('roster', 'reflection_failure');
     }
@@ -1021,7 +1053,7 @@ function validateNativeMechanicState(roster) {
       nativeMechanicStateFailure('roster', 'invalid_member');
     }
     const ownKeySet = new Set(ownKeys);
-    const descriptors = Object.create(null);
+    const descriptors = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     // Only fields consumed by this validator are reflected, exactly once.
     // The rest of the detached combatant record is handled by the Engine's
     // ordinary clone/semantic boundaries after this bounded preflight.
@@ -1029,7 +1061,7 @@ function validateNativeMechanicState(roster) {
       if (!ownKeySet.has(field)) continue;
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+        descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
       } catch (_reflectionError) {
         nativeMechanicStateFailure(field, 'reflection_failure');
       }
@@ -1039,13 +1071,13 @@ function validateNativeMechanicState(roster) {
       descriptors[field] = descriptor;
     }
 
-    const values = Object.create(null);
-    const knownness = Object.create(null);
+    const values = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+    const knownness = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     const missing = new Set();
     const hasInheritedField = field => {
       let prototype;
       try {
-        prototype = Object.getPrototypeOf(unit);
+        prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(unit);
       } catch (_reflectionError) {
         nativeMechanicStateFailure(field, 'prototype_reflection_failure');
       }
@@ -1057,13 +1089,13 @@ function validateNativeMechanicState(roster) {
         visited.add(prototype);
         let inherited;
         try {
-          inherited = Object.getOwnPropertyDescriptor(prototype, field);
+          inherited = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
         } catch (_reflectionError) {
           nativeMechanicStateFailure(field, 'prototype_descriptor_failure');
         }
         if (inherited) return true;
         try {
-          prototype = Object.getPrototypeOf(prototype);
+          prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(prototype);
         } catch (_reflectionError) {
           nativeMechanicStateFailure(field, 'prototype_reflection_failure');
         }
@@ -1077,7 +1109,7 @@ function validateNativeMechanicState(roster) {
         return;
       }
       if (!descriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          || !nativeSnapshotHasOwn(descriptor, 'value')) {
         nativeMechanicStateFailure(field, 'accessor_or_non_enumerable');
       }
       const value = descriptor.value;
@@ -1085,7 +1117,7 @@ function validateNativeMechanicState(roster) {
         if (typeof value !== 'boolean') nativeMechanicStateFailure(field, 'invalid_value');
         knownness[field] = value ? 'boolean_true' : 'boolean_false';
       } else {
-        if (!Number.isSafeInteger(value) || value < 0) {
+        if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
           nativeMechanicStateFailure(field, 'invalid_value');
         }
         knownness[field] = value === 0 ? 'number_zero' : 'number_positive';
@@ -1110,18 +1142,18 @@ function validateNativeMechanicState(roster) {
     let sourceStates = null;
     if (sourceDescriptor) {
       if (!sourceDescriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')) {
+          || !nativeSnapshotHasOwn(sourceDescriptor, 'value')) {
         nativeMechanicStateFailure('sourceFieldStates', 'accessor_or_non_enumerable');
       }
       sourceStates = sourceDescriptor.value;
-      if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
+      if (!sourceStates || typeof sourceStates !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(sourceStates)) {
         nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
       }
       let sourcePrototype;
       let sourceKeys;
       try {
-        sourcePrototype = Object.getPrototypeOf(sourceStates);
-        sourceKeys = Reflect.ownKeys(sourceStates);
+        sourcePrototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(sourceStates);
+        sourceKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(sourceStates);
       } catch (_reflectionError) {
         nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
       }
@@ -1139,19 +1171,19 @@ function validateNativeMechanicState(roster) {
       // Snapshot each bounded own descriptor exactly once. Do not use
       // Object.getOwnPropertyDescriptors here: it fetches every descriptor
       // before the caller-reported key count can be bounded.
-      const sourceDescriptors = Object.create(null);
+      const sourceDescriptors = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
       for (const key of sourceKeys) {
         if (key.length > 128) {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(sourceStates, key);
+          descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceStates, key);
         } catch (_reflectionError) {
           nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
         }
         if (!descriptor || !descriptor.enumerable
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || !nativeSnapshotHasOwn(descriptor, 'value')
             || typeof descriptor.value !== 'string') {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
@@ -1180,7 +1212,7 @@ function validateNativeMechanicState(roster) {
     }
 
     const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
-      .every(field => Object.prototype.hasOwnProperty.call(values, field));
+      .every(field => nativeSnapshotHasOwn(values, field));
     if (burnTupleKnown) {
       const turns = values.burnTurns;
       const penaltyActive = values.burnDamagePenaltyActive;
@@ -1216,19 +1248,19 @@ function readNativeActionRiderOutcomes(action) {
   if (!action || typeof action !== 'object') fail('action_not_record');
   let isArray;
   try {
-    isArray = Array.isArray(action);
+    isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action);
   } catch (error) {
     nativeActionInputFailure('action', 'array_type_reflection_failed', error);
   }
   if (isArray) fail('action_not_record');
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
+    descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'riderOutcomes');
   } catch (_error) {
     fail('own_descriptor_unavailable');
   }
   if (descriptor) {
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!nativeSnapshotHasOwn(descriptor, 'value')) {
       fail('own_accessor');
     }
     return descriptor.value == null ? {} : descriptor.value;
@@ -1239,7 +1271,7 @@ function readNativeActionRiderOutcomes(action) {
   // descriptors: inherited accessors are identified without invoking them.
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(action);
+    prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(action);
   } catch (_error) {
     fail('prototype_unavailable');
   }
@@ -1248,13 +1280,13 @@ function readNativeActionRiderOutcomes(action) {
     if (depth >= 64) fail('prototype_chain_too_deep');
     let inherited;
     try {
-      inherited = Object.getOwnPropertyDescriptor(prototype, 'riderOutcomes');
+      inherited = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, 'riderOutcomes');
     } catch (_error) {
       fail('prototype_descriptor_unavailable');
     }
     if (inherited) fail('inherited');
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(prototype);
     } catch (_error) {
       fail('prototype_unavailable');
     }
@@ -1278,7 +1310,7 @@ function snapshotNativeTokenTransition(transition, state) {
   }
   let isArray;
   try {
-    isArray = Array.isArray(transition);
+    isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition);
   } catch (error) {
     nativeActionInputFailure('tokenTransition', 'record_reflection_failed', error);
   }
@@ -1288,15 +1320,15 @@ function snapshotNativeTokenTransition(transition, state) {
     const field = NATIVE_TOKEN_TRANSITION_FIELDS[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(transition, field);
+      descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(transition, field);
     } catch (error) {
       nativeActionInputFailure('tokenTransition.' + field, 'descriptor_reflection_failed', error);
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!nativeSnapshotHasOwn(descriptor, 'value')) {
       nativeActionInputFailure('tokenTransition.' + field, 'accessor');
     }
-    Object.defineProperty(snapshot, field, {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value: snapshotNativeActionValue(
         descriptor.value, 'tokenTransition.' + field, state
       ),
@@ -1356,8 +1388,8 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
   let array;
   let prototype;
   try {
-    array = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
+    array = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(value);
+    prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(value);
   } catch (error) {
     nativeActionInputFailure(field, 'prototype_reflection_failed', error);
   }
@@ -1367,7 +1399,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
   if (!array && prototype !== null) {
     let ordinaryPrototype = false;
     try {
-      ordinaryPrototype = prototype && Object.getPrototypeOf(prototype) === null;
+      ordinaryPrototype = prototype && NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(prototype) === null;
     } catch (error) {
       nativeActionInputFailure(field, 'prototype_reflection_failed', error);
     }
@@ -1376,7 +1408,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
 
   let ownKeys;
   try {
-    ownKeys = Reflect.ownKeys(value);
+    ownKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(value);
   } catch (error) {
     nativeActionInputFailure(field, 'own_keys_reflection_failed', error);
   }
@@ -1389,12 +1421,12 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
   if (array) {
     let lengthDescriptor;
     try {
-      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      lengthDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
     } catch (error) {
       nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
     }
-    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+    if (!lengthDescriptor || !nativeSnapshotHasOwn(lengthDescriptor, 'value')
+        || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
         || lengthDescriptor.value > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH) {
       nativeActionInputFailure(field, 'array_length_invalid');
     }
@@ -1402,7 +1434,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     output = [];
     output.length = arrayLength;
   } else {
-    output = Object.create(null);
+    output = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
   }
 
   NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
@@ -1412,7 +1444,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       if (array && key === 'length') continue;
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(value, key);
+        descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
       } catch (error) {
         nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
       }
@@ -1424,8 +1456,8 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       }
 
       if (array) {
-        const index = /^(0|[1-9][0-9]*)$/.test(key) ? Number(key) : -1;
-        if (!Number.isSafeInteger(index) || index < 0 || index >= arrayLength) {
+        const index = nativeSnapshotIsArrayIndex(key) ? NATIVE_SNAPSHOT_NUMBER(key) : -1;
+        if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(index) || index < 0 || index >= arrayLength) {
           if (descriptor.enumerable) nativeActionInputFailure(field + '.' + key, 'array_extra_member');
           continue;
         }
@@ -1442,11 +1474,11 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
         nativeActionInputFailure(field, 'string_budget_exceeded');
       }
 
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!nativeSnapshotHasOwn(descriptor, 'value')) {
         nativeActionInputFailure(field + '.' + key, 'accessor');
       }
       const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1);
-      Object.defineProperty(output, key, {
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(output, key, {
         value: nested,
         writable: true,
         enumerable: true,
@@ -1465,7 +1497,7 @@ function snapshotNativeActionData(action) {
   }
   let isArray;
   try {
-    isArray = Array.isArray(action);
+    isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action);
   } catch (error) {
     nativeActionInputFailure('action', 'array_type_reflection_failed', error);
   }
@@ -1473,7 +1505,7 @@ function snapshotNativeActionData(action) {
 
   let ownKeys;
   try {
-    ownKeys = Reflect.ownKeys(action);
+    ownKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(action);
   } catch (error) {
     nativeActionInputFailure('action', 'own_keys_reflection_failed', error);
   }
@@ -1489,7 +1521,7 @@ function snapshotNativeActionData(action) {
     const key = ownKeys[keyIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(action, key);
+      descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     } catch (error) {
       nativeActionInputFailure('action', 'descriptor_reflection_failed', error);
     }
@@ -1506,7 +1538,7 @@ function snapshotNativeActionData(action) {
   };
   let tokenTransition = undefined;
   if (tokenDescriptor?.enumerable) {
-    if (!Object.prototype.hasOwnProperty.call(tokenDescriptor, 'value')) {
+    if (!nativeSnapshotHasOwn(tokenDescriptor, 'value')) {
       nativeActionInputFailure('tokenTransition', 'accessor');
     }
     tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value, nestedSnapshotState);
@@ -1517,7 +1549,7 @@ function snapshotNativeActionData(action) {
   // structuredClone(), which would otherwise invoke nested getters.
   let resourceTransition = undefined;
   if (resourceDescriptor?.enumerable) {
-    if (!Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')) {
+    if (!nativeSnapshotHasOwn(resourceDescriptor, 'value')) {
       nativeActionInputFailure('resourceTransition', 'accessor');
     }
     resourceTransition = snapshotNativeActionValue(
@@ -1541,10 +1573,10 @@ function snapshotNativeActionData(action) {
     if (nestedSnapshotState.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
       nativeActionInputFailure('action', 'string_budget_exceeded');
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!nativeSnapshotHasOwn(descriptor, 'value')) {
       nativeActionInputFailure('action.' + key, 'accessor');
     }
-    Object.defineProperty(snapshot, key, {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(snapshot, key, {
       value: key === 'resourceTransition'
         ? resourceTransition
         : snapshotNativeActionValue(descriptor.value, 'action.' + key, nestedSnapshotState),
@@ -1556,7 +1588,7 @@ function snapshotNativeActionData(action) {
   // Define an own property even when the caller omitted the field. This
   // prevents an inherited tokenTransition from supplying a hidden ledger;
   // validateTokenTransition will retain the established missing-ledger error.
-  Object.defineProperty(snapshot, 'tokenTransition', {
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(snapshot, 'tokenTransition', {
     value: tokenTransition,
     writable: true,
     enumerable: true,
@@ -1582,7 +1614,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   const resolverTable = composeCaptureBackedActionResolvers(actionResolvers);
 
   return function nativeActionTransition(rosterInput, action, context = {}) {
-    if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
+    if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
     // Snapshot the entire caller-owned graph once at the Native boundary.
     // The exact Engine-branded value drives both Aegis participant selection
@@ -1592,7 +1624,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // would invoke page/caller getters (including top-level tokenTransition)
     // before the bridge has established the token ledger contract.
     const actionSnapshot = structuredClone(snapshotNativeActionData(action));
-    Object.defineProperty(actionSnapshot, 'riderOutcomes', {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(actionSnapshot, 'riderOutcomes', {
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
     action = actionSnapshot;
@@ -1606,14 +1638,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // participant subset.
     const aegisParticipantIds = new Set();
     for (const unit of detachedRoster) {
-      const ledger = Object.getOwnPropertyDescriptor(unit, 'aegisProtections');
+      const ledger = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
       if (!ledger) continue;
-      if (!Object.prototype.hasOwnProperty.call(ledger, 'value')) {
+      if (!nativeSnapshotHasOwn(ledger, 'value')) {
         validateAegisProtectionState(unit);
         continue;
       }
       if (ledger.value == null) continue;
-      if (!Array.isArray(ledger.value)) {
+      if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(ledger.value)) {
         validateAegisProtectionState(unit);
         continue;
       }
@@ -1622,16 +1654,16 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     if (action.skill?.name === 'Aegis Intervention') {
       aegisParticipantIds.add(String(action.actorId));
       const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
-        ? Object.getOwnPropertyDescriptor(riderOutcomes, 'aegisProtection') : null;
+        ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(riderOutcomes, 'aegisProtection') : null;
       const aegisOutcome = aegisDescriptor
-        && Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')
+        && nativeSnapshotHasOwn(aegisDescriptor, 'value')
         ? aegisDescriptor.value : null;
       const recipientsDescriptor = aegisOutcome && typeof aegisOutcome === 'object'
-        ? Object.getOwnPropertyDescriptor(aegisOutcome, 'recipientIds') : null;
+        ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(aegisOutcome, 'recipientIds') : null;
       const recipientIds = recipientsDescriptor
-        && Object.prototype.hasOwnProperty.call(recipientsDescriptor, 'value')
+        && nativeSnapshotHasOwn(recipientsDescriptor, 'value')
         ? recipientsDescriptor.value : null;
-      if (Array.isArray(recipientIds)) {
+      if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(recipientIds)) {
         for (const id of recipientIds) aegisParticipantIds.add(String(id));
       }
     }
@@ -1645,7 +1677,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     const actor = byId(roster, action.actorId, 'actor');
     if (actor.alive !== true || !(actor.hp > 0)) throw new RangeError(`actor ${actor.id} is not alive`);
     const turnBonusDeclared = action.turnBonusDeclared == null
-      ? Object.prototype.hasOwnProperty.call(action, 'turnBonus')
+      ? nativeSnapshotHasOwn(action, 'turnBonus')
       : action.turnBonusDeclared === true;
     if (!turnBonusDeclared) {
       const error = new Error(`action ${action.skill.name} must explicitly declare turnBonus`);
@@ -1653,7 +1685,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       throw error;
     }
     const resourceTransitionDeclared = action.resourceTransitionDeclared == null
-      ? Object.prototype.hasOwnProperty.call(action, 'resourceTransition')
+      ? nativeSnapshotHasOwn(action, 'resourceTransition')
       : action.resourceTransitionDeclared === true;
     if (!resourceTransitionDeclared) {
       const error = new Error(`action ${action.skill.name} must explicitly declare resourceTransition (object or null)`);
@@ -1687,11 +1719,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       });
       uncertainty = [...new Set([
         ...mechanicStateUncertainty,
-        ...(Array.isArray(result.uncertainty) ? result.uncertainty : [])
+        ...(NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.uncertainty) ? result.uncertainty : [])
       ])];
       // Lifecycle-only Aegis uncertainty is event metadata, not a deterministic
       // action failure: the current hit is fully resolved and remains evaluable.
-      if (Array.isArray(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
+      if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
       if (action.procCatalogComplete !== true) uncertainty.push('complete eligible-proc inventory/probabilities not declared');
       for (const proc of action.procConfig || []) {
         if (!proc || typeof proc !== 'object' || proc.chance == null || !Number.isFinite(Number(proc.chance))) {
@@ -1721,21 +1753,21 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // distinguishing a new grant, which has no pre-action snapshot.
       const preActionTimedEffectSnapshots = new Map();
       for (const unit of roster) {
-        const idField = Object.getOwnPropertyDescriptor(unit, 'id');
-        const effectsField = Object.getOwnPropertyDescriptor(unit, 'effects');
-        if (!idField || !Object.prototype.hasOwnProperty.call(idField, 'value')
-            || !effectsField || !Object.prototype.hasOwnProperty.call(effectsField, 'value')
-            || !Array.isArray(effectsField.value)) continue;
-        const lengthField = Object.getOwnPropertyDescriptor(effectsField.value, 'length');
-        if (!lengthField || !Object.prototype.hasOwnProperty.call(lengthField, 'value')
-            || !Number.isSafeInteger(lengthField.value) || lengthField.value < 0) continue;
+        const idField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+        const effectsField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects');
+        if (!idField || !nativeSnapshotHasOwn(idField, 'value')
+            || !effectsField || !nativeSnapshotHasOwn(effectsField, 'value')
+            || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(effectsField.value)) continue;
+        const lengthField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, 'length');
+        if (!lengthField || !nativeSnapshotHasOwn(lengthField, 'value')
+            || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthField.value) || lengthField.value < 0) continue;
         const snapshots = [];
         for (let index = 0; index < lengthField.value; index += 1) {
-          const slot = Object.getOwnPropertyDescriptor(effectsField.value, String(index));
-          if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
-              || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) continue;
-          const applierField = Object.getOwnPropertyDescriptor(slot.value, 'applierId');
-          if (!applierField || !Object.prototype.hasOwnProperty.call(applierField, 'value')
+          const slot = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, String(index));
+          if (!slot || !nativeSnapshotHasOwn(slot, 'value')
+              || !slot.value || typeof slot.value !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(slot.value)) continue;
+          const applierField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot.value, 'applierId');
+          if (!applierField || !nativeSnapshotHasOwn(applierField, 'value')
               || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
           snapshots.push(structuredClone(slot.value));
         }
@@ -1753,7 +1785,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         ply: context.ply,
         lastAction: context.lastAction || null
       });
-      if (!output || typeof output !== 'object' || !Array.isArray(output.afterState)) {
+      if (!output || typeof output !== 'object' || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.afterState)) {
         throw new TypeError(`native resolver for ${action.skill.name} must return { afterState, uncertainty, mutations }`);
       }
       validateResolverMutation(resolverBefore, output.afterState, output, action, token);
@@ -1763,17 +1795,17 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       const eligibleEffectRows = new NATIVE_SNAPSHOT_WEAKSET();
       for (const [unitId, snapshots] of preActionTimedEffectSnapshots) {
         const unit = output.afterState.find(row => String(row.id) === unitId);
-        const effectsField = unit ? Object.getOwnPropertyDescriptor(unit, 'effects') : null;
-        if (!effectsField || !Object.prototype.hasOwnProperty.call(effectsField, 'value')
-            || !Array.isArray(effectsField.value)) continue;
-        const lengthField = Object.getOwnPropertyDescriptor(effectsField.value, 'length');
-        if (!lengthField || !Object.prototype.hasOwnProperty.call(lengthField, 'value')
-            || !Number.isSafeInteger(lengthField.value) || lengthField.value < 0) continue;
+        const effectsField = unit ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects') : null;
+        if (!effectsField || !nativeSnapshotHasOwn(effectsField, 'value')
+            || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(effectsField.value)) continue;
+        const lengthField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, 'length');
+        if (!lengthField || !nativeSnapshotHasOwn(lengthField, 'value')
+            || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthField.value) || lengthField.value < 0) continue;
         const outputRows = [];
         for (let index = 0; index < lengthField.value; index += 1) {
-          const slot = Object.getOwnPropertyDescriptor(effectsField.value, String(index));
-          if (slot && Object.prototype.hasOwnProperty.call(slot, 'value')
-              && slot.value && typeof slot.value === 'object' && !Array.isArray(slot.value)) {
+          const slot = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, String(index));
+          if (slot && nativeSnapshotHasOwn(slot, 'value')
+              && slot.value && typeof slot.value === 'object' && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(slot.value)) {
             outputRows.push(slot.value);
           }
         }
@@ -1808,13 +1840,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // A non-Aegis partial scenario stays on its existing path.
       const hasAegisLedger = output.afterState.some(unit => {
         const descriptor = unit && typeof unit === 'object'
-          ? Object.getOwnPropertyDescriptor(unit, 'aegisProtections') : null;
+          ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections') : null;
         if (!descriptor) return false;
-        if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        if (!nativeSnapshotHasOwn(descriptor, 'value')) {
           validateAegisProtectionState(unit);
         }
         if (descriptor.value == null) return false;
-        if (!Array.isArray(descriptor.value)) validateAegisProtectionState(unit);
+        if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(descriptor.value)) validateAegisProtectionState(unit);
         return descriptor.value.length > 0;
       });
       if (hasAegisLedger) {
@@ -1822,7 +1854,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
         if (aegisExpired.length) output.aegisExpired = aegisExpired;
       }
-      if (!Array.isArray(output.uncertainty)) {
+      if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.uncertainty)) {
         uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
       } else uncertainty = [...new Set([...mechanicStateUncertainty, ...output.uncertainty])];
       // A dead Aegis protector can be revived while its source-action clock is
@@ -1853,7 +1885,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
 }
 
 function finish(afterState, action, result, token, uncertainty, beforeState, publicEventProjector, context, lifecycleUncertainty = []) {
-  if (!Array.isArray(afterState)) throw new TypeError('native action result must contain a full afterState roster');
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(afterState)) throw new TypeError('native action result must contain a full afterState roster');
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
   const tokenResult = applyTokenGain(actorAfter, token);
   const events = publicEventProjector({
@@ -1865,7 +1897,7 @@ function finish(afterState, action, result, token, uncertainty, beforeState, pub
     scenarioIndex: context.scenarioIndex,
     ply: context.ply
   });
-  if (!Array.isArray(events)) throw new TypeError('publicEventProjector must return an array');
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(events)) throw new TypeError('publicEventProjector must return an array');
   const projectedEvents = lifecycleUncertainty.length
     ? events.map(event => event && typeof event === 'object'
       ? { ...event, lifecycleUncertainty: [...new Set([...(event.lifecycleUncertainty || []), ...lifecycleUncertainty])] }
