@@ -438,6 +438,9 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   const invalidDurationTarget = makeTarget('poison-application-intrinsic-fractional', {
     poisonTurns: 0, poisoned: false
   });
+  const validTarget = makeTarget('poison-application-intrinsic-valid', {
+    poisonTurns: 0, poisoned: false
+  });
   const vacant = makeTarget('poison-reader-intrinsic-vacant', {
     poisonTurns: 0, poisoned: false, slotVacant: true
   });
@@ -446,6 +449,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     inactive: descriptorPair(inactive),
     malformed: descriptorPair(malformed),
     invalidDurationTarget: descriptorPair(invalidDurationTarget),
+    validTarget: descriptorPair(validTarget),
     vacant: descriptorPair(vacant),
     slotVacant: Object.getOwnPropertyDescriptor(vacant, 'slotVacant')
   };
@@ -459,7 +463,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   let descriptorSpoofCalls = 0;
   let hasOwnSpoofCalls = 0;
   let numericSpoofCalls = 0;
-  let activeResult, inactiveResult, invalidError, invalidDurationError, vacantError;
+  let activeResult, inactiveResult, invalidError, invalidDurationError, validApplicationError, vacantError;
 
   const installSpoofers = () => {
     nativeDefineProperty(Object, 'getOwnPropertyDescriptor', {
@@ -500,7 +504,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
       writable: originalSafeInteger.writable,
       value() {
         numericSpoofCalls += 1;
-        return true;
+        return false;
       }
     });
   };
@@ -516,6 +520,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     activeResult = api.effects.isPoisonActive(active);
     inactiveResult = api.effects.isPoisonActive(inactive);
     try { api.effects.isPoisonActive(malformed); } catch (error) { invalidError = error; }
+    try { api.effects.addPoison(validTarget, 3); } catch (error) { validApplicationError = error; }
     try { api.effects.addPoison(invalidDurationTarget, 1.5); } catch (error) { invalidDurationError = error; }
     try { api.effects.addPoison(vacant, 1); } catch (error) { vacantError = error; }
   } finally {
@@ -530,9 +535,15 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a prior Proxy trap cannot fabricate an active Poison clock from zero');
   assert.ok(invalidError, 'fractional Poison duration remains invalid under a poisoned numeric predicate');
   assert.equal(invalidError.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(validApplicationError, undefined,
+    'a valid Poison application must succeed when the poisoned ambient Number.isSafeInteger returns false');
+  assert.deepEqual(descriptorPair(validTarget), {
+    poisonTurns: { value: 3, writable: true, enumerable: true, configurable: true },
+    poisoned: { value: true, writable: true, enumerable: true, configurable: true }
+  }, 'a valid Poison application must commit the exact paired own-data counters');
   assert.equal(invalidDurationError?.message,
     'Poison duration must be a positive safe integer number of owner turns',
-    'the public addPoison preflight must not use a poisoned Number.isSafeInteger');
+    'fractional duration must still reject under the same poisoned ambient numeric predicate');
   assert.equal(vacantError?.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT',
     'the vacant-slot guard must use the captured descriptor, not a forged false value');
   assert.equal(descriptorSpoofCalls, 0);
@@ -542,6 +553,8 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assertPair(inactive, before.inactive);
   assertPair(malformed, before.malformed);
   assertPair(invalidDurationTarget, before.invalidDurationTarget);
+  assert.notDeepEqual(descriptorPair(validTarget), before.validTarget,
+    'the valid target must carry the successful paired Poison transition');
   assertPair(vacant, before.vacant);
   assert.deepEqual(Object.getOwnPropertyDescriptor(vacant, 'slotVacant'), before.slotVacant);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), originalGetDescriptor);
