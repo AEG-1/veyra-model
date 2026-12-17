@@ -745,6 +745,52 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.ok(currentViewer && typeof currentViewer === 'object');
   assert.equal(typeof currentViewer.createCurrentViewerNativeLegalActionProvider, 'function');
 }
+
+{
+  const hypothesisModule = 'src/strategy/live_mechanics_hypothesis_provider.js';
+  const hypothesisSource = fs.readFileSync(path.join(ROOT, hypothesisModule), 'utf8');
+  const hypothesisContext = vm.createContext({});
+  const hypothesisFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + hypothesisSource + '\\n})',
+    hypothesisContext,
+    { timeout: 30000 }
+  );
+  const hypothesisFactories = Object.create(null);
+  hypothesisFactories[hypothesisModule] = hypothesisFactory;
+  const hypothesisCache = Object.create(null);
+  hypothesisCache['src/core/effects.js'] = { exports: {} };
+  hypothesisContext.__VEYRA_TEST_FACTORIES__ = hypothesisFactories;
+  hypothesisContext.__VEYRA_TEST_CACHE__ = hypothesisCache;
+  const hypothesisLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during live mechanics hypothesis lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_LIVE_HYPOTHESIS__ = __require('" + hypothesisModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(hypothesisLoadSource, hypothesisContext, { timeout: 30000 });
+  assert.equal(hypothesisContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual live mechanics hypothesis module must initialize while the page iterator is poisoned');
+  assert.equal(hypothesisContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the projected-source-state allowlist must not consume the page Array iterator');
+  const hypothesis = hypothesisContext.__VEYRA_TEST_LIVE_HYPOTHESIS__;
+  assert.ok(hypothesis && typeof hypothesis === 'object');
+  assert.equal(typeof hypothesis.buildLiveMechanicsHypothesisSet, 'function');
+  assert.equal(typeof hypothesis.createLiveMechanicsHypothesisSession, 'function');
+}
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
