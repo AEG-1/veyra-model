@@ -1000,7 +1000,9 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       // prior link after this batch's early authorization preflight. Preserve
       // the original destination descriptor contract, then rebuild the linked
       // ledger from the post-clock event state before the grant commit.
-      for (const row of staged) row.write.validateDestination();
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write.validateDestination();
+      }
       return prepareAegisProtectionBatch(
         staged.map(row => row.recipient),
         protector,
@@ -1017,8 +1019,15 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       // before the first write. A caller cannot mutate a later destination
       // between prepare and commit and turn a validated batch into a partial
       // cross-recipient update.
-      for (const row of staged) row.write.validate();
-      for (const row of staged) row.write();
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write.validate();
+      }
+      // Finish every destination preflight before the first mutation, then
+      // commit in the original recipient order without consuming the page
+      // realm's Array iterator.
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write();
+      }
       committed = true;
       return staged.map(row => ({ ...row.result }));
     }
