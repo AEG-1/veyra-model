@@ -117,6 +117,8 @@ const selectionReceiptCore = {
   trainingReceiptSha256: training.receiptSha256,
   trainingLockSha256: lock.lockSha256,
   trainingLockIdentitySha256: lock.identitySha256,
+  selectionRunnerCommit: 'b'.repeat(40),
+  selectionWorkflowCommit: 'c'.repeat(40),
   modelSelectionSeedCount: 12,
   modelSelectionPartitionAccessed: true,
   calibrationPartitionAccessed: false,
@@ -153,7 +155,26 @@ const selectionReceiptCore = {
       }]
     };
   }),
-  rootClusterManifest: sealRootManifest('model_selection', splitSelection)
+  rootClusterManifest: (() => {
+    const manifest = sealRootManifest('model_selection', splitSelection);
+    // The receipt carries the exact selected source-root identities. Calibration
+    // validates these IDs without reopening the model-selection seed inventory.
+    manifest.cells = [
+      ['engine_vs_defense_ai', '1v1'],
+      ['engine_vs_defense_ai', '5v5'],
+      ['engine_plus_game_ai_teammates_vs_defense_ai', '1v1'],
+      ['engine_plus_game_ai_teammates_vs_defense_ai', '5v5'],
+      ['engine_vs_engine', '1v1'],
+      ['engine_vs_engine', '5v5']
+    ].map(([populationId, matchMode]) => ({
+      populationId,
+      matchMode,
+      roots: selectionSeeds.map(row => ({
+        sourceRootReceipt: { identity: { seedId: row.seedId } }
+      }))
+    }));
+    return manifest;
+  })()
 };
 const selectionReceipt = Object.assign({}, selectionReceiptCore, {
   receiptSha256: Stack.Learning.digest(selectionReceiptCore)
