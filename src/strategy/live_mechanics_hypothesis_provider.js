@@ -621,6 +621,23 @@ const seenAegisLogIds = new Set();
     const durationSource = row?.durationFullTurnsSource;
     const sourceLog = row && Number.isSafeInteger(row.logId)
       ? sourceLogById.get(row.logId) : null;
+
+    // Unjoined same-response status observations are already retained by the
+    // Seal competing-status index above as a target-only/global blocker. Do
+    // not let this older typed-effect validator discard that disposition or
+    // convert the incomplete join into an unconditional full-set failure.
+    const unjoinedStatusObservation = row
+      && row.source === 'pvp_battle_state.php'
+      && row.kind === 'status'
+      && Number.isSafeInteger(row.matchId) && row.matchId === Number(matchId)
+      && Number.isSafeInteger(row.logId)
+      && row.logId > eventEvidence.cursor.sinceLogId
+      && row.logId <= eventEvidence.cursor.lastLogId
+      && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
+      && (!sourceLog || sourceLog.kind !== 'status'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true);
+    if (unjoinedStatusObservation) continue;
+
     const potentialStatusEffectRow = row
       && row.source === 'pvp_battle_state.php'
       && ['passive', 'status'].includes(row.kind)
