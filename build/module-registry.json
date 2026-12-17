@@ -277,15 +277,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 318580,
-      "sha256": "cde73c673313de6296bb652ee922f99d6245012a94e704ed003b7e08081ed6eb"
+      "bytes": 341478,
+      "sha256": "2c100e6391d83268a6dfb1015c7256086f50dc788437f78e76c85e3b13d1f21c"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 174959,
-      "sha256": "68743eb34b3ca5120059bfc20e4e60dbcd8b3529102c3ccb381d76d04319dff8"
+      "bytes": 175556,
+      "sha256": "1f24b81db5f6fe11dbb6335ebf6c72b72a868b812d8583bf8158d2c9008233b0"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -473,8 +473,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 45779,
-      "sha256": "49bf0259bf033541cf3755d77dda046944931cb817dae560c7056f50b95b261a"
+      "bytes": 49367,
+      "sha256": "b39a535b5282f84c7bbb70cdd52a8aa7952093446d96cf3e4234a06da082927d"
     },
     {
       "id": "src/strategy/strategic_policy.js",
@@ -585,8 +585,8 @@
       "id": "training/pipeline/engine_simulator_root_source.js",
       "oldId": "training/pipeline/engine_simulator_root_source_r557.js",
       "type": "js",
-      "bytes": 149948,
-      "sha256": "da9de9656ab15041a7da7d5ba3ed8f200db42272738f9cc623dd8d8603494730"
+      "bytes": 49966,
+      "sha256": "16655bcc576586977db97993efdfad3c9e16ea533220f42d5598dea5a5481045"
     },
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",

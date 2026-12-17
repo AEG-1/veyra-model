@@ -6,12 +6,17 @@
 // strip transaction may proceed only when exactly one positive source can be
 // identified (including the unclassified aggregate remainder).
 const SHIELD_EPSILON = 1e-9;
+// Shield inspection can run after caller-owned Proxy descriptor traps. Capture
+// the intrinsic reducer before those traps so generic remainder projection
+// does not resolve a replaced Math.max dynamically.
+const SHIELD_MATH_MAX = Math.max;
+const SHIELD_STRING = String;
 
 function numericAmount(value, field, unitId) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     const error = new Error(`${unitId || 'unit'} shield field ${field} must be finite and nonnegative`);
     error.code = 'STRATEGY_SHIELD_LEDGER_STATE_INVALID';
-    error.unitId = unitId == null ? null : String(unitId);
+    error.unitId = unitId == null ? null : SHIELD_STRING(unitId);
     error.field = field;
     error.value = value;
     throw error;
@@ -70,7 +75,7 @@ function inspectShieldLedger(unit) {
         || typeof bundle.remaining !== 'number' || !Number.isFinite(bundle.remaining) || bundle.remaining <= 0
         || typeof bundle.grantedTotal !== 'number' || !Number.isFinite(bundle.grantedTotal) || bundle.grantedTotal <= 0
         || bundle.remaining - bundle.grantedTotal > SHIELD_EPSILON
-        || typeof bundle.applierId !== 'string' || String(bundle.applierId) !== String(unit.id)
+        || typeof bundle.applierId !== 'string' || SHIELD_STRING(bundle.applierId) !== SHIELD_STRING(unit.id)
         || !['unresolved_at_recipient_owner_turn_start', 'recipient_owner_turn_start'].includes(bundle.expiryClock)
         || bundle.componentAllocation !== 'unresolved'
         || !Array.isArray(bundle.components) || bundle.components.length !== 2) {
@@ -111,7 +116,7 @@ function inspectShieldLedger(unit) {
         || typeof bundle.remaining !== 'number' || !Number.isFinite(bundle.remaining) || bundle.remaining <= 0
         || typeof bundle.grantedTotal !== 'number' || !Number.isFinite(bundle.grantedTotal) || bundle.grantedTotal <= 0
         || bundle.remaining - bundle.grantedTotal > SHIELD_EPSILON
-        || typeof bundle.applierId !== 'string' || String(bundle.applierId) !== String(unit.id)
+        || typeof bundle.applierId !== 'string' || SHIELD_STRING(bundle.applierId) !== SHIELD_STRING(unit.id)
         || bundle.expiryClock !== 'unresolved_at_recipient_owner_turn_start'
         || bundle.componentAllocation !== 'unresolved'
         || !Array.isArray(bundle.components) || bundle.components.length !== 2) {
@@ -172,15 +177,15 @@ function inspectShieldLedger(unit) {
   if (trackedTotal - aggregate > SHIELD_EPSILON) {
     const error = new Error(`${unit.id || 'unit'} tracked shield layers exceed the aggregate shield`);
     error.code = 'STRATEGY_SHIELD_LEDGER_AGGREGATE_MISMATCH';
-    error.unitId = unit.id == null ? null : String(unit.id);
+    error.unitId = unit.id == null ? null : SHIELD_STRING(unit.id);
     error.aggregateShield = aggregate;
     error.trackedTotal = trackedTotal;
     error.layers = layers.map(({ key, remaining }) => ({ key, remaining }));
     throw error;
   }
-  const genericRemaining = Math.max(0, aggregate - trackedTotal);
+  const genericRemaining = SHIELD_MATH_MAX(0, aggregate - trackedTotal);
   return {
-    unitId: unit.id == null ? null : String(unit.id),
+    unitId: unit.id == null ? null : SHIELD_STRING(unit.id),
     aggregate,
     trackedTotal,
     genericRemaining,
