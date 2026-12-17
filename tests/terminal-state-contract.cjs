@@ -289,10 +289,11 @@ assert.throws(() => evaluateTerminalState({ combatants: [
 // previously read actor ID before it is checked.
 {
   const NativeTrim = String.prototype.trim;
+  const NativeError = Error;
   let poisonCalls = 0;
   const poisonTrim = function terminalPoisonTrim() {
     poisonCalls += 1;
-    throw new NativeTrim.constructor('poisoned String.prototype.trim was called');
+    throw new NativeError('poisoned String.prototype.trim was called');
   };
   const makeRow = (id, side) => new Proxy({
     id, side, alive: true, hp: 10
