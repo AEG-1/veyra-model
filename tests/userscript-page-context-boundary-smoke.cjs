@@ -32,6 +32,60 @@ execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')],
 });
 const bundle = fs.readFileSync(OUTPUT, 'utf8');
 
+// Exercise the maintained Engine action itself while its realm's Array
+// iterator is poisoned. The browser reinjection test below checks the actual
+// page bootstrap/refresh/teardown; this direct contract covers the later
+// attack-resolution path that can be reached by the reinstalled controller.
+require('../scripts/test-support/register-source-loader.cjs');
+function makeIteratorPoisonCombatant(id, side) {
+  return global.__require('src/core/effects.js').makeCombatant({
+    id, side, class: 'Warrior',
+    hp: 100000, maxHP: 100000, shield: 0,
+    resource: 0, resourceMax: 100, tokens: 100, tokensMax: 100,
+    attackCore: 1000, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 100, defenseEquipment: 0, petDefenseContribution: 0,
+    petDefenseRaw: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0
+  });
+}
+{
+  const effects = global.__require('src/core/effects.js');
+  const Engine = global.__require('src/core/engine.js');
+  const { RandomStream } = global.__require('src/core/random_triggers.js');
+  const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
+  const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
+  const originalArrayIterator = Array.prototype[Symbol.iterator];
+  let result = null;
+  let failure = null;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page Array iterator remained poisoned during Engine attack resolution');
+    };
+    result = Engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-attack',
+      rng: new RandomStream(81119),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalArrayIterator;
+  }
+  assert.equal(failure, null,
+    'Engine.resolveAttack completes with a poisoned Array iterator: ' + (failure?.message || ''));
+  assert.ok(result && result.damage?.target?.dealt > 0,
+    'Engine attack resolution commits the ordinary primary damage event');
+  assert.ok(Array.isArray(result.uncertainty),
+    'Engine preserves its uncertainty result shape without iterating caller arrays');
+}
+
 class Element {
   constructor(tag) {
     this.tag = tag;
