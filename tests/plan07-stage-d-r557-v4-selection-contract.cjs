@@ -135,10 +135,11 @@ assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
   selectionClaims, 'calibration', oidcRuntime
 ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
 'model-selection OIDC identity cannot authorize calibration');
-assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
-  selectionClaims, 'final_test', oidcRuntime
-), error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
-'final-test identity remains disabled until #496 has a dedicated protected workflow');
+const finalTestClaims = {
+  ...selectionClaims,
+  aud: 'urn:veyra:stage-d:r557-v4:final-test',
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-final-test-r557-v4.yml@refs/heads/main'
+};
 
 // Exercise the actual RS256/JWKS verifier without contacting GitHub or using
 // a live Actions token. The explicit JWKS only reaches the test-only verifier;
@@ -184,6 +185,41 @@ const verifiedCalibrationProof = rootSource.verifyR557V4CurrentRunTokenForTest(
 assert.equal(verifiedCalibrationProof.scope, 'calibration');
 assert.equal(verifiedCalibrationProof.workflowPath,
   '.github/workflows/plan07-stage-d-calibration-r557-v4.yml');
+
+const verifiedFinalTestProof = rootSource.verifyR557V4CurrentRunTokenForTest(
+  signFixtureOidcToken(finalTestClaims), 'final_test', fixtureJwks, oidcRuntime
+);
+assert.equal(verifiedFinalTestProof.scope, 'final_test');
+assert.equal(verifiedFinalTestProof.workflowPath,
+  '.github/workflows/plan07-stage-d-final-test-r557-v4.yml');
+assert.equal(verifiedFinalTestProof.workflowSha, oidcRuntime.GITHUB_WORKFLOW_SHA);
+assert.equal(verifiedFinalTestProof.runId, oidcRuntime.GITHUB_RUN_ID);
+assert.equal(verifiedFinalTestProof.runAttempt, oidcRuntime.GITHUB_RUN_ATTEMPT);
+const invalidFinalTestClaims = [
+  ['wrong repository', { repository: 'attacker/veyra-model' }],
+  ['wrong repository ID', { repository_id: '1' }],
+  ['wrong protected ref', { ref: 'refs/heads/attacker' }],
+  ['wrong workflow', {
+    workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+  }],
+  ['wrong workflow SHA', { workflow_sha: 'b'.repeat(40) }],
+  ['wrong event', { event_name: 'pull_request' }],
+  ['wrong run ID', { run_id: '999999999' }],
+  ['wrong run attempt', { run_attempt: '1' }],
+  ['wrong audience', { aud: 'urn:veyra:stage-d:r557-v4:calibration' }]
+];
+for (const [label, changes] of invalidFinalTestClaims) {
+  assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+    signFixtureOidcToken({ ...finalTestClaims, ...changes }),
+    'final_test', fixtureJwks, oidcRuntime
+  ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID'
+    || error.code === 'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID', label);
+}
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  signFixtureOidcToken(selectionClaims), 'final_test', fixtureJwks, oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID',
+'model-selection token cannot authorize the final-test split');
+
 
 const tamperedSignatureParts = verifiedSelectionToken.split('.');
 tamperedSignatureParts[2] = (tamperedSignatureParts[2][0] === 'A' ? 'B' : 'A')
