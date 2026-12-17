@@ -4,6 +4,18 @@ const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
+// The Native empty-set proof is evaluated after caller-supplied provider traps.
+// Capture the minimal descriptor/array/numeric operations it needs up front.
+const LIVE_EMPTY_SET_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR = Array;
+const LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_EMPTY_SET_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_EMPTY_SET_DEFINE_PROPERTY = Object.defineProperty;
+const LIVE_EMPTY_SET_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const LIVE_EMPTY_SET_REFLECT_APPLY = Reflect.apply;
+const LIVE_EMPTY_SET_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+
+
 // Capture the proof-path primitives before caller-provided candidate providers
 // can execute same-realm Proxy traps and poison page collection methods.
 const LIVE_EMPTY_ARRAY_IS_ARRAY = Array.isArray;
@@ -938,8 +950,40 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
 }
 function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
   const incomplete = reasonCode => ({ status: 'incomplete_native_empty_set', reasonCode });
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
-      || String(metadata.actorId ?? '') !== String(actorId)
+  const isNonEmptyString = value => typeof value === 'string' && value.length > 0;
+  const isSha256Hex = value => {
+    if (typeof value !== 'string' || value.length !== 64) return false;
+    for (let index = 0; index < 64; index += 1) {
+      const code = LIVE_EMPTY_SET_REFLECT_APPLY(
+        LIVE_EMPTY_SET_STRING_CHAR_CODE_AT, value, [index]
+      );
+      if (!((code >= 48 && code <= 57) || (code >= 65 && code <= 70)
+          || (code >= 97 && code <= 102))) return false;
+    }
+    return true;
+  };
+  const ownArrayLength = value => {
+    if (!LIVE_EMPTY_SET_ARRAY_IS_ARRAY(value)) return null;
+    const descriptor = LIVE_EMPTY_SET_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    if (!descriptor
+        || !LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_SET_HAS_OWN_PROPERTY, descriptor, ['value'])
+        || !LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(descriptor.value)
+        || descriptor.value < 0 || descriptor.value > 512) return null;
+    return descriptor.value;
+  };
+  const ownArrayValue = (value, index) => {
+    const descriptor = LIVE_EMPTY_SET_GET_OWN_PROPERTY_DESCRIPTOR(value, `${index}`);
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_SET_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return { valid: false, value: undefined };
+    }
+    return { valid: true, value: descriptor.value };
+  };
+  const isEmptyArray = value => ownArrayLength(value) === 0;
+
+  if (!metadata || typeof metadata !== 'object' || LIVE_EMPTY_SET_ARRAY_IS_ARRAY(metadata)
+      || typeof actorId !== 'string' || !actorId
+      || metadata.actorId !== actorId
       || metadata.providerCallbackBindingEchoRequired !== true) {
     return incomplete('native_decision_metadata_missing');
   }
@@ -950,73 +994,116 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
   const decisionStateSha256 = decisionBinding?.decisionStateSha256;
   const providerId = decisionBinding?.providerId;
   const providerConfigSha256 = decisionBinding?.providerConfigSha256;
+  const skillCount = ownArrayLength(skillNames);
   if (!inventory || inventory.mode !== 'decision_bound_runtime_inventory'
       || inventory.evidence?.complete !== true
-      || String(inventory.evidence.actorId ?? '') !== String(actorId)
-      || !Array.isArray(skillNames) || skillNames.length === 0
-      || skillNames.some(name => typeof name !== 'string' || !name.trim())
-      || new Set(skillNames).size !== skillNames.length
-      || !Array.isArray(inventory.unrecognizedSkillNames) || inventory.unrecognizedSkillNames.length !== 0
-      || !Array.isArray(inventory.unrecognizedSkillDispositions) || inventory.unrecognizedSkillDispositions.length !== 0
-      || typeof decisionKey !== 'string' || !decisionKey.trim()
+      || inventory.evidence.actorId !== actorId
+      || skillCount === null || skillCount === 0
+      || !isEmptyArray(inventory.unrecognizedSkillNames)
+      || !isEmptyArray(inventory.unrecognizedSkillDispositions)
+      || !isNonEmptyString(decisionKey)
       || metadata.decisionKey !== decisionKey
       || inventory.evidence.decisionKey !== decisionKey
-      || !/^[a-f0-9]{64}$/i.test(decisionStateSha256 || '')
-      || !Number.isSafeInteger(decisionBinding.invocation) || decisionBinding.invocation < 1
-      || typeof providerId !== 'string' || !providerId.trim()
-      || !/^[a-f0-9]{64}$/i.test(providerConfigSha256 || '')) {
+      || !isSha256Hex(decisionStateSha256)
+      || !LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(decisionBinding.invocation)
+      || decisionBinding.invocation < 1
+      || !isNonEmptyString(providerId)
+      || !isSha256Hex(providerConfigSha256)) {
     return incomplete('native_inventory_or_decision_binding_invalid');
   }
+
+  const skillValues = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(skillCount);
+  for (let index = 0; index < skillCount; index += 1) {
+    const entry = ownArrayValue(skillNames, index);
+    if (!entry.valid || !isNonEmptyString(entry.value)) {
+      return incomplete('native_inventory_or_decision_binding_invalid');
+    }
+    for (let prior = 0; prior < index; prior += 1) {
+      if (skillValues[prior] === entry.value) {
+        return incomplete('native_inventory_or_decision_binding_invalid');
+      }
+    }
+    LIVE_EMPTY_SET_DEFINE_PROPERTY(skillValues, `${index}`, {
+      value: entry.value, enumerable: true, configurable: true, writable: true
+    });
+  }
+
   const callbackBindingIsCurrent = (binding, kind) => Boolean(binding
-    && typeof binding === 'object' && !Array.isArray(binding)
+    && typeof binding === 'object' && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(binding)
     && binding.callbackKind === kind
     && binding.decisionKey === decisionKey
     && binding.decisionStateSha256 === decisionStateSha256
     && binding.invocation === decisionBinding.invocation
     && binding.providerId === providerId
     && binding.providerConfigSha256 === providerConfigSha256
-    && Number.isSafeInteger(binding.callbackInvocation) && binding.callbackInvocation > 0
-    && /^[a-f0-9]{64}$/i.test(binding.requestSha256 || ''));
+    && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(binding.callbackInvocation)
+    && binding.callbackInvocation > 0
+    && isSha256Hex(binding.requestSha256));
+
   const report = metadata.skillDispositionReport;
-  if (!Array.isArray(report)) return incomplete('native_skill_disposition_report_missing');
-  const excludedSkillDispositions = [];
-  for (const skillName of skillNames) {
-    const rows = report.filter(row => String(row?.skillName ?? '') === skillName);
-    if (rows.length !== 1) return incomplete('native_skill_disposition_inventory_mismatch');
-    const row = rows[0];
+  const reportCount = ownArrayLength(report);
+  if (reportCount === null || reportCount !== skillCount) {
+    return incomplete('native_skill_disposition_report_missing');
+  }
+  const excludedSkillDispositions = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(skillCount);
+  const excludedSkillNames = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(skillCount);
+  for (let index = 0; index < skillCount; index += 1) {
+    const reportEntry = ownArrayValue(report, index);
+    if (!reportEntry.valid || !reportEntry.value || typeof reportEntry.value !== 'object'
+        || LIVE_EMPTY_SET_ARRAY_IS_ARRAY(reportEntry.value)) {
+      return incomplete('native_skill_disposition_inventory_mismatch');
+    }
+    const row = reportEntry.value;
+    const skillName = skillValues[index];
+    if (row.skillName !== skillName) {
+      return incomplete('native_skill_disposition_inventory_mismatch');
+    }
     const callbacks = row.providerCallbackBindings;
+    const unresolvedGatesLength = row.unresolvedGates == null
+      ? 0 : ownArrayLength(row.unresolvedGates);
+    const unresolvedInputsLength = row.unresolvedInputs == null
+      ? 0 : ownArrayLength(row.unresolvedInputs);
     if (row.status !== 'excluded'
-        || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
-        || typeof row.reason !== 'string' || !row.reason.trim()
-        || (row.evidence == null && !(typeof row.targetSetEvidence === 'string' && row.targetSetEvidence.trim())
+        || !isNonEmptyString(row.reasonCode)
+        || !isNonEmptyString(row.reason)
+        || (row.evidence == null
+          && !(isNonEmptyString(row.targetSetEvidence))
           && row.targetCoverage == null)
         || (row.legalActionCount != null && row.legalActionCount !== 0)
-        || (row.unresolvedGates != null
-          && (!Array.isArray(row.unresolvedGates) || row.unresolvedGates.length !== 0))
-        || (row.unresolvedInputs != null
-          && (!Array.isArray(row.unresolvedInputs) || row.unresolvedInputs.length !== 0))
+        || unresolvedGatesLength !== 0
+        || unresolvedInputsLength !== 0
         || row.outcomeStatus === 'unresolved'
-        || !callbacks || typeof callbacks !== 'object' || Array.isArray(callbacks)
-        || !(callbacks.availability === null || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
-        || !(callbacks.target === null || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-        || !Array.isArray(callbacks.actionEnvelopes) || callbacks.actionEnvelopes.length !== 0) {
+        || !callbacks || typeof callbacks !== 'object'
+        || LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
+        || !(callbacks.availability === null
+          || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
+        || !(callbacks.target === null
+          || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
+        || !isEmptyArray(callbacks.actionEnvelopes)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
     }
-    excludedSkillDispositions.push({ skillName, reasonCode: row.reasonCode });
+    LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {
+      value: skillName, enumerable: true, configurable: true, writable: true
+    });
+    LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillDispositions, `${index}`, {
+      value: { skillName, reasonCode: row.reasonCode },
+      enumerable: true, configurable: true, writable: true
+    });
   }
   return {
     status: 'explicit_complete_native_empty_set',
-    actorId: String(actorId),
+    actorId,
     decisionKey,
     decisionStateSha256,
     providerId,
     providerConfigSha256,
-    runtimeSkillCount: skillNames.length,
-    excludedSkillNames: skillNames.slice(),
+    runtimeSkillCount: skillCount,
+    excludedSkillNames,
     excludedSkillDispositions,
     unresolvedSkillCount: 0
   };
 }
+
 
 function scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet,
@@ -1561,5 +1648,6 @@ module.exports = {
   scoreLiveCandidatesAcrossHypotheses,
   candidateContractIdentity,
   candidateExecutionIdentity,
+  summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy
 };
