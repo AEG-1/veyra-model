@@ -598,14 +598,9 @@ function snapshotMaterialRoster(roster, weights) {
 function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
   const weights = validateMaterialWeights(weightOverrides);
 
-  // A combatant Proxy may replace same-realm Array methods/iterators while
-  // its own descriptors are being captured. From the first snapshot onward,
-  // traverse every local collection by numeric index and never pass an Array
-  // to an iterator-consuming constructor.
-  const snapshots = [];
-  for (let index = 0; index < roster.length; index += 1) {
-    snapshots[index] = snapshotMaterialUnit(roster[index], weights);
-  }
+  // Snapshot the roster itself by own descriptors as well as each unit.
+  // Do not read Proxy-backed array length/index properties after validation.
+  const snapshots = snapshotMaterialRoster(roster, weights);
 
   const rows = [];
   for (let index = 0; index < snapshots.length; index += 1) {
