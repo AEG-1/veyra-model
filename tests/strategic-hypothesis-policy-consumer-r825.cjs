@@ -96,6 +96,65 @@ function materialScore(units, weights = {}) {
   return StrategicPolicy.evaluateMaterialState(units, 'ally', weights);
 }
 
+// A combatant descriptor trap may mutate the page's Array methods while
+// the source snapshot is being taken. Post-snapshot scoring must not consult
+// those methods or the Array iterator, and terminal-side aggregation must
+// remain identical to the ordinary path.
+{
+  const ordinaryRows = [
+    materialUnit('terminal-ally', 'ally', { hp: 100 }),
+    materialUnit('terminal-enemy', 'enemy', { hp: 0, alive: false })
+  ];
+  const expected = materialScore(ordinaryRows);
+  const originalDescriptors = {
+    iterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    reduce: Object.getOwnPropertyDescriptor(Array.prototype, 'reduce'),
+    push: Object.getOwnPropertyDescriptor(Array.prototype, 'push')
+  };
+  let poisoned = false;
+  let actual;
+  const hostileUnit = new Proxy(materialUnit('terminal-ally', 'ally', { hp: 100 }), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisoned) {
+        poisoned = true;
+        const fail = () => { throw new Error('post-snapshot Array methods must not execute'); };
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'map', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'filter', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'reduce', {
+          configurable: true, writable: true, value: fail
+        });
+        Object.defineProperty(Array.prototype, 'push', {
+          configurable: true, writable: true, value: fail
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const hostileRows = [hostileUnit, materialUnit('terminal-enemy', 'enemy', { hp: 0, alive: false })];
+  try {
+    actual = materialScore(hostileRows);
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalDescriptors.iterator);
+    Object.defineProperty(Array.prototype, 'map', originalDescriptors.map);
+    Object.defineProperty(Array.prototype, 'filter', originalDescriptors.filter);
+    Object.defineProperty(Array.prototype, 'reduce', originalDescriptors.reduce);
+    Object.defineProperty(Array.prototype, 'push', originalDescriptors.push);
+  }
+  assert.equal(poisoned, true,
+    'the combatant descriptor trap must poison page Array behavior during own-data capture');
+  assert.deepEqual(actual, expected,
+    'the exact own-data material score and terminal result must survive post-snapshot Array poisoning');
+}
+
 // Weight overrides are model configuration, so a caller must not be able to
 // execute a getter or smuggle coefficients through an inherited/proxy read.
 {
