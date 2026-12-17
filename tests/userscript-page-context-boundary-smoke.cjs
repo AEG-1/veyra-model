@@ -64,6 +64,36 @@ function makeIteratorPoisonCombatant(id, side) {
     { key: 'damage_taken', turns: 2, multiplier: 0.90 },
     { key: 'damage_taken', turns: 2, multiplier: 1.20 }
   ];
+
+  // Construct every fixture before poisoning the page iterator. makeCombatant()
+  // is a normal setup boundary and may use the realm's ordinary array helpers;
+  // only the actual mechanics/Engine paths below are under the poisoned realm.
+  const arrayLikeUnit = makeIteratorPoisonCombatant('iterator-array-like-unit', 'ally');
+  arrayLikeUnit.effects = [{
+    key: 'attack_core', multiplier: 0.80, turns: 2,
+    source: 'iterator-array-like', applierId: 'iterator-array-like-applier'
+  }];
+  const arrayLikeRoster = Object.create(Array.prototype);
+  Object.defineProperty(arrayLikeRoster, 'length', {
+    configurable: true, enumerable: false, writable: true, value: 1
+  });
+  Object.defineProperty(arrayLikeRoster, '0', {
+    configurable: true, enumerable: true, writable: true, value: arrayLikeUnit
+  });
+
+  const shieldedAttacker = makeIteratorPoisonCombatant('iterator-shield-attacker', 'ally');
+  const shieldedDefender = makeIteratorPoisonCombatant('iterator-shield-defender', 'enemy');
+  shieldedDefender.shield = 500;
+
+  const aegisAttacker = makeIteratorPoisonCombatant('iterator-aegis-attacker', 'ally');
+  const aegisDefender = makeIteratorPoisonCombatant('iterator-aegis-defender', 'enemy');
+  const aegisProtector = makeIteratorPoisonCombatant('iterator-aegis-protector', 'enemy');
+  aegisDefender.aegisProtections = [{
+    protectorId: aegisProtector.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }];
   const originalArrayIterator = Array.prototype[Symbol.iterator];
   let result = null;
   let shieldedResult = null;
@@ -82,18 +112,6 @@ function makeIteratorPoisonCombatant(id, side) {
     // realm. The timer boundary must inspect an own data length and traverse
     // by index instead of falling back to Array.from() and the poisoned
     // inherited iterator.
-    const arrayLikeUnit = makeIteratorPoisonCombatant('iterator-array-like-unit', 'ally');
-    arrayLikeUnit.effects = [{
-      key: 'attack_core', multiplier: 0.80, turns: 2,
-      source: 'iterator-array-like', applierId: 'iterator-array-like-applier'
-    }];
-    const arrayLikeRoster = Object.create(Array.prototype);
-    Object.defineProperty(arrayLikeRoster, 'length', {
-      configurable: true, enumerable: false, writable: true, value: 1
-    });
-    Object.defineProperty(arrayLikeRoster, '0', {
-      configurable: true, enumerable: true, writable: true, value: arrayLikeUnit
-    });
     assert.deepEqual(effects.advanceApplierAction(arrayLikeRoster, 'iterator-array-like-applier', {
       advanceAegis: false
     }), []);
@@ -116,9 +134,6 @@ function makeIteratorPoisonCombatant(id, side) {
     // ledger as part of its preflight; this specifically covers the
     // assertShieldDamageResolvable() traversal while the page iterator stays
     // poisoned (including its generic-shield entry).
-    const shieldedAttacker = makeIteratorPoisonCombatant('iterator-shield-attacker', 'ally');
-    const shieldedDefender = makeIteratorPoisonCombatant('iterator-shield-defender', 'enemy');
-    shieldedDefender.shield = 500;
     shieldedResult = Engine.resolveAttack({
       attacker: shieldedAttacker,
       defender: shieldedDefender,
@@ -134,15 +149,6 @@ function makeIteratorPoisonCombatant(id, side) {
     // Active Aegis exercises the Engine-owned preview clone and the two-party
     // redirect transaction, both of which must remain independent of the
     // page-realm Array iterator on a real protected attack.
-    const aegisAttacker = makeIteratorPoisonCombatant('iterator-aegis-attacker', 'ally');
-    const aegisDefender = makeIteratorPoisonCombatant('iterator-aegis-defender', 'enemy');
-    const aegisProtector = makeIteratorPoisonCombatant('iterator-aegis-protector', 'enemy');
-    aegisDefender.aegisProtections = [{
-      protectorId: aegisProtector.id,
-      actionsRemaining: 1,
-      sacredOathExtended: false,
-      source: 'Aegis Intervention'
-    }];
     aegisResult = Engine.resolveAttack({
       attacker: aegisAttacker,
       defender: aegisDefender,
