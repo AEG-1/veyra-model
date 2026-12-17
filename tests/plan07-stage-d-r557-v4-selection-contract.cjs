@@ -650,8 +650,8 @@ assert.match(executeJob.slice(executeIndex),
 // Check the actual trusted-job CLI arguments, not only step-name ordering.
 // A duplicated reserve/execute command could otherwise attempt a second
 // global reservation or consume the selection partition more than once.
-const trustedCommandLines = executeJob.split(/\\r?\\n/).map(line =>
-  line.trim().replace(/\\\\\\s*$/, '').trim()
+const trustedCommandLines = executeJob.split(/\r?\n/).map(line =>
+  line.trim().replace(/\\\s*$/, '').trim()
 );
 assert.equal(trustedCommandLines.filter(line => line === '--reserve').length, 1,
   'the trusted job must issue exactly one model-selection reservation command');
