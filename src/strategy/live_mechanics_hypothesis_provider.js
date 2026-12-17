@@ -987,7 +987,9 @@ const seenAegisLogIds = new Set();
   if (partyApApplicable && livingSameSideCount === 5) {
     try {
       PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
-      partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
+      partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup({
+        evidenceRef: partyApRosterRef
+      });
       partyApGroup = {
         ...partyApGroup,
         rationale: partyApGroup.rationale
