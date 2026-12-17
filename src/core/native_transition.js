@@ -2283,7 +2283,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // Keep a deep immutable baseline. The resolver intentionally receives
       // the mutable working roster, so passing `roster` itself as the baseline
       // would alias in-place mutations and defeat the manifest validator.
-      const resolverBefore = structuredClone(roster);
+      // Keep the exact detached record prototypes in the resolver baseline.
+      // structuredClone normalizes null-prototype own-data snapshots to ordinary
+      // objects, which would make unchanged nested Engine ledgers (for example
+      // effects rows) compare as mutations after the Native pre-clone boundary.
+      const resolverBefore = snapshotNativeActionValue(roster, 'resolverBefore');
       // Snapshot source-owned effect rows by recipient and exact own-data
       // record. This survives resolvers that return a cloned state graph while
       // distinguishing a new grant, which has no pre-action snapshot.
@@ -2307,7 +2311,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           const applierField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot.value, 'applierId');
           if (!applierField || !nativeSnapshotHasOwn(applierField, 'value')
               || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
-          snapshots.push(structuredClone(slot.value));
+          snapshots.push(snapshotNativeActionValue(slot.value, 'timedEffectSnapshot'));
         }
         if (snapshots.length) {
           preActionTimedEffectUnitIds[preActionTimedEffectUnitIds.length] = String(idField.value);
