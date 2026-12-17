@@ -1357,15 +1357,15 @@ function knownLuckContract(action, roster) {
   const procKnown = action.procCatalogComplete === true
     && materialArrayEvery(action.procConfig, proc => proc && typeof proc === 'object'
     && proc.chance != null && MATERIAL_STATE_INTRINSICS.isFinite(Number(proc.chance)));
+  const reason = [];
+  if (!critKnown) appendMaterialArrayValue(reason, 'attacker critical probability missing');
+  if (!retaliationCritKnown) appendMaterialArrayValue(reason, 'retaliation-critical probability missing');
+  if (!evadeKnown) appendMaterialArrayValue(reason, 'evasion probability missing');
+  if (!procKnown) appendMaterialArrayValue(reason, 'complete eligible-proc inventory/probabilities not supplied');
   return {
     complete: critKnown && retaliationCritKnown && evadeKnown && procKnown,
     channels: { critical: critKnown, retaliationCritical: retaliationCritKnown, evasion: evadeKnown, procInventory: procKnown },
-    reason: [
-      ...(!critKnown ? ['attacker critical probability missing'] : []),
-      ...(!retaliationCritKnown ? ['retaliation-critical probability missing'] : []),
-      ...(!evadeKnown ? ['evasion probability missing'] : []),
-      ...(!procKnown ? ['complete eligible-proc inventory/probabilities not supplied'] : [])
-    ]
+    reason
   };
 }
 
@@ -3073,11 +3073,26 @@ function chooseStrategicMove({
         ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention';
       report.deterministic.rankingEligible = false;
       if (!unresolvedOutcome) {
-        report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
-        report.deterministic.unpricedFutureEffects = [
-          ...(report.deterministic.unpricedFutureEffects || []),
-          ...procResolutionUncertainty
-        ];
+        report.deterministic.procResolutionUncertainty = copyMaterialArray(procResolutionUncertainty);
+        const unpricedFutureEffects = [];
+        if (MATERIAL_STATE_INTRINSICS.isArray(report.deterministic.unpricedFutureEffects)) {
+          let existingEffects = [];
+          try {
+            existingEffects = snapshotMaterialArray(
+              report.deterministic.unpricedFutureEffects,
+              'deterministic.unpricedFutureEffects'
+            );
+          } catch (_invalidUnpricedEffects) {
+            appendMaterialArrayValue(unpricedFutureEffects, 'uninspectable_unpriced_future_effects');
+          }
+          for (let index = 0; index < existingEffects.length; index += 1) {
+            appendMaterialArrayValue(unpricedFutureEffects, existingEffects[index]);
+          }
+        }
+        for (let index = 0; index < procResolutionUncertainty.length; index += 1) {
+          appendMaterialArrayValue(unpricedFutureEffects, procResolutionUncertainty[index]);
+        }
+        report.deterministic.unpricedFutureEffects = unpricedFutureEffects;
       }
     }
     const ranked = {
@@ -3110,6 +3125,22 @@ function chooseStrategicMove({
   const hasExcluded = materialArraySome(reports, report => !report.rankingEligible);
   const hasUnresolvedActionOutcomes = unresolvedOutcomeActions.length > 0;
   const chosen = hasExcluded ? null : (materialArrayFind(reports, report => report.rankingEligible) || null);
+  const assumptions = [
+    'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
+    'Attack actions use the shared deterministic combat kernel. Non-attack actions require an explicit resolver keyed by skill name or action kind.',
+    'Resource transitions are applied only when explicitly present on a legal-action record; no action is presumed to grant +25.',
+    'The default material evaluator is a transparent reference heuristic, not a win-probability model and not a qualified strategic objective.',
+    'The outcomeEvaluator object receives only a side-normalized public state observation plus unweighted descriptive features; optional complete own-side legal actions and bounded public event history are included only with explicit completeness evidence and an exclusive decision cursor. Opponent private action inventories and current/future history events are excluded. Its probability output remains an unvalidated candidate until independent chronological and competitive evaluation.',
+    'The legacy function-form stateEvaluator remains backward compatible but receives full simulator state and is not actor-safe.',
+    'Public history is unavailable unless a caller supplies a complete, chronologically ordered event window strictly before its exclusive as-of cursor; no log-ID deduplication is performed by the value observation projector.',
+    'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
+    'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
+    'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.'
+  ];
+  if (scheduledSearchRequested) {
+    appendMaterialArrayValue(assumptions,
+      'Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.');
+  }
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
@@ -3126,19 +3157,7 @@ function chooseStrategicMove({
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
     valueContext: valueContextProvider ? 'caller_supplied_public_turn_context' : 'not_supplied',
-    assumptions: [
-      'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
-      'Attack actions use the shared deterministic combat kernel. Non-attack actions require an explicit resolver keyed by skill name or action kind.',
-      'Resource transitions are applied only when explicitly present on a legal-action record; no action is presumed to grant +25.',
-      'The default material evaluator is a transparent reference heuristic, not a win-probability model and not a qualified strategic objective.',
-      'The outcomeEvaluator object receives only a side-normalized public state observation plus unweighted descriptive features; optional complete own-side legal actions and bounded public event history are included only with explicit completeness evidence and an exclusive decision cursor. Opponent private action inventories and current/future history events are excluded. Its probability output remains an unvalidated candidate until independent chronological and competitive evaluation.',
-      'The legacy function-form stateEvaluator remains backward compatible but receives full simulator state and is not actor-safe.',
-      'Public history is unavailable unless a caller supplies a complete, chronologically ordered event window strictly before its exclusive as-of cursor; no log-ID deduplication is performed by the value observation projector.',
-      'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
-      'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
-      'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.',
-      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : [])
-    ],
+    assumptions,
     search: scheduledSearchRequested ? {
       status: 'enabled', mode: 'deterministic_minimax_with_caller_scheduler', maxPlies, nodeBudget,
       nodesUsed: scheduledBudget.nodes,
