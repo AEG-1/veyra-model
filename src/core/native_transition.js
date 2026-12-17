@@ -2155,6 +2155,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     });
     action = actionSnapshot;
     const { detachedRoster, mechanicStateUncertainty } = snapshotNativeCombatantRoster(rosterInput);
+    // Event projection retains the exact pre-action roster without passing the
+    // original caller graph to structuredClone. A combatant Proxy may be valid
+    // at this boundary even when the platform's structured clone rejects it.
+    const beforeStateSnapshot = structuredClone(detachedRoster);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
     // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
@@ -2453,10 +2457,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
-      return finish(output.afterState, action, result, token, uncertainty, rosterInput, publicEventProjector, context, lifecycleUncertainty);
+      return finish(output.afterState, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
     }
 
-    return finish(roster, action, result, token, uncertainty, rosterInput, publicEventProjector, context, lifecycleUncertainty);
+    return finish(roster, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
   };
 }
 
