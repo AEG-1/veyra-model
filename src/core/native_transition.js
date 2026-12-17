@@ -8,8 +8,9 @@
 const { resolveAttack, collectProcResolutionUncertainty, snapshotRiderOutcomes } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
-const { readAdvancedResource } = __require("src/core/advanced_resource.js");
-const { applyResourceTransition } = __require("src/core/advanced_resource.js");
+const {
+  readAdvancedResource, applyResourceTransition, snapshotResourceTransition
+} = __require("src/core/advanced_resource.js");
 const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLayerState,
   validateManaShieldLayerState, validateDivineBarrierLayerState, validateRunicMomentumLayerState,
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
@@ -676,13 +677,17 @@ function assertCaptureBackedActionResolverTable(table) {
   return table;
 }
 
+const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
+  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
+
 function validateTokenTransition(actor, transition, skillName) {
   if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
     error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
     throw error;
   }
-  const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
+  const required = NATIVE_TOKEN_TRANSITION_FIELDS;
   const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
   for (const key of ['cost', 'gain', 'max']) {
@@ -1197,9 +1202,14 @@ function readNativeActionRiderOutcomes(action) {
     error.reason = reason;
     throw error;
   };
-  if (!action || typeof action !== 'object' || Array.isArray(action)) {
-    fail('action_not_record');
+  if (!action || typeof action !== 'object') fail('action_not_record');
+  let isArray;
+  try {
+    isArray = Array.isArray(action);
+  } catch (error) {
+    nativeActionInputFailure('action', 'array_type_reflection_failed', error);
   }
+  if (isArray) fail('action_not_record');
   let descriptor;
   try {
     descriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
@@ -1242,6 +1252,306 @@ function readNativeActionRiderOutcomes(action) {
   return {};
 }
 
+function nativeActionInputFailure(field, reason, cause = null) {
+  const error = new TypeError('Native action input must be an own data property');
+  error.code = 'STRATEGY_NATIVE_ACTION_INPUT_INVALID';
+  error.field = field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  throw error;
+}
+
+function snapshotNativeTokenTransition(transition, state) {
+  if (transition == null || typeof transition !== 'object') {
+    return snapshotNativeActionValue(transition, 'tokenTransition', state);
+  }
+  let isArray;
+  try {
+    isArray = Array.isArray(transition);
+  } catch (error) {
+    nativeActionInputFailure('tokenTransition', 'record_reflection_failed', error);
+  }
+  if (isArray) return snapshotNativeActionValue(transition, 'tokenTransition', state);
+  const snapshot = {};
+  for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_TRANSITION_FIELDS.length; fieldIndex += 1) {
+    const field = NATIVE_TOKEN_TRANSITION_FIELDS[fieldIndex];
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(transition, field);
+    } catch (error) {
+      nativeActionInputFailure('tokenTransition.' + field, 'descriptor_reflection_failed', error);
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      nativeActionInputFailure('tokenTransition.' + field, 'accessor');
+    }
+    Object.defineProperty(snapshot, field, {
+      value: snapshotNativeActionValue(
+        descriptor.value, 'tokenTransition.' + field, state
+      ),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return snapshot;
+}
+
+const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;
+const NATIVE_ACTION_SNAPSHOT_MAX_NODES = 2048;
+const NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS = 128;
+const NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
+const NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH = 256;
+const NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH = 16384;
+const NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS = 65536;
+
+/**
+ * Detach caller-owned nested action records using descriptors only. The Native
+ * bridge subsequently structured-clones this private graph; leaving even one
+ * nested object by reference would let structuredClone invoke its getters.
+ * Only JSON-shaped records and arrays are accepted at this boundary. Skill,
+ * modifier and proc metadata are ordinary data records, not class instances.
+ */
+function snapshotNativeActionValue(value, field, context = null, depth = 0) {
+  const state = context || { active: new WeakSet(), nodes: 0, stringUnits: 0 };
+  const type = typeof value;
+  if (type === 'string') {
+    if (value.length > NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH) {
+      nativeActionInputFailure(field, 'string_limit_exceeded');
+    }
+    state.stringUnits += value.length;
+    if (state.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+      nativeActionInputFailure(field, 'string_budget_exceeded');
+    }
+    return value;
+  }
+  if (value === null || type === 'undefined' || type === 'number'
+      || type === 'boolean' || type === 'bigint') {
+    return value;
+  }
+  if (type !== 'object') nativeActionInputFailure(field, 'unsupported_value_type');
+  if (depth > NATIVE_ACTION_SNAPSHOT_MAX_DEPTH) {
+    nativeActionInputFailure(field, 'nested_depth_exceeded');
+  }
+
+  state.nodes += 1;
+  if (state.nodes > NATIVE_ACTION_SNAPSHOT_MAX_NODES) {
+    nativeActionInputFailure(field, 'nested_graph_too_large');
+  }
+  if (state.active.has(value)) nativeActionInputFailure(field, 'cyclic_record');
+
+  let array;
+  let prototype;
+  try {
+    array = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+  } catch (error) {
+    nativeActionInputFailure(field, 'prototype_reflection_failed', error);
+  }
+
+  // Accept ordinary records across realms (their Object.prototype has a null
+  // prototype), but do not silently serialize class instances or host objects.
+  if (!array && prototype !== null) {
+    let ordinaryPrototype = false;
+    try {
+      ordinaryPrototype = prototype && Object.getPrototypeOf(prototype) === null;
+    } catch (error) {
+      nativeActionInputFailure(field, 'prototype_reflection_failed', error);
+    }
+    if (!ordinaryPrototype) nativeActionInputFailure(field, 'unsupported_record_type');
+  }
+
+  let ownKeys;
+  try {
+    ownKeys = Reflect.ownKeys(value);
+  } catch (error) {
+    nativeActionInputFailure(field, 'own_keys_reflection_failed', error);
+  }
+  if (ownKeys.length > NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS + (array ? 1 : 0)) {
+    nativeActionInputFailure(field, 'too_many_members');
+  }
+
+  let output;
+  let arrayLength = null;
+  if (array) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    } catch (error) {
+      nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
+    }
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || lengthDescriptor.value > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      nativeActionInputFailure(field, 'array_length_invalid');
+    }
+    arrayLength = lengthDescriptor.value;
+    output = [];
+    output.length = arrayLength;
+  } else {
+    output = Object.create(null);
+  }
+
+  state.active.add(value);
+  try {
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
+      if (array && key === 'length') continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch (error) {
+        nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
+      }
+      if (!descriptor) nativeActionInputFailure(field, 'descriptor_missing');
+
+      if (typeof key !== 'string') {
+        if (descriptor.enumerable) nativeActionInputFailure(field, 'symbol_member');
+        continue;
+      }
+
+      if (array) {
+        const index = /^(0|[1-9][0-9]*)$/.test(key) ? Number(key) : -1;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= arrayLength) {
+          if (descriptor.enumerable) nativeActionInputFailure(field + '.' + key, 'array_extra_member');
+          continue;
+        }
+        // Structured clone reads array indices even when they are non-enumerable.
+        // Capture every own index and reject accessors before the clone can [[Get]] it.
+      } else if (!descriptor.enumerable) {
+        continue;
+      }
+      if (key.length > NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH) {
+        nativeActionInputFailure(field, 'member_key_too_long');
+      }
+      state.stringUnits += key.length;
+      if (state.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+        nativeActionInputFailure(field, 'string_budget_exceeded');
+      }
+
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        nativeActionInputFailure(field + '.' + key, 'accessor');
+      }
+      const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1);
+      Object.defineProperty(output, key, {
+        value: nested,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  } finally {
+    state.active.delete(value);
+  }
+  return output;
+}
+
+function snapshotNativeActionData(action) {
+  if (!action || typeof action !== 'object') {
+    nativeActionInputFailure('action', 'not_record');
+  }
+  let isArray;
+  try {
+    isArray = Array.isArray(action);
+  } catch (error) {
+    nativeActionInputFailure('action', 'array_type_reflection_failed', error);
+  }
+  if (isArray) nativeActionInputFailure('action', 'not_record');
+
+  let ownKeys;
+  try {
+    ownKeys = Reflect.ownKeys(action);
+  } catch (error) {
+    nativeActionInputFailure('action', 'own_keys_reflection_failed', error);
+  }
+  if (ownKeys.length > 64) nativeActionInputFailure('action', 'too_many_members');
+
+  // Retain the caller's key order in an indexed descriptor table. Do not
+  // iterate a Map or a caller-produced key array after any nested Proxy trap
+  // has had an opportunity to replace shared collection iterators.
+  const descriptorRecords = [];
+  let tokenDescriptor = null;
+  let resourceDescriptor = null;
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(action, key);
+    } catch (error) {
+      nativeActionInputFailure('action', 'descriptor_reflection_failed', error);
+    }
+    if (!descriptor) nativeActionInputFailure('action', 'descriptor_missing');
+    descriptorRecords[keyIndex] = { key, descriptor };
+    if (key === 'tokenTransition') tokenDescriptor = descriptor;
+    if (key === 'resourceTransition') resourceDescriptor = descriptor;
+  }
+
+  const nestedSnapshotState = {
+    active: new WeakSet(),
+    nodes: 1,
+    stringUnits: 0
+  };
+  let tokenTransition = undefined;
+  if (tokenDescriptor?.enumerable) {
+    if (!Object.prototype.hasOwnProperty.call(tokenDescriptor, 'value')) {
+      nativeActionInputFailure('tokenTransition', 'accessor');
+    }
+    tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value, nestedSnapshotState);
+  }
+
+  // resourceTransition is another nested caller-owned record. Capture only
+  // the operands consumed by the canonical Engine reducer before
+  // structuredClone(), which would otherwise invoke nested getters.
+  let resourceTransition = undefined;
+  if (resourceDescriptor?.enumerable) {
+    if (!Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')) {
+      nativeActionInputFailure('resourceTransition', 'accessor');
+    }
+    resourceTransition = snapshotNativeActionValue(
+      snapshotResourceTransition(resourceDescriptor.value),
+      'action.resourceTransition', nestedSnapshotState
+    );
+  }
+
+  // Match object-spread's enumerable-field semantics without invoking the
+  // caller's [[Get]] trap. The validated action becomes a private ordinary
+  // record before structuredClone and resolver execution.
+  const snapshot = {};
+  for (let descriptorIndex = 0; descriptorIndex < descriptorRecords.length; descriptorIndex += 1) {
+    const { key, descriptor } = descriptorRecords[descriptorIndex];
+    if (key === 'tokenTransition' || key === 'riderOutcomes' || !descriptor.enumerable) continue;
+    if (typeof key !== 'string') nativeActionInputFailure('action', 'symbol_member');
+    if (key.length > NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH) {
+      nativeActionInputFailure('action', 'member_key_too_long');
+    }
+    nestedSnapshotState.stringUnits += key.length;
+    if (nestedSnapshotState.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+      nativeActionInputFailure('action', 'string_budget_exceeded');
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      nativeActionInputFailure('action.' + key, 'accessor');
+    }
+    Object.defineProperty(snapshot, key, {
+      value: key === 'resourceTransition'
+        ? resourceTransition
+        : snapshotNativeActionValue(descriptor.value, 'action.' + key, nestedSnapshotState),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  // Define an own property even when the caller omitted the field. This
+  // prevents an inherited tokenTransition from supplying a hidden ledger;
+  // validateTokenTransition will retain the established missing-ledger error.
+  Object.defineProperty(snapshot, 'tokenTransition', {
+    value: tokenTransition,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  return snapshot;
+}
+
 /**
  * Create a native V4 action transition callback for chooseStrategicMoveStochastic.
  *
@@ -1265,10 +1575,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // The exact Engine-branded value drives both Aegis participant selection
     // and resolveAttack(), which will reuse it without reflecting the caller.
     const riderOutcomes = snapshotRiderOutcomes(readNativeActionRiderOutcomes(action));
-    // The Native result projector and resolver diagnostics also snapshot the
-    // action object. Do not let either path reach the original caller-owned
-    // rider graph after validation; preserve the exact Engine-branded value.
-    const actionSnapshot = structuredClone({ ...action, riderOutcomes: undefined });
+    // Snapshot enumerable action fields through own descriptors. Object spread
+    // would invoke page/caller getters (including top-level tokenTransition)
+    // before the bridge has established the token ledger contract.
+    const actionSnapshot = structuredClone(snapshotNativeActionData(action));
     Object.defineProperty(actionSnapshot, 'riderOutcomes', {
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
