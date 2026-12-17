@@ -307,6 +307,16 @@ function resealFixtureRootManifest(manifest) {
   return { ...core, rootClusterManifestSha256: Stack.Learning.digest(core) };
 }
 const fixtureCalibrationRootManifest = resealFixtureRootManifest(fixtureCalibrationRootCore);
+const fixtureReceiptCells = fixtureCells.map(cell => ({
+  cellKey: cell.cellKey,
+  populationId: cell.populationId,
+  matchMode: cell.matchMode,
+  disposition: 'NOT_QUALIFIED_OR_NOT_RUN',
+  calibrationRootCount: 12,
+  calibrationRootClusters: cell.roots.map(row => row.clusterId).slice().sort(),
+  calibrationRootManifestCell: cell,
+  policyGroups: [{ disposition: 'NOT_QUALIFIED_INCOMPLETE_CALIBRATION_TOURNAMENT' }]
+}));
 const fixtureCalibrationReceiptCore = {
   schema: 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1',
   planSha256: '5'.repeat(64),
@@ -323,17 +333,28 @@ const fixtureCalibrationReceiptCore = {
   finalTestRootReadCount: 0,
   calibrationSeedCount: 12,
   calibrationSourceRootCount: 12,
+  calibrationPopulationRootCount: fixtureCalibrationRootManifest.populationRootCount,
+  sourceRootReceiptRegistrySha256: fixtureCalibrationRootManifest.sourceRootRegistrySha256,
+  populationRootReceiptRegistrySha256: fixtureCalibrationRootManifest.populationRootReceiptRegistrySha256,
+  cells: fixtureReceiptCells,
   qualificationEligible: false,
   actionSelectionQualified: false,
   actionSubmissionEnabled: false,
   calibrationRootManifest: fixtureCalibrationRootManifest
 };
-function resealFixtureCalibrationReceipt(manifest) {
-  const core = { ...fixtureCalibrationReceiptCore, calibrationRootManifest: manifest };
+function resealFixtureCalibrationReceipt(manifest, cells = fixtureReceiptCells) {
+  const core = {
+    ...fixtureCalibrationReceiptCore,
+    calibrationRootManifest: manifest,
+    calibrationPopulationRootCount: manifest.populationRootCount,
+    sourceRootReceiptRegistrySha256: manifest.sourceRootRegistrySha256,
+    populationRootReceiptRegistrySha256: manifest.populationRootReceiptRegistrySha256,
+    cells
+  };
   return { ...core, receiptSha256: Stack.Learning.digest(core) };
 }
-function assertFinalTestUnlockRejects(manifest, label) {
-  const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest));
+function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCells) {
+  const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest), cells);
   assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', receipt, selectionReceipt),
     error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID', label);
   assert.equal(generationCalls, 0, label + ': final-test validation must not generate roots');
@@ -392,6 +413,36 @@ for (const duplicateField of ['clusterId', 'sourceRootIdentitySha256']) {
     Stack.Learning.digest(tampered.populationRootReceiptRegistry);
   assertFinalTestUnlockRejects(tampered,
     'a resealed cell cannot substitute a population root from outside the source-root set');
+}
+
+// The outer receipt keeps all six cell dispositions. Dropping an active
+// manifest cell and its 12 population rows cannot hide the corresponding
+// completed/not-qualified receipt cell, even when every remaining digest is
+// recomputed.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.cells = tampered.cells.slice(0, -1);
+  tampered.populationRootCount = tampered.cells.length * 12;
+  tampered.populationRootReceiptRegistry = flattenFixturePopulationRegistry(tampered.cells);
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed manifest cannot omit a root-bearing cell still present in the calibration receipt');
+}
+
+// An explicit NOT_RUN cell is preserved as a no-root disposition; it cannot
+// claim a manifest cell, cluster list or any of the active cell's 12 roots.
+{
+  const cells = fixtureReceiptCells.slice().map(cell => ({ ...cell }));
+  const skipped = { ...cells[0] };
+  skipped.disposition = 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE';
+  skipped.calibrationRootCount = 0;
+  delete skipped.calibrationRootClusters;
+  delete skipped.calibrationRootManifestCell;
+  skipped.policyGroups = [];
+  cells[0] = skipped;
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'a NOT_RUN receipt cell cannot invent or retain a calibration root manifest cell', cells);
 }
 
 // A correctly rehashed registry is still invalid if its rows are not the exact

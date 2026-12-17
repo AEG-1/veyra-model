@@ -616,7 +616,7 @@ function validateR557V4CalibrationRootManifest(manifest) {
 function validateR557V4CalibrationReceipt(receipt) {
   verifyR557V4Receipt(receipt, R557_V4_CALIBRATION_RECEIPT_SCHEMA,
     'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
-  validateR557V4CalibrationRootManifest(receipt.calibrationRootManifest);
+  const rootManifest = validateR557V4CalibrationRootManifest(receipt.calibrationRootManifest);
   if (receipt.trainingPartitionAccessed !== true
       || receipt.modelSelectionPartitionConsumedUpstream !== true
       || receipt.calibrationPartitionAccessed !== true
@@ -625,15 +625,88 @@ function validateR557V4CalibrationReceipt(receipt) {
       || receipt.finalTestRootReadCount !== 0
       || receipt.calibrationSeedCount !== 12
       || receipt.calibrationSourceRootCount !== 12
+      || receipt.calibrationPopulationRootCount !== rootManifest.populationRootCount
+      || receipt.sourceRootReceiptRegistrySha256 !== rootManifest.sourceRootRegistrySha256
+      || receipt.populationRootReceiptRegistrySha256 !== rootManifest.populationRootReceiptRegistrySha256
       || receipt.qualificationEligible !== false
       || receipt.actionSelectionQualified !== false
       || receipt.actionSubmissionEnabled !== false) {
-    fail('R495 receipt is incomplete or crosses the final-test partition boundary',
+    fail('R495 receipt is incomplete, mismatched to its root manifest, or crosses the final-test partition boundary',
       'R557_CALIBRATION_RECEIPT_INVALID');
   }
   for (const field of ['planSha256', 'selectionPlanSha256', 'trainingReceiptSha256',
     'trainingLockSha256', 'trainingLockIdentitySha256', 'selectionReceiptSha256']) {
     sha(receipt[field], 'R495 calibration.' + field);
+  }
+
+  // The outer receipt records all six population/mode cells, including cells
+  // that were explicitly NOT_RUN. Only cells carrying a calibration root
+  // manifest projection are root-bearing; their set must match the manifest
+  // exactly. This prevents a resealed manifest from dropping a completed cell
+  // (or manufacturing roots for a NOT_RUN cell).
+  const expectedReceiptCellKeys = new Set(POPULATIONS.flatMap(populationId =>
+    MATCH_MODES.map(matchMode => populationId + '::' + matchMode)));
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedReceiptCellKeys.size) {
+    fail('R495 receipt must preserve all six population/mode cell dispositions',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  const receiptCellKeys = new Set();
+  const rootBearingReceiptCellKeys = new Set();
+  const manifestCellsByKey = new Map(rootManifest.cells.map(cell => [cell.cellKey, cell]));
+  const completedDisposition = 'CALIBRATION_COMPLETED_WITH_DEVELOPMENT_CANDIDATES';
+  const unqualifiedDisposition = 'NOT_QUALIFIED_OR_NOT_RUN';
+  const notRunDisposition = 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE';
+
+  for (const cell of receipt.cells) {
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || !expectedReceiptCellKeys.has(cell.cellKey)
+        || receiptCellKeys.has(cell.cellKey)
+        || !Array.isArray(cell.policyGroups)) {
+      fail('R495 receipt contains a malformed or duplicate population/mode cell',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    receiptCellKeys.add(cell.cellKey);
+    const manifestCell = manifestCellsByKey.get(cell.cellKey);
+    const hasManifestCell = cell.calibrationRootManifestCell != null;
+    const hasCompletedPolicyGroup = cell.policyGroups.some(group =>
+      isR557V4Record(group)
+        && group.disposition === 'CROSS_FITTED_CALIBRATION_COMPLETED_DEVELOPMENT_ONLY');
+
+    if (cell.disposition === notRunDisposition) {
+      const hasRootClusters = cell.calibrationRootClusters != null
+        && (!Array.isArray(cell.calibrationRootClusters) || cell.calibrationRootClusters.length !== 0);
+      if (cell.calibrationRootCount !== 0 || hasManifestCell || hasRootClusters
+          || manifestCell || hasCompletedPolicyGroup) {
+        fail('R495 NOT_RUN cell must not claim or hide generated calibration roots',
+          'R557_CALIBRATION_RECEIPT_INVALID');
+      }
+      continue;
+    }
+
+    if (cell.disposition !== completedDisposition && cell.disposition !== unqualifiedDisposition) {
+      fail('R495 receipt cell has an unsupported calibration disposition',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    if (!manifestCell || !hasManifestCell || cell.calibrationRootCount !== 12
+        || !Array.isArray(cell.calibrationRootClusters) || cell.calibrationRootClusters.length !== 12
+        || !same(cell.calibrationRootManifestCell, manifestCell)
+        || !same(cell.calibrationRootClusters, manifestCell.roots.map(row => row.clusterId).slice().sort())
+        || cell.policyGroups.length === 0
+        || (cell.disposition === completedDisposition && !hasCompletedPolicyGroup)
+        || (cell.disposition === unqualifiedDisposition && hasCompletedPolicyGroup)) {
+      fail('R495 receipt root-bearing cell does not match its exact manifest cell and 12-root disposition',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    rootBearingReceiptCellKeys.add(cell.cellKey);
+  }
+
+  if (!same([...receiptCellKeys].sort(), [...expectedReceiptCellKeys].sort())
+      || !same([...rootBearingReceiptCellKeys].sort(), [...manifestCellsByKey.keys()].sort())) {
+    fail('R495 receipt and calibration root manifest do not contain the same complete active cell set',
+      'R557_CALIBRATION_RECEIPT_INVALID');
   }
   return receipt;
 }
