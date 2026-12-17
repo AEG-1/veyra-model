@@ -1711,9 +1711,12 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
+  // Slash costs zero tokens, ensuring this malformed balance reaches the
+  // safe-integer state check instead of being filtered as merely unaffordable.
+  const fractionalBalanceSkill = 'Slash';
   assert.throws(() => makeProvider({
     ...fractionalActor,
-    skillName,
+    skillName: fractionalBalanceSkill,
     targetSpec: { targetId: fractionalActor.enemyId },
     coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId])
   }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
