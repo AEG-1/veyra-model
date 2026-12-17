@@ -176,44 +176,64 @@ function exerciseInvalidStart({ label, href, code }) {
   const originalHasOwnProperty = vm.runInContext('Object.prototype.hasOwnProperty', context);
   const originalArrayIterator = vm.runInContext('Array.prototype[Symbol.iterator]', context);
   vm.runInContext(`
+    globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__ = 0;
     Object.prototype.hasOwnProperty = function () {
       throw new Error('page replaced hasOwnProperty after install');
     };
     Array.prototype[Symbol.iterator] = function () {
+      globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__ += 1;
       throw new Error('page replaced Array.prototype iterator after install');
     };
   `, context);
-  removeFromPage.click();
-  assert.equal(body.children.length, 0,
-    label + ': hostile page intrinsics do not prevent panel/mount cleanup');
-  assert.equal(installed.destroy(), false,
-    label + ': global teardown remains idempotent after page removal');
-  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
-    label + ': page removal releases the versioned install marker');
-  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
-    label + ': page removal releases the stable install marker');
-  assert.equal(globalListeners.length, 0,
-    label + ': page removal unregisters every global lifecycle listener');
-  assert.equal(documentListeners.length, 0,
-    label + ': page removal unregisters the document visibility listener');
+  try {
+    removeFromPage.click();
+    assert.equal(body.children.length, 0,
+      label + ': hostile page intrinsics do not prevent panel/mount cleanup');
+    assert.equal(installed.destroy(), false,
+      label + ': global teardown remains idempotent after page removal');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      label + ': page removal releases the versioned install marker');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+      label + ': page removal releases the stable install marker');
+    assert.equal(globalListeners.length, 0,
+      label + ': page removal unregisters every global lifecycle listener');
+    assert.equal(documentListeners.length, 0,
+      label + ': page removal unregisters the document visibility listener');
 
-  context.__VEYRA_TEST_ORIGINAL_HAS_OWN__ = originalHasOwnProperty;
-  context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
-  vm.runInContext(`
-    Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
-  `, context);
+    // Restore only hasOwnProperty so the reinstall test isolates the Array
+    // iterator. Do not restore/repair the page iterator before the new bundle,
+    // panel refresh and second teardown have all completed.
+    context.__VEYRA_TEST_ORIGINAL_HAS_OWN__ = originalHasOwnProperty;
+    vm.runInContext(`
+      Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+      delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+    `, context);
 
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
-  assert.notStrictEqual(reinstalled, installed,
-    label + ': reinstall creates a new controller instance');
-  assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
-  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
-  assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+    vm.runInContext(bundle, context, { timeout: 30000 });
+    const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+    assert.ok(reinstalled, label + ': a fresh artifact injection installs with the page iterator poisoned');
+    assert.notStrictEqual(reinstalled, installed,
+      label + ': reinstall creates a new controller instance');
+    assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
+    assert.doesNotThrow(() => reinstalled.refresh(),
+      label + ': the reinstalled panel refreshes while the page iterator remains poisoned');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, reinstalled,
+      label + ': refresh retains the reinstalled controller marker');
+    assert.equal(reinstalled.destroy(), true,
+      label + ': the reinstalled instance tears down while the page iterator remains poisoned');
+    assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      label + ': poisoned-iterator teardown releases the replacement marker');
+    assert.equal(context.__VEYRA_TEST_POISON_ITERATOR_CALLS__, 0,
+      label + ': neither reinjection, refresh nor teardown dispatches the page Array iterator');
+  } finally {
+    context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
+    vm.runInContext(`
+      Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+      delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+      delete globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__;
+    `, context);
+  }
 }
 
 const invalidContexts = [
