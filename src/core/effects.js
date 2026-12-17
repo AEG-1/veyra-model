@@ -69,36 +69,35 @@ function effectsAppendArrayValue(array, value) {
 }
 
 function assertRealCombatantTarget(target, operation = 'effect') {
-  if (operation === 'Poison') {
+  if (operation === 'Poison' || operation === 'Bleed') {
     if (!target || typeof target !== 'object') return;
+    const fail = (reason, message) => {
+      if (operation === 'Poison') {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID', message,
+          { field: 'slotVacant', reason });
+      }
+      bleedStatusFailure(reason, 'slotVacant', message);
+    };
     let descriptor;
     try {
       descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'slotVacant');
     } catch (_reflectionError) {
-      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        'Poison slotVacant descriptor inspection failed',
-        { field: 'slotVacant', reason: 'reflection_failure' });
+      fail('reflection_failure', `${operation} slotVacant descriptor inspection failed`);
     }
     if (!descriptor) {
       let inherited;
       try {
         inherited = 'slotVacant' in target;
       } catch (_reflectionError) {
-        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-          'Poison slotVacant inherited-property inspection failed',
-          { field: 'slotVacant', reason: 'reflection_failure' });
+        fail('reflection_failure', `${operation} slotVacant inherited-property inspection failed`);
       }
       if (inherited) {
-        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-          'Poison slotVacant must be an own data property',
-          { field: 'slotVacant', reason: 'inherited_property' });
+        fail('inherited_property', `${operation} slotVacant must be an own data property`);
       }
     } else if (!effectsHasOwnProperty(descriptor, 'value')) {
-      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        'Poison slotVacant must be an own data property; accessors are not accepted',
-        { field: 'slotVacant', reason: 'accessor' });
+      fail('accessor', `${operation} slotVacant must be an own data property; accessors are not accepted`);
     } else if (descriptor.value === true) {
-      const error = new Error('Poison cannot target a vacant initiative slot');
+      const error = new Error(`${operation} cannot target a vacant initiative slot`);
       error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
       throw error;
     }
