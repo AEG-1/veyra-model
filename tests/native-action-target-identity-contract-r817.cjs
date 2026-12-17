@@ -1514,6 +1514,28 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   }
 }
 
+// structuredClone drops non-enumerable own data fields. Reject them
+// rather than allowing a validated source balance/cap to disappear in the
+// detached Engine roster.
+{
+  for (const field of ['tokens', 'tokensMax']) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    Object.defineProperty(fixture.roster[0], field, {
+      value: field === 'tokens' ? 40 : 40,
+      enumerable: false,
+      configurable: true,
+      writable: true
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    field + ': non-enumerable token state must fail before structuredClone');
+  }
+}
+
 // Inherited token state is not a substitute for a same-record ledger. In
 // particular, a getter on Object.prototype would otherwise survive cloning
 // and could be read while reporting a missing own balance.
