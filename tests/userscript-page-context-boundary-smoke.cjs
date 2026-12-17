@@ -836,6 +836,20 @@ function exerciseHistoryApiMutationsStopControllers() {
   assert.equal(panelRefreshCalls, 2);
   assert.equal(calls[2].method, 'replaceState');
 
+  assert.equal(client.startShadow({ pageUserId: 'history-api-user', myBattleSide: 'ally' }), true);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  Object.defineProperty(locationRef, 'href', {
+    configurable: true,
+    get() { throw new Error('page URL became unavailable after installation'); }
+  });
+  assert.equal(historyRef.pushState(Object.freeze({ route: 'unknown-context' }), 'unknown-context'),
+    'push-result');
+  assert.equal(stopCalls, 3,
+    'a successful History operation stops both controllers when URL comparison becomes unavailable');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false);
+  assert.equal(panelRefreshCalls, 3);
+
   // Page code may replace a wrapper while the userscript is installed. On
   // teardown, restore the still-owned wrapper but do not clobber that later
   // page change.
@@ -847,7 +861,7 @@ function exerciseHistoryApiMutationsStopControllers() {
   assert.strictEqual(HistoryCtor.prototype.replaceState, originalReplaceState,
     'teardown restores the History method that the userscript still owns');
   assert.equal(panelDestroyCalls, 1);
-  assert.equal(stopCalls, 3,
+  assert.equal(stopCalls, 4,
     'explicit teardown still performs its full final Stop after History API observation');
 }
 exerciseHistoryApiMutationsStopControllers();
