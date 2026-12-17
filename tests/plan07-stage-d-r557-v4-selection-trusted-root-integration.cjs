@@ -642,7 +642,7 @@ else delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
 if (savedOidcRequestTokenForEndpointTest !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedOidcRequestTokenForEndpointTest;
 else delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
 assert.throws(() => rootSource.getFinalTestSeedInventory('r557.4', {}, {}),
-  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
   'final-test seed identities remain undisclosed without a dedicated current-run workflow');
 assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', preselectionGate),
   error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
