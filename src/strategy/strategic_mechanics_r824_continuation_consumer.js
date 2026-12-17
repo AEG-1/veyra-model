@@ -23,6 +23,7 @@ const R824_CAPTURED_ARRAY_IS_ARRAY = Array.isArray;
 const R824_CAPTURED_ARRAY = Array;
 const R824_CAPTURED_REFLECT_APPLY = Reflect.apply;
 const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R824_CAPTURED_OBJECT_IS = Object.is;
 const R824_INTRINSIC_GLOBAL = globalThis;
 
 function r824CaptureOwnDescriptorSet(target, label) {
@@ -83,7 +84,8 @@ function r824SameOwnDescriptor(left, right) {
     R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, right, ['value']
   );
   if (leftIsData !== rightIsData) return false;
-  if (leftIsData) return left.value === right.value && left.writable === right.writable;
+  if (leftIsData) return R824_CAPTURED_OBJECT_IS(left.value, right.value)
+    && left.writable === right.writable;
   return left.get === right.get && left.set === right.set;
 }
 
