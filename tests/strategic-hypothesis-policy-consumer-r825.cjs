@@ -1256,4 +1256,67 @@ assert.equal(accessorCalled, false);
     'post-snapshot scoring, duplicate-side detection and terminal winner selection must not depend on Array iterators or methods');
 }
 
+// Actor resolution is part of the weighted-scoring consumer path. A source
+// combatant descriptor trap can poison Array.prototype.find during roster
+// normalization; the subsequent actor lookup must stay on the own-data roster
+// snapshot rather than re-entering the page's mutable Array methods.
+{
+  const originalFindDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'find');
+  assert.ok(originalFindDescriptor && typeof originalFindDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Array.prototype, 'find', {
+          value() {
+            throw new Error('actor lookup must not use a caller-poisoned Array.prototype.find');
+          },
+          writable: originalFindDescriptor.writable,
+          enumerable: originalFindDescriptor.enumerable,
+          configurable: originalFindDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('enemy', 'enemy')
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Slash',
+        targetId: 'enemy',
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore'],
+        outcomeEvidence: 'The attack outcome is intentionally unresolved in this actor-lookup regression.'
+      }],
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'find', originalFindDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source combatant descriptor trap must poison Array.prototype.find during normalization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
+    originalFindDescriptor,
+    'restore the exact original Array.prototype.find descriptor'
+  );
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.perspective.actorId, 'actor',
+    'actor identity must remain bound to the own-data roster snapshot after the trap');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
