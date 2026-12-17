@@ -4,6 +4,17 @@ const STATE_ENDPOINT = 'pvp_battle_state.php';
 const STATE_READ_RETRY_MAX_DELAY_MS = 30000;
 const BROWSER_ERROR_CODES = new WeakMap();
 const BROWSER_RUN_STOPPED_ERRORS = new WeakSet();
+const HOST_SET = Set;
+const HOST_SET_ADD = HOST_SET.prototype.add;
+const HOST_REFLECT_APPLY = Reflect.apply;
+
+function hostSetFromArray(values) {
+  const result = new HOST_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    HOST_REFLECT_APPLY(HOST_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -284,7 +295,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
         descriptor.value, path + '[' + index + ']', errorCode, state, depth + 1
       );
     }
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (key === 'length') continue;
       const numericIndex = typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)
         ? Number(key) : -1;
@@ -320,7 +332,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       fail(errorCode, path + ' must not inherit configuration fields', { field: path });
     }
     snapshot = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -482,8 +495,11 @@ function normalizeStartContext(value) {
   // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
   // read-only transport and its one-route allowlist. Check the prototype chain
   // as well as own properties without invoking lookup or property access traps.
-  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
-    assertStartContextFieldAbsent(context, forbidden);
+  const forbiddenStartContextFields = [
+    'transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider'
+  ];
+  for (let forbiddenIndex = 0; forbiddenIndex < forbiddenStartContextFields.length; forbiddenIndex += 1) {
+    assertStartContextFieldAbsent(context, forbiddenStartContextFields[forbiddenIndex]);
   }
 
   if (isSoloBattleValue != null && typeof isSoloBattleValue !== 'boolean') {
@@ -723,7 +739,7 @@ export function createVeyraBrowserShadowHost({
   // Codes are allowlisted exactly because error.code may originate in a
   // page-supplied provider. Prefix matching would still let that provider
   // smuggle IDs, URLs or tokens inside a syntactically valid symbolic string.
-  const SAFE_RUNTIME_ERROR_CODES = new Set([
+  const SAFE_RUNTIME_ERROR_CODES = hostSetFromArray([
     'VEYRA_BROWSER_CONTEXT_INVALID',
     'VEYRA_BROWSER_START_CONTEXT_INVALID',
     'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
@@ -803,7 +819,7 @@ export function createVeyraBrowserShadowHost({
       ? value : 'VEYRA_BROWSER_RUNTIME_ERROR';
   }
 
-  const TURN_REASON_CODES = new Set([
+  const TURN_REASON_CODES = hostSetFromArray([
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
     'not_viewer_user_turn_strict_identity', 'turn_roster_user_identity_mismatch', 'turn_side_mismatch',
@@ -811,7 +827,7 @@ export function createVeyraBrowserShadowHost({
     'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
     'match_leader_status_unavailable', 'turn_number_changed'
   ]);
-  const PARTY_LEADERSHIP_CODES = new Set([
+  const PARTY_LEADERSHIP_CODES = hostSetFromArray([
     'not_required_1v1', 'verified_match_leader', 'not_match_leader',
     'match_leader_status_unavailable'
   ]);
@@ -837,10 +853,10 @@ export function createVeyraBrowserShadowHost({
     'timeout_no_action_observed',
     'no_action_observed'
   ]);
-  const TURN_CYCLE_STATUSES = new Set([
+  const TURN_CYCLE_STATUSES = hostSetFromArray([
     'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
   ]);
-  const TURN_CYCLE_ERROR_PHASES = new Set([
+  const TURN_CYCLE_ERROR_PHASES = hostSetFromArray([
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
     'observation_callback', 'observation_callback_async'
   ]);
@@ -857,14 +873,18 @@ export function createVeyraBrowserShadowHost({
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
-    for (const turn of ownerTurns) {
+    for (let turnIndex = 0; turnIndex < ownerTurns.length; turnIndex += 1) {
+      const turn = ownerTurns[turnIndex];
       if (Object.prototype.hasOwnProperty.call(classificationCounts, turn?.classification)) {
         classificationCounts[turn.classification] += 1;
       }
       actionCount += Array.isArray(turn?.actions) ? turn.actions.length : 0;
       timeoutMarkerCount += Array.isArray(turn?.timeoutObservations) ? turn.timeoutObservations.length : 0;
-      explicitSkipCount += Array.isArray(turn?.skipObservations)
-        ? turn.skipObservations.filter(item => item?.status === 'explicit').length : 0;
+      if (Array.isArray(turn?.skipObservations)) {
+        for (let skipIndex = 0; skipIndex < turn.skipObservations.length; skipIndex += 1) {
+          if (turn.skipObservations[skipIndex]?.status === 'explicit') explicitSkipCount += 1;
+        }
+      }
     }
     const cycleCount = Array.isArray(ledger.observedOrderCycles) ? ledger.observedOrderCycles.length : 0;
     const unassignedEventCount = Number.isSafeInteger(ledger.counts?.unassignedEvents)
@@ -1052,8 +1072,16 @@ export function createVeyraBrowserShadowHost({
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
       && Array.isArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
-    const reasons = Array.isArray(result?.reasons)
-      ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
+    const reasons = [];
+    if (Array.isArray(result?.reasons)) {
+      const seenReasons = new HOST_SET();
+      for (let reasonIndex = 0; reasonIndex < result.reasons.length; reasonIndex += 1) {
+        const reason = result.reasons[reasonIndex];
+        if (!TURN_REASON_CODES.has(reason) || seenReasons.has(reason)) continue;
+        HOST_REFLECT_APPLY(HOST_SET_ADD, seenReasons, [reason]);
+        reasons[reasons.length] = reason;
+      }
+    }
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
       ? result.partyLeadershipStatus : 'not_observed';
     return Object.freeze({
