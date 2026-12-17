@@ -441,13 +441,10 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
 }
 
 function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnContext = null, publicDecisionContext = null, publicHistoryContext = null) {
-  if (!Array.isArray(roster) || roster.length < 2) {
-    throw new TypeError('roster must contain at least two combatants');
-  }
+  const safeRoster = snapshotActorObservablePublicRoster(roster);
   if (perspectiveSide == null || String(perspectiveSide).trim() === '') {
     throw new TypeError('perspectiveSide is required');
   }
-  const safeRoster = snapshotActorObservablePublicRoster(roster);
   const anchor = safeRoster.find(unit => String(unit.side) === String(perspectiveSide)) || safeRoster[0];
   if (!anchor || anchor.id == null) throw new TypeError('a structural roster anchor is required');
 
