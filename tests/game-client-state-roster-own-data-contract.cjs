@@ -303,6 +303,47 @@ for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] 
   assert.equal(descriptorReads, 1, rawField + ' descriptor must be inspected once');
   assert.equal(getterReads, 0, rawField + ' raw getter must not execute');
 }
+
+// Missing current resource/max state must survive the R244 → Native bridge
+// without either field being synthesized from the client-only UI fallback.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  delete row.advanced_resource;
+  delete row.advanced_resource_max;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resource'), false,
+    'an absent resource source must not become a Native zero');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resourceMax'), false,
+    'an absent maximum source must not become a Native 100');
+}
+
+// Explicit null is preserved as a distinct own observation; it is not
+// collapsed into absence or a synthetic numeric default by the bridge.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_resource = null;
+  row.advanced_resource_max = null;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'null');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'null');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resource'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resourceMax'), true);
+  assert.equal(actor.resource, null);
+  assert.equal(actor.resourceMax, null);
+}
+
 {
   const payload = battlePayload();
   const row = payload.teams.ally.players_by_num['1'];

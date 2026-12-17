@@ -151,9 +151,13 @@ function readOwnResourceField(record, key, field = key) {
     unknownResourceField(field);
   }
   if (!descriptor) {
-    // Only own data properties are resource observations. Do not use the
-    // `in` operator here: a caller Proxy can lie through its has trap, and an
-    // inherited value is never a valid same-actor resource source.
+    let inherited;
+    try {
+      inherited = key in record;
+    } catch (_reflectionError) {
+      unknownResourceField(field);
+    }
+    if (inherited) unknownResourceField(field);
     return { present: false, value: undefined, descriptor: null };
   }
   if (!resourceTransitionHasOwn(descriptor, 'value')) {
@@ -196,9 +200,10 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
-  // Null, undefined and missing aliases are all unknown observations.
-  // Resource and maximum state must be explicit own values; an explicit max
-  // override may supply the maximum when no stored maximum alias exists.
+  // Null and undefined are explicit unknown observations when the caller
+  // supplied the alias. Only a truly absent field may use the legacy default.
+  // Own data descriptors are read exactly once; inherited and accessor-backed
+  // aliases fail closed without invoking their getters.
   const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
   const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
   const unknownResourceFields = [];
@@ -251,8 +256,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     error.resourceFields = resourceFields;
     throw error;
   }
-  if (!values.length) unknownResourceField('resource');
-  const value = values[0];
+  const value = values.length ? values[0] : 0;
   // Validate every populated maximum alias just as we validate the current
   // resource aliases. Choosing the first value silently hides conflicting
   // maxima and can misclassify a full resource meter.
@@ -282,8 +286,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     throw error;
   }
   const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;
-  if (!maxField && maxOverride == null) unknownResourceField('resourceMax');
-  const storedMax = maxField ? maxField.value : null;
+  const storedMax = maxField ? maxField.value : 100;
   const max = maxOverride == null ? storedMax : finiteNonnegative(maxOverride, 'max');
   if (max <= 0) throw new RangeError('resource maximum must be greater than zero');
   if (maxField && maxOverride != null && storedMax !== max) {

@@ -2454,31 +2454,18 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
 }
 
-// Preserve Advanced Resource knownness across Native token settlement:
-// missing current/max aliases and explicit null remain unknown, zero is valid,
-// and conflicting aliases cannot be chosen by read or transition code.
+// Preserve Advanced Resource's existing source semantics across the new
+// boundary: absent aliases default only in the reader, explicit null stays
+// unknown, zero remains a valid value, and conflicting aliases are not chosen.
 {
   const absent = makeRoster()[0];
   delete absent.resource;
   delete absent.resourceMax;
-  const absentBefore = structuredClone(absent);
-  assert.throws(() => readAdvancedResource(absent),
-    error => error.code === 'RESOURCE_STATE_UNKNOWN'
-      && error.unknownResourceFields.includes('resource'),
-    'a missing current resource alias must remain unknown rather than default to zero');
-  assert.deepEqual(absent, absentBefore,
-    'a rejected missing-resource read must not materialize or mutate resource state');
-
-  const absentMaximum = makeRoster()[0];
-  delete absentMaximum.resourceMax;
-  const absentMaximumBefore = structuredClone(absentMaximum);
-  assert.throws(() => readAdvancedResource(absentMaximum),
-    error => error.code === 'RESOURCE_STATE_UNKNOWN'
-      && error.unknownResourceMaxFields.includes('resourceMax'),
-    'a missing maximum alias must remain unknown rather than default to one hundred');
-  assert.deepEqual(absentMaximum, absentMaximumBefore,
-    'a rejected missing-maximum read must not materialize or mutate resource state');
-
+  const absentState = readAdvancedResource(absent);
+  assert.equal(absentState.value, 0, 'absent resource aliases retain the legacy zero read');
+  assert.equal(absentState.max, 100, 'absent maximum aliases retain the legacy maximum');
+  assert.equal(Object.prototype.hasOwnProperty.call(absent, 'resource'), false,
+    'the read must not materialize a missing resource alias');
   const explicitNull = makeRoster()[0];
   explicitNull.resource = null;
   assert.throws(() => readAdvancedResource(explicitNull),
