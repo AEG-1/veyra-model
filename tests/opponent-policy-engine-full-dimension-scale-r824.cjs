@@ -364,7 +364,8 @@ function runWorkload({
   selectedCandidateSets,
   selectedPolicies,
   maxCells,
-  horizonPlies
+  horizonPlies,
+  reusePrevalidatedRootActionSet = false
 }) {
   const selectedWorldIds = selectedWorlds.map(world => world.worldId);
   const selectedWorldIdSet = new Set(selectedWorldIds);
@@ -380,10 +381,18 @@ function runWorkload({
   )].sort((left, right) => left - right);
   assert.deepEqual(distinctCandidateCounts, [3, 6],
     'the measured workload must contain distinct, complete candidate counts for both mechanics worlds');
+  const providerCalls = { rootPreflight: 0, forcedRootSimulation: 0, otherSimulation: 0 };
+  const workloadLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') providerCalls.rootPreflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0
+        && String(currentActorId) === ACTOR_ID) providerCalls.forcedRootSimulation += 1;
+    else if (context.phase === 'simulation') providerCalls.otherSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
   const settings = {
     worlds: selectedWorlds,
     opponentPolicies: selectedPolicies,
-    legalActionsProvider,
+    legalActionsProvider: workloadLegalActionsProvider,
     verifiedRootLegalActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     verifiedRootCandidateSetsByWorld: selectedCandidateSets,
@@ -397,7 +406,8 @@ function runWorkload({
     maxCandidates: 32,
     maxCells,
     maxTotalBranches: 800,
-    enableCellResultCache: false
+    enableCellResultCache: false,
+    reusePrevalidatedRootActionSet
   };
 
   const startedAt = Date.now();
@@ -471,6 +481,12 @@ function runWorkload({
   assert.equal(issuedReceipts.length, expectedCandidateOutcomes,
     'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt');
   assert.equal(unavailableReceipts.length, 0);
+  assert.equal(providerCalls.rootPreflight, expectedCellCount,
+    'each world-policy cell must still independently preflight its exact root candidate set');
+  assert.equal(providerCalls.forcedRootSimulation,
+    reusePrevalidatedRootActionSet ? 0 : candidateOutcomeCount,
+    'prepared-root reuse must skip only repeated forced-root candidate enumeration');
+
 
   const rootSetByWorld = new Map(selectedCandidateSets.map(row => [row.worldId, row]));
   assert.ok(allCells.every(cell => {
@@ -550,6 +566,10 @@ function runWorkload({
       powerSlashHypothesis: 6
     },
     candidateOutcomeCount,
+    reusePrevalidatedRootActionSet,
+    rootPreflightCalls: providerCalls.rootPreflight,
+    forcedRootSimulationEnumerationCalls: providerCalls.forcedRootSimulation,
+    otherSimulationEnumerationCalls: providerCalls.otherSimulation,
     terminalSemanticsSha256: semanticOutcomeSha256,
     completedPlies: {
       min: Math.min(...completedPlies),
@@ -657,6 +677,44 @@ function runHorizonBoundaryProbe() {
   process.stdout.write('R824 horizon-boundary probe: ' + JSON.stringify(metrics) + '\n');
   return metrics;
 }
+
+// Measure the maintained prepared-root reuse optimization over paired
+// mechanics worlds and actor states. Each cell still performs its own exact
+// root preflight; only duplicate forced-root enumeration is reused. The
+// semantic fingerprint excludes horizon/config identity but retains every
+// branch, terminal result and continuation observation.
+const reuseProbeWorlds = worlds.slice(0, 8);
+const reuseProbeCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 8);
+const reuseProbePolicies = policies.slice(0, 2);
+const preparedRootReuseOff = runWorkload({
+  label: 'prepared-root-reuse-off',
+  selectedWorlds: reuseProbeWorlds,
+  selectedCandidateSets: reuseProbeCandidateSets,
+  selectedPolicies: reuseProbePolicies,
+  maxCells: 16,
+  horizonPlies: 32,
+  reusePrevalidatedRootActionSet: false
+});
+const preparedRootReuseOn = runWorkload({
+  label: 'prepared-root-reuse-on',
+  selectedWorlds: reuseProbeWorlds,
+  selectedCandidateSets: reuseProbeCandidateSets,
+  selectedPolicies: reuseProbePolicies,
+  maxCells: 16,
+  horizonPlies: 32,
+  reusePrevalidatedRootActionSet: true
+});
+assert.equal(preparedRootReuseOff.expectedCellCount, 16);
+assert.equal(preparedRootReuseOff.candidateOutcomeCount, 72);
+assert.equal(preparedRootReuseOn.expectedCellCount, preparedRootReuseOff.expectedCellCount);
+assert.equal(preparedRootReuseOn.candidateOutcomeCount, preparedRootReuseOff.candidateOutcomeCount);
+assert.equal(preparedRootReuseOff.rootPreflightCalls, 16);
+assert.equal(preparedRootReuseOn.rootPreflightCalls, 16);
+assert.equal(preparedRootReuseOff.forcedRootSimulationEnumerationCalls, 72);
+assert.equal(preparedRootReuseOn.forcedRootSimulationEnumerationCalls, 0);
+assert.equal(preparedRootReuseOn.terminalSemanticsSha256,
+  preparedRootReuseOff.terminalSemanticsSha256,
+  'prepared-root reuse must preserve exact world, candidate, trajectory, terminal and continuation semantics');
 
 const typicalWorlds = worlds.slice(0, 16);
 const typicalCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 16);
