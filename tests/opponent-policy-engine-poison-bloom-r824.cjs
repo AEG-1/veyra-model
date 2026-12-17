@@ -406,6 +406,78 @@ function expectPoisonReflectionFailure(target, field) {
     'the mirror remains unchanged when its write and the counter rollback both fail');
 }
 
+// A true-returning Proxy set trap is not a committed Poison write unless
+// the requested own-data value is observable after the operation.
+{
+  const target = makeCombatant({
+    id: 'poison-set-proxy-noop', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisonTurns') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a Proxy cannot acknowledge an unapplied Poison counter write');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisonTurns');
+  assert.equal(error.reason, 'write_failure');
+  assert.equal(target.poisonTurns, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), before);
+}
+
+// Blessed Recovery's legacy-only Poison branch must use the same guarded
+// writer. A set trap that mutates then throws must be rolled back without
+// inventing a duration counter.
+{
+  const owner = makeCombatant({
+    id: 'poison-legacy-cleanse-owner', side: 'ally', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const recipient = makeCombatant({
+    id: 'poison-legacy-cleanse-recipient', side: 'ally', className: 'Paladin',
+    position: 2, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  delete recipient.poisonTurns;
+  recipient.poisoned = true;
+  const before = Object.getOwnPropertyDescriptor(recipient, 'poisoned');
+  const proxy = new Proxy(recipient, {
+    set(inner, key, value) {
+      if (key === 'poisoned') {
+        Reflect.set(inner, key, value, inner);
+        throw new Error('opaque legacy Poison cleanse set trap detail');
+      }
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  let error;
+  try {
+    api.effects.applyBlessedRecoveryCleanseOutcome(owner, proxy, 'Poison');
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a failed legacy-only Poison cleanse write must not report success');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisoned');
+  assert.equal(error.reason, 'write_failure');
+  assert.equal(error.message, 'Poison poisoned write failed');
+  assert.equal(error.message.includes('opaque legacy Poison cleanse set trap detail'), false);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'poisoned'), before,
+    'legacy-only Poison cleanse must restore the exact pre-write descriptor');
+  assert.equal(Object.hasOwn(recipient, 'poisonTurns'), false,
+    'legacy-only Poison cleanse must not synthesize a duration clock');
+  assert.equal(recipient.poisoned, true);
+}
+
 function makeScenario(scenarioId, enemyAttackEquipment) {
   const initialState = [];
   for (let position = 1; position <= 5; position += 1) {
