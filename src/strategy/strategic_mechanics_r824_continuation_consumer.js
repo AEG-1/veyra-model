@@ -504,7 +504,9 @@ function normalizeRolloutOptions(value) {
   if (supplied.cellResultCacheMaxBytes != null) {
     output.cellResultCacheMaxBytes = supplied.cellResultCacheMaxBytes;
   }
-  if (!['material_baseline', 'search_policy', 'actor_observable_policy'].includes(output.continuationPolicy)) {
+  if (output.continuationPolicy !== 'material_baseline'
+      && output.continuationPolicy !== 'search_policy'
+      && output.continuationPolicy !== 'actor_observable_policy') {
     throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.continuationPolicy is unsupported');
   }
   if (output.continuationPolicy === 'actor_observable_policy'
@@ -525,8 +527,12 @@ function normalizeRolloutOptions(value) {
     throw new R824_CAPTURED_RANGE_ERROR('rolloutOptions contains a workload value outside the maintained R824 bounds');
   }
   const weightOverrides = ownDataRecord(output.weights, 'rolloutOptions.weights');
-  for (const [name, value] of Object.entries(weightOverrides)) {
-    if (!name.trim() || typeof value !== 'number' || !Number.isFinite(value)) {
+  const weightKeys = R824_CAPTURED_REFLECT_OWN_KEYS(weightOverrides);
+  for (let index = 0; index < weightKeys.length; index += 1) {
+    const name = weightKeys[index];
+    const value = weightOverrides[name];
+    if (typeof name !== 'string' || !name.trim()
+        || typeof value !== 'number' || !Number.isFinite(value)) {
       throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.weights must contain finite numeric own-data values');
     }
   }
@@ -1349,10 +1355,12 @@ function evaluateMechanicsWorldWithR824({
       'R824 producer did not return its maintained evaluation schema');
   }
   const candidateMatrix = candidateRowsForMatrix(evaluation, preflight.legalActions.length);
-  const rankedActions = legalActions.map((action, candidateIndex) => {
+  const rankedActions = new R824_CAPTURED_ARRAY(legalActions.length);
+  for (let candidateIndex = 0; candidateIndex < legalActions.length; candidateIndex += 1) {
+    const action = legalActions[candidateIndex];
     const matrixRow = candidateMatrix.candidates[candidateIndex];
     const rankingEligible = unresolvedRootCandidateCount === 0 && matrixRow?.complete === true;
-    return {
+    r824ArrayWrite(rankedActions, candidateIndex, {
       action,
       rankingEligible,
       decisionScore: rankingEligible ? matrixRow.worstCaseUtility : null,
@@ -1360,9 +1368,9 @@ function evaluateMechanicsWorldWithR824({
         ? 'r824_min_terminal_utility_across_actor_state_and_opponent_policy_cells'
         : unresolvedRootCandidateCount > 0
           ? 'r824_withheld_unresolved_root_candidate_outcomes'
-  : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
-    };
-  });
+          : 'r824_withheld_incomplete_continuation_or_receipt_coverage'
+    });
+  }
   return {
     rankedActions,
     diagnostics: {
@@ -1460,9 +1468,16 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
           'the mechanics-world R824 context was not prepared exactly once before scoring');
       }
       if (!orderedCandidateIdentityMatches(legalActions, prepared.preflight.legalActions)) {
-        const scoreableKeys = new Set(legalActions.map(LiveHypothesis.candidateExecutionIdentity));
-        const unresolvedCount = prepared.preflight.legalActions.filter(action =>
-          !scoreableKeys.has(LiveHypothesis.candidateExecutionIdentity(action))).length;
+        const scoreableKeys = new Set();
+        for (let index = 0; index < legalActions.length; index += 1) {
+          scoreableKeys.add(LiveHypothesis.candidateExecutionIdentity(legalActions[index]));
+        }
+        let unresolvedCount = 0;
+        for (let index = 0; index < prepared.preflight.legalActions.length; index += 1) {
+          if (!scoreableKeys.has(
+            LiveHypothesis.candidateExecutionIdentity(prepared.preflight.legalActions[index])
+          )) unresolvedCount += 1;
+        }
         const diagnostics = {
           worldIndex,
           scenarioId: prepared.scenarioId,
@@ -1476,14 +1491,16 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
           candidateSetBindingEnvelopeSha256: null
         };
         diagnosticsByWorldIndex.set(worldIndex, diagnostics);
-        return {
-          rankedActions: legalActions.map(action => ({
-            action,
+        const rankedActions = new R824_CAPTURED_ARRAY(legalActions.length);
+        for (let index = 0; index < legalActions.length; index += 1) {
+          r824ArrayWrite(rankedActions, index, {
+            action: legalActions[index],
             rankingEligible: false,
             decisionScore: null,
             decisionBasis: 'r824_withheld_unresolved_or_filtered_root_candidate_set'
-          }))
-        };
+          });
+        }
+        return { rankedActions };
       }
       if (prepared.preflight.legalActionSet.completeUnderProviderContract !== true) {
         const diagnostics = {
@@ -1499,14 +1516,16 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
           candidateSetBindingEnvelopeSha256: null
         };
         diagnosticsByWorldIndex.set(worldIndex, diagnostics);
-        return {
-          rankedActions: legalActions.map(action => ({
-            action,
+        const rankedActions = new R824_CAPTURED_ARRAY(legalActions.length);
+        for (let index = 0; index < legalActions.length; index += 1) {
+          r824ArrayWrite(rankedActions, index, {
+            action: legalActions[index],
             rankingEligible: false,
             decisionScore: null,
             decisionBasis: 'r824_withheld_incomplete_engine_candidate_enumeration'
-          }))
-        };
+          });
+        }
+        return { rankedActions };
       }
       const evaluated = evaluateMechanicsWorldWithR824({
         context: prepared.context,
@@ -1524,9 +1543,12 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
     }
   });
 
-  const worldPolicyEvaluations = (options.hypothesisSet.scenarios || []).map((scenario, worldIndex) => {
+  const scenarios = options.hypothesisSet.scenarios || [];
+  const worldPolicyEvaluations = new R824_CAPTURED_ARRAY(scenarios.length);
+  for (let worldIndex = 0; worldIndex < scenarios.length; worldIndex += 1) {
+    const scenario = scenarios[worldIndex];
     const diagnostic = diagnosticsByWorldIndex.get(worldIndex);
-    return diagnostic || {
+    r824ArrayWrite(worldPolicyEvaluations, worldIndex, diagnostic || {
       worldIndex,
       scenarioId: String(scenario.scenarioId),
       status: 'not_scored_no_outcome_resolvable_candidates',
@@ -1537,25 +1559,33 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       matrix: null,
       candidateSetBindingReceipt: null,
       candidateSetBindingEnvelopeSha256: null
-    };
-  });
-  const hypothesisRanking = {
-    ...ranking,
-    rankedCandidates: ranking.rankedCandidates.map(candidate => ({
-      ...candidate,
-      availabilityByWorld: candidate.availabilityByWorld.map(world => ({
+    });
+  }
+  const rankedCandidates = new R824_CAPTURED_ARRAY(ranking.rankedCandidates.length);
+  for (let candidateIndex = 0; candidateIndex < ranking.rankedCandidates.length; candidateIndex += 1) {
+    const candidate = ranking.rankedCandidates[candidateIndex];
+    const availability = new R824_CAPTURED_ARRAY(candidate.availabilityByWorld.length);
+    for (let worldIndex = 0; worldIndex < candidate.availabilityByWorld.length; worldIndex += 1) {
+      const world = candidate.availabilityByWorld[worldIndex];
+      let candidateDisposition = world.candidateDisposition;
+      if (candidateDisposition
+          && candidateDisposition.legalityStatus === 'verified_current_viewer_provider') {
+        candidateDisposition = {
+          ...candidateDisposition,
+          legalityStatus: 'engine_projected_mechanics_hypothesis_not_server_authenticated'
+        };
+      }
+      r824ArrayWrite(availability, worldIndex, {
         ...world,
-        ...(world.candidateDisposition ? {
-          candidateDisposition: {
-            ...world.candidateDisposition,
-            ...(world.candidateDisposition.legalityStatus === 'verified_current_viewer_provider' ? {
-              legalityStatus: 'engine_projected_mechanics_hypothesis_not_server_authenticated'
-            } : {})
-          }
-        } : {})
-      }))
-    }))
-  };
+        ...(candidateDisposition ? { candidateDisposition } : {})
+      });
+    }
+    r824ArrayWrite(rankedCandidates, candidateIndex, {
+      ...candidate,
+      availabilityByWorld: availability
+    });
+  }
+  const hypothesisRanking = { ...ranking, rankedCandidates };
   return {
     schema: RESULT_SCHEMA,
     status: 'conditional_mechanics_actor_state_and_policy_analysis',
