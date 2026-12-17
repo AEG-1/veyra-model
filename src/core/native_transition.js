@@ -26,6 +26,7 @@ const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("
 // cannot replace the active-set type or its methods between cycle detection,
 // insertion and cleanup.
 const NATIVE_SNAPSHOT_WEAKSET = WeakSet;
+const NATIVE_SNAPSHOT_TYPE_ERROR = TypeError;
 const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
 const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
 const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
@@ -1580,7 +1581,7 @@ function validateNativeMechanicState(roster) {
 
 function readNativeActionRiderOutcomes(action) {
   const fail = reason => {
-    const error = new TypeError(
+    const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
       'native action riderOutcomes must be an own data property when present'
     );
     error.code = 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID';
@@ -1638,7 +1639,7 @@ function readNativeActionRiderOutcomes(action) {
 }
 
 function nativeActionInputFailure(field, reason, cause = null) {
-  const error = new TypeError('Native action input must be an own data property');
+  const error = new NATIVE_SNAPSHOT_TYPE_ERROR('Native action input must be an own data property');
   error.code = 'STRATEGY_NATIVE_ACTION_INPUT_INVALID';
   error.field = field;
   error.reason = reason;
