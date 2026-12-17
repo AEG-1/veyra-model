@@ -117,6 +117,7 @@ function loadModules() {
     authorizeR557V4Calibration: RootSourceModule.authorizeR557V4Calibration,
     authorizeR557V4FinalTest: RootSourceModule.authorizeR557V4FinalTest,
     getFinalTestSeedInventory: RootSourceModule.getFinalTestSeedInventory,
+    R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA: RootSourceModule.R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
     validateR557V4FinalTestAuthorizationBindings: RootSourceModule.validateR557V4FinalTestAuthorizationBindings,
     verifyR557V4CurrentRunAuthorization: RootSourceModule.verifyR557V4CurrentRunAuthorization,
     generateSourceRoot: RootSourceModule.generateSourceRoot,
