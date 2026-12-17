@@ -182,6 +182,9 @@ function exerciseInvalidStart({ label, href, code }) {
     };
     Array.prototype[Symbol.iterator] = function () {
       globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__ += 1;
+      if (!globalThis.__VEYRA_TEST_ITERATOR_FIRST_CALL_SITE__) {
+        globalThis.__VEYRA_TEST_ITERATOR_FIRST_CALL_SITE__ = new Error('unexpected page Array iterator dispatch').stack;
+      }
       throw new Error('page replaced Array.prototype iterator after install');
     };
   `, context);
@@ -225,7 +228,8 @@ function exerciseInvalidStart({ label, href, code }) {
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
       label + ': poisoned-iterator teardown releases the replacement marker');
     assert.equal(context.__VEYRA_TEST_POISON_ITERATOR_CALLS__, 0,
-      label + ': neither reinjection, refresh nor teardown dispatches the page Array iterator');
+      label + ': neither reinjection, refresh nor teardown dispatches the page Array iterator. First call: '
+        + (context.__VEYRA_TEST_ITERATOR_FIRST_CALL_SITE__ || 'none'));
   } finally {
     context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
     vm.runInContext(`
