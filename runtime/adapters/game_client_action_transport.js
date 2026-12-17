@@ -30,7 +30,18 @@ const ProductionControlsR459 = __require("runtime/safety/production_runtime_cont
 // Capture validation primitives before caller-provided Native providers run.
 // The conditional own-action boundary must remain reliable after Proxy traps.
 const ACTION_TRANSPORT_ARRAY_IS_ARRAY = Array.isArray;
+const ACTION_TRANSPORT_ARRAY_PROTOTYPE = Array.prototype;
 const ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const ACTION_TRANSPORT_NUMBER_IS_FINITE = Number.isFinite;
+const ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ACTION_TRANSPORT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const ACTION_TRANSPORT_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const ACTION_TRANSPORT_REFLECT_APPLY = Reflect.apply;
+const ACTION_TRANSPORT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const ACTION_TRANSPORT_DEFINE_PROPERTY = Object.defineProperty;
+const ACTION_TRANSPORT_STRING = String;
+const ACTION_TRANSPORT_STRING_TRIM = String.prototype.trim;
+const ACTION_TRANSPORT_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 
 const DEFAULT_ENDPOINTS = Object.freeze({
   state: 'pvp_battle_state.php',
