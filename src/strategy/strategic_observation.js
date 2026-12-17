@@ -12,7 +12,8 @@ const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
   'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
-  'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  'debuffCount', 'effects', 'frostfireEffects'
 ]);
 
 const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
@@ -104,8 +105,11 @@ const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
   burnTurns: 'nonnegative_safe_integer',
   burnDamagePenaltyActive: 'boolean',
   burnActionPending: 'boolean',
-  tauntTurnsRemaining: 'taunt_turns'
+  tauntTurnsRemaining: 'taunt_turns',
+  tauntSkipNextOwnerEnd: 'boolean',
+  tauntSource: 'nullable_taunt_source'
 });
+const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
 
 function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
@@ -192,6 +196,13 @@ function actorObservableInheritedFieldState(unit, field) {
 
 function actorObservableMechanicKnownness(field, value) {
   const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
+  if (valueType === 'nullable_taunt_source') {
+    if (value === null) return 'null';
+    if (typeof value === 'string' && ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES.has(value)) {
+      return 'nonempty_string';
+    }
+    return 'malformed_type';
+  }
   if (valueType === 'boolean') {
     if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
   } else if (typeof value === 'number') {
@@ -308,8 +319,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
       present = false;
     }
 
-    if (present && (observedState === 'number_zero' || observedState === 'number_positive'
-        || observedState === 'boolean_true' || observedState === 'boolean_false')) {
+    const validMechanicState = observedState === 'number_zero' || observedState === 'number_positive'
+      || observedState === 'boolean_true' || observedState === 'boolean_false'
+      || (field === 'tauntSource'
+        && (observedState === 'null' || observedState === 'nonempty_string'));
+    if (present && validMechanicState) {
       Object.defineProperty(safeUnit, field, {
         configurable: true, enumerable: true, writable: true, value
       });
