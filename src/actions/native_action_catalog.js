@@ -468,42 +468,48 @@ function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
     const unit = unitDescriptor.value;
     if (!unit || typeof unit !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unit)) {
       fail('STRATEGY_ROSTER_ID_INVALID',
-        `roster unit ${unitIndex} must be a plain combatant record before cloning`);
+        `roster unit ${unitIndex} must be a combatant record before cloning`);
     }
-    let unitPrototype;
-    try {
-      unitPrototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unit);
-    } catch (_reflectionError) {
-      fail('STRATEGY_ROSTER_ID_INVALID',
-        `roster unit ${unitIndex} record identity could not be inspected before cloning`);
-    }
-    let isPlainRecord = unitPrototype === null
-      || unitPrototype === TOKEN_BOUNDARY_OBJECT_PROTOTYPE;
-    if (!isPlainRecord) {
+    // A malformed/inherited Revive clock is intentionally skill-local: the
+    // historical boundary converts only that row into an ordinary detached
+    // record with a null clock sentinel, allowing independent Slash/etc. to
+    // remain available. For a valid or absent clock, preserve the strict
+    // plain-record boundary and never accept a class instance by snapshotting.
+    const clock = inspectOptionalReviveShieldTurns(unit);
+    let unitPrototype = TOKEN_BOUNDARY_OBJECT_PROTOTYPE;
+    if (clock.status !== 'invalid') {
       try {
-        const prototypeParent = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unitPrototype);
-        const constructorDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unitPrototype, 'constructor');
-        if (prototypeParent === null
-            && constructorDescriptor
-            && tokenBoundaryHasOwn(constructorDescriptor, 'value')
-            && typeof constructorDescriptor.value === 'function') {
-          const constructorPrototypeDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(
-            constructorDescriptor.value, 'prototype');
-          isPlainRecord = Boolean(constructorPrototypeDescriptor
-            && tokenBoundaryHasOwn(constructorPrototypeDescriptor, 'value')
-            && constructorPrototypeDescriptor.value === unitPrototype);
-        }
+        unitPrototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unit);
       } catch (_reflectionError) {
         fail('STRATEGY_ROSTER_ID_INVALID',
           `roster unit ${unitIndex} record identity could not be inspected before cloning`);
       }
+      let isPlainRecord = unitPrototype === null
+        || unitPrototype === TOKEN_BOUNDARY_OBJECT_PROTOTYPE;
+      if (!isPlainRecord) {
+        try {
+          const prototypeParent = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unitPrototype);
+          const constructorDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unitPrototype, 'constructor');
+          if (prototypeParent === null
+              && constructorDescriptor
+              && tokenBoundaryHasOwn(constructorDescriptor, 'value')
+              && typeof constructorDescriptor.value === 'function') {
+            const constructorPrototypeDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(
+              constructorDescriptor.value, 'prototype');
+            isPlainRecord = Boolean(constructorPrototypeDescriptor
+              && tokenBoundaryHasOwn(constructorPrototypeDescriptor, 'value')
+              && constructorPrototypeDescriptor.value === unitPrototype);
+          }
+        } catch (_reflectionError) {
+          fail('STRATEGY_ROSTER_ID_INVALID',
+            `roster unit ${unitIndex} record identity could not be inspected before cloning`);
+        }
+      }
+      if (!isPlainRecord) {
+        fail('STRATEGY_ROSTER_ID_INVALID',
+          `roster unit ${unitIndex} must be a plain combatant record before cloning`);
+      }
     }
-    if (!isPlainRecord) {
-      fail('STRATEGY_ROSTER_ID_INVALID',
-        `roster unit ${unitIndex} must be a plain combatant record before cloning`);
-    }
-
-    const clock = inspectOptionalReviveShieldTurns(unit);
     const safeUnit = TOKEN_BOUNDARY_OBJECT_CREATE(unitPrototype);
     let ownKeys;
     try {
