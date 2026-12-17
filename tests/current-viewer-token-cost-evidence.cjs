@@ -240,6 +240,42 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   assert.equal(offlineReviveWithoutDescriptor.tokenTransition.gain, 0,
     'offline simulator decisions retain their distinct no-descriptor path');
 
+  // The lifecycle detector is invoked after same-realm page code has poisoned
+  // Array.prototype.some and Object.prototype.hasOwnProperty. It must use only
+  // the operations captured when the action-envelope module was initialized.
+  {
+    const originalSome = Array.prototype.some;
+    const originalHasOwnProperty = Object.prototype.hasOwnProperty;
+    const poisonedCalls = { some: 0, hasOwnProperty: 0 };
+    let detected = null;
+    let clean = null;
+    try {
+      Array.prototype.some = function poisonedSome() {
+        poisonedCalls.some += 1;
+        throw new Error('Array.prototype.some must not run in token lifecycle detection');
+      };
+      Object.prototype.hasOwnProperty = function poisonedHasOwnProperty() {
+        poisonedCalls.hasOwnProperty += 1;
+        throw new Error('Object.prototype.hasOwnProperty must not run in token lifecycle detection');
+      };
+      detected = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { free_token_chance_mode: 'captured' } } }
+      }, { runtimeDecisionBinding: decisionBinding });
+      clean = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { id: 'clean', name: 'Revive' } } }
+      }, { runtimeDecisionBinding: decisionBinding });
+    } finally {
+      Array.prototype.some = originalSome;
+      Object.prototype.hasOwnProperty = originalHasOwnProperty;
+    }
+    assert.equal(detected, true,
+      'a live token lifecycle field must still be detected while page intrinsics are poisoned');
+    assert.equal(clean, false,
+      'a complete clean live descriptor remains distinguishable under poisoned page intrinsics');
+    assert.deepEqual(poisonedCalls, { some: 0, hasOwnProperty: 0 },
+      'token lifecycle detection must not invoke either poisoned intrinsic');
+  }
+
   const lifecycleFields = [
     ['free_token_proc', false],
     ['free_token_chance', 0],
