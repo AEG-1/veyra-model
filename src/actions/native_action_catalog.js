@@ -3191,7 +3191,7 @@ function createNativeLegalActionProvider({
           }
           if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
               || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
-              || !Array.isArray(targetSet.targets)) {
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
             fail('STRATEGY_TARGET_SET_INCOMPLETE',
               'current-viewer Sanctified Breach targetProvider must return { complete:true, evidence, targets:[], coverage }');
           }
@@ -3366,7 +3366,7 @@ function createNativeLegalActionProvider({
         }
         if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
             || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
-            || !Array.isArray(targetSet.targets)) {
+            || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
         const unknownTargetSetFields = Object.keys(targetSet)
@@ -3423,7 +3423,7 @@ function createNativeLegalActionProvider({
         }
         if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
             || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
-            || !Array.isArray(targetSet.targets)) {
+            || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', `${skillName} targetProvider must return { complete:true, evidence, targets:[], coverage }`);
         }
         const unknownTargetSetFields = Object.keys(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
