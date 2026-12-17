@@ -1194,9 +1194,13 @@ function validateAegisProtectionState(recipient) {
       throw aegisProtectionStateError(recipient, index,
         'aegisProtections[' + index + '].source must be an own string data property when supplied');
     }
-    if (!sourceDescriptor && 'source' in link) {
+    if (!sourceDescriptor && !effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger)) {
+      // A caller Proxy can report false from its `has` trap even when the
+      // target inherits `source`. Only the exact immutable Engine-owned
+      // ledger identity proves that an omitted optional source is genuine.
+      // External ledgers must use an own source field (null is explicit).
       throw aegisProtectionStateError(recipient, index,
-        'aegisProtections[' + index + '].source must not be inherited');
+        'aegisProtections[' + index + '].source must be an own data property unless the ledger is Engine-owned');
     }
     const protectorId = EFFECTS_STRING_CONSTRUCTOR(protectorValue);
     if (effectsSetHas(seen, protectorId)) {
