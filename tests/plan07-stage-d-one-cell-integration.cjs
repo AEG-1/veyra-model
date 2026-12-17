@@ -8,6 +8,13 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 
+// The root-source file is loaded through the Engine's modular source loader;
+// install the same Node bridge before importing it directly for the no-root
+// test double below.
+global.nativeRequire = require;
+global.__nativeRequire = require;
+global.__require = moduleId => require(path.resolve(ROOT, moduleId));
+
 const rootSourceModulePath = require.resolve('../training/pipeline/engine_simulator_root_source.js');
 const rootSourceImplementation = require(rootSourceModulePath);
 let sourceRootGenerationRequests = 0;
