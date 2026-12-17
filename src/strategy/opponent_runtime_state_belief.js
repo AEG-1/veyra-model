@@ -1464,7 +1464,9 @@ function makeR173EngineRosterProjection(actor) {
     'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
     'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
   ];
-  for (const field of absentLayers) observed[field] = undefined;
+  for (let index = 0; index < absentLayers.length; index += 1) {
+    observed[absentLayers[index]] = undefined;
+  }
   if (reviveShieldAmountKnown) observed.reviveShieldAmount = reviveShieldAmountRow.value;
   if (reviveShieldTurnsKnown) observed.reviveShieldTurns = reviveShieldTurnsRow.value;
   const missingNativeFields = R173_NATIVE_REQUIRED_FIELDS.filter(field => {
