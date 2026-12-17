@@ -335,10 +335,10 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(fixture.owner.oathShieldCooldown, 0);
   assert.equal(fixture.owner.oathShieldLayer, null);
 }
-// Hostile reflection and clone behavior must stay inside the typed
-// unavailable candidate path. These cases cover the material-evaluator
-// descriptor preflight, the Engine snapshot ownKeys walk, and structuredClone
-// rejecting a Proxy even when its Stun property is a valid own data value.
+// Hostile descriptor reflection must stay inside the typed unavailable
+// candidate path. These cases cover the material-evaluator descriptor
+// preflight and the Engine snapshot ownKeys fallback. A transparent Proxy with
+// valid own-data fields is separately accepted only after descriptor detachment.
 function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, weights = { stunTurnPenalty: 1 }) {
   const before = structuredClone([owner, target]);
   // Exercise the Strategic Move policy directly: the public headless
@@ -413,9 +413,44 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, 
     'bounded descriptor fallback must not invoke the Stun accessor');
 }
 {
-  const fixture = makeStunPreflightFixture('stun-proxy-uncloneable');
-  const targetProxy = new Proxy(fixture.target, {});
-  assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'uncloneable Proxy with valid Stun data');
+  const fixture = makeStunPreflightFixture('stun-proxy-descriptor-backed');
+  let getTrapCalls = 0;
+  const originalState = structuredClone([fixture.owner, fixture.target]);
+  const inputFor = target => ({
+    state: { combatants: [fixture.owner, target] },
+    actorId: fixture.owner.id,
+    legalActions: [{
+      actorId: fixture.owner.id,
+      targetId: fixture.target.id,
+      skill: { name: 'Slash' }
+    }],
+    weights: { stunTurnPenalty: 1 },
+    luckSamples: 0
+  });
+  const baseline = api.strategicPolicy.chooseStrategicMove(
+    inputFor(fixture.target)
+  );
+  const targetProxy = new Proxy(fixture.target, {
+    get(target, field, receiver) {
+      getTrapCalls += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const decision = api.strategicPolicy.chooseStrategicMove(
+    inputFor(targetProxy)
+  );
+  assert.equal(getTrapCalls, 0,
+    'the caller Proxy must be consumed only through own descriptors, never [[Get]]');
+  assert.equal(decision.selectionStatus, baseline.selectionStatus,
+    'a descriptor-backed Proxy snapshot preserves the ordinary decision disposition');
+  assert.equal(decision.chosenScore, baseline.chosenScore,
+    'a descriptor-backed Proxy snapshot preserves the ordinary selected score');
+  assert.deepEqual(decision.chosenAction, baseline.chosenAction,
+    'a descriptor-backed Proxy snapshot preserves the ordinary chosen action');
+  assert.deepEqual(decision.rankedActions, baseline.rankedActions,
+    'a descriptor-backed Proxy snapshot preserves the ordinary candidate ranking');
+  assert.deepEqual([fixture.owner, fixture.target], originalState,
+    'descriptor detachment must not mutate caller-owned combatants');
 }
 
 console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; hostile Stun reflection/clone failures remain typed-unavailable through Strategic Move.');
