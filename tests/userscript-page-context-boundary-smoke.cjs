@@ -150,6 +150,9 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let resourceAliasConflictError = null;
   let resourceMaxAliasConflictError = null;
   let poisonedStrategicValueFeatures = null;
+  let poisonedLiveHypothesisSet = null;
+  let poisonedLiveHypothesisRanking = null;
+  let scoredHypothesisWorlds = 0;
   let pageArrayIteratorCalls = 0;
   try {
     Array.prototype[Symbol.iterator] = function () {
@@ -158,6 +161,77 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     };
     poisonedStrategicValueFeatures =
       strategicValueFeatures.buildStrategicValueFeatures(strategicValueObservation);
+
+    // First-load the real live-hypothesis decision consumer only after the
+    // page iterator is poisoned, then build and score its bounded worlds.
+    const liveHypothesisDecision =
+      global.__require('src/strategy/live_hypothesis_decision.js');
+    const liveBaselineState = [
+      { id: 'actor', side: 'ally', position: 1, hp: 100, alive: true },
+      { id: 'recipient', side: 'ally', position: 2, hp: 70, alive: true },
+      { id: 'enemy', side: 'enemy', position: 1, hp: 80, alive: true }
+    ];
+    const liveSourceCursor = {
+      sinceLogId: 40, lastLogId: 41, status: 'contiguous_response_batch_only'
+    };
+    const liveHypothesisGroups = [{
+      id: 'aegis-recipient-clock',
+      rationale: 'A same-response cast is observed; active relation/clock is not exposed in the current roster.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'inactive',
+          assumption: 'No active protection remains at the current cursor.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [] }]
+        },
+        {
+          id: 'one-action',
+          assumption: 'One protector-owned action remains.',
+          evidenceClass: 'cross_source_inference',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [{
+            protectorId: 'actor', actionsRemaining: 1, sacredOathExtended: false, source: 'Aegis Intervention'
+          }]}]
+        },
+        {
+          id: 'two-actions',
+          assumption: 'Two protector-owned actions remain.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [{
+            protectorId: 'actor', actionsRemaining: 2, sacredOathExtended: false, source: 'Aegis Intervention'
+          }]}]
+        }
+      ]
+    }];
+    poisonedLiveHypothesisSet = liveHypothesisDecision.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: liveBaselineState,
+      sourceCursor: liveSourceCursor,
+      hypothesisGroups: liveHypothesisGroups
+    });
+    const liveLegalActions = [
+      { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
+      { actionId: 'power-slash', actorId: 'actor', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy' }
+    ];
+    poisonedLiveHypothesisRanking = liveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: poisonedLiveHypothesisSet,
+      actorId: 'actor',
+      legalActions: liveLegalActions,
+      scoreScenario({ scenario, initialState, legalActions: candidates }) {
+        scoredHypothesisWorlds += 1;
+        const optionId = scenario.hypothesisTrace[0].optionId;
+        const scores = optionId === 'inactive' ? [0.2, 0.5]
+          : optionId === 'one-action' ? [1, 0.4] : [0.2, 0.8];
+        return {
+          rankedActions: candidates.map((action, index) => ({
+            action,
+            decisionScore: scores[index]
+          }))
+        };
+      }
+    });
     assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
@@ -284,7 +358,13 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
     { resourceMax: 100, advanced_resource_max: 99 });
   assert.equal(pageArrayIteratorCalls, 0,
-    'public strategic value feature projection must not use the poisoned page Array iterator');
+    'strategic feature and live-hypothesis policy paths must not use the poisoned page Array iterator');
+  assert.equal(poisonedLiveHypothesisSet?.coverage?.generatedScenarioCount, 3,
+    'the real live-hypothesis consumer builds all three Aegis clock worlds under a poisoned iterator');
+  assert.equal(scoredHypothesisWorlds, 3,
+    'the real live-hypothesis scorer visits each bounded world under a poisoned iterator');
+  assert.equal(poisonedLiveHypothesisRanking?.status, 'conditional_live_analysis',
+    'the real live-hypothesis scorer preserves its conditional-analysis disposition');
   assert.equal(poisonedStrategicValueFeatures['self.hp_fraction_min_alive'],
     ordinaryStrategicValueFeatures['self.hp_fraction_min_alive'],
     'self alive HP minimum remains identical under the poisoned page iterator');
