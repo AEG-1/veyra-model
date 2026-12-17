@@ -1742,6 +1742,46 @@ assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
   'a prior status on the exact attack recipient makes the missing effects ledger ambiguous');
 assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
 
+// A fully classified Poison status on the same recipient is a separate Engine
+// ledger and must not suppress an independent final Judgment Seal sensitivity.
+const judgmentSealSameRecipientPoisonEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' }
+  }]
+};
+const sameRecipientPoisonKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealSameRecipientPoisonEvidence
+});
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
+  'a classified Poison event for the same recipient does not suppress a separate Seal sensitivity');
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
+'a known Poison observation remains visible as its own unmodeled mechanic');
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
+'a distinct final Seal attack remains independently visible');
+
+const judgmentSealUnknownSameRecipientStatusEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' }
+  }]
+};
+const unknownSameRecipientStatusSuppressesSeal = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealUnknownSameRecipientStatusEvidence
+});
+assert.equal(unknownSameRecipientStatusSuppressesSeal.coverage.hypothesisGroupCount, 0,
+  'an unclassified status on the same recipient remains fail-closed for Seal replacement');
+
 // A status observation for a different pair must not suppress the independent
 // candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
 // the final attack pair is enemy:1 -> ally:2.
