@@ -443,31 +443,789 @@ function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_
     }
   }, seeds);
 }
+
+const V4_MODEL_SELECTION_AUTHORIZATIONS = new WeakMap();
+const R557_V4_TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_v4.v1';
+const R557_V4_TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1';
+const R557_V4_MODEL_SELECTION_AUTH_SCHEMA = 'veyra.plan07.simulator_root_inventory_authorization.r557.v4.v1';
+
+function r557V4PolicyKey(policy) {
+  return policy.id + '@' + policy.version + ':' + policy.configSha256;
+}
+
+function validateR557V4TrainingLock(lock, trainingInventory) {
+  if (!isR557V4Record(lock)
+      || lock.schema !== R557_V4_TRAINING_LOCK_SCHEMA
+      || lock.status !== 'preregistered'
+      || lock.frozenScope !== 'training_only_development'
+      || lock.protocolIdentity?.issueNumber !== 488
+      || lock.r557?.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || lock.r557?.trainingRootCount !== ROOT_GENERATOR_CONFIG_V4.splitAllocation.training
+      || lock.dataAccess?.training !== true
+      || lock.dataAccess?.modelSelection !== false
+      || lock.dataAccess?.calibration !== false
+      || lock.dataAccess?.finalTest !== false
+      || lock.dataAccess?.qualification !== false
+      || lock.dataAccess?.productionSubmission !== false) {
+    fail('R557.4 model-selection authorization requires the exact training-only preregistration',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_INVALID');
+  }
+  const identityCore = { ...lock };
+  delete identityCore.identitySha256;
+  delete identityCore.status;
+  delete identityCore.lockSha256;
+  if (sha(lock.identitySha256, 'trainingLock.identitySha256') !== digest(identityCore)) {
+    fail('R557.4 training lock identity digest does not reproduce',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_IDENTITY_MISMATCH');
+  }
+  const lockCore = { ...lock };
+  delete lockCore.lockSha256;
+  if (sha(lock.lockSha256, 'trainingLock.lockSha256') !== digest(lockCore)) {
+    fail('R557.4 training lock digest does not reproduce',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_DIGEST_MISMATCH');
+  }
+  const pinned = SEED_MANIFESTS[ROOT_GENERATOR_VERSION_V4];
+  const config = ROOT_GENERATOR_CONFIG_V4;
+  if (lock.r557.rootGeneratorId !== config.rootGeneratorId
+      || lock.r557.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)
+      || lock.r557.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
+      || lock.r557.trainingSeedIds?.length !== ROOT_GENERATOR_CONFIG_V4.splitAllocation.training
+      || !same(
+        [...lock.r557.trainingSeedIds].sort(),
+        trainingInventory.seeds.map(row => row.seedId).sort()
+      )) {
+    fail('R557.4 training lock does not bind the exact pinned 20-root training inventory',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_SOURCE_MISMATCH');
+  }
+  if (!isR557V4Record(lock.sourceSha256)
+      || !/^[a-f0-9]{64}$/i.test(lock.sourceSha256['scripts/run_stage_d_training.js'] || '')
+      || !/^[a-f0-9]{64}$/i.test(lock.sourceSha256['training/pipeline/engine_simulator_root_source.js'] || '')
+      || !/^[a-f0-9]{64}$/i.test(lock.sourceSha256['scripts/run_stage_d_model_selection.js'] || '')) {
+    fail('R557.4 lock is missing the exact training, selection or root-source code identities',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_SOURCE_MISSING');
+  }
+  if (!Array.isArray(lock.cells) || lock.cells.length !== 6
+      || !isR557V4Record(lock.providers?.rolloutFeatures)
+      || !Array.isArray(lock.providers.rolloutFeatures.featureNames)
+      || lock.providers.rolloutFeatures.featureNames.length === 0
+      || !isR557V4Record(lock.budgets?.wprFit)) {
+    fail('R557.4 preregistration has an incomplete cell, provider or WPR fit identity',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_SHAPE_INVALID');
+  }
+  const lockCells = new Map();
+  for (const cell of lock.cells) {
+    const key = cell?.cellKey;
+    const canonical = cell?.populationContract;
+    if (typeof key !== 'string' || lockCells.has(key)
+        || !isR557V4Record(canonical) || !isR557V4Record(cell.policies)
+        || !isR557V4Record(cell.policies.A) || !isR557V4Record(cell.policies.B)) {
+      fail('R557.4 preregistration contains an invalid or duplicate policy cell',
+        'R557_PRESELECTION_AUTHORIZATION_LOCK_CELL_INVALID');
+    }
+    const validated = validatePopulationContract({
+      contract: canonical,
+      sha256: cell.populationContractSha256
+    });
+    if (!same(validated.contract, canonical)
+        || validated.sha256 !== cell.populationContractSha256
+        || key !== canonical.populationId + '::' + canonical.matchMode) {
+      fail('R557.4 preregistered population contract does not reproduce',
+        'R557_PRESELECTION_AUTHORIZATION_LOCK_CELL_MISMATCH');
+    }
+    const policyKeys = ['A', 'B'].map(role => {
+      const policy = cell.policies[role];
+      if (!isR557V4Record(policy)
+          || typeof policy.id !== 'string' || !policy.id.trim()
+          || typeof policy.version !== 'string' || !policy.version.trim()
+          || !/^[a-f0-9]{64}$/i.test(policy.configSha256 || '')) {
+        fail('R557.4 preregistered policy identity is malformed',
+          'R557_PRESELECTION_AUTHORIZATION_POLICY_IDENTITY_INVALID');
+      }
+      return r557V4PolicyKey(policy);
+    });
+    if (policyKeys[0] === policyKeys[1]) {
+      fail('R557.4 population cell repeats a policy identity',
+        'R557_PRESELECTION_AUTHORIZATION_POLICY_IDENTITY_DUPLICATE');
+    }
+    lockCells.set(key, cell);
+  }
+  const expectedKeys = POPULATIONS.flatMap(populationId =>
+    MATCH_MODES.map(matchMode => populationId + '::' + matchMode));
+  if (!same([...lockCells.keys()].sort(), expectedKeys.slice().sort())) {
+    fail('R557.4 preregistration does not contain the exact six population/mode cells',
+      'R557_PRESELECTION_AUTHORIZATION_LOCK_CELL_MATRIX_INVALID');
+  }
+  const provider = lock.providers.rolloutFeatures;
+  const providerIdentity = {
+    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+    id: nonempty(provider.id, 'providers.rolloutFeatures.id'),
+    version: nonempty(provider.version, 'providers.rolloutFeatures.version'),
+    configSha256: sha(provider.configSha256, 'providers.rolloutFeatures.configSha256'),
+    sourceSha256: sha(provider.sourceSha256, 'providers.rolloutFeatures.sourceSha256')
+  };
+  if (new Set(lock.providers.rolloutFeatures.featureNames).size
+      !== lock.providers.rolloutFeatures.featureNames.length
+      || lock.providers.rolloutFeatures.featureNames.some(name =>
+        typeof name !== 'string' || !name.trim())) {
+    fail('R557.4 rollout feature schema must be nonempty and unique',
+      'R557_PRESELECTION_AUTHORIZATION_FEATURE_SCHEMA_INVALID');
+  }
+  return { lockCells, providerIdentity };
+}
+
+function validateR557V4TrainingReceiptIdentity(training, lock) {
+  if (!isR557V4Record(training) || training.schema !== R557_V4_TRAINING_RECEIPT_SCHEMA) {
+    fail('R557.4 model-selection authorization requires a training receipt',
+      'R557_PRESELECTION_AUTHORIZATION_TRAINING_RECEIPT_REQUIRED');
+  }
+  const receiptCore = { ...training };
+  delete receiptCore.receiptSha256;
+  if (sha(training.receiptSha256, 'trainingReceipt.receiptSha256') !== digest(receiptCore)) {
+    fail('R557.4 training receipt digest does not reproduce',
+      'R557_PRESELECTION_AUTHORIZATION_TRAINING_RECEIPT_DIGEST_MISMATCH');
+  }
+  if (training.runScope !== 'r557_v4_training_partition_only'
+      || training.qualificationEligible !== false
+      || training.finalTestAccessed !== false
+      || training.calibrationAccessed !== false
+      || training.modelSelectionAccessed !== false
+      || training.actionSubmissionEnabled !== false
+      || typeof training.sourceCommit !== 'string'
+      || !/^[a-f0-9]{40}$/i.test(training.sourceCommit)
+      || training.runnerSourceSha256 !== lock.sourceSha256['scripts/run_stage_d_training.js']
+      || training.trainingLockSha256 !== lock.lockSha256
+      || training.trainingLockIdentitySha256 !== lock.identitySha256) {
+    fail('R557.4 training receipt is not bound to the exact preregistered training-only run',
+      'R557_PRESELECTION_AUTHORIZATION_TRAINING_RECEIPT_BINDING_MISMATCH');
+  }
+  if (!isR557V4Record(training.candidateCoverage)
+      || training.candidateCoverage.scope !== 'known_subset_diagnostic'
+      || training.candidateCoverage.disposition !== 'NOT_ESTABLISHED_KNOWN_SUBSET_DIAGNOSTIC_ONLY'
+      || training.candidateCoverage.receiptSha256 !== null) {
+    fail('R557.4 training coverage disposition differs from the current frozen study',
+      'R557_PRESELECTION_AUTHORIZATION_COVERAGE_SCOPE_MISMATCH');
+  }
+  const source = training.source;
+  if (!isR557V4Record(source)
+      || source.rootCount !== ROOT_GENERATOR_CONFIG_V4.splitAllocation.training
+      || source.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || source.seedManifestSha256 !== lock.r557.seedManifestSha256
+      || !/^[a-f0-9]{64}$/i.test(source.sourceRootRegistrySha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(source.populationRootReceiptRegistrySha256 || '')
+      || !Array.isArray(training.cells) || training.cells.length !== 6) {
+    fail('R557.4 training receipt does not contain its exact training-only root and cell outputs',
+      'R557_PRESELECTION_AUTHORIZATION_TRAINING_RECEIPT_SHAPE_INVALID');
+  }
+  return source;
+}
+
+function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells) {
+  const manifest = training.source.rootClusterManifest;
+  if (!isR557V4Record(manifest)
+      || manifest.schema !== ROOT_CLUSTER_MANIFEST_SCHEMA
+      || manifest.splitPartitionScope !== 'training'
+      || !isR557V4Record(manifest.source)
+      || manifest.source.splitPartitionScope !== 'training') {
+    fail('R557.4 training receipt root manifest is not training-scoped',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_MANIFEST_INVALID');
+  }
+  const manifestCore = { ...manifest };
+  delete manifestCore.sha256;
+  if (sha(manifest.sha256, 'training.rootClusterManifest.sha256') !== digest(manifestCore)) {
+    fail('R557.4 training root manifest digest does not reproduce',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_MANIFEST_DIGEST_MISMATCH');
+  }
+  const split = validateR557V4SplitManifest(manifest.splitManifest, {
+    trainingClusters: ROOT_GENERATOR_CONFIG_V4.splitAllocation.training,
+    modelSelectionClusters: 0,
+    calibrationClusters: 0,
+    finalTestClusters: 0
+  }, 'R557.4 training', 'R557_PRESELECTION_AUTHORIZATION_SPLIT_MANIFEST_INVALID');
+  if (manifest.source.rootGeneratorId !== lock.r557.rootGeneratorId
+      || manifest.source.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || manifest.source.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)
+      || manifest.source.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
+      || manifest.source.simulatorVersion !== getCounterfactual().SIMULATION_VERSION
+      || training.source.seedManifestSha256 !== manifest.source.seedManifestSha256) {
+    fail('R557.4 root manifest source identity differs from the exact pinned training lock',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_SOURCE_MISMATCH');
+  }
+  if (!Array.isArray(manifest.cells) || manifest.cells.length !== 6) {
+    fail('R557.4 training root manifest must contain all six population/mode cells',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_CELL_MATRIX_INVALID');
+  }
+  const manifestCells = new Map();
+  for (const cell of manifest.cells) {
+    const key = cell?.populationId + '::' + cell?.matchMode;
+    if (!lockCells.has(key) || manifestCells.has(key)
+        || cell.populationContractSha256 !== lockCells.get(key).populationContractSha256
+        || !Array.isArray(cell.roots)
+        || cell.roots.length !== ROOT_GENERATOR_CONFIG_V4.splitAllocation.training) {
+      fail('R557.4 training root cell does not match its locked population contract and 20 roots',
+        'R557_PRESELECTION_AUTHORIZATION_ROOT_CELL_INVALID');
+    }
+    manifestCells.set(key, cell);
+  }
+  if (!same([...manifestCells.keys()].sort(), [...lockCells.keys()].sort())) {
+    fail('R557.4 training root manifest omits a locked population/mode cell',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_CELL_MATRIX_INVALID');
+  }
+
+  const seedById = new Map(trainingInventory.seeds.map(row => [row.seedId, row]));
+  const sourceRootsById = new Map();
+  const rootsByCell = new Map();
+  const populationRootReceiptRegistry = [];
+  const trainingClusters = split.trainingClusters.slice().sort();
+  for (const key of [...lockCells.keys()].sort()) {
+    const lockCell = lockCells.get(key);
+    const manifestCell = manifestCells.get(key);
+    const rootsByCluster = new Map();
+    const seenSeeds = new Set();
+    for (const rawRoot of manifestCell.roots) {
+      const seedId = rawRoot?.sourceRootReceipt?.identity?.seedId;
+      const seed = seedById.get(seedId);
+      if (!seed || seed.splitPartition !== 'training' || seenSeeds.has(seedId)) {
+        fail('R557.4 training root receipt contains a missing, duplicate or later-split seed',
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_SEED_INVALID');
+      }
+      seenSeeds.add(seedId);
+      let sourceRoot = sourceRootsById.get(seedId);
+      if (!sourceRoot) {
+        sourceRoot = generateSourceRoot(seedId, {
+          rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
+          seedInventory: trainingInventory
+        });
+        sourceRootsById.set(seedId, sourceRoot);
+      }
+      const populationScenario = generatePopulationRoot({
+        seedId,
+        populationContract: {
+          contract: lockCell.populationContract,
+          sha256: lockCell.populationContractSha256
+        },
+        rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
+        seedInventory: trainingInventory
+      });
+      if (populationScenario.splitPartition !== 'training'
+          || rawRoot.sourceRootIdentitySha256 !== sourceRoot.sourceRootIdentitySha256
+          || rawRoot.clusterId !== sourceRoot.clusterId
+          || rawRoot.initialStateSha256 !== populationScenario.initialStateSha256
+          || rawRoot.sourceRootReceiptSha256 !== sourceRoot.sourceRootReceipt.sha256
+          || !same(rawRoot.sourceRootReceipt, sourceRoot.sourceRootReceipt)
+          || rawRoot.populationRootReceiptSha256 !== populationScenario.populationRootReceiptSha256
+          || !same(rawRoot.populationRootReceipt, populationScenario.populationRootReceipt)) {
+        fail('R557.4 training root receipt does not reproduce from its pinned seed and policy cell',
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_RECEIPT_MISMATCH');
+      }
+      const clusterId = sourceRoot.clusterId;
+      if (rootsByCluster.has(clusterId)) {
+        fail('R557.4 training cell duplicates an independent source root cluster',
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_CLUSTER_DUPLICATE');
+      }
+      rootsByCluster.set(clusterId, {
+        clusterId,
+        sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+        sourceRootReceiptSha256: sourceRoot.sourceRootReceipt.sha256,
+        sourceRootReceipt: sourceRoot.sourceRootReceipt,
+        populationRootReceiptSha256: populationScenario.populationRootReceiptSha256,
+        populationRootReceipt: populationScenario.populationRootReceipt,
+        initialStateSha256: populationScenario.initialStateSha256,
+        initialStateSnapshot: populationScenario.initialState
+      });
+      populationRootReceiptRegistry.push({
+        cellKey: key,
+        sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+        populationRootReceiptSha256: populationScenario.populationRootReceiptSha256,
+        initialStateSha256: populationScenario.initialStateSha256
+      });
+    }
+    if (seenSeeds.size !== trainingInventory.seeds.length
+        || !same([...seenSeeds].sort(), trainingInventory.seeds.map(row => row.seedId).sort())
+        || !same([...rootsByCluster.keys()].sort(), trainingClusters)) {
+      fail('R557.4 training cell does not cover the exact 20 independent training roots',
+        'R557_PRESELECTION_AUTHORIZATION_ROOT_INVENTORY_INCOMPLETE');
+    }
+    rootsByCell.set(key, rootsByCluster);
+  }
+  const sourceRootRegistry = [...sourceRootsById.values()].map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId,
+    sourceRootReceiptSha256: root.sourceRootReceipt.sha256
+  })).sort((left, right) => left.sourceRootIdentitySha256.localeCompare(right.sourceRootIdentitySha256));
+  populationRootReceiptRegistry.sort((left, right) =>
+    (left.cellKey + '::' + left.sourceRootIdentitySha256)
+      .localeCompare(right.cellKey + '::' + right.sourceRootIdentitySha256));
+  const populationMatrixSha256 = digest([...manifestCells.values()].map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContractSha256: cell.populationContractSha256
+  })).sort((left, right) =>
+    (left.populationId + '::' + left.matchMode)
+      .localeCompare(right.populationId + '::' + right.matchMode)));
+  const sourceRootRegistrySha256 = digest(sourceRootRegistry);
+  const populationRootReceiptRegistrySha256 = digest(populationRootReceiptRegistry);
+  if (manifest.populationMatrixSha256 !== populationMatrixSha256
+      || manifest.source.sourceRootRegistrySha256 !== sourceRootRegistrySha256
+      || training.source.sourceRootRegistrySha256 !== sourceRootRegistrySha256
+      || training.source.populationRootReceiptRegistrySha256 !== populationRootReceiptRegistrySha256) {
+    fail('R557.4 training receipt source registries do not reconcile to regenerated roots',
+      'R557_PRESELECTION_AUTHORIZATION_ROOT_REGISTRY_MISMATCH');
+  }
+  return {
+    manifest,
+    manifestSha256: manifest.sha256,
+    trainingClusters,
+    rootsByCell
+  };
+}
+
+function validateR557V4TrainingPolicyRows(training, lock, rootInventory, providerIdentity) {
+  if (!Array.isArray(training.cells) || training.cells.length !== 6) {
+    fail('R557.4 training receipt must preserve all six policy cells',
+      'R557_PRESELECTION_AUTHORIZATION_POLICY_CELLS_INVALID');
+  }
+  const trainingCells = new Map();
+  for (const cell of training.cells) {
+    const key = cell?.populationId + '::' + cell?.matchMode;
+    if (!lock.cells.some(row => row.cellKey === key) || trainingCells.has(key)) {
+      fail('R557.4 training receipt has an unknown or duplicate WPR cell',
+        'R557_PRESELECTION_AUTHORIZATION_POLICY_CELL_INVALID');
+    }
+    trainingCells.set(key, cell);
+  }
+  const providerIdentitySha256 = digest(providerIdentity);
+  const providerFeatureNames = lock.providers.rolloutFeatures.featureNames;
+  const policyEvidence = new Map();
+  let readyPolicyCount = 0;
+  let notQualifiedPolicyCount = 0;
+  let notRunPolicyCount = 0;
+  for (const lockCell of lock.cells) {
+    const key = lockCell.cellKey;
+    const cell = trainingCells.get(key);
+    if (!cell || !isR557V4Record(cell.populationContract)
+        || !same(cell.populationContract.contract, lockCell.populationContract)
+        || cell.populationContract.sha256 !== lockCell.populationContractSha256
+        || !isR557V4Record(cell.wpr)) {
+      fail('R557.4 training WPR cell does not bind the exact locked population contract',
+        'R557_PRESELECTION_AUTHORIZATION_POLICY_CELL_BINDING_MISMATCH');
+    }
+    const expectedRows = new Map();
+    for (const role of ['A', 'B']) {
+      const policy = lockCell.policies[role];
+      const policyKey = r557V4PolicyKey(policy);
+      if (expectedRows.has(policyKey)) {
+        fail('R557.4 WPR receipt repeats a policy key in one cell',
+          'R557_PRESELECTION_AUTHORIZATION_POLICY_KEY_DUPLICATE');
+      }
+      const modelEntry = cell.wpr[policyKey];
+      let disposition = 'NOT_RUN';
+      let readyEvidence = null;
+      if (modelEntry) {
+        if (!isR557V4Record(modelEntry)) {
+          fail('R557.4 WPR policy entry must be an immutable disposition object',
+            'R557_PRESELECTION_AUTHORIZATION_POLICY_ENTRY_INVALID');
+        }
+        if (modelEntry.disposition === 'trained_development_only_uncalibrated') {
+          const model = modelEntry.model;
+          const rollouts = modelEntry.rollouts;
+          if (!isR557V4Record(model) || !Array.isArray(rollouts)
+              || rollouts.length !== model.trainingRolloutCount
+              || digest(rollouts) !== model.trainingRowsSha256
+              || model.policyId !== policy.id || model.policyVersion !== policy.version
+              || model.policyConfigSha256 !== policy.configSha256
+              || model.simulatorVersion !== lockCell.populationContract.simulatorVersion
+              || !same(model.featureNames, providerFeatureNames)
+              || !same(model.trainerOptions, lock.budgets.wprFit)
+              || model.rolloutFeatureProviderIdentitySha256 !== providerIdentitySha256
+              || !same(model.rolloutFeatureProviderIdentity, providerIdentity)) {
+            fail('R557.4 trained WPR model does not bind the exact policy, rows, provider and fit protocol',
+              'R557_PRESELECTION_AUTHORIZATION_WPR_MODEL_IDENTITY_MISMATCH');
+          }
+          Learning.validateWprModel(model);
+          const observedClusters = new Set();
+          const stateHashByCluster = new Map();
+          const clusterByStateHash = new Map();
+          const decisiveClusters = new Set();
+          for (const row of rollouts) {
+            Learning.validateRollout(row);
+            const root = rootInventory.rootsByCell.get(key)?.get(row.initialStateCluster);
+            const stateHash = String(row.initialStateSha256 || '').toLowerCase();
+            if (!root || row.populationId !== cell.populationId
+                || row.matchMode !== cell.matchMode
+                || row.populationContractSha256 !== lockCell.populationContractSha256
+                || row.rootProvenanceStatus !== 'source_generated_r557'
+                || row.cluster !== row.initialStateCluster
+                || stateHash !== root.initialStateSha256
+                || row.sourceRootIdentitySha256 !== root.sourceRootIdentitySha256
+                || row.sourceRootReceiptSha256 !== root.sourceRootReceiptSha256
+                || row.populationRootReceiptSha256 !== root.populationRootReceiptSha256
+                || !same(row.sourceRootReceipt, root.sourceRootReceipt)
+                || !same(row.populationRootReceipt, root.populationRootReceipt)
+                || !same(row.initialStateSnapshot, root.initialStateSnapshot)
+                || digest(row.initialStateSnapshot) !== stateHash
+                || row.rootClusterManifestSha256 !== rootInventory.manifestSha256
+                || row.seedManifestSha256 !== lock.r557.seedManifestSha256
+                || row.rootGeneratorId !== lock.r557.rootGeneratorId
+                || row.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+                || row.rootGeneratorConfigSha256 !== lock.r557.rootGeneratorConfigSha256
+                || row.simulatorVersion !== lockCell.populationContract.simulatorVersion
+                || row.rolloutFeatureProviderIdentitySha256 !== providerIdentitySha256
+                || !same(row.rolloutFeatureProviderIdentity, providerIdentity)
+                || row.policyId !== policy.id || row.policyVersion !== policy.version
+                || row.policyConfigSha256 !== policy.configSha256) {
+              fail('R557.4 WPR rollout does not reconcile to the exact source-root receipt and policy',
+                'R557_PRESELECTION_AUTHORIZATION_WPR_ROW_LINEAGE_MISMATCH');
+            }
+            const priorStateHash = stateHashByCluster.get(row.initialStateCluster);
+            const priorCluster = clusterByStateHash.get(stateHash);
+            if (priorStateHash !== undefined && priorStateHash !== stateHash
+                || priorCluster !== undefined && priorCluster !== row.initialStateCluster) {
+              fail('R557.4 WPR training rows alias independent cluster/state identities',
+                'R557_PRESELECTION_AUTHORIZATION_WPR_ROW_ALIAS');
+            }
+            stateHashByCluster.set(row.initialStateCluster, stateHash);
+            clusterByStateHash.set(stateHash, row.initialStateCluster);
+            observedClusters.add(row.initialStateCluster);
+            if (row.outcome !== 'draw') decisiveClusters.add(row.initialStateCluster);
+          }
+          const clusterIds = [...observedClusters].sort();
+          const stateHashes = [...stateHashByCluster.values()].sort();
+          const rootIdentities = [...stateHashByCluster.entries()]
+            .map(([cluster, initialStateSha256]) => ({ initialStateSha256, cluster }))
+            .sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+          const decisiveClusterIds = [...decisiveClusters].sort();
+          if (observedClusters.size < 12
+              || !same(model.trainingInitialStateClusters, clusterIds)
+              || !same(model.trainingInitialStateHashes, stateHashes)
+              || !same(model.trainingRootIdentities, rootIdentities)
+              || model.trainingDecisiveInitialStateClusterCount !== decisiveClusters.size
+              || model.trainingDecisiveInitialStateClustersSha256 !== digest(decisiveClusterIds)
+              || model.trainingDrawOnlyInitialStateClusterCount !== observedClusters.size - decisiveClusters.size) {
+            fail('R557.4 WPR policy does not prove at least 12 exact independent source training clusters',
+              'R557_PRESELECTION_AUTHORIZATION_WPR_CLUSTER_FLOOR');
+          }
+          disposition = 'READY_FOR_MODEL_SELECTION';
+          readyPolicyCount += 1;
+          readyEvidence = {
+            policyRole: role,
+            policyKey,
+            policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+            disposition,
+            trainingRolloutCount: model.trainingRolloutCount,
+            trainingClusterCount: clusterIds.length,
+            trainingRowsSha256: model.trainingRowsSha256,
+            trainingBaselineModelSha256: model.modelSha256,
+            trainingClusterIds: clusterIds,
+            trainingClusterIdsSha256: digest(clusterIds),
+            trainingRootIdentities: rootIdentities,
+            trainingRootIdentitiesSha256: digest(rootIdentities)
+          };
+        } else if (modelEntry.disposition === 'NOT_QUALIFIED'
+            || modelEntry.disposition === 'NOT_RUN') {
+          disposition = modelEntry.disposition;
+          if (disposition === 'NOT_QUALIFIED') {
+            notQualifiedPolicyCount += 1;
+          } else {
+            notRunPolicyCount += 1;
+          }
+          readyEvidence = {
+            policyRole: role,
+            policyKey,
+            policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+            disposition,
+            reasonCode: typeof modelEntry.blocker?.code === 'string' && modelEntry.blocker.code.trim()
+              ? modelEntry.blocker.code.trim()
+              : disposition === 'NOT_RUN'
+                ? 'STAGE_D_POLICY_TRAINING_ENTRY_NOT_RUN' : 'STAGE_D_POLICY_TRAINING_NOT_QUALIFIED',
+            reason: typeof modelEntry.blocker?.message === 'string' && modelEntry.blocker.message.trim()
+              ? modelEntry.blocker.message.trim()
+              : disposition === 'NOT_RUN'
+                ? 'The preregistered policy has an explicit NOT_RUN training disposition.'
+                : 'The preregistered policy has an explicit NOT_QUALIFIED training disposition.',
+            blocker: isR557V4Record(modelEntry.blocker) ? {
+              code: typeof modelEntry.blocker.code === 'string' ? modelEntry.blocker.code : null,
+              message: typeof modelEntry.blocker.message === 'string' ? modelEntry.blocker.message : null
+            } : null,
+            rolloutCount: Number.isSafeInteger(modelEntry.rolloutCount) ? modelEntry.rolloutCount : null,
+            decisiveCount: Number.isSafeInteger(modelEntry.decisiveCount) ? modelEntry.decisiveCount : null,
+            rootClusterCount: Number.isSafeInteger(modelEntry.rootClusterCount) ? modelEntry.rootClusterCount : null
+          };
+        } else {
+          fail('R557.4 training receipt contains an unsupported WPR disposition',
+            'R557_PRESELECTION_AUTHORIZATION_POLICY_DISPOSITION_INVALID');
+        }
+      } else {
+        notRunPolicyCount += 1;
+        readyEvidence = {
+          policyRole: role,
+          policyKey,
+          policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
+          disposition: 'NOT_RUN',
+          reasonCode: 'STAGE_D_POLICY_TRAINING_ENTRY_MISSING',
+          reason: 'The training receipt contains no WPR training entry for this preregistered policy.',
+          blocker: null,
+          rolloutCount: null,
+          decisiveCount: null,
+          rootClusterCount: null
+        };
+      }
+      if (disposition === 'READY_FOR_MODEL_SELECTION') {
+        const expectedRolloutCount = readyEvidence.trainingRolloutCount;
+        if (!Number.isSafeInteger(expectedRolloutCount) || expectedRolloutCount < 1) {
+          fail('R557.4 trained policy has an empty rollout receipt',
+            'R557_PRESELECTION_AUTHORIZATION_WPR_ROW_COUNT_INVALID');
+        }
+      }
+      expectedRows.set(policyKey, readyEvidence);
+    }
+    for (const keyName of Object.keys(cell.wpr)) {
+      if (![...expectedRows.keys()].includes(keyName)) {
+        fail('R557.4 training WPR entry is outside the exact two locked policy identities',
+          'R557_PRESELECTION_AUTHORIZATION_POLICY_KEY_MISMATCH');
+      }
+    }
+    policyEvidence.set(key, expectedRows);
+  }
+  if (trainingCells.size !== 6 || readyPolicyCount < 1) {
+    fail('R557.4 training receipt must cover six cells and at least one model with 12 independent roots',
+      'R557_PRESELECTION_AUTHORIZATION_NO_READY_POLICY');
+  }
+  return { policyEvidence, readyPolicyCount, notQualifiedPolicyCount, notRunPolicyCount };
+}
+
+function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortlist,
+  lockContext, rootInventory, policyContext) {
+  validateR557V4PreselectionGate(gate);
+  const expectedGateBindings = {
+    trainingReceiptSha256: training.receiptSha256,
+    trainingSourceCommit: training.sourceCommit,
+    trainingRunnerSourceSha256: training.runnerSourceSha256,
+    trainingLockSha256: lock.lockSha256,
+    trainingLockIdentitySha256: lock.identitySha256,
+    trainingSourceInventorySha256: digest(lock.sourceSha256),
+    rootGeneratorId: lock.r557.rootGeneratorId,
+    rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
+    rootGeneratorConfigSha256: lock.r557.rootGeneratorConfigSha256,
+    seedManifestSha256: lock.r557.seedManifestSha256,
+    simulatorVersion: getCounterfactual().SIMULATION_VERSION,
+    trainingRootManifestSha256: rootInventory.manifestSha256,
+    trainingSplitManifestSha256: training.source.rootClusterManifest.splitManifest.sha256,
+    sourceRootRegistrySha256: training.source.sourceRootRegistrySha256,
+    populationRootReceiptRegistrySha256: training.source.populationRootReceiptRegistrySha256,
+    populationMatrixSha256: training.source.rootClusterManifest.populationMatrixSha256
+  };
+  for (const [field, value] of Object.entries(expectedGateBindings)) {
+    if (gate[field] !== value) {
+      fail('R557.4 preselection gate does not bind the validated training receipt/lock/root evidence: ' + field,
+        'R557_PRESELECTION_AUTHORIZATION_GATE_BINDING_MISMATCH');
+    }
+  }
+  if (!same(gate.providerIdentity, lockContext.providerIdentity)
+      || gate.readyPolicyCount !== policyContext.readyPolicyCount
+      || gate.notQualifiedPolicyCount !== policyContext.notQualifiedPolicyCount
+      || gate.notRunPolicyCount !== policyContext.notRunPolicyCount) {
+    fail('R557.4 preselection policy/provider counts do not match the actual training receipt',
+      'R557_PRESELECTION_AUTHORIZATION_GATE_POLICY_MISMATCH');
+  }
+  const gateCells = new Map(gate.cells.map(cell => [cell.cellKey, cell]));
+  const groupsByPolicy = new Map();
+  for (const group of shortlist.candidateGroups) {
+    const key = group?.descriptor?.cellKey + '\u0000' + group?.descriptor?.policyKey;
+    if (groupsByPolicy.has(key)) {
+      fail('R557.4 candidate shortlist duplicates a ready policy group',
+        'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_GROUP_DUPLICATE');
+    }
+    groupsByPolicy.set(key, group);
+  }
+  for (const [cellKey, rows] of policyContext.policyEvidence) {
+    const gateCell = gateCells.get(cellKey);
+    if (!gateCell || gateCell.populationId + '::' + gateCell.matchMode !== cellKey
+        || gateCell.populationContractSha256 !== lockContext.lockCells.get(cellKey).populationContractSha256
+        || !Array.isArray(gateCell.policyDispositions) || gateCell.policyDispositions.length !== 2) {
+      fail('R557.4 preselection gate cell differs from the locked training cell',
+        'R557_PRESELECTION_AUTHORIZATION_GATE_CELL_MISMATCH');
+    }
+    const gateRows = new Map(gateCell.policyDispositions.map(row => [row.policyKey, row]));
+    if (gateRows.size !== 2) {
+      fail('R557.4 preselection gate cell has duplicate policy rows',
+        'R557_PRESELECTION_AUTHORIZATION_GATE_POLICY_DUPLICATE');
+    }
+    for (const [policyKey, actual] of rows) {
+      const gateRow = gateRows.get(policyKey);
+      if (!gateRow || gateRow.policyRole !== actual.policyRole
+          || gateRow.disposition !== actual.disposition
+          || !same(gateRow.policyIdentity, actual.policyIdentity)) {
+        fail('R557.4 preselection policy disposition is not derived from its training WPR receipt',
+          'R557_PRESELECTION_AUTHORIZATION_GATE_POLICY_ROW_MISMATCH');
+      }
+      const groupKey = cellKey + '\u0000' + policyKey;
+      const group = groupsByPolicy.get(groupKey);
+      if (actual.disposition === 'READY_FOR_MODEL_SELECTION') {
+        if (!group || gateRow.trainingRolloutCount !== actual.trainingRolloutCount
+            || gateRow.trainingClusterCount !== actual.trainingClusterCount
+            || gateRow.trainingRowsSha256 !== actual.trainingRowsSha256
+            || gateRow.trainingBaselineModelSha256 !== actual.trainingBaselineModelSha256
+            || !same(gateRow.trainingClusterIds, actual.trainingClusterIds)
+            || gateRow.trainingClusterIdsSha256 !== actual.trainingClusterIdsSha256
+            || !same(gateRow.trainingRootIdentities, actual.trainingRootIdentities)
+            || gateRow.trainingRootIdentitiesSha256 !== actual.trainingRootIdentitiesSha256
+            || gateRow.candidateGroupSha256 !== group.descriptor.groupSha256
+            || gateRow.candidateSetSha256 !== group.descriptor.candidateSetSha256
+            || gateRow.candidateCount !== group.descriptor.candidateCount) {
+          fail('R557.4 READY policy gate row is not bound to its validated WPR rows and candidate group',
+            'R557_PRESELECTION_AUTHORIZATION_GATE_READY_POLICY_MISMATCH');
+        }
+      } else {
+        if (group || gateRow.reasonCode !== actual.reasonCode
+            || gateRow.reason !== actual.reason
+            || !same(gateRow.blocker ?? null, actual.blocker)
+            || gateRow.rolloutCount !== actual.rolloutCount
+            || gateRow.decisiveCount !== actual.decisiveCount
+            || gateRow.rootClusterCount !== actual.rootClusterCount) {
+          fail('R557.4 blocked/unrun gate disposition differs from the exact training receipt',
+            'R557_PRESELECTION_AUTHORIZATION_GATE_BLOCKED_POLICY_MISMATCH');
+        }
+      }
+    }
+  }
+
+  const candidateGroups = shortlist.candidateGroups;
+  const orderedGroups = candidateGroups.slice().sort((left, right) =>
+    (left.descriptor.cellKey + '::' + left.descriptor.policyKey)
+      .localeCompare(right.descriptor.cellKey + '::' + right.descriptor.policyKey));
+  if (!same(candidateGroups, orderedGroups)
+      || !Array.isArray(shortlist.cellSummaries) || shortlist.cellSummaries.length !== 6
+      || shortlist.policyGroupCount !== candidateGroups.length
+      || shortlist.candidateManifestSha256 !== digest(candidateGroups.map(group => group.descriptor))
+      || shortlist.candidateCount !== candidateGroups.reduce((sum, group) =>
+        sum + group.candidates.length, 0)
+      || gate.candidateManifestSha256 !== shortlist.candidateManifestSha256
+      || gate.candidateCount !== shortlist.candidateCount
+      || gate.readyPolicyCount !== shortlist.policyGroupCount) {
+    fail('R557.4 candidate shortlist/manifest does not reproduce the exact gate identity',
+      'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_MANIFEST_MISMATCH');
+  }
+  for (const group of candidateGroups) {
+    const descriptor = group.descriptor;
+    const baseRows = policyContext.policyEvidence.get(descriptor.cellKey)?.get(descriptor.policyKey);
+    if (!baseRows || baseRows.disposition !== 'READY_FOR_MODEL_SELECTION'
+        || descriptor.cellKey !== descriptor.populationId + '::' + descriptor.matchMode
+        || descriptor.providerIdentitySha256 !== digest(lockContext.providerIdentity)
+        || !same(descriptor.providerIdentity, lockContext.providerIdentity)
+        || !same(descriptor.policyIdentity, baseRows.policyIdentity)
+        || !Array.isArray(group.candidates) || group.candidates.length !== 3
+        || !Array.isArray(descriptor.candidates) || descriptor.candidates.length !== group.candidates.length) {
+      fail('R557.4 candidate group is not bound to a READY training policy and provider',
+        'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_GROUP_INVALID');
+    }
+    const candidateDescriptors = [];
+    const seenLambdas = new Set();
+    for (const candidate of group.candidates) {
+      const model = candidate.model;
+      const candidateDescriptor = candidate.descriptor;
+      if (!isR557V4Record(model) || !isR557V4Record(candidateDescriptor)) {
+        fail('R557.4 candidate model/descriptor is missing',
+          'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_INVALID');
+      }
+      Learning.validateWprModel(model);
+      const candidateCore = { ...candidateDescriptor };
+      delete candidateCore.candidateSha256;
+      const lambda = candidateDescriptor.trainerOptions?.lambda;
+      if (candidateDescriptor.candidateSha256 !== digest(candidateCore)
+          || candidateDescriptor.modelSha256 !== model.modelSha256
+          || candidateDescriptor.policyKey !== descriptor.policyKey
+          || candidateDescriptor.cellKey !== descriptor.cellKey
+          || candidateDescriptor.trainingRowsSha256 !== baseRows.trainingRowsSha256
+          || model.trainingRowsSha256 !== baseRows.trainingRowsSha256
+          || model.policyId !== baseRows.policyIdentity.id
+          || model.policyVersion !== baseRows.policyIdentity.version
+          || model.policyConfigSha256 !== baseRows.policyIdentity.configSha256
+          || model.rolloutFeatureProviderIdentitySha256 !== digest(lockContext.providerIdentity)
+          || !same(model.rolloutFeatureProviderIdentity, lockContext.providerIdentity)
+          || !same(model.featureNames, lockContext.featureNames)
+          || !Number.isFinite(lambda) || seenLambdas.has(lambda)
+          || !same(model.trainerOptions, candidateDescriptor.trainerOptions)) {
+        fail('R557.4 candidate model is not derived from the exact policy training rows and provider',
+          'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_MODEL_MISMATCH');
+      }
+      seenLambdas.add(lambda);
+      candidateDescriptors.push(candidateDescriptor);
+    }
+    if (!same(candidateDescriptors, descriptor.candidates)
+        || candidateDescriptors.map(row => row.trainerOptions.lambda).sort((a, b) => a - b)
+          .join('|') !== '0.003|0.01|0.03') {
+      fail('R557.4 candidate set does not match the frozen three-lambda model shortlist',
+        'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_SET_MISMATCH');
+    }
+    const groupCore = { ...descriptor };
+    delete groupCore.groupSha256;
+    if (descriptor.candidateCount !== candidateDescriptors.length
+        || descriptor.candidateSetSha256 !== digest(candidateDescriptors)
+        || descriptor.groupSha256 !== digest(groupCore)) {
+      fail('R557.4 candidate group digest/count does not reproduce',
+        'R557_PRESELECTION_AUTHORIZATION_CANDIDATE_GROUP_DIGEST_MISMATCH');
+    }
+  }
+  return true;
+}
+
+function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortlist) {
+  const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
+  const lockContext = validateR557V4TrainingLock(lock, trainingInventory);
+  const source = validateR557V4TrainingReceiptIdentity(training, lock);
+  const rootInventory = validateR557V4TrainingRootReceipts(
+    training, lock, trainingInventory, lockContext.lockCells
+  );
+  const policyContext = validateR557V4TrainingPolicyRows(
+    training, lock, rootInventory, lockContext.providerIdentity
+  );
+  validateR557V4PreselectionAgainstTraining(
+    training, lock, preselectionGate, shortlist, lockContext, rootInventory, policyContext
+  );
+  const authorization = Object.freeze({});
+  V4_MODEL_SELECTION_AUTHORIZATIONS.set(authorization, Object.freeze({
+    schema: R557_V4_MODEL_SELECTION_AUTH_SCHEMA,
+    trainingReceiptSha256: training.receiptSha256,
+    trainingLockSha256: lock.lockSha256,
+    trainingLockIdentitySha256: lock.identitySha256,
+    seedManifestSha256: getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4),
+    preselectionGateSha256: preselectionGate.gateSha256,
+    rootClusterManifestSha256: source.rootClusterManifest.sha256
+  }));
+  return authorization;
+}
+
 function getModelSelectionSeedInventory(
   rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4,
-  preselectionGate
+  authorization
 ) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (version !== ROOT_GENERATOR_VERSION_V4) {
     fail('the model-selection-only inventory API is reserved for the R557.4 split protocol',
       'R557_MODEL_SELECTION_SEED_INVENTORY_VERSION_MISMATCH');
   }
-  validateR557V4PreselectionGate(preselectionGate);
+  const proof = authorization && V4_MODEL_SELECTION_AUTHORIZATIONS.get(authorization);
+  if (!proof || proof.schema !== R557_V4_MODEL_SELECTION_AUTH_SCHEMA) {
+    fail('R557.4 model-selection inventory requires a source-issued training/receipt authorization capability',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
   const pinned = SEED_MANIFESTS[version];
   const config = ROOT_GENERATOR_CONFIG_V4;
   const seedManifestSha256 = getSeedManifestSha256(version);
-  if (preselectionGate.rootGeneratorId !== pinned.rootGeneratorId
-      || preselectionGate.rootGeneratorVersion !== pinned.rootGeneratorVersion
-      || preselectionGate.seedManifestSha256 !== seedManifestSha256) {
-    fail('R557.4 preselection gate is bound to a different pinned seed source',
-      'R557_PRESELECTION_GATE_SOURCE_MISMATCH');
+  if (proof.seedManifestSha256 !== seedManifestSha256
+      || proof.trainingLockSha256 == null
+      || proof.trainingLockIdentitySha256 == null
+      || proof.trainingReceiptSha256 == null
+      || proof.rootClusterManifestSha256 == null
+      || !/^[a-f0-9]{64}$/i.test(proof.preselectionGateSha256 || '')) {
+    fail('R557.4 model-selection authorization is not bound to the current pinned source and receipt chain',
+      'R557_MODEL_SELECTION_AUTHORIZATION_INVALID');
   }
   const training = getTrainingSeedInventory(version).seeds;
   const selectionOffset = config.splitAllocation.training;
   const selectionCount = config.splitAllocation.model_selection;
-  // The selection projection is unavailable until the gate above has passed.
-  // It reads only the next 12 rows; calibration and final-test rows remain
-  // outside this API and are never returned to model selection.
+  // Only an opaque issuer capability may release the twelve selection rows.
+  // Calibration and final-test seeds remain outside this projection.
   const selection = validateV4SeedRows(
     pinned.seeds.slice(selectionOffset, selectionOffset + selectionCount),
     'model_selection', 'R557.4 model-selection seed inventory', selectionCount
@@ -475,8 +1233,7 @@ function getModelSelectionSeedInventory(
   const trainingIds = new Set(training.map(row => row.seedId));
   const trainingValues = new Set(training.map(row => row.seed));
   if (selection.some(row => trainingIds.has(row.seedId) || trainingValues.has(row.seed))) {
-    fail('R557.4 model-selection and training seed inventories overlap',
-      'R557_SEED_PARTITION_OVERLAP');
+    fail('R557.4 model-selection and training seed inventories overlap', 'R557_SEED_PARTITION_OVERLAP');
   }
   return issueV4SeedInventory('model_selection', R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA, {
     expectedCount: selectionCount,
@@ -487,7 +1244,10 @@ function getModelSelectionSeedInventory(
       seedProtocol: pinned.seedProtocol,
       splitProtocol: pinned.splitProtocol,
       seedManifestSha256,
-      preselectionGateSha256: preselectionGate.gateSha256
+      preselectionGateSha256: proof.preselectionGateSha256,
+      trainingReceiptSha256: proof.trainingReceiptSha256,
+      trainingLockSha256: proof.trainingLockSha256,
+      trainingLockIdentitySha256: proof.trainingLockIdentitySha256
     }
   }, selection);
 }
@@ -1404,7 +2164,7 @@ module.exports=Object.freeze({
   ROOT_GENERATOR_CONFIG_V4,ROOT_GENERATOR_CONFIG_V4_SHA256,
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
-  getTrainingSeedInventory,getModelSelectionSeedInventory,
+  getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
   getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,

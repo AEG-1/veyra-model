@@ -1640,7 +1640,8 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     ? buildR557V4PreselectionGate(training, lock, shortlist, runtime)
     : null;
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, preselectionGate)
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
+      runtime.RootSource.authorizeR557V4ModelSelection(training, lock, preselectionGate, shortlist))
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
@@ -2091,7 +2092,8 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
     training.source.rootClusterManifest.splitManifest.trainingClusters
   );
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, frozenPlan.preselectionGate)
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
+      runtime.RootSource.authorizeR557V4ModelSelection(training, lock, frozenPlan.preselectionGate, shortlist))
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (selectionSeeds.length !== 12
