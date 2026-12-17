@@ -273,7 +273,8 @@ function createRolloutContextProvider({
   opponentPolicies = [lowTargetPolicy, highTargetPolicy],
   horizonPlies = 32,
   maxTotalBranches = 1024,
-  scaleFixture = false
+  scaleFixture = false,
+  reusePrevalidatedRootActionSet = false
 } = {}) {
   return function rolloutContextProvider({ initialState, scenario, worldIndex }) {
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
@@ -363,7 +364,8 @@ function createRolloutContextProvider({
         maxCells: stateWorldCount * opponentPolicies.length,
         // The largest 16×8 policy/state grid with 10 root candidates reserves
         // 1,280 branches, below the maintained 2,048 branch-page ceiling.
-        maxTotalBranches
+        maxTotalBranches,
+        reusePrevalidatedRootActionSet
       }
     };
   };
@@ -412,6 +414,45 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   baselineLegalActions,
   rolloutContextProvider
 });
+
+assert.ok(result.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
+'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
+
+// Opting in reaches the maintained R824 producer. The same synthetic mechanics,
+// actor-state and response-policy grid must produce byte-equivalent matrix and
+// ranking results; only the lower-level repeated root enumeration mode changes.
+const reusedRootResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: true
+  })
+});
+assert.ok(reusedRootResult.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === true),
+'prepared-root reuse opt-in must reach every mechanics-world R824 producer cell');
+assert.deepEqual(
+  reusedRootResult.worldPolicyEvaluations.map(world => world.matrix),
+  result.worldPolicyEvaluations.map(world => world.matrix),
+  'prepared-root reuse must preserve complete per-world candidate rows, outcomes and continuation receipts'
+);
+assert.deepEqual(
+  reusedRootResult.ranking,
+  result.ranking,
+  'prepared-root reuse must preserve the integrated conditional candidate ranking'
+);
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: 'true'
+  })
+}), error => error instanceof TypeError
+  && error.message === 'rolloutOptions.reusePrevalidatedRootActionSet must be Boolean',
+'prepared-root reuse must reject non-Boolean caller configuration before simulation');
 
 assert.equal(result.schema, MechanicsR824.RESULT_SCHEMA);
 assert.equal(result.probabilitiesAssigned, false);
