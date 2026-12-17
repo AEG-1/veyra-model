@@ -301,13 +301,6 @@ try {
 } finally {
   effectsModule.makeCombatant = originalMakeCombatant;
 }
-assert.equal(sourceRootGeneratorCalls.count, 0,
-  'PR validation must make zero generateSourceRoot calls');
-assert.equal(populationRootGeneratorCalls.count, 0,
-  'PR validation must make zero generatePopulationRoot calls');
-assert.equal(indirectRootGeneratorCalls, 0,
-  'untrusted inventory and receipt probes must make zero indirect root-generation calls');
-
 // PR validation consumes fixed, non-authoritative receipt fixtures. The
 // pinned inventory provides only the 20 training seed identities; this test
 // does not invoke either production root generator or construct a production
@@ -1527,23 +1520,29 @@ try {
   ), error => error.code === 'R557_PRESELECTION_AUTHORIZATION_TRAINING_PROVIDER_IDENTITY_MISMATCH',
   'the top-level training receipt cannot declare a legal-action provider outside its lock');
   const trainingOnlyRootSeedIds = new Set(trainingSeedInventoryForRootTest.seeds.map(row => row.seedId));
-  let protectedRootGenerationCalls = 0;
-  // Copy the frozen module API before replacing its two generator methods.
-  // Proxy overrides of the original non-configurable exports would violate
-  // JavaScript's Proxy invariants before the allowlist can be exercised.
+  const fixedFixtureReads = { sourceRoots: 0, populationScenarios: 0 };
+  // The selection validator consumes fixture lookups with the same return
+  // shape as RootSource, but these functions only retrieve fixed records. They
+  // never call or proxy through either production root generator.
   const trainingOnlyRootSource = {
-    ...rootSourceModule,
-    generateSourceRoot(seedId, options) {
+    ...rootSource,
+    generateSourceRoot(seedId) {
       assert.ok(trainingOnlyRootSeedIds.has(seedId),
-        'preselection fixture may regenerate only the pinned 20 training source roots');
-      protectedRootGenerationCalls += 1;
-      return rootSourceModule.generateSourceRoot(seedId, options);
+        'selection fixture lookup is restricted to the 20 pinned training seed identities');
+      const sourceRoot = sourceRootsBySeedId.get(seedId);
+      if (!sourceRoot) throw new Error('fixed source-root fixture missing for ' + seedId);
+      fixedFixtureReads.sourceRoots += 1;
+      return sourceRoot;
     },
     generatePopulationRoot(options) {
       assert.ok(trainingOnlyRootSeedIds.has(options.seedId),
-        'preselection fixture may regenerate only training population-root projections');
-      protectedRootGenerationCalls += 1;
-      return rootSourceModule.generatePopulationRoot(options);
+        'selection fixture lookup is restricted to training seed identities');
+      const contract = options.populationContract.contract;
+      const cellKey = contract.populationId + '::' + contract.matchMode;
+      const scenario = populationScenariosByCellAndSeedId.get(cellKey + '::' + options.seedId);
+      if (!scenario) throw new Error('fixed population fixture missing for ' + cellKey + '::' + options.seedId);
+      fixedFixtureReads.populationScenarios += 1;
+      return scenario;
     }
   };
   const trainingOnlyRuntime = { ...runtime, RootSource: trainingOnlyRootSource };
@@ -1589,11 +1588,11 @@ try {
     assert.deepEqual(model.featureNames, featureNames);
     assert.deepEqual(model.trainerOptions, descriptor.trainerOptions);
   }
-  const readinessValidation = rootSourceModule.validateR557V4PreselectionForTest(
-    readinessTraining, lock, readinessGate, readinessShortlist
+  const readinessValidation = rootSource.validateR557V4PreselectionForTest(
+    readinessTraining, lock, readinessGate, readinessShortlist, rootFixtureResolver
   );
-  assert.ok(protectedRootGenerationCalls > 0,
-    'the readiness contract regenerates only exact training roots while validating the shortlist');
+  assert.ok(fixedFixtureReads.sourceRoots > 0 && fixedFixtureReads.populationScenarios > 0,
+    'shortlist/readiness validation consumes the fixed non-authoritative fixture lookup tables');
   assert.equal(readinessValidation.policyContext.readyPolicyCount, 1);
   assert.equal(readinessValidation.policyContext.notRunPolicyCount, 11);
   assert.equal(readinessValidation.policyContext.notQualifiedPolicyCount, 0);
@@ -1695,5 +1694,12 @@ try {
   }), error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
   'the maintained WPR learner rejects one initial-state identity assigned to a different training cluster');
 }
+
+assert.equal(sourceRootGeneratorCalls.count, 0,
+  'the entire PR contract must make zero production generateSourceRoot calls');
+assert.equal(populationRootGeneratorCalls.count, 0,
+  'the entire PR contract must make zero production generatePopulationRoot calls');
+assert.equal(indirectRootGeneratorCalls, 0,
+  'the entire PR contract must make zero indirect production root-generation calls');
 
 process.stdout.write('R557 v4 read-only model-selection/OIDC contracts passed\\n');
