@@ -1694,6 +1694,75 @@ assert.deepEqual(activeSealState.find(unit => unit.id === 'warrior-2').effects, 
 assert.deepEqual(roster[1].effects, [],
   'provider hypotheses must not mutate the source Engine ledger');
 
+// A candidate can be forecast after the applier is defeated only when the
+// same-response roster preserves a fully typed false/zero life tuple. The
+// worlds distinguish inactive (not applied or cleared on death) from a
+// modifier that persists; neither world asserts the source death rule.
+for (const [aliveState, label] of [
+  ['boolean_false', 'boolean false'],
+  ['number_zero', 'numeric zero']
+]) {
+  const deadApplierRoster = structuredClone(input.currentRoster);
+  const deadApplier = deadApplierRoster.find(unit => unit.id === 'rogue-1');
+  deadApplier.alive = false;
+  deadApplier.hp = 0;
+  deadApplier.sourceFieldStates = { alive: aliveState, hp: 'number_zero' };
+  const deadApplierSensitivity = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: deadApplierRoster,
+    eventEvidence: judgmentSealSingleEvidence
+  });
+  assert.equal(deadApplierSensitivity.coverage.hypothesisGroupCount, 1,
+    'a source-confirmed defeated applier permits a bounded death-cleanup sensitivity (' + label + ')');
+  assert.equal(deadApplierSensitivity.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(deadApplierSensitivity.scenarios.map(scenario => ({
+    option: scenario.hypothesisTrace[0].optionId,
+    evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+    effects: scenario.initialState.find(unit => unit.id === 'warrior-2').effects
+  })), [
+    {
+      option: 'no-active-modifier-after-applier-death',
+      evidenceClass: 'simulator_assumption',
+      effects: []
+    },
+    {
+      option: 'active-modifier-persists-after-applier-death',
+      evidenceClass: 'simulator_assumption',
+      effects: [{
+        key: 'damage_taken', multiplier: 1.32, turns: 1,
+        source: 'Judgment Seal', applierId: 'rogue-1'
+      }]
+    }
+  ]);
+  assert.deepEqual(deadApplierSensitivity.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
+  ]), [[
+    'Judgment Seal', 'rogue-1', 'warrior-2',
+    'application_and_applier_death_cleanup_unresolved', [44]
+  ]]);
+  assert.equal(deadApplierSensitivity.coverage.mechanicCoverageComplete, false);
+  assert.equal(deadApplierSensitivity.hiddenStateSet.probabilitiesAssigned, false);
+  assert.equal(deadApplierRoster.find(unit => unit.id === 'warrior-2').effects.length, 0,
+    'dead-applier scenario generation must not mutate the observed source roster');
+}
+
+for (const invalidLife of [
+  { alive: false, hp: 0 },
+  { alive: false, hp: 5, sourceFieldStates: { alive: 'boolean_false', hp: 'number_positive' } },
+  { alive: true, hp: 0, sourceFieldStates: { alive: 'boolean_true', hp: 'number_zero' } }
+]) {
+  const unknownApplierRoster = structuredClone(input.currentRoster);
+  Object.assign(unknownApplierRoster.find(unit => unit.id === 'rogue-1'), invalidLife);
+  const blockedDeadApplier = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: unknownApplierRoster,
+    eventEvidence: judgmentSealSingleEvidence
+  });
+  assert.equal(blockedDeadApplier.coverage.hypothesisGroupCount, 0,
+    'missing or contradictory applier life provenance must not create a death sensitivity');
+  assert.equal(blockedDeadApplier.coverage.generatedScenarioCount, 1);
+}
+
 const judgmentSealLaterApplierAction = {
   ...judgmentSealSingleEvidence,
   cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },

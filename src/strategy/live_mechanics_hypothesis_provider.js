@@ -53,6 +53,13 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function hasVerifiedDeadLifeState(unit) {
+  const alive = inspectProjectedOwnField(unit, 'alive');
+  const hp = inspectProjectedOwnField(unit, 'hp');
+  return alive.valid && alive.present && alive.value === false
+    && hp.valid && hp.present && hp.value === 0;
+}
+
 function inspectJudgmentSealEffectProjection(unit) {
   try {
     const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
@@ -1129,9 +1136,23 @@ const seenAegisLogIds = new Set();
         || actor.side === recipient.side) return null;
 
     judgmentSealAttackCandidateCount += 1;
+    const applierAlive = actor.alive === true
+      && Number.isFinite(actor.hp) && actor.hp > 0;
+    const applierDead = hasVerifiedDeadLifeState(actor);
+    const applierLifeState = applierAlive ? 'alive'
+      : applierDead ? 'dead' : 'unresolved';
+    const sealDisposition = applierLifeState === 'dead'
+      ? 'application_and_applier_death_cleanup_unresolved'
+      : applierLifeState === 'alive'
+        ? 'application_and_source_owned_clock_unresolved'
+        : 'application_and_applier_life_state_unresolved';
+    const sealRationale = applierLifeState === 'dead'
+      ? 'The candidate attack row does not prove the Judgment Seal modifier landed. The same-response roster does establish that its applier is defeated (own-data alive=false and numeric hp=0), but there is no source-backed rule showing whether an already-applied source-owned modifier is removed on applier death or persists. Compare an inactive recipient against a persisted Engine-shaped modifier as unweighted simulator alternatives.'
+      : applierLifeState === 'alive'
+        ? 'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The client effects projection may be missing, and the source-owned clock remains unresolved; a bounded sensitivity never upgrades either assumption to observed state.'
+        : 'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The applier life tuple is missing, malformed or contradictory, so no applier-death sensitivity may be emitted.';
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
-      'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The client effects projection may be missing, and expiry when the applier is defeated before acting remains unresolved; a bounded sensitivity never upgrades either assumption to observed state.',
-      actorId, 'application_and_source_owned_clock_unresolved');
+      sealRationale, actorId, sealDisposition);
 
     const effectsState = inspectJudgmentSealEffectProjection(recipient);
     const sensitivityKey = JSON.stringify([recipientId, actorId]);
@@ -1140,10 +1161,13 @@ const seenAegisLogIds = new Set();
       sensitivity = {
         recipientId,
         applierId: actorId,
+        applierLifeState,
         events: [],
         patchEligible: true
       };
       judgmentSealSensitivityByRecipient.set(sensitivityKey, sensitivity);
+    } else if (sensitivity.applierLifeState !== applierLifeState) {
+      sensitivity.applierLifeState = 'unresolved';
     }
     sensitivity.events.push({
       logId: row.logId,
@@ -1152,7 +1176,7 @@ const seenAegisLogIds = new Set();
     });
     sensitivity.patchEligible = sensitivity.patchEligible
       && effectsState.valid && effectsState.sourceMissing
-      && actor.alive === true && Number.isFinite(actor.hp) && actor.hp > 0
+      && applierLifeState !== 'unresolved'
       && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
   // Exactly one same-response Judgment Seal attack row can support an
@@ -1184,14 +1208,20 @@ const seenAegisLogIds = new Set();
         || !sensitivity.events[0].isFinalResponseEvent) continue;
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
+    const applierDead = sensitivity.applierLifeState === 'dead';
     judgmentSealHypothesisGroups.push({
       id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
-      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation identifies this recipient as potentially carrying a prior Judgment Seal effect. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
+      rationale: applierDead
+        ? 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair, and the same-response roster explicitly confirms that the applier is defeated. Neither application success nor the death-cleanup rule is known. Compare an inactive recipient against a persisted Engine-shaped 1.32 modifier; both are unweighted simulator assumptions, not claims of observed application or expiry.'
+        : 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation identifies this recipient as potentially carrying a prior Judgment Seal effect. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
       evidenceRefs,
       options: [
         {
-          id: 'no-active-modifier-at-current-cursor',
-          assumption: 'Simulator alternative: the candidate Judgment Seal did not land or is no longer active at the current decision cursor.',
+          id: applierDead ? 'no-active-modifier-after-applier-death'
+            : 'no-active-modifier-at-current-cursor',
+          assumption: applierDead
+            ? 'Simulator alternative: the candidate Judgment Seal did not land, or an applied modifier was removed when its applier died; no active damage-taken modifier remains at this decision cursor.'
+            : 'Simulator alternative: the candidate Judgment Seal did not land or is no longer active at the current decision cursor.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
@@ -1203,8 +1233,11 @@ const seenAegisLogIds = new Set();
           }]
         },
         {
-          id: 'active-applier-owned-one-action-clock',
-          assumption: 'Simulator alternative: Judgment Seal landed on the recipient and remains active with its Engine-shaped 1.32 damage-taken modifier until the applier next acts. This assumes no intervening applier action; expiry on applier death remains unresolved.',
+          id: applierDead ? 'active-modifier-persists-after-applier-death'
+            : 'active-applier-owned-one-action-clock',
+          assumption: applierDead
+            ? 'Simulator alternative: Judgment Seal landed and its Engine-shaped 1.32 damage-taken modifier persists after the applier is defeated. The source does not establish death cleanup or an alternate expiry clock.'
+            : 'Simulator alternative: Judgment Seal landed on the recipient and remains active with its Engine-shaped 1.32 damage-taken modifier until the applier next acts. This assumes no intervening applier action; expiry on applier death remains unresolved.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,

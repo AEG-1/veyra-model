@@ -362,6 +362,31 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function hasSourceBoundDeadLifeState(unit) {
+  const readOwnData = (record, field) => {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record, field);
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? { valid: true, value: descriptor.value }
+        : { valid: false };
+    } catch (_) {
+      return { valid: false };
+    }
+  };
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return false;
+  const alive = readOwnData(unit, 'alive');
+  const hp = readOwnData(unit, 'hp');
+  const states = readOwnData(unit, 'sourceFieldStates');
+  if (!alive.valid || alive.value !== false || !hp.valid || hp.value !== 0
+      || !states.valid || !states.value
+      || typeof states.value !== 'object' || Array.isArray(states.value)) return false;
+  const aliveState = readOwnData(states.value, 'alive');
+  const hpState = readOwnData(states.value, 'hp');
+  return aliveState.valid
+    && (aliveState.value === 'boolean_false' || aliveState.value === 'number_zero')
+    && hpState.valid && hpState.value === 'number_zero';
+}
+
 function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
@@ -466,14 +491,16 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     normalized[key] = descriptor.value;
   }
   const applier = roster.find(unit => String(unit.id) === String(normalized.applierId));
+  const applierAlive = applier?.alive === true
+    && Number.isFinite(applier.hp) && applier.hp > 0;
+  const applierDead = hasSourceBoundDeadLifeState(applier);
   if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
       || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
       || typeof normalized.applierId !== 'string' || !normalized.applierId.trim()
       || !applier || String(applier.id) === String(recipient.id)
-      || applier.side === recipient.side || applier.alive !== true
-      || !Number.isFinite(applier.hp) || applier.hp <= 0
+      || applier.side === recipient.side || (!applierAlive && !applierDead)
       || recipient.alive !== true || !Number.isFinite(recipient.hp) || recipient.hp <= 0) {
-    throw new TypeError('Judgment Seal effect must bind a live opposing applier and the maintained 1.32 one-action damage_taken record');
+    throw new TypeError('Judgment Seal effect must bind an opposing applier with a source-valid life state and the maintained 1.32 one-action damage_taken record');
   }
 }
 
