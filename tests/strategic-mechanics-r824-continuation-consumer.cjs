@@ -1367,10 +1367,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
         scenarioStartedAtMs: 110,
         randomSeed: 82490 + stateIndex,
         initialActorId: actorId,
-        initiativeOrder: clericScenario.initiativeOrder.slice(),
+        initiativeOrder: baseScenario.initiativeOrder.slice(),
         initialStateCluster: 'r824-intrinsic-guard-cluster',
         syntheticOnly: true,
-        initialState: structuredClone(clericScenario.initialState)
+        initialState: structuredClone(baseScenario.initialState)
       }
     })),
     opponentPolicies: [
@@ -1383,9 +1383,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
         createPolicy() { policyFactoryCalls += 1; return highTargetPolicy.createPolicy(); }
       }
     ],
-    legalActionsProvider() {
+    legalActionsProvider(roster, currentActorId) {
       legalActionProviderCalls += 1;
-      return createClericHealProvider(false)({ state: clericScenario.initialState });
+      return standardProvider(roster, currentActorId);
     },
     legalActionProviderIdentity: {
       id: 'r824-intrinsic-guard-provider', version: '1', configSha256: DIGEST('e')
