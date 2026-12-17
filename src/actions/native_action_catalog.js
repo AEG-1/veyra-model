@@ -2864,7 +2864,7 @@ function createNativeLegalActionProvider({
       : (resolvedActionResolverTables.has(actionResolversOverride)
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
-    if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+    if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('roster must be an array');
     // Check the token ledger first: this pre-clone gate is the earliest
     // consumer of actor tokens, and must reject accessor/inherited state before
     // any other descriptor inspection can trigger caller-owned Proxy traps.
