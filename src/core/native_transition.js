@@ -2396,7 +2396,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           const applierField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot.value, 'applierId');
           if (!applierField || !nativeSnapshotHasOwn(applierField, 'value')
               || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
-          snapshots.push(snapshotNativeActionValue(slot.value, 'timedEffectSnapshot'));
+          snapshots.push(snapshotNativeActionValue(
+            slot.value, 'timedEffectSnapshot', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
+          ));
         }
         if (snapshots.length) {
           preActionTimedEffectUnitIds[preActionTimedEffectUnitIds.length] = String(idField.value);
@@ -2443,11 +2445,19 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         if (!lengthField || !nativeSnapshotHasOwn(lengthField, 'value')
             || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthField.value) || lengthField.value < 0) continue;
         const outputRows = [];
+        const outputRowSnapshots = [];
         for (let index = 0; index < lengthField.value; index += 1) {
           const slot = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, String(index));
           if (slot && nativeSnapshotHasOwn(slot, 'value')
               && slot.value && typeof slot.value === 'object' && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(slot.value)) {
             outputRows.push(slot.value);
+            // Resolver outputs may preserve detached null-prototype records or
+            // return a structured clone with ordinary prototypes. Normalize
+            // only the comparison copy; retain original row identity for the
+            // eligible-effect WeakSet below.
+            outputRowSnapshots.push(snapshotNativeActionValue(
+              slot.value, 'timedEffectOutput', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
+            ));
           }
         }
         const groups = [];
@@ -2464,7 +2474,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           const group = groups[groupIndex];
           const matches = [];
           for (let outputIndex = 0; outputIndex < outputRows.length; outputIndex += 1) {
-            if (isDeepStrictEqual(outputRows[outputIndex], group.snapshot)) {
+            if (isDeepStrictEqual(outputRowSnapshots[outputIndex], group.snapshot)) {
               matches[matches.length] = outputRows[outputIndex];
             }
           }
