@@ -1641,6 +1641,56 @@ function assertGameClientActionLifecycleActive(shouldContinue) {
   }
 }
 
+function hasExplicitNativeEmptyWorldDispositions({
+  candidateRow, actorId, selectedAction, worldCount
+} = {}) {
+  const worlds = candidateRow?.availabilityByWorld;
+  const absentIndexes = candidateRow?.availability?.absentWorldIndexes;
+  const decisionBinding = selectedAction?.legalityEvidence?.runtimeDecisionBinding;
+  const skillName = selectedAction
+    ? (typeof selectedAction.skill === 'string'
+      ? selectedAction.skill : selectedAction.skill?.name)
+    : null;
+  if (!candidateRow || !Array.isArray(worlds) || worlds.length !== worldCount
+      || !Array.isArray(absentIndexes) || absentIndexes.length === 0
+      || typeof actorId !== 'string' || !actorId
+      || typeof skillName !== 'string' || !skillName
+      || !decisionBinding
+      || typeof decisionBinding.providerId !== 'string'
+      || !decisionBinding.providerId
+      || typeof decisionBinding.providerConfigSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(decisionBinding.providerConfigSha256)) {
+    return false;
+  }
+  const seen = new Set();
+  for (let index = 0; index < absentIndexes.length; index += 1) {
+    const worldIndex = absentIndexes[index];
+    if (!Number.isSafeInteger(worldIndex) || worldIndex < 0
+        || worldIndex >= worldCount || seen.has(worldIndex)) return false;
+    seen.add(worldIndex);
+    const world = worlds[worldIndex];
+    const emptySet = world?.nativeEmptySetDisposition;
+    if (world?.worldIndex !== worldIndex
+        || world.status !== 'not_available'
+        || !Array.isArray(world.unresolvedInputs) || world.unresolvedInputs.length !== 0
+        || world.candidateDisposition?.status !== 'not_available'
+        || world.candidateDisposition?.providerDispositionStatus
+          !== 'current_viewer_provider_excluded_or_unavailable'
+        || emptySet?.status !== 'explicit_complete_native_empty_set'
+        || emptySet.actorId !== actorId
+        || emptySet.providerId !== decisionBinding.providerId
+        || emptySet.providerConfigSha256 !== decisionBinding.providerConfigSha256
+        || !Array.isArray(emptySet.excludedSkillNames)
+        || !emptySet.excludedSkillNames.includes(skillName)
+        || !Number.isSafeInteger(emptySet.runtimeSkillCount)
+        || emptySet.excludedSkillNames.length !== emptySet.runtimeSkillCount
+        || emptySet.unresolvedSkillCount !== 0) {
+      return false;
+    }
+  }
+  return seen.size === absentIndexes.length;
+}
+
 async function runGameClientEngineTurn({
   payload,
   pageUserId,
@@ -2208,27 +2258,9 @@ async function runGameClientEngineTurn({
             ? (typeof worldAction.skill === 'string' ? worldAction.skill : worldAction.skill?.name)
             : null;
           const actionDecisionBinding = worldAction?.legalityEvidence?.runtimeDecisionBinding;
-          const absentWorldDispositionsValid = Boolean(candidateRow
-            && Array.isArray(candidateRow.availabilityByWorld)
-            && candidateRow.availabilityByWorld.length === rankedAnalysis.worldCount
-            && candidateRow.availability.absentWorldIndexes.every(index => {
-              const world = candidateRow.availabilityByWorld[index];
-              const emptySet = world?.nativeEmptySetDisposition;
-              return world?.worldIndex === index
-                && world.status === 'not_available'
-                && Array.isArray(world.unresolvedInputs) && world.unresolvedInputs.length === 0
-                && world.candidateDisposition?.status === 'not_available'
-                && world.candidateDisposition?.providerDispositionStatus
-                  === 'current_viewer_provider_excluded_or_unavailable'
-                && emptySet?.status === 'explicit_complete_native_empty_set'
-                && emptySet.actorId === String(actorId)
-                && emptySet.providerId === actionDecisionBinding?.providerId
-                && emptySet.providerConfigSha256 === actionDecisionBinding?.providerConfigSha256
-                && Array.isArray(emptySet.excludedSkillNames)
-                && emptySet.excludedSkillNames.includes(String(actionSkillName))
-                && emptySet.excludedSkillNames.length === emptySet.runtimeSkillCount
-                && emptySet.unresolvedSkillCount === 0;
-            }));
+          const absentWorldDispositionsValid = hasExplicitNativeEmptyWorldDispositions({
+            candidateRow, actorId, selectedAction: worldAction, worldCount: rankedAnalysis.worldCount
+          });
           const conditionalCandidateValid = isConditionalWorldSubsetRecommendation
             && absentWorldDispositionsValid
             && candidateRow?.status === 'conditionally_available_or_unscored'
@@ -2772,6 +2804,7 @@ module.exports = {
   createGameClientActionTransport,
   actionFingerprint,
   assertCompleteNativeDecisionSet,
+  hasExplicitNativeEmptyWorldDispositions,
   runGameClientEngineTurn,
   createGameClientAutoPlayer
 };
