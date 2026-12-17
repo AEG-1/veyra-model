@@ -12,27 +12,35 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
-const trainingRunner = require('../scripts/run_stage_d_training.js');
-const selectionRunner = require('../scripts/run_stage_d_model_selection.js');
-const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const rootSourceModule = require('../training/pipeline/engine_simulator_root_source.js');
+const rootSourceModulePath = require.resolve('../training/pipeline/engine_simulator_root_source.js');
+const rootSourceModule = require(rootSourceModulePath);
 const sourceRootGeneratorCalls = { count: 0 };
 const populationRootGeneratorCalls = { count: 0 };
 const rootSource = new Proxy(rootSourceModule, {
   get(target, property, receiver) {
-    if (property === 'generateSourceRoot') return (...args) => {
+    if (property === 'generateSourceRoot') return () => {
       sourceRootGeneratorCalls.count += 1;
-      return Reflect.apply(Reflect.get(target, property, receiver), target, args);
+      throw new Error('R557.4 source-root generation is forbidden in PR validation');
     };
-    if (property === 'generatePopulationRoot') return (...args) => {
+    if (property === 'generatePopulationRoot') return () => {
       populationRootGeneratorCalls.count += 1;
-      return Reflect.apply(Reflect.get(target, property, receiver), target, args);
+      throw new Error('R557.4 population-root generation is forbidden in PR validation');
     };
     return Reflect.get(target, property, receiver);
   }
 });
+// SelectionRunner.loadModules() resolves RootSource with require(). Replace
+// only this test process's cached export so every normal module-loader path
+// sees the guarded API; the frozen production module itself remains unchanged.
+require.cache[rootSourceModulePath].exports = rootSource;
+
+const trainingRunner = require('../scripts/run_stage_d_training.js');
+const selectionRunner = require('../scripts/run_stage_d_model_selection.js');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const lock = trainingRunner.createTrainingRunLock(api);
 const runtime = selectionRunner.loadModules();
+assert.strictEqual(runtime.RootSource, rootSource,
+  'the selection runner must receive the guarded RootSource module in PR validation');
 const trainingSeedInventory = rootSource.getTrainingSeedInventory('r557.4');
 assert.equal(trainingSeedInventory.schema,
   'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1');
