@@ -752,6 +752,39 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   }
 }
 
+// An inherited vacancy marker is not accepted merely because a Proxy
+// [[HasProperty]] trap hides it from the direct 'in' operator path.
+{
+  const target = makeTarget('bleed-inherited-vacancy-has-trap', {
+    bleedStacks: 0, bleedTurns: 0
+  });
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(target, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    has(inner, field) {
+      if (field === 'slotVacant') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, field);
+    }
+  });
+  let failure;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (error) { failure = error; }
+  assert.equal(failure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'inherited_property',
+    'an inherited slotVacant marker must reject Bleed even when Proxy [[HasProperty]] lies');
+  assert.equal(hasCalls, 0,
+    'Bleed vacancy validation must traverse own descriptors instead of dispatching Proxy [[HasProperty]]');
+  assert.equal(target.bleedStacks, 0);
+  assert.equal(target.bleedTurns, 0);
+}
+
 // Bleed validation failures are raised after own-descriptor Proxy traps.
 // Capture the native TypeError constructor so page-global replacement cannot
 // alter the helper's stable error contract or execute attacker code.
