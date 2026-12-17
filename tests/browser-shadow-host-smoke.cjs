@@ -2610,6 +2610,24 @@ async function main() {
         });
       }
     });
+    // Drive the decorated transport directly so this contract isolates the
+    // host's terminal-result publication from the poller's normal post-read
+    // lifecycle (which correctly aborts its decision path after session Stop).
+    Object.defineProperty(terminalEngineApi, 'createGameClientAutoPlayer', {
+      value(options) {
+        return {
+          start() {
+            options.transport.readBattleState(7001, 12).catch(error => {
+              terminalErrors.push({ error, phase: 'terminal_transport_read' });
+            });
+            return true;
+          },
+          stop() { return true; },
+          tickNow() { return false; },
+          getStatus() { return { running: true, inFlight: false }; }
+        };
+      }
+    });
     const terminalMatchmakingApi = {
       createUnattendedMatchmakingController() {
         return {
