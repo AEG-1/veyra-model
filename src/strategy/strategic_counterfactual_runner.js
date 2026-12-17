@@ -1515,7 +1515,26 @@ function validateActionSet(roster, actorId, provided, {
   if (typeof allowExplicitNativeEmptySet !== 'boolean') {
     throw new TypeError('allowExplicitNativeEmptySet must be Boolean');
   }
-  const nativeEmptyMetadata = provided?.coverage?.nativeDecisionMetadata ?? null;
+  // Do not even inspect this optional Native sidecar on ordinary Runner
+  // calls. The R824 caller opts in only after its own-data snapshot boundary;
+  // read the two own data descriptors directly so accessors are not invoked.
+  let nativeEmptyMetadata = null;
+  if (allowExplicitNativeEmptySet === true
+      && provided && typeof provided === 'object' && !Array.isArray(provided)) {
+    const coverageDescriptor = Object.getOwnPropertyDescriptor(provided, 'coverage');
+    if (coverageDescriptor
+        && Object.prototype.hasOwnProperty.call(coverageDescriptor, 'value')
+        && coverageDescriptor.value && typeof coverageDescriptor.value === 'object'
+        && !Array.isArray(coverageDescriptor.value)) {
+      const nativeMetadataDescriptor = Object.getOwnPropertyDescriptor(
+        coverageDescriptor.value, 'nativeDecisionMetadata'
+      );
+      if (nativeMetadataDescriptor
+          && Object.prototype.hasOwnProperty.call(nativeMetadataDescriptor, 'value')) {
+        nativeEmptyMetadata = nativeMetadataDescriptor.value;
+      }
+    }
+  }
   const nativeEmptyMetadataShapeValid = allowExplicitNativeEmptySet === true
     && nativeEmptyMetadata != null
     && typeof nativeEmptyMetadata === 'object'
