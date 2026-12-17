@@ -9,6 +9,14 @@ const RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_reso
 const RESOURCE_ALIAS_KEYS = Symbol('resourceAliasKeys');
 const INQUISITOR_OWNER_TURN_ZEAL_GAIN = 25;
 
+function resourceAliasSummary(entries, values) {
+  const summary = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    summary[entries[index].key] = values[index];
+  }
+  return summary;
+}
+
 function resourceOwnerTurnError(message, code, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -174,7 +182,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (values.some(value => value !== values[0])) {
     const error = new RangeError('Combatant resource aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
-    error.resourceFields = Object.fromEntries(present.map((entry, i) => [entry.key, values[i]]));
+    error.resourceFields = resourceAliasSummary(present, values);
     throw error;
   }
   const value = values.length ? values[0] : 0;
@@ -186,7 +194,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (maxValues.some(value => value !== maxValues[0])) {
     const error = new RangeError('Combatant resource maximum aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
-    error.resourceMaxFields = Object.fromEntries(maxPresent.map((entry, i) => [entry.key, maxValues[i]]));
+    error.resourceMaxFields = resourceAliasSummary(maxPresent, maxValues);
     throw error;
   }
   const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;

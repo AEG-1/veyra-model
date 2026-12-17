@@ -111,6 +111,8 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let aegisGrantResult = null;
   let failure = null;
   let unknownResourceError = null;
+  let resourceAliasConflictError = null;
+  let resourceMaxAliasConflictError = null;
   try {
     Array.prototype[Symbol.iterator] = function () {
       throw new Error('page Array iterator remained poisoned during Engine attack resolution');
@@ -124,6 +126,18 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
       advancedResource.readAdvancedResource({ resource: null });
     } catch (error) {
       unknownResourceError = error;
+    }
+    try {
+      advancedResource.readAdvancedResource({ resource: 10, advanced_resource: 11 });
+    } catch (error) {
+      resourceAliasConflictError = error;
+    }
+    try {
+      advancedResource.readAdvancedResource({
+        resource: 10, resourceMax: 100, advanced_resource_max: 99
+      });
+    } catch (error) {
+      resourceMaxAliasConflictError = error;
     }
 
     // Non-Array array-like rosters may inherit Array.prototype from the page
@@ -209,6 +223,15 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'an explicitly unknown resource alias retains its typed error under a poisoned Array iterator');
   assert.equal(unknownResourceError?.unknownFields?.length, 1);
   assert.equal(unknownResourceError?.unknownFields?.[0], 'resource');
+  assert.equal(resourceAliasConflictError?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'current-resource alias disagreement keeps its typed error under a poisoned Array iterator');
+  assert.deepEqual(resourceAliasConflictError?.resourceFields,
+    { resource: 10, advanced_resource: 11 });
+  assert.equal(resourceMaxAliasConflictError?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'resource-maximum alias disagreement keeps its typed error under a poisoned Array iterator');
+  assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
+    { resourceMax: 100, advanced_resource_max: 99 });
+
   assert.ok(result && result.damage?.target?.dealt > 0,
     'Engine attack resolution commits the ordinary primary damage event');
   assert.ok(shieldedResult && shieldedResult.damage?.target?.blocked > 0,
