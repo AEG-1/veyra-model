@@ -139,12 +139,14 @@ export function createUnattendedMatchmakingController({
   const MIN_REQUEST_TIMEOUT_MS = 1000;
   const MAX_REQUEST_TIMEOUT_MS = 60000;
   function ownData(record, key) {
-    if (!record || typeof record !== 'object' || MATCHMAKING_ARRAY_IS_ARRAY(record)) return undefined;
+    if (!record || typeof record !== 'object') return undefined;
     try {
+      if (MATCHMAKING_ARRAY_IS_ARRAY(record)) return undefined;
       const descriptor = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
       return descriptor && matchmakingHasOwn(descriptor, 'value')
         ? descriptor.value : undefined;
     } catch (_) {
+      // Revoked Proxies and hostile page reflection fail closed at admission.
       return undefined;
     }
   }
@@ -188,19 +190,17 @@ export function createUnattendedMatchmakingController({
   const activeInvocationTimeouts = MATCHMAKING_OBJECT_CREATE(null);
   let activeInvocationTimeoutCount = 0;
   let pending = null;
+  // Validated ASCII request IDs are dictionary keys on a null-prototype
+  // object. This keeps permanent request-identity de-duplication O(1) across
+  // long unattended sessions without ambient Map/Set methods or iteration.
   const usedRequestIds = MATCHMAKING_OBJECT_CREATE(null);
-  let usedRequestIdCount = 0;
 
   function hasUsedRequestId(value) {
-    for (let index = 0; index < usedRequestIdCount; index += 1) {
-      if (usedRequestIds[index] === value) return true;
-    }
-    return false;
+    return matchmakingHasOwn(usedRequestIds, value) && usedRequestIds[value] === true;
   }
 
   function rememberRequestId(value) {
-    usedRequestIds[usedRequestIdCount] = value;
-    usedRequestIdCount += 1;
+    usedRequestIds[value] = true;
   }
 
   function addActiveInvocationTimeout(record) {
