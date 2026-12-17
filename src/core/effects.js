@@ -6996,7 +6996,7 @@ function advanceApplierAction(units, applierId, {
   if (EFFECTS_ARRAY_IS_ARRAY(units)) {
     unitList = [];
     for (let index = 0; index < units.length; index += 1) {
-      unitList[index] = units[index];
+      effectsWriteArrayIndex(unitList, index, units[index]);
     }
   } else {
     unitList = EFFECTS_ARRAY_FROM(units || []);
@@ -7079,7 +7079,7 @@ function advanceApplierAction(units, applierId, {
       const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
       const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
       if (!advances) {
-        nextEffects.push(effect);
+        effectsAppendArrayValue(nextEffects, effect);
         continue;
       }
       if (turnsField.descriptor.writable !== true) {
@@ -7087,21 +7087,21 @@ function advanceApplierAction(units, applierId, {
       }
 
       const nextTurns = turns - 1;
-      counterUpdates.push({ effect, nextTurns });
+      effectsAppendArrayValue(counterUpdates, { effect, nextTurns });
       if (nextTurns > 0) {
-        nextEffects.push(effect);
+        effectsAppendArrayValue(nextEffects, effect);
       } else {
         const targetField = readTimedModifierOwnField(unit, 'id', unitIndex, effectIndex);
         const sourceField = readTimedModifierOwnField(effect, 'source', unitIndex, effectIndex);
         const keyField = readTimedModifierOwnField(effect, 'key', unitIndex, effectIndex);
-        expired.push({
+        effectsAppendArrayValue(expired, {
           targetId: targetField.value,
           source: sourceField.value,
           key: keyField.value
         });
       }
     }
-    plans.push({ unit, nextEffects, counterUpdates });
+    effectsAppendArrayValue(plans, { unit, nextEffects, counterUpdates });
   }
 
   // Commit only after the entire roster passed validation. The Engine's
@@ -7125,9 +7125,16 @@ function advanceApplierAction(units, applierId, {
   // legacy no-Aegis path without having to masquerade as trusted participants.
   // Once any branded participant is present, advanceAegisProtectionAction()
   // requires the complete roster to be branded before touching a ledger.
-  const aegisOwnedParticipants = unitList.filter(unit => unit
-    && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
-  if (advanceAegis && aegisOwnedParticipants.length) {
+  const aegisOwnedParticipants = [];
+  if (advanceAegis) {
+    for (let index = 0; index < unitList.length; index += 1) {
+      const unit = unitList[index];
+      if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
+        effectsAppendArrayValue(aegisOwnedParticipants, unit);
+      }
+    }
+  }
+  if (aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
@@ -7135,7 +7142,7 @@ function advanceApplierAction(units, applierId, {
     const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
     for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
       const link = aegisExpired[aegisIndex];
-      expired.push({
+      effectsAppendArrayValue(expired, {
         targetId: link.recipientId,
         source: link.source,
         key: 'aegis_protection',
