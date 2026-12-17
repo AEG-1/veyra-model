@@ -115,18 +115,19 @@ assert.equal(features['opponent.taunt_source_taunt_count'], 1);
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
 {
   let getterCalls = 0;
-  const accessorUnit = Object.create(
-    Object.getPrototypeOf(observation.units[0]),
-    Object.getOwnPropertyDescriptors(observation.units[0])
-  );
-  Object.defineProperty(accessorUnit, 'chaosMarks', {
+  const accessorDescriptors = Object.getOwnPropertyDescriptors(observation.units[0]);
+  accessorDescriptors.chaosMarks = {
     configurable: true,
     enumerable: true,
     get() {
       getterCalls += 1;
       return 0;
     }
-  });
+  };
+  const accessorUnit = Object.create(
+    Object.getPrototypeOf(observation.units[0]),
+    accessorDescriptors
+  );
   const malformed = { ...observation, units: [accessorUnit, ...observation.units.slice(1)] };
   assert.throws(() => buildStrategicValueFeatures(malformed),
     error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
