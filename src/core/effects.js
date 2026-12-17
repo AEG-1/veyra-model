@@ -1620,15 +1620,13 @@ function inspectPoisonStatus(unit) {
         { field, reason: 'reflection_failure' });
     }
     if (!descriptor) {
-      let inherited;
-      try {
-        inherited = field in unit;
-      } catch (_reflectionError) {
+      const inherited = effectsHasInheritedOwnDescriptor(unit, field);
+      if (inherited.status === 'reflection_failure') {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
           `Poison ${field} inherited-property inspection failed`,
           { field, reason: 'reflection_failure' });
       }
-      if (inherited) {
+      if (inherited.present) {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
           `Poison ${field} must be an own data property; inherited status is not accepted`,
           { field, reason: 'inherited_property' });
