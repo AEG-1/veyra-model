@@ -19,7 +19,6 @@ const OPTIONAL_MECHANIC_METRICS = Object.freeze([
   Object.freeze({ field: 'poisoned', name: 'poisoned_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'reviveShieldAmount', name: 'revive_shield_amount_fraction_of_max_hp', kind: 'per_max_hp' }),
   Object.freeze({ field: 'reviveShieldTurns', name: 'revive_shield_turns_mean', kind: 'mean', integer: true }),
-  Object.freeze({ field: 'tauntTurnsRemaining', name: 'taunt_turns_remaining_mean', kind: 'mean', integer: true }),
   Object.freeze({ field: 'burnDamagePenaltyActive', name: 'burn_damage_penalty_active_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'burnActionPending', name: 'burn_action_pending_fraction', kind: 'boolean_fraction' }),
   Object.freeze({ field: 'tauntSkipNextOwnerEnd', name: 'taunt_skip_next_owner_end_fraction', kind: 'boolean_fraction' })
