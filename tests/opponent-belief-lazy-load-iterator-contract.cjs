@@ -466,7 +466,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     const modulePath = modulePaths[index];
     const moduleSource = fs.readFileSync(path.join(ROOT, modulePath), 'utf8');
     kernelFactories[modulePath] = vm.runInContext(
-      '(function(module, exports, __require) {\\n' + moduleSource + '\\n})',
+      '(function(module, exports, __require) {\n' + moduleSource + '\n})',
       kernelContext,
       { timeout: 30000 }
     );
@@ -566,7 +566,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(kernelLoadSource, kernelContext, { timeout: 30000 });
   assert.equal(kernelContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual player-decision kernel and its observation dependency chain must load under page iterator poison');
