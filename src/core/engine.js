@@ -3057,6 +3057,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
 }
 
 const RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const RIDER_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
 const RIDER_SNAPSHOT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const RIDER_SNAPSHOT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const RIDER_SNAPSHOT_OBJECT_CREATE = Object.create;
@@ -3162,7 +3163,7 @@ function snapshotRiderOutcomeNode(value, state, depth) {
       return RIDER_SNAPSHOT_OBJECT_FREEZE(copy);
     }
 
-    if (prototype !== Object.prototype && prototype !== null) rejectRiderOutcomeSnapshot();
+    if (prototype !== RIDER_SNAPSHOT_OBJECT_PROTOTYPE && prototype !== null) rejectRiderOutcomeSnapshot();
     const keys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(value);
     if (keys.length > 32) rejectRiderOutcomeSnapshot();
     const copy = RIDER_SNAPSHOT_OBJECT_CREATE(null);

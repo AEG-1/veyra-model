@@ -42,6 +42,8 @@ const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
+const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
 const NATIVE_SNAPSHOT_NUMBER = Number;
 const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
 const NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
@@ -103,7 +105,7 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   const missing = requiredStatFields.filter(key =>
     !nativeSnapshotHasOwn(unit, key)
     || typeof unit[key] !== 'number'
-    || !Number.isFinite(unit[key])
+    || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit[key])
     || unit[key] < 0
   );
   if (missing.length) {
@@ -112,8 +114,8 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     error.missingFields = missing;
     throw error;
   }
-  if (typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
-      || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
+  if (typeof unit.maxHP !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.maxHP) || unit.maxHP <= 0
+      || typeof unit.hp !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
     const error = new Error(`${label} requires explicit valid hp/maxHP state`);
     error.code = 'STRATEGY_COMBAT_HP_INPUT_INVALID';
     throw error;
@@ -124,8 +126,8 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
       error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_MISSING'; error.unitId = unit.id; error.field = field; throw error;
     }
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
-      || typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0
+  if (typeof unit.shield !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
+      || typeof unit.reviveShieldAmount !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0
       || !Number.isInteger(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0) {
     const error = new Error(`${label} requires valid aggregate and Revive shield values`);
     error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID'; error.unitId = unit.id; throw error;
@@ -151,13 +153,13 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     throw invalid;
   }
   if (role !== 'defender' && unit.critChance != null && Number(unit.critChance) > 0
-      && (typeof unit.critMultiplier !== 'number' || !Number.isFinite(unit.critMultiplier))) {
+      && (typeof unit.critMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.critMultiplier))) {
     const error = new Error(`${label} has a positive crit chance but no explicit critMultiplier`);
     error.code = 'STRATEGY_CRIT_MULTIPLIER_MISSING';
     throw error;
   }
   if (role !== 'attacker' && unit.retaliationCritChance != null && Number(unit.retaliationCritChance) > 0
-      && (typeof unit.retaliationCritMultiplier !== 'number' || !Number.isFinite(unit.retaliationCritMultiplier))) {
+      && (typeof unit.retaliationCritMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.retaliationCritMultiplier))) {
     const error = new Error(`${label} has a positive retaliation crit chance but no explicit retaliationCritMultiplier`);
     error.code = 'STRATEGY_RETALIATION_CRIT_MULTIPLIER_MISSING';
     throw error;
@@ -213,7 +215,7 @@ function capturedHealResolver({ state, action, actor, target }) {
     throw error;
   }
   const canonicalRate = skill.healRate;
-  if (!(canonicalRate > 0) || !Number.isFinite(canonicalRate)) {
+  if (!(canonicalRate > 0) || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(canonicalRate)) {
     throw new Error('captured Heal rate is unavailable in the V4 skill rules');
   }
   if (action.skill.healRate != null && Number(action.skill.healRate) !== canonicalRate) {
@@ -224,7 +226,7 @@ function capturedHealResolver({ state, action, actor, target }) {
   // The capture-backed 5% base is not the whole formula. Actual/raw ratios
   // vary by combatant and state, so require the caller's complete modifier
   // calculation instead of assuming a neutral multiplier.
-  if (typeof action.healMultiplier !== 'number' || !Number.isFinite(action.healMultiplier)
+  if (typeof action.healMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(action.healMultiplier)
       || action.healMultiplier <= 0 || action.healMultiplierComplete !== true
       || action.healMultiplierStage !== 'pre_poison') {
     const error = new Error('Heal action requires a complete state-derived pre_poison healMultiplier; refusing to assume 1.0');
@@ -346,7 +348,7 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     error.code = 'STRATEGY_SANCTIFIED_BREACH_DURATION_MISMATCH';
     throw error;
   }
-  if (!Number.isFinite(Number(skill.cost)) || Number(skill.cost) !== 3) {
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(skill.cost)) || Number(skill.cost) !== 3) {
     throw new Error('Sanctified Breach canonical token cost is unavailable or changed');
   }
   if (typeof action.tokenTransition?.cost !== 'number' || action.tokenTransition.cost !== skill.cost) {
@@ -435,7 +437,7 @@ function sameTokenLedgerDescriptor(actual, expected) {
   for (const key of ['value', 'writable', 'enumerable', 'configurable']) {
     if (!nativeSnapshotHasOwn(actual, key)
         || !nativeSnapshotHasOwn(expected, key)
-        || !Object.is(actual[key], expected[key])) return false;
+        || !NATIVE_SNAPSHOT_OBJECT_IS(actual[key], expected[key])) return false;
   }
   return true;
 }
@@ -445,7 +447,7 @@ function sameTokenLedgerDescriptorFlags(actual, expected) {
   for (const key of ['writable', 'enumerable', 'configurable']) {
     if (!nativeSnapshotHasOwn(actual, key)
         || !nativeSnapshotHasOwn(expected, key)
-        || !Object.is(actual[key], expected[key])) return false;
+        || !NATIVE_SNAPSHOT_OBJECT_IS(actual[key], expected[key])) return false;
   }
   return true;
 }
@@ -532,15 +534,15 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
-    if (!Number.isFinite(after.maxHP) || after.maxHP <= 0
-        || !Number.isFinite(after.hp) || after.hp < 0 || after.hp > after.maxHP
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
+        || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
         || after.alive !== (after.hp > 0)) {
       const error = new Error(`resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`);
       error.code = 'STRATEGY_RESOLVER_HP_STATE_INVALID';
       error.unitId = id;
       throw error;
     }
-    if (after.shield != null && (!Number.isFinite(after.shield) || after.shield < 0)) {
+    if (after.shield != null && (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.shield) || after.shield < 0)) {
       const error = new Error(`resolver for ${action.skill.name} returned invalid shield for ${id}`);
       error.code = 'STRATEGY_RESOLVER_SHIELD_STATE_INVALID';
       error.unitId = id;
@@ -572,8 +574,8 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       error.unitId = id;
       throw error;
     }
-    if (typeof afterTokens.value !== 'number' || !Number.isFinite(afterTokens.value)
-        || afterTokens.value < 0 || !Object.is(afterTokens.value, beforeTokens.value)) {
+    if (typeof afterTokens.value !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(afterTokens.value)
+        || afterTokens.value < 0 || !NATIVE_SNAPSHOT_OBJECT_IS(afterTokens.value, beforeTokens.value)) {
       const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
       error.code = 'STRATEGY_RESOLVER_TOKEN_MUTATION';
       error.unitId = id;
@@ -624,7 +626,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   const actorTokenSnapshot = tokenLedgerSnapshotsById.get(String(action.actorId));
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
   const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
-  if (!actorTokenSnapshot || !Object.is(actualActorTokens, expectedTokens)) {
+  if (!actorTokenSnapshot || !NATIVE_SNAPSHOT_OBJECT_IS(actualActorTokens, expectedTokens)) {
     const error = new Error(`resolver for ${action.skill.name} changed actor token ledger before settlement`);
     error.code = 'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT';
     error.expected = expectedTokens;
@@ -778,7 +780,7 @@ function applyTokenGain(actor, token) {
   const tokensMaxBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
   const expectedBeforeSettlement = token.costPhase === 'before_action'
     ? token.afterCost : token.before;
-  if (!Object.is(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
+  if (!NATIVE_SNAPSHOT_OBJECT_IS(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
     const error = new Error(`actor ${actor.id} token value changed outside the declared action ledger`);
     error.code = 'STRATEGY_TOKEN_LEDGER_CONFLICT';
     error.expected = expectedBeforeSettlement;
@@ -1726,7 +1728,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
       if (action.procCatalogComplete !== true) uncertainty.push('complete eligible-proc inventory/probabilities not declared');
       for (const proc of action.procConfig || []) {
-        if (!proc || typeof proc !== 'object' || proc.chance == null || !Number.isFinite(Number(proc.chance))) {
+        if (!proc || typeof proc !== 'object' || proc.chance == null || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(proc.chance))) {
           uncertainty.push(`proc probability missing:${proc?.name || 'unnamed'}`);
         }
       }
