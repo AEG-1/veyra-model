@@ -97,7 +97,7 @@ function makeR376Control(skillName, actorClass = 'Assassin') {
 }
 
 function makeR384Policy(skillName, actorClass = 'Assassin') {
-  const descriptor = GameAI.createR384PoisonSynergyPolicyDescriptor({
+  const descriptor = Ensemble.createR384PoisonSynergyPolicyDescriptor({
     id: 'r384-poison-synergy-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     seed: POLICY_SEED,
     defaultProfile: {
@@ -323,11 +323,19 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
 }
 
 // The versioned family cannot silently disable or rename its defining rule.
+assert.equal(typeof Ensemble.createR384PoisonSynergyPolicyDescriptor, 'function',
+  'R384 must be constructible through the maintained R824 Ensemble API');
+assert.throws(() => Ensemble.createR384PoisonSynergyPolicyDescriptor({
+  id: 'r384-unsupported-version-option',
+  version: 'r384-custom'
+}), error => error?.code === 'R824_POLICY_DESCRIPTOR_OPTIONS_INVALID',
+'the Ensemble boundary must reject caller overrides of the version-pinned R384 identity');
+
 assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
   id: 'r384-version-override',
   version: 'r384-custom'
 }), error => error?.code === 'R384_POLICY_VERSION_MISMATCH');
-assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
+assert.throws(() => Ensemble.createR384PoisonSynergyPolicyDescriptor({
   id: 'r384-disabled',
   configuration: { poisonedTargetSynergyPreference: false }
 }), error => error?.code === 'R384_POISON_SYNERGY_CONFIGURATION_INVALID');
@@ -566,7 +574,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     seed: POLICY_SEED,
     defaultProfile: { rotationSlots: ['Venom Rend'], targetType: 'st_low' }
   });
-  const synergy = GameAI.createR384PoisonSynergyPolicyDescriptor({
+  const synergy = Ensemble.createR384PoisonSynergyPolicyDescriptor({
     id: 'r824-r384-venom-poison-synergy',
     seed: POLICY_SEED,
     defaultProfile: { rotationSlots: ['Venom Rend'], targetType: 'st_low' }
