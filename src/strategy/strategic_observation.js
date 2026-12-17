@@ -100,7 +100,11 @@ function safeScalar(value) {
   return undefined;
 }
 
-const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
+const ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES = Object.freeze({
+  poisonTurns: 'nonnegative_safe_integer',
+  poisoned: 'boolean',
+  bleedStacks: 'nonnegative_safe_integer',
+  bleedTurns: 'nonnegative_safe_integer',
   reviveShieldAmount: 'nonnegative_finite_number',
   reviveShieldTurns: 'nonnegative_safe_integer',
   chaosMarks: 'nonnegative_safe_integer',
@@ -202,7 +206,7 @@ function actorObservableInheritedFieldState(unit, field) {
 }
 
 function actorObservableMechanicKnownness(field, value) {
-  const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
+  const valueType = ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES[field];
   if (valueType === 'nonnegative_finite_number') {
     if (typeof value !== 'number') return 'malformed_type';
     if (!Number.isFinite(value)) return 'non_finite_number';
@@ -287,11 +291,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
   }
 
   const safeUnit = {};
-  const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
+  const runtimeStateFields = new Set(Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES));
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
   ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
   for (const field of Object.keys(descriptors)) {
-    if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
+    if (runtimeStateFields.has(field) || field === 'sourceFieldStates') continue;
     const descriptor = descriptors[field];
     if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     const value = cloneActorObservableDataGraph(descriptor.value);
@@ -307,7 +311,7 @@ function snapshotActorObservableRosterUnit(unit, index) {
       configurable: true, enumerable: true, writable: true, value: state
     });
   }
-  for (const field of Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES)) {
+  for (const field of Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES)) {
     const descriptor = descriptors[field];
     let observedState;
     let value;
