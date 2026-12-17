@@ -7,6 +7,9 @@ const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
+const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
+  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
 
 function makeRoster({ tokensMax = 40 } = {}) {
   return [
@@ -59,6 +62,63 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// A combatant ownKeys Proxy may poison the page iterator after the
+// captured Reflect.ownKeys call. Native mechanic preflight must stay on its
+// bounded indexed path, then reject the source accessor through its fixed
+// mechanic-state error before clone, resolver or state mutation.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const target = roster[0];
+  let iteratorPoisoned = false;
+  let resolverCalls = 0;
+  const originalIterator = Array.prototype[Symbol.iterator];
+  Object.defineProperty(target, 'stunTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('stunTurns getter must not execute');
+    }
+  });
+  const hostileCombatant = new Proxy(target, {
+    ownKeys(raw) {
+      iteratorPoisoned = true;
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned page Array iterator');
+      };
+      return Reflect.ownKeys(raw);
+    }
+  });
+  roster[0] = hostileCombatant;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(756),
+      eventKey: 'native-mechanic-ownkeys-iterator-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(iteratorPoisoned, true,
+    'the combatant ownKeys trap must poison the page iterator before mechanic membership checks');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID',
+    'mechanic-state preflight must return its fixed error instead of leaking the iterator poison');
+  assert.equal(failure?.field, 'stunTurns');
+  assert.equal(failure?.reason, 'accessor_or_non_enumerable');
+  assert.equal(resolverCalls, 0, 'invalid mechanic state must not reach the registered resolver');
+  assert.equal(target.tokens, before[0].tokens, 'rejected mechanic state must preserve token balance');
+  assert.equal(target.tokensMax, before[0].tokensMax, 'rejected mechanic state must preserve token maximum');
+  assert.equal(target.resource, before[0].resource, 'rejected mechanic state must preserve resource balance');
+  assert.equal(roster[1].hp, before[1].hp, 'rejected mechanic state must preserve the target HP');
+}
+
 // The ordinary resolver path retains the exact fixed-cost/after-action gain
 // semantics while publishing the committed post-settlement token balance.
 {
@@ -69,6 +129,179 @@ function noMutationResolver({ state }) {
   assert.equal(result.events[0].tokenCost, 5);
   assert.equal(result.events[0].tokenGain, 4);
   assert.equal(result.events[0].tokensAfter, 9);
+}
+
+// The action snapshot must detach the entire nested caller-owned data
+// graph before structuredClone. Plain nested getters in skill, procConfig or
+// modifiers must fail before a resolver, token settlement or resource change.
+{
+  const cases = [
+    {
+      label: 'skill-name',
+      field: 'action.skill.name',
+      install(invalidAction, onGetter) {
+        const skill = { ...invalidAction.skill };
+        Object.defineProperty(skill, 'name', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 'Heal'; }
+        });
+        invalidAction.skill = skill;
+      }
+    },
+    {
+      label: 'proc-config-chance',
+      field: 'action.procConfig.0.chance',
+      install(invalidAction, onGetter) {
+        const proc = { id: 'nested-proc' };
+        Object.defineProperty(proc, 'chance', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 0.25; }
+        });
+        invalidAction.procConfig = [proc];
+      }
+    },
+    {
+      label: 'modifier-value',
+      field: 'action.modifiers.damage.value',
+      install(invalidAction, onGetter) {
+        const damage = {};
+        Object.defineProperty(damage, 'value', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 2; }
+        });
+        invalidAction.modifiers = { damage };
+      }
+    }
+  ];
+
+  for (const item of cases) {
+    let getterCalls = 0;
+    let resolverCalls = 0;
+    const roster = makeRoster();
+    const invalidAction = action();
+    item.install(invalidAction, () => { getterCalls += 1; });
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(750), eventKey: 'native-action-nested-own-data-' + item.label
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === item.field
+      && error.reason === 'accessor',
+    item.label + ': nested getters must be rejected during descriptor snapshotting');
+
+    assert.equal(getterCalls, 0, item.label + ': nested caller getter must never execute');
+    assert.equal(resolverCalls, 0, item.label + ': invalid nested data must not reach the resolver');
+    assert.equal(roster[0].tokens, 10, item.label + ': token balance remains unchanged');
+    assert.equal(roster[0].tokensMax, 40, item.label + ': token maximum remains unchanged');
+    assert.equal(roster[0].resource, 0, item.label + ': resource balance remains unchanged');
+    assert.equal(roster[1].hp, 1000, item.label + ': target state remains unchanged');
+  }
+}
+
+// Nested action snapshot limits apply across the entire action graph,
+// not independently per top-level field, and individual strings are bounded.
+{
+  const roster = makeRoster();
+  const longStringAction = action();
+  longStringAction.skill = {
+    name: 'Heal',
+    kind: 'support',
+    description: 'x'.repeat(16385)
+  };
+  assert.throws(() => transitionWith(noMutationResolver)(roster, longStringAction, {
+    rng: new RandomStream(752), eventKey: 'native-action-string-limit'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'action.skill.description'
+    && error.reason === 'string_limit_exceeded');
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+
+  const aggregateAction = action();
+  aggregateAction.skill = { name: 'Heal', kind: 'support' };
+  aggregateAction.modifiers = {
+    payload: Array.from({ length: 6 }, () => 'y'.repeat(12000))
+  };
+  assert.throws(() => transitionWith(noMutationResolver)(roster, aggregateAction, {
+    rng: new RandomStream(753), eventKey: 'native-action-total-string-budget'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'action.modifiers.payload.5'
+    && error.reason === 'string_budget_exceeded');
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+}
+
+// Nested own-data snapshots must not depend on shared collection
+// iterators after a caller Proxy trap runs. A modifiers ownKeys trap can
+// replace either iterator before the detached action is rebuilt; every
+// descriptor-backed member must still reach the resolver unchanged.
+{
+  for (const poisonedKind of ['array', 'map']) {
+    const roster = makeRoster();
+    const supplied = action();
+    let resolverCalls = 0;
+    let observedDamageModifier = null;
+    const rawModifiers = { damage: { value: 2 } };
+    const originalArrayIterator = Array.prototype[Symbol.iterator];
+    const originalMapIterator = Map.prototype[Symbol.iterator];
+    supplied.modifiers = new Proxy(rawModifiers, {
+      ownKeys(target) {
+        if (poisonedKind === 'array') {
+          Array.prototype[Symbol.iterator] = function () {
+            if (this.length === 1 && this[0] === 'damage') {
+              return { next: () => ({ done: true }) };
+            }
+            return originalArrayIterator.call(this);
+          };
+        } else {
+          Map.prototype[Symbol.iterator] = function () {
+            if (this.size === 7) {
+              return { next: () => ({ done: true }) };
+            }
+            return originalMapIterator.call(this);
+          };
+        }
+        return Reflect.ownKeys(target);
+      }
+    });
+    const resolver = ({ state, action: detachedAction }) => {
+      // Limit the poison to the descriptor-snapshot boundary so later
+      // independent Engine collection consumers run with their original APIs.
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+      Map.prototype[Symbol.iterator] = originalMapIterator;
+      resolverCalls += 1;
+      observedDamageModifier = detachedAction.modifiers.damage.value;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    let result = null;
+    let failure = null;
+    try {
+      result = transitionWith(resolver)(roster, supplied, {
+        rng: new RandomStream(poisonedKind === 'array' ? 754 : 755),
+        eventKey: 'native-nested-own-data-iterator-' + poisonedKind
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+      Map.prototype[Symbol.iterator] = originalMapIterator;
+    }
+
+    assert.equal(failure, null,
+      poisonedKind + ': a nested ownKeys trap must not interrupt descriptor-only action snapshotting');
+    assert.equal(resolverCalls, 1,
+      poisonedKind + ': the valid action must still reach its registered resolver');
+    assert.equal(observedDamageModifier, 2,
+      poisonedKind + ': nested modifiers must not be silently dropped during snapshotting');
+    assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+    assert.equal(roster[0].tokens, 10,
+      poisonedKind + ': the caller-owned roster remains unchanged');
+  }
 }
 
 // A custom resolver may not replace the bridge-owned token balance with an
@@ -327,5 +560,953 @@ function noMutationResolver({ state }) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokens'), beforeTokens);
   assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), beforeMax);
 }
+
+// The direct Native bridge must not invoke a top-level tokenTransition
+// accessor while detaching the action record.
+{
+  const roster = makeRoster();
+  let getterCalls = 0;
+  const invalidAction = action();
+  Object.defineProperty(invalidAction, 'tokenTransition', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return action().tokenTransition;
+    }
+  });
+  assert.throws(() => transitionWith(noMutationResolver)(roster, invalidAction, {
+    rng: new RandomStream(743), eventKey: 'native-token-action-transition-accessor'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'tokenTransition'
+    && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor for the top-level tokenTransition must be rejected without invocation');
+  assert.equal(roster[0].tokens, 10);
+}
+
+// Each nested token field is read from its own data descriptor. A getter for
+// any required phase/cost/gain field must be rejected before resolver calls.
+{
+  for (const field of ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive']) {
+    let getterCalls = 0;
+    let resolverCalls = 0;
+    const ledger = action().tokenTransition;
+    const original = Object.getOwnPropertyDescriptor(ledger, field);
+    Object.defineProperty(ledger, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return original.value;
+      }
+    });
+    const invalidAction = action();
+    invalidAction.tokenTransition = ledger;
+    const roster = makeRoster();
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(744), eventKey: 'native-token-nested-transition-accessor-' + field
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === 'tokenTransition.' + field
+      && error.reason === 'accessor',
+    field + ': token ledger accessors must be rejected before settlement');
+    assert.equal(getterCalls, 0, field + ': the supplied getter must never execute');
+    assert.equal(resolverCalls, 0, field + ': the resolver must not run on an invalid ledger');
+    assert.equal(roster[0].tokens, 10);
+  }
+}
+
+// Direct callers may supply Proxies whose [[Get]] traps deliberately disagree
+// with their own data descriptors. The bridge must snapshot the descriptors
+// and must not invoke either the action or nested ledger [[Get]] traps.
+{
+  let actionGetCalls = 0;
+  let transitionGetCalls = 0;
+  const roster = makeRoster();
+  const rawAction = action();
+  const transitionProxy = new Proxy(rawAction.tokenTransition, {
+    get(target, key, receiver) {
+      if (NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST.includes(key)) {
+        transitionGetCalls += 1;
+        throw new Error('tokenTransition [[Get]] must not be used: ' + String(key));
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  rawAction.tokenTransition = transitionProxy;
+  const actionProxy = new Proxy(rawAction, {
+    get(target, key, receiver) {
+      actionGetCalls += 1;
+      throw new Error('action [[Get]] must not be used: ' + String(key));
+    }
+  });
+  const result = transitionWith(noMutationResolver)(roster, actionProxy, {
+    rng: new RandomStream(745), eventKey: 'native-token-action-own-data-proxy'
+  });
+  assert.equal(actionGetCalls, 0,
+    'the direct bridge must snapshot the top-level action without invoking [[Get]]');
+  assert.equal(transitionGetCalls, 0,
+    'the nested token ledger must use only its own data descriptors');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+}
+
+// A prototype-supplied token ledger is not a substitute for the required
+// explicit own tokenTransition contract.
+{
+  let getterCalls = 0;
+  const inheritedLedger = action().tokenTransition;
+  const invalidAction = action();
+  delete invalidAction.tokenTransition;
+  const prototype = Object.create(Object.getPrototypeOf(invalidAction));
+  Object.defineProperty(prototype, 'tokenTransition', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return inheritedLedger;
+    }
+  });
+  Object.setPrototypeOf(invalidAction, prototype);
+  const roster = makeRoster();
+  assert.throws(() => transitionWith(noMutationResolver)(roster, invalidAction, {
+    rng: new RandomStream(746), eventKey: 'native-token-inherited-transition'
+  }), error => error?.code === 'STRATEGY_TOKEN_TRANSITION_MISSING');
+  assert.equal(getterCalls, 0,
+    'a prototype token ledger must remain unavailable and its accessor must not execute');
+  assert.equal(roster[0].tokens, 10);
+}
+
+// Reflection failures at the direct bridge boundary are normalized and
+// rejected before a resolver can inspect or mutate the candidate state.
+{
+  const cases = [
+    {
+      label: 'own-keys',
+      wrap(raw) {
+        return new Proxy(raw, {
+          ownKeys() { throw new Error('opaque action ownKeys trap'); }
+        });
+      },
+      field: 'action',
+      reason: 'own_keys_reflection_failed'
+    },
+    {
+      label: 'action-descriptor',
+      wrap(raw) {
+        return new Proxy(raw, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'skill') throw new Error('opaque action descriptor trap');
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+      },
+      field: 'action',
+      reason: 'descriptor_reflection_failed'
+    },
+    {
+      label: 'nested-ledger-descriptor',
+      wrap(raw) {
+        const ledger = new Proxy(raw.tokenTransition, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'cost') throw new Error('opaque token descriptor trap');
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+        return Object.assign({}, raw, { tokenTransition: ledger });
+      },
+      field: 'tokenTransition.cost',
+      reason: 'descriptor_reflection_failed'
+    }
+  ];
+
+  for (const item of cases) {
+    let resolverCalls = 0;
+    const roster = makeRoster();
+    const invalidAction = item.wrap(action());
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(747), eventKey: 'native-token-reflection-' + item.label
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === item.field
+      && error.reason === item.reason,
+    item.label + ': reflection failure must be normalized');
+    assert.equal(resolverCalls, 0, item.label + ': resolver must not run after invalid reflection');
+    assert.equal(roster[0].tokens, 10, item.label + ': token state remains unchanged');
+    assert.equal(roster[0].tokensMax, 40, item.label + ': token cap remains unchanged');
+  }
+}
+
+// A revoked top-level Proxy throws from Array.isArray(). Keep that VM
+// reflection failure inside the fixed Native action-input error contract.
+{
+  let resolverCalls = 0;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const revocableAction = Proxy.revocable(action(), {});
+  revocableAction.revoke();
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(() => transitionWith(resolver)(roster, revocableAction.proxy, {
+    rng: new RandomStream(749),
+    eventKey: 'native-token-revoked-top-level-action'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'action'
+    && error.reason === 'array_type_reflection_failed',
+  'a revoked top-level action Proxy must be normalized as an action reflection failure');
+  assert.equal(resolverCalls, 0,
+    'a revoked top-level action must be rejected before resolver execution');
+  assert.deepEqual(roster, before,
+    'a revoked top-level action must leave the full roster, token and resource state unchanged');
+}
+
+// Nested resourceTransition operands must cross the same own-data
+// boundary as tokenTransition. structuredClone() reads nested properties and
+// would otherwise execute a caller getter before the resource reducer can
+// inspect its descriptor.
+{
+  for (const [label, transition, expectedField] of [
+    ['gain-accessor', Object.defineProperty({}, 'gain', {
+      enumerable: true,
+      configurable: true,
+      get() { throw new Error('resource gain getter must not execute'); }
+    }), 'gain'],
+    ['formula-accessor', {
+      formula: Object.defineProperty({}, 'before', {
+        enumerable: true,
+        configurable: true,
+        get() { throw new Error('resource formula getter must not execute'); }
+      })
+    }, 'formula.before']
+  ]) {
+    const roster = makeRoster();
+    let resolverCalls = 0;
+    const invalidAction = action();
+    invalidAction.resourceTransition = transition;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(748), eventKey: 'native-resource-own-data-' + label
+    }), error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+      && error.field === expectedField,
+    label + ': nested resource operands must be descriptor-validated before cloning');
+    assert.equal(resolverCalls, 0, label + ': invalid resource operands must not reach a resolver');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[0].tokensMax, 40);
+  }
+}
+
+// A resourceTransition descriptor trap may poison the shared Array
+// iterator before Advanced Resource captures its fixed operand list. The
+// canonical snapshot must still preserve every own-data gain operand.
+{
+  const roster = makeRoster();
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let resolverCalls = 0;
+  let observedGain = null;
+  const raw = { gain: 3, max: 100, consumeAtMax: false, gainOnlyIfAlive: true };
+  const resourceTransition = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'formula' && !poisoned) {
+        poisoned = true;
+        Array.prototype[Symbol.iterator] = function () {
+          if (this.length === 4 && this[0] === 'gain') {
+            return { next: () => ({ done: true }) };
+          }
+          return originalIterator.call(this);
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const supplied = action();
+  supplied.resourceTransition = resourceTransition;
+  const resolver = ({ state, action: detachedAction }) => {
+    Array.prototype[Symbol.iterator] = originalIterator;
+    resolverCalls += 1;
+    observedGain = detachedAction.resourceTransition.gain;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  let result = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(756), eventKey: 'native-resource-snapshot-poisoned-array-iterator'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the resourceTransition descriptor trap must poison the iterator before operand snapshotting');
+  assert.equal(failure, null,
+    'the canonical resource snapshot must use indexed traversal after the descriptor trap');
+  assert.equal(resolverCalls, 1);
+  assert.equal(observedGain, 3,
+    'the Native action snapshot must preserve the descriptor-backed resource gain');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+  assert.equal(roster[0].tokens, 10);
+}
+
+// A valid Proxy-backed resourceTransition must be normalized from its own
+// descriptors. Its ordinary [[Get]] trap must never participate in cloning.
+{
+  const roster = makeRoster();
+  const raw = { gain: 3, max: 100, consumeAtMax: false, gainOnlyIfAlive: true };
+  let getCalls = 0;
+  const resourceTransition = new Proxy(raw, {
+    get(target, key, receiver) {
+      if (['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'].includes(key)) {
+        getCalls += 1;
+        throw new Error('resourceTransition [[Get]] must not execute: ' + String(key));
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const supplied = action();
+  supplied.resourceTransition = resourceTransition;
+  const resolver = ({ state }) => ({
+    afterState: state.slice(), mutations: [], uncertainty: []
+  });
+  const result = transitionWith(resolver)(roster, supplied, {
+    rng: new RandomStream(749), eventKey: 'native-resource-descriptor-proxy'
+  });
+  assert.equal(getCalls, 0,
+    'Native action snapshotting must not invoke nested resourceTransition [[Get]] traps');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+}
+
+
+function assertResourceTransitionReflectionFailure(label, resourceTransition) {
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const invalidAction = action();
+  invalidAction.resourceTransition = resourceTransition;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(
+    () => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(748),
+      eventKey: 'native-token-resource-transition-reflection-' + label
+    }),
+    error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    label + ': nested resource-transition reflection errors must be normalized'
+  );
+  assert.equal(resolverCalls, 0,
+    label + ': the resolver must not run after resource-transition reflection fails');
+  assert.deepEqual(roster, before,
+    label + ': reflection failures must leave token and advanced-resource state unchanged');
+}
+
+// Advanced Resource snapshots nested transition descriptors and own-field
+// presence. Prove both descriptor and [[Has]] traps fail closed before the
+// Native resolver or any token/resource mutation.
+{
+  const descriptorTrap = new Proxy({ gain: 2 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'gain') throw new Error('resourceTransition descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('gain-descriptor', descriptorTrap);
+
+  const hasTrap = new Proxy({}, {
+    has(target, key) {
+      if (key === 'gain') throw new Error('resourceTransition has trap');
+      return Reflect.has(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('gain-has', hasTrap);
+
+  const formulaDescriptorTrap = new Proxy({ before: 4, after: 5 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'before') throw new Error('resourceTransition formula descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertResourceTransitionReflectionFailure('formula-before-descriptor', {
+    formula: formulaDescriptorTrap
+  });
+}
+
+
+ 
+// A nested caller Proxy may poison WeakSet.prototype methods after the
+// snapshot has checked the current ancestor but before it records and walks
+// that object. The Native bridge must use the intrinsic methods it captured at
+// module load, then preserve its fixed descriptor-failure contract when a
+// deeper own-data inspection rejects the graph.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let resolverCalls = 0;
+  let getterCalls = 0;
+  let poisonInstalled = false;
+  const originalHas = WeakSet.prototype.has;
+  const originalAdd = WeakSet.prototype.add;
+  const originalDelete = WeakSet.prototype.delete;
+  const nestedDamage = {};
+  Object.defineProperty(nestedDamage, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  supplied.modifiers = new Proxy({ damage: nestedDamage }, {
+    ownKeys(target) {
+      WeakSet.prototype.has = function () {
+        throw new Error('poisoned WeakSet.has');
+      };
+      WeakSet.prototype.add = function () {
+        throw new Error('poisoned WeakSet.add');
+      };
+      WeakSet.prototype.delete = function () {
+        throw new Error('poisoned WeakSet.delete');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(757),
+      eventKey: 'native-token-poisoned-weakset-snapshot'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    WeakSet.prototype.has = originalHas;
+    WeakSet.prototype.add = originalAdd;
+    WeakSet.prototype.delete = originalDelete;
+  }
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID',
+    'WeakSet prototype poisoning must not mask the normalized Native input failure');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor');
+  assert.equal(poisonInstalled, true,
+    'the nested Proxy must poison WeakSet methods during the recursive snapshot');
+  assert.equal(getterCalls, 0,
+    'the nested accessor must be rejected from its descriptor without invocation');
+  assert.equal(resolverCalls, 0,
+    'a descriptor-invalid action must never reach the resolver');
+  assert.deepEqual(roster, before,
+    'poisoned WeakSet operations and nested snapshot failure must leave roster, token and resource state unchanged');
+}
+
+
+ 
+// snapshotNativeActionData() reflects the caller's top-level action before it
+// allocates the recursive snapshot context. Poison the ambient constructor in
+// that ownKeys trap: the already-captured constructor must still allocate the
+// active set, and the subsequent nested accessor must retain the fixed input
+// error/no-resolver/no-mutation disposition.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let poisonInstalled = false;
+  const originalWeakSet = global.WeakSet;
+  const nestedDamage = {};
+  Object.defineProperty(nestedDamage, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  supplied.modifiers = { damage: nestedDamage };
+  const hostileAction = new Proxy(supplied, {
+    ownKeys(target) {
+      global.WeakSet = function PoisonedWeakSetConstructor() {
+        throw new Error('poisoned ambient WeakSet constructor');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, hostileAction, {
+      rng: new RandomStream(758),
+      eventKey: 'native-token-poisoned-weakset-constructor'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    global.WeakSet = originalWeakSet;
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the top-level ownKeys trap must replace the ambient constructor after Native module initialization');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor');
+  assert.equal(getterCalls, 0,
+    'the nested getter must be rejected by its descriptor without invocation');
+  assert.equal(resolverCalls, 0,
+    'constructor poisoning and nested accessor rejection must precede resolver execution');
+  assert.deepEqual(roster, before,
+    'the captured WeakSet constructor must preserve the unchanged token/resource roster boundary');
+}
+
+// A nested action Proxy can replace the ambient WeakSet constructor after the
+// recursive snapshot context is allocated but before the Native non-attack
+// transition creates its eligible source-row set. Both the Native and Engine
+// modules must use their module-load constructor captures across this boundary.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let poisonInstalled = false;
+  let resolverCalls = 0;
+  const originalWeakSet = global.WeakSet;
+  supplied.modifiers = new Proxy({ damage: { amount: 2 } }, {
+    ownKeys(target) {
+      global.WeakSet = function PoisonedNestedWeakSetConstructor() {
+        throw new Error('poisoned nested ambient WeakSet constructor');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const resolver = ({ state, action: detachedAction }) => {
+    resolverCalls += 1;
+    assert.deepEqual(detachedAction.modifiers, { damage: { amount: 2 } });
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(759), eventKey: 'native-token-nested-weakset-constructor'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    global.WeakSet = originalWeakSet;
+  }
+  assert.equal(poisonInstalled, true,
+    'the nested modifiers Proxy must replace the ambient constructor during recursive snapshotting');
+  assert.equal(failure, null,
+    'captured WeakSet constructors must survive snapshot and post-resolver source-row setup');
+  assert.equal(resolverCalls, 1,
+    'valid detached modifier data should reach its resolver exactly once');
+  assert.deepEqual(result.afterState[0].tokens, 9,
+    'valid token settlement should remain intact after constructor poisoning');
+  assert.equal(result.afterState[0].resource, 0);
+  assert.equal(result.afterState[1].hp, 1000);
+  assert.equal(roster[0].tokens, before[0].tokens,
+    'the detached source roster must remain unchanged by successful transition evaluation');
+  assert.deepEqual(roster, before);
+}
+
+
+
+// Native own-data snapshot must use captured descriptor/shape helpers after a
+// nested Proxy ownKeys trap poisons the ambient Object/Reflect/Array/Number APIs.
+// The poisoned descriptor reader forges the accessor as a data property; the
+// captured reader must reach the Proxy's real descriptor trap and reject it.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    hasOwn: Object.prototype.hasOwnProperty,
+    define: Object.defineProperty,
+    create: Object.create,
+    getPrototypeOf: Object.getPrototypeOf,
+    ownKeys: Reflect.ownKeys,
+    isArray: Array.isArray,
+    safeInteger: Number.isSafeInteger,
+    number: Number,
+    regexpTest: RegExp.prototype.test
+  };
+  const accessorTarget = {};
+  Object.defineProperty(accessorTarget, 'value', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  let accessorProxy;
+  accessorProxy = new Proxy(accessorTarget, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = (candidate, key) => {
+        if (candidate === accessorProxy && key === 'value') {
+          return {
+            value: 99, writable: true, enumerable: true, configurable: true
+          };
+        }
+        return originals.getOwn(candidate, key);
+      };
+      Object.prototype.hasOwnProperty = function () { return true; };
+      Object.defineProperty = function () { throw new Error('poisoned Object.defineProperty'); };
+      Object.create = function () { throw new Error('poisoned Object.create'); };
+      Object.getPrototypeOf = function () { throw new Error('poisoned Object.getPrototypeOf'); };
+      Reflect.ownKeys = function () { throw new Error('poisoned Reflect.ownKeys'); };
+      Array.isArray = function () { throw new Error('poisoned Array.isArray'); };
+      Number.isSafeInteger = function () { return false; };
+      global.Number = function () { throw new Error('poisoned Number'); };
+      RegExp.prototype.test = function () { throw new Error('poisoned RegExp.test'); };
+      return originals.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      // A captured descriptor read enters this trap and restores the ambient
+      // reader. A dynamic call would instead accept the forged data descriptor.
+      Object.getOwnPropertyDescriptor = originals.getOwn;
+      return originals.getOwn(target, key);
+    }
+  });
+  supplied.modifiers = {
+    weights: [0.4, 0.6],
+    damage: accessorProxy
+  };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(761),
+      eventKey: 'native-snapshot-hostile-descriptor-intrinsics'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.getPrototypeOf = originals.getPrototypeOf;
+    Reflect.ownKeys = originals.ownKeys;
+    Array.isArray = originals.isArray;
+    global.Number = originals.number;
+    Number.isSafeInteger = originals.safeInteger;
+    RegExp.prototype.test = originals.regexpTest;
+  }
+  assert.equal(ownKeysPoisoned, true,
+    'the nested modifiers Proxy must poison ambient methods after ownKeys begins');
+  assert.equal(descriptorTrapReached, true,
+    'the trusted descriptor reader must invoke the nested Proxy descriptor trap');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor',
+    'the real accessor descriptor must not be replaced with the poisoned forged data descriptor');
+  assert.equal(getterCalls, 0,
+    'the rejected nested accessor must never be invoked');
+  assert.equal(resolverCalls, 0,
+    'a hostile descriptor snapshot must be rejected before Native resolver execution');
+  assert.deepEqual(roster, before,
+    'descriptor-intrinsic poisoning must leave token, resource and roster state unchanged');
+  assert.equal(Number.isSafeInteger(1), true,
+    'the original Number constructor and static predicate must both be restored for later contracts');
+}
+
+// Positive control: valid action data still snapshots when a nested ownKeys trap
+// replaces Object.getOwnPropertyDescriptor. The captured reader reaches the
+// descriptor trap, after which the ambient method is restored; token validation
+// also survives poisoned Array.filter/includes by using indexed field checks.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  let resolverCalls = 0;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalFilter = Array.prototype.filter;
+  const originalIncludes = Array.prototype.includes;
+  const rawModifiers = { damage: { amount: 2 } };
+  const modifiers = new Proxy(rawModifiers, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = function () {
+        throw new Error('poisoned Object.getOwnPropertyDescriptor');
+      };
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      Object.getOwnPropertyDescriptor = originalGetOwn;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const originalToken = supplied.tokenTransition;
+  supplied.tokenTransition = new Proxy(originalToken, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') {
+        Array.prototype.filter = function () { throw new Error('poisoned Array.filter'); };
+        Array.prototype.includes = function () { throw new Error('poisoned Array.includes'); };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  supplied.modifiers = modifiers;
+  const resolver = ({ state, action: detachedAction }) => {
+    resolverCalls += 1;
+    assert.deepEqual(detachedAction.modifiers, { damage: { amount: 2 } });
+    assert.equal(detachedAction.tokenTransition.cost, 5);
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result = null;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(762),
+      eventKey: 'native-snapshot-hostile-descriptor-positive-control'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+  }
+  assert.equal(ownKeysPoisoned, true);
+  assert.equal(descriptorTrapReached, true);
+  assert.equal(failure, null,
+    'valid data must still be snapshotted using the captured operations: ' + (failure?.message || ''));
+  assert.equal(resolverCalls, 1,
+    'valid data must reach the resolver once after captured token validation');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+  assert.deepEqual(roster, before,
+    'the positive control must preserve detached token/resource/roster semantics');
+}
+
+// The canonical Advanced Resource snapshot shares the same hostile-descriptor
+// boundary. A caller Proxy may poison descriptor operations while publishing
+// the formula row; a nested accessor must still be rejected without a getter
+// or Native resolver invocation.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    hasOwn: Object.prototype.hasOwnProperty,
+    define: Object.defineProperty,
+    create: Object.create,
+    freeze: Object.freeze
+  };
+  const formulaTarget = {};
+  Object.defineProperty(formulaTarget, 'before', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 4;
+    }
+  });
+  formulaTarget.after = 5;
+  const formula = new Proxy(formulaTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'before' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = function () {
+          throw new Error('poisoned resource Object.getOwnPropertyDescriptor');
+        };
+        Object.prototype.hasOwnProperty = function () { return true; };
+        Object.defineProperty = function () { throw new Error('poisoned resource Object.defineProperty'); };
+        Object.create = function () { throw new Error('poisoned resource Object.create'); };
+        Object.freeze = function () { throw new Error('poisoned resource Object.freeze'); };
+      }
+      return originals.getOwn(target, key);
+    }
+  });
+  supplied.resourceTransition = { formula };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(763),
+      eventKey: 'native-resource-hostile-descriptor-intrinsics'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.freeze = originals.freeze;
+  }
+  assert.equal(poisoned, true,
+    'the nested resource formula Proxy must poison ambient methods');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID');
+  assert.equal(failure?.field, 'formula.before');
+  assert.equal(getterCalls, 0,
+    'the resource formula accessor must be detected without executing its getter');
+  assert.equal(resolverCalls, 0,
+    'resource descriptor poisoning must reject before the Native resolver');
+  assert.deepEqual(roster, before,
+    'resource snapshot intrinsic poisoning must leave token/resource/roster state unchanged');
+}
+
+
+
+// The Native bridge sends action.riderOutcomes through the Engine's branded
+// snapshot before its own action snapshot. That adjacent boundary must also
+// keep descriptor reads and own-data predicates independent of Proxy traps.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let poisonInstalled = false;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalHasOwn = Object.prototype.hasOwnProperty;
+  const originalOwnKeys = Reflect.ownKeys;
+  const nested = {};
+  Object.defineProperty(nested, 'value', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 1;
+    }
+  });
+  const nestedProxy = new Proxy(nested, {
+    ownKeys(target) {
+      poisonInstalled = true;
+      Object.getOwnPropertyDescriptor = (candidate, key) => {
+        if (candidate === nestedProxy && key === 'value') {
+          return { value: 1, writable: true, enumerable: true, configurable: true };
+        }
+        return originalGetOwn(candidate, key);
+      };
+      Object.prototype.hasOwnProperty = function () { return true; };
+      return originalOwnKeys(target);
+    }
+  });
+  supplied.riderOutcomes = { source: nestedProxy };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(764),
+      eventKey: 'native-rider-outcome-poisoned-descriptor-reader'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Object.prototype.hasOwnProperty = originalHasOwn;
+  }
+  assert.equal(poisonInstalled, true,
+    'the rider outcome nested Proxy must poison ambient descriptor and own-data methods');
+  assert.equal(failure?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'the captured descriptor reader must retain the Engine rider-outcome rejection');
+  assert.equal(getterCalls, 0,
+    'the rider outcome accessor must be rejected without executing its getter');
+  assert.equal(resolverCalls, 0,
+    'an invalid rider outcome graph must be rejected before Native resolver execution');
+  assert.deepEqual(roster, before,
+    'rider outcome descriptor poisoning must leave token/resource/roster state unchanged');
+}
+
+// Positive control: the branded Engine rider-outcome snapshot can still detach
+// valid data when Object.getOwnPropertyDescriptor is poisoned by ownKeys.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  let resolverCalls = 0;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const raw = { marker: { source: 'captured' } };
+  const riderOutcomes = new Proxy(raw, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = function () {
+        throw new Error('poisoned rider Object.getOwnPropertyDescriptor');
+      };
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      Object.getOwnPropertyDescriptor = originalGetOwn;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  supplied.riderOutcomes = riderOutcomes;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result = null;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(765),
+      eventKey: 'native-rider-outcome-poisoned-descriptor-positive'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+  }
+  assert.equal(ownKeysPoisoned, true);
+  assert.equal(descriptorTrapReached, true);
+  assert.equal(failure, null,
+    'valid rider outcomes must snapshot through the captured descriptor reader');
+  assert.equal(resolverCalls, 1);
+  assert.equal(result.afterState[0].tokens, 9);
+  assert.deepEqual(roster, before);
+}
+
 
 console.log('Native token ledger settlement own-data transaction contract passed.');

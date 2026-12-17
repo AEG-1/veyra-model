@@ -9,6 +9,21 @@ const RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_reso
 const RESOURCE_ALIAS_KEYS = Symbol('resourceAliasKeys');
 const INQUISITOR_OWNER_TURN_ZEAL_GAIN = 25;
 
+// Capture the resource-transition reflection primitives before any caller-owned
+// descriptor/has Proxy trap can replace them during the canonical input snapshot.
+const RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const RESOURCE_TRANSITION_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const RESOURCE_TRANSITION_DEFINE_PROPERTY = Object.defineProperty;
+const RESOURCE_TRANSITION_CREATE = Object.create;
+const RESOURCE_TRANSITION_FREEZE = Object.freeze;
+const RESOURCE_TRANSITION_ARRAY_IS_ARRAY = Array.isArray;
+const RESOURCE_TRANSITION_REFLECT_APPLY = Reflect.apply;
+
+function resourceTransitionHasOwn(value, key) {
+  return RESOURCE_TRANSITION_REFLECT_APPLY(RESOURCE_TRANSITION_HAS_OWN_PROPERTY, value, [key]);
+}
+
+
 function resourceOwnerTurnError(message, code, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -351,7 +366,7 @@ function invalidResourceTransitionInput(field) {
 function readOwnResourceTransitionField(record, field, path) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(record, field);
+    descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
   } catch (_reflectionError) {
     // Proxy reflection traps can execute here, but their exceptions are
     // normalized without reading caller-controlled error properties.
@@ -368,7 +383,7 @@ function readOwnResourceTransitionField(record, field, path) {
     if (inherited) invalidResourceTransitionInput(path);
     return { present: false, value: undefined };
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!resourceTransitionHasOwn(descriptor, 'value')) {
     invalidResourceTransitionInput(path);
   }
   return { present: true, value: descriptor.value };
@@ -382,11 +397,11 @@ function readOwnResourceTransitionField(record, field, path) {
  */
 function snapshotResourceTransition(transition) {
   if (transition == null) return transition;
-  if (typeof transition !== 'object' || Array.isArray(transition)) {
+  if (typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
     throw new TypeError('resourceTransition must be an object');
   }
 
-  const snapshot = Object.create(null);
+  const snapshot = RESOURCE_TRANSITION_CREATE(null);
   const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula');
   if (formulaEntry.present) {
     let formula = formulaEntry.value;
@@ -396,12 +411,13 @@ function snapshotResourceTransition(transition) {
     // A truthy non-record is retained for the existing pre-mutation semantic
     // TypeError; object formulas are copied only across consumed operands.
     if (formula && typeof formula === 'object') {
-      const formulaSnapshot = Object.create(null);
-      for (const formulaField of CAPTURED_RESOURCE_FORMULA_FIELDS) {
+      const formulaSnapshot = RESOURCE_TRANSITION_CREATE(null);
+      for (let formulaIndex = 0; formulaIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; formulaIndex += 1) {
+        const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[formulaIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
           formula, formulaField, 'formula.' + formulaField);
         if (formulaFieldEntry.present) {
-          Object.defineProperty(formulaSnapshot, formulaField, {
+          RESOURCE_TRANSITION_DEFINE_PROPERTY(formulaSnapshot, formulaField, {
             value: formulaFieldEntry.value,
             enumerable: true,
             writable: false,
@@ -409,24 +425,26 @@ function snapshotResourceTransition(transition) {
           });
         }
       }
-      formula = Object.freeze(formulaSnapshot);
+      formula = RESOURCE_TRANSITION_FREEZE(formulaSnapshot);
     }
-    Object.defineProperty(snapshot, 'formula', {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(snapshot, 'formula', {
       value: formula,
       enumerable: true,
       writable: false,
       configurable: false
     });
-    if (formula) return Object.freeze(snapshot);
+    if (formula) return RESOURCE_TRANSITION_FREEZE(snapshot);
   }
 
   // Missing/falsy formula selects applyAdvancedResourceAction(), which only
   // consumes these four operands and retains its existing destructuring
   // defaults for absent/undefined values.
-  for (const field of ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive']) {
+  const actionResourceFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
+  for (let fieldIndex = 0; fieldIndex < actionResourceFields.length; fieldIndex += 1) {
+    const field = actionResourceFields[fieldIndex];
     const entry = readOwnResourceTransitionField(transition, field, field);
     if (entry.present) {
-      Object.defineProperty(snapshot, field, {
+      RESOURCE_TRANSITION_DEFINE_PROPERTY(snapshot, field, {
         value: entry.value,
         enumerable: true,
         writable: false,
@@ -434,7 +452,7 @@ function snapshotResourceTransition(transition) {
       });
     }
   }
-  return Object.freeze(snapshot);
+  return RESOURCE_TRANSITION_FREEZE(snapshot);
 }
 
 function applyResourceTransition(unit, transition) {

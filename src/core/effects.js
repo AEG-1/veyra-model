@@ -1,6 +1,12 @@
 
 'use strict';
 
+// Native transition callbacks can execute caller-owned Proxy traps. Retain
+// the WeakSet constructor before those traps so the timed-effect consumer can
+// recognize the Engine's pre-action row set even if the ambient constructor is
+// subsequently replaced.
+const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
+
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (operation === 'Poison') {
     if (!target || typeof target !== 'object') return;
@@ -6775,7 +6781,7 @@ function advanceApplierAction(units, applierId, {
   eligibleEffectRows = null,
   advanceAegis = true
 } = {}) {
-  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof WeakSet)) {
+  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof EFFECTS_WEAKSET_CONSTRUCTOR)) {
     throw new TypeError('eligibleEffectRows must be a WeakSet when supplied');
   }
   if (typeof advanceAegis !== 'boolean') {
