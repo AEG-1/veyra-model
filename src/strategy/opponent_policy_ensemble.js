@@ -100,7 +100,7 @@ function validateDecisionPoint(value) {
 }
 const ROOT_CANDIDATE_SET_BINDING_SCHEMA = 'veyra.r824.verified_root_candidate_set_binding.v1';
 const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA = 'veyra.r824.root_candidate_execution_identity.v1';
-const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v1';
+const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v2';
 
 function candidateSetBindingError(message) {
   const error = new Error(message);
@@ -336,6 +336,23 @@ function validateWorldCellCandidateRows(cell, candidateCount) {
   return cell;
 }
 
+function normalizeWorldInventoryContract(value, label = 'worldInventory') {
+  exactKeys(value, value?.complete === true
+    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
+    : ['complete'], label);
+  if (typeof value.complete !== 'boolean') {
+    throw new TypeError(label + '.complete must be explicit');
+  }
+  if (!value.complete) return { complete: false };
+  return {
+    complete: true,
+    completenessEvidenceRef: requiredText(value.completenessEvidenceRef,
+      label + '.completenessEvidenceRef'),
+    completenessEvidenceSha256: requiredDigest(value.completenessEvidenceSha256,
+      label + '.completenessEvidenceSha256')
+  };
+}
+
 function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, decisionPointIdentity) {
   const decisionPoint = validateDecisionPoint(decisionPointIdentity);
   if (!Array.isArray(verifiedRootLegalActions)
@@ -364,6 +381,9 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
       || !Array.isArray(evaluation.worldCells)) {
     throw candidateSetBindingError('producer output does not contain the matching R558 v3 evaluation');
   }
+  const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
+    evaluation.worldInventory, 'evaluation.worldInventory'
+  ));
   const cells = evaluation.worldCells.map((cell, cellIndex) => {
     validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
     return {
@@ -384,6 +404,7 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
     schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
     evaluationSchema: EVALUATION_SCHEMA,
     decisionPointSha256: candidateSetBinding.decisionPointSha256,
+    worldInventorySha256,
     candidateSetBinding,
     cells
   };
@@ -447,13 +468,17 @@ function validateCandidateSetBindingEnvelope(envelope, {
     }
     const expectedBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
     const receipt = envelope.receipt;
+    const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
+      evaluation.worldInventory, 'evaluation.worldInventory'
+    ));
     exactKeys(receipt, [
       'schema', 'evaluationSchema', 'decisionPointSha256',
-      'candidateSetBinding', 'cells', 'envelopeSha256'
+      'worldInventorySha256', 'candidateSetBinding', 'cells', 'envelopeSha256'
     ], 'candidateSetBindingEnvelope.receipt');
     if (receipt.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
         || receipt.evaluationSchema !== EVALUATION_SCHEMA
         || receipt.decisionPointSha256 !== expectedBinding.decisionPointSha256
+        || receipt.worldInventorySha256 !== worldInventorySha256
         || R173.hashJson(receipt.candidateSetBinding) !== R173.hashJson(expectedBinding)
         || !Array.isArray(receipt.cells)
         || receipt.cells.length !== evaluation.worldCells.length) {
@@ -463,6 +488,7 @@ function validateCandidateSetBindingEnvelope(envelope, {
       schema: receipt.schema,
       evaluationSchema: receipt.evaluationSchema,
       decisionPointSha256: receipt.decisionPointSha256,
+      worldInventorySha256: receipt.worldInventorySha256,
       candidateSetBinding: receipt.candidateSetBinding,
       cells: receipt.cells
     };
@@ -2928,22 +2954,7 @@ function runOpponentPolicyEnsemble({
   'configSha256',
   'sourceSha256'],
   'beliefProviderIdentity');
-  exactKeys(worldInventory,
-  worldInventory?.complete === true ? ['complete',
-  'completenessEvidenceRef',
-  'completenessEvidenceSha256']: ['complete'],
-  'worldInventory');
-  if (typeof worldInventory.complete !== 'boolean')throw new TypeError('worldInventory.complete must be explicit');
-  const inventory = worldInventory.complete === true ? {
-    complete: true,
-    completenessEvidenceRef: requiredText(worldInventory.completenessEvidenceRef,
-    'worldInventory.completenessEvidenceRef'),
-    completenessEvidenceSha256: requiredDigest(worldInventory.completenessEvidenceSha256,
-    'worldInventory.completenessEvidenceSha256')
-  }
-  : {
-    complete: false
-  };
+  const inventory = normalizeWorldInventoryContract(worldInventory);
   if (![2,
   3,
   4,
