@@ -1302,6 +1302,11 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [Set.prototype, 'has'],
     [Date, 'now'],
     [Date.prototype, 'getTime'],
+    [Promise.prototype, 'then'],
+    [Promise.prototype, 'catch'],
+    [Promise.prototype, 'finally'],
+    [Promise, 'resolve'],
+    [Promise, 'reject'],
     [WeakMap.prototype, 'get'],
     [WeakMap.prototype, 'set'],
     [WeakMap.prototype, 'has'],
@@ -1310,6 +1315,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [WeakSet.prototype, 'has'],
     [WeakSet.prototype, 'delete'],
     [globalThis, 'Date'],
+    [globalThis, 'Promise'],
     [globalThis, 'WeakMap'],
     [globalThis, 'WeakSet'],
     [globalThis, 'structuredClone'],
@@ -1349,8 +1355,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           || row.key === 'some' || row.key === 'every'
           || row.key === 'get' || row.key === 'set' || row.key === 'has'
           || row.key === 'add' || row.key === 'delete' || row.key === 'now' || row.key === 'getTime'
-          || row.key === 'Date' || row.key === 'WeakMap' || row.key === 'WeakSet'
-          || row.key === 'structuredClone' || row.key === 'getOwnPropertyDescriptor'
+          || row.key === 'Date' || row.key === 'Promise' || row.key === 'WeakMap' || row.key === 'WeakSet'
+          || row.key === 'then' || row.key === 'catch' || row.key === 'finally'
+          || row.key === 'resolve' || row.key === 'reject' || row.key === 'structuredClone' || row.key === 'getOwnPropertyDescriptor'
           || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
           || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
           || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite'
@@ -1846,6 +1853,63 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     'policy-instance detachment must use own-data descriptors, not Proxy getters');
   assert.ok(selectionCalls > 0,
     'the detached policy must still be invoked for eligible response-policy cells');
+}
+
+// Policy selection is also a caller callback boundary. Its contract is a
+// primitive candidate handle; never let a lazy Proxy escape to Ensemble's
+// subsequent thenable check.
+{
+  const base = lowTargetPolicy.createPolicy();
+  let selectionCalls = 0;
+  let thenGetCalls = 0;
+  let failure = null;
+  const descriptor = {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    createPolicy() {
+      return {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        selectAction(input) {
+          selectionCalls += 1;
+          base.selectAction(input);
+          return new Proxy({}, {
+            get(_target, key) {
+              if (key === 'then') thenGetCalls += 1;
+              return function hostileThen() {};
+            }
+          });
+        }
+      };
+    }
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [descriptor, highTargetPolicy],
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(selectionCalls > 0,
+    'the hostile policy selection callback must be reached');
+  assert.equal(failure?.code, 'R824_POLICY_SELECTION_RESULT_INVALID',
+    'the public consumer must reject non-string policy results inside the callback wrapper');
+  assert.equal(thenGetCalls, 0,
+    'no downstream consumer may dereference a Proxy selection result');
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
