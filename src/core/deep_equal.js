@@ -90,9 +90,9 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
   // after a hostile roster Proxy trap and could misclassify the collection as
   // an empty ordinary record.
   const leftMapSize = getDeepEqualMapSize(left);
-  if (leftMapSize !== null) {
-    const rightMapSize = getDeepEqualMapSize(right);
-    if (rightMapSize === null || leftMapSize !== rightMapSize) return false;
+  const rightMapSize = getDeepEqualMapSize(right);
+  if (leftMapSize !== null || rightMapSize !== null) {
+    if (leftMapSize === null || rightMapSize === null || leftMapSize !== rightMapSize) return false;
     const leftEntries = [];
     const rightEntries = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, left, [
@@ -123,9 +123,9 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
   }
 
   const leftSetSize = getDeepEqualSetSize(left);
-  if (leftSetSize !== null) {
-    const rightSetSize = getDeepEqualSetSize(right);
-    if (rightSetSize === null || leftSetSize !== rightSetSize) return false;
+  const rightSetSize = getDeepEqualSetSize(right);
+  if (leftSetSize !== null || rightSetSize !== null) {
+    if (leftSetSize === null || rightSetSize === null || leftSetSize !== rightSetSize) return false;
     const leftValues = [];
     const rightValues = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, left, [
