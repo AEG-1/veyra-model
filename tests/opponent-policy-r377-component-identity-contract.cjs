@@ -851,6 +851,39 @@ function compose(enginePolicy, gameManagedPolicy) {
   const evidenceInformedPolicy = inferredPolicySet.policies[0];
   assert.equal(evidenceInformedPolicy.id, inferredPolicySet.hypotheses[0].policyId);
 
+  // The rollout may cross Chaos's threshold during a natural Engine action.
+  // Supply the same explicit fixture-only owner-start evidence used by the
+  // maintained R173 runner instead of bypassing or weakening its preflight.
+  const chaosOwnerStartProviderId = 'r824-r377-synthetic-chaos-owner-start';
+  const chaosOwnerStartProviderConfig = {
+    eruption: { slashBase: 10, turnBonus: 1, evasionRolls: 'none-for-paladin-only-fixture' },
+    recovery: { stage: 'pre_poison', multiplier: 1 }
+  };
+  const chaosOwnerStartProviderConfigHash = r824Runner.hashJson(chaosOwnerStartProviderConfig);
+  const chaosProviderEvidenceSha256 = r824Runner.hashJson(FIXTURE_EVIDENCE);
+  let chaosEruptionProviderCalls = 0;
+  let chaosRecoveryProviderCalls = 0;
+  const chaosEruptionInputsProvider = () => {
+    chaosEruptionProviderCalls += 1;
+    return {
+      evidenceRef: 'fixture://r824/r377/synthetic-chaos-owner-start',
+      evidenceSha256: chaosProviderEvidenceSha256,
+      slashBase: 10,
+      turnBonus: 1,
+      evasionRolls: {}
+    };
+  };
+  const chaosRecoveryHealMultiplierProvider = () => {
+    chaosRecoveryProviderCalls += 1;
+    return {
+      evidenceRef: 'fixture://r824/r377/synthetic-chaos-owner-start',
+      evidenceSha256: chaosProviderEvidenceSha256,
+      complete: true,
+      stage: 'pre_poison',
+      multiplier: 1
+    };
+  };
+
   const capturedComparisons = [];
   const originalRunCounterfactualActionComparison = r824Runner.runCounterfactualActionComparison;
   let evaluation;
@@ -875,6 +908,10 @@ function compose(enginePolicy, gameManagedPolicy) {
       decisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
+      chaosEruptionInputsProvider,
+      chaosRecoveryHealMultiplierProvider,
+      chaosOwnerStartProviderId,
+      chaosOwnerStartProviderConfigHash,
       horizonPlies: 32,
       maxCandidates: 2,
       maxCells: 6,
@@ -883,6 +920,15 @@ function compose(enginePolicy, gameManagedPolicy) {
   } finally {
     r824Runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
   }
+
+  assert.ok(chaosEruptionProviderCalls > 0,
+    'the R824 consumer must forward the explicit Chaos Eruption provider to natural Engine turns');
+  assert.ok(chaosRecoveryProviderCalls > 0,
+    'the R824 consumer must forward the explicit Chaos Recovery provider to natural Engine turns');
+  assert.deepEqual(evaluation.evaluation.rolloutConfiguration.chaosOwnerStartProviderIdentity, {
+    id: chaosOwnerStartProviderId,
+    configSha256: chaosOwnerStartProviderConfigHash
+  }, 'the immutable Chaos owner-start provider identity must be bound into rollout and schedule configuration');
 
   assert.deepEqual(evaluation.evaluation.coverage, {
     expectedCellCount: 6,
