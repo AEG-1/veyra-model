@@ -9,6 +9,9 @@ const {
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
 
+const ValueObservation = require('../src/strategy/strategic_value_observation.js');
+const FeatureV2 = require('../training/wpr/policy_win_features_r557_v2.js');
+
 const OBSERVED_STATE_FIELDS = [
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns',
@@ -795,6 +798,11 @@ function observeProviderSkills(skills) {
   const baseline = makeRoster();
   baseline[1].chaosMarks = 0;
   assert.equal(snapshotActorObservablePublicRoster(baseline)[1].chaosMarks, 0);
+  const baselineValue = ValueObservation.buildPublicStateValueObservation(baseline, 'ally');
+  const baselineFeatures = FeatureV2.buildPublicStateWinFeaturesV2(baselineValue);
+  assert.equal(baselineFeatures.opponent_chaos_marks_mean, 0);
+  assert.equal(baselineFeatures.opponent_chaos_marks_mean_known_fraction, 1,
+    'the unpoisoned public-value → WPR v2 path retains the actual observed zero');
 
   for (const trapKind of ['ownKeys', 'getOwnPropertyDescriptor']) {
     const target = makeRoster()[1];
@@ -825,8 +833,12 @@ function observeProviderSkills(skills) {
     });
 
     let snapshotFailure = null;
+    let featureResult = null;
     try {
-      snapshotActorObservablePublicRoster([makeRoster()[0], hostile]);
+      const publicValue = ValueObservation.buildPublicStateValueObservation(
+        [makeRoster()[0], hostile], 'ally'
+      );
+      featureResult = FeatureV2.buildPublicStateWinFeaturesV2(publicValue);
     } catch (error) {
       snapshotFailure = error;
     } finally {
@@ -837,6 +849,8 @@ function observeProviderSkills(skills) {
         && /could not be descriptor-snapshotted/.test(snapshotFailure.message),
       trapKind + ' trap must not forge or suppress public values'
     );
+    assert.equal(featureResult, null,
+      'the poisoned public-value → WPR v2 flow must fail before emitting features');
 
     assert.deepEqual(
       originalGetOwnPropertyDescriptor(Reflect, 'ownKeys'),
