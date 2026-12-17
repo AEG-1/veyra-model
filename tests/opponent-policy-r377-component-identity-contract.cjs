@@ -557,12 +557,13 @@ function compose(enginePolicy, gameManagedPolicy) {
           position: 1,
           // The Engine component selects Power Slash, whose maintained multiplier is 12×.
           // At the 10.5k upper bound, Power Slash plus the managed Slash totals
-          // 136.5k, below the 200k owner HP for the first full response cycle;
-          // 21 opponent plies at 10.5k also let the all-managed controls terminalize
-          // within the 32-ply horizon.
+          // 136.5k, below the 150k owner HP so the owner survives the complete
+          // first response cycle and reaches the next natural decision. The lower
+          // remaining HP then lets the material-baseline controls terminalize inside
+          // the unchanged 32-ply horizon.
           // One mark below threshold: the first controlled attack reaches nine,
           // and the next natural owner-start exercises the forwarded providers.
-          hp: 200000,
+          hp: 150000,
           chaosMarks: 8,
           attackCore: 12000,
           defenseCore: 1000
