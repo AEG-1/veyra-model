@@ -1731,4 +1731,73 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'poisoned candidate ranking must not erase the required mechanics abstention');
 }
 
+// The unresolved-outcome gate must preserve its no-choice disposition after
+// source roster traps poison Set methods. The evidence list is snapshotted as
+// dense own data and checked by bounded indexed comparison, not Set(array).
+{
+  const originalAddDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
+  const originalHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Set.prototype, 'add', {
+          value() {
+            throw new Error('unresolved candidate validation must not use caller-poisoned Set.prototype.add');
+          },
+          writable: originalAddDescriptor.writable,
+          enumerable: originalAddDescriptor.enumerable,
+          configurable: originalAddDescriptor.configurable
+        });
+        Object.defineProperty(Set.prototype, 'has', {
+          value() {
+            throw new Error('unresolved candidate validation must not use caller-poisoned Set.prototype.has');
+          },
+          writable: originalHasDescriptor.writable,
+          enumerable: originalHasDescriptor.enumerable,
+          configurable: originalHasDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('enemy', 'enemy')
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Slash',
+        targetId: 'enemy',
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore', 'enemy.currentDamageReduction'],
+        outcomeEvidence: 'The current source does not establish the enemy attack formula inputs.'
+      }]
+    });
+  } finally {
+    Object.defineProperty(Set.prototype, 'add', originalAddDescriptor);
+    Object.defineProperty(Set.prototype, 'has', originalHasDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the combatant own-data descriptor trap must poison Set methods before action validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originalAddDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originalHasDescriptor);
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.selectionBlockers.length, 1);
+  assert.deepEqual(decision.selectionBlockers[0].unresolvedInputs, [
+    'enemy.attackCore', 'enemy.currentDamageReduction'
+  ]);
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
