@@ -7,6 +7,7 @@ const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
+const { readAdvancedResource } = require('../src/core/advanced_resource.js');
 const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
@@ -1537,5 +1538,142 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(roster, before);
 }
 
+
+
+ // Caller combatant ledger fields are inspected through own descriptors before
+ // the Native roster reaches structuredClone. These ordinary records have no
+ // Proxy get trap: the regression proves that the clone itself cannot execute
+ // token/resource accessors and turn their values into trusted data.
+{
+  const cases = [
+    ['tokens', 10],
+    ['tokensMax', 40],
+    ['resource', 0],
+    ['advancedResource', 0],
+    ['advanced_resource', 0],
+    ['resourceMax', 100],
+    ['resource_max', 100],
+    ['advancedResourceMax', 100],
+    ['advanced_resource_max', 100]
+  ];
+  for (const [field, value] of cases) {
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const actor = roster[0];
+    const originalDescriptor = Object.getOwnPropertyDescriptor(actor, field);
+    let getterCalls = 0;
+    let resolverCalls = 0;
+    Object.defineProperty(actor, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return value;
+      }
+    });
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    let failure = null;
+    try {
+      transitionWith(resolver)(roster, action(), {
+        rng: new RandomStream(861),
+        eventKey: 'native-ledger-accessor-' + field
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      if (originalDescriptor) Object.defineProperty(actor, field, originalDescriptor);
+      else delete actor[field];
+    }
+    assert.equal(failure?.code, 'STRATEGY_NATIVE_LEDGER_STATE_INVALID',
+      field + ': caller ledger accessors must fail at the Native pre-clone boundary');
+    assert.equal(failure?.field, field);
+    assert.equal(failure?.reason, 'accessor');
+    assert.equal(getterCalls, 0, field + ': structuredClone must never execute the accessor');
+    assert.equal(resolverCalls, 0, field + ': invalid ledger data must not reach the resolver');
+    assert.deepEqual(roster, before, field + ': rejected accessor must leave caller state unchanged');
+  }
+}
+
+// Inherited aliases are also rejected before structuredClone can erase them.
+// This matters even where another own alias carries the same numeric value:
+// the resource/token reader must observe the source's complete alias set.
+{
+  const cases = [
+    ['tokensMax', 40],
+    ['resource_max', 100],
+    ['advanced_resource', 0]
+  ];
+  for (const [field, value] of cases) {
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const actor = roster[0];
+    const originalPrototype = Object.getPrototypeOf(actor);
+    const originalDescriptor = Object.getOwnPropertyDescriptor(actor, field);
+    if (originalDescriptor) delete actor[field];
+    const inheritedPrototype = Object.create(originalPrototype);
+    Object.defineProperty(inheritedPrototype, field, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    Object.setPrototypeOf(actor, inheritedPrototype);
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    let failure = null;
+    try {
+      transitionWith(resolver)(roster, action(), {
+        rng: new RandomStream(862),
+        eventKey: 'native-ledger-inherited-' + field
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.setPrototypeOf(actor, originalPrototype);
+      if (originalDescriptor) Object.defineProperty(actor, field, originalDescriptor);
+      else delete actor[field];
+    }
+    assert.equal(failure?.code, 'STRATEGY_NATIVE_LEDGER_STATE_INVALID',
+      field + ': inherited ledger aliases must not disappear during structuredClone');
+    assert.equal(failure?.field, field);
+    assert.equal(failure?.reason, 'inherited');
+    assert.equal(resolverCalls, 0, field + ': inherited ledger data must not reach the resolver');
+    assert.deepEqual(roster, before, field + ': rejected inherited alias must leave caller state unchanged');
+  }
+}
+
+// Preserve Advanced Resource's existing source semantics across the new
+// boundary: absent aliases default only in the reader, explicit null stays
+// unknown, zero remains a valid value, and conflicting aliases are not chosen.
+{
+  const absent = makeRoster()[0];
+  delete absent.resource;
+  delete absent.resourceMax;
+  const absentState = readAdvancedResource(absent);
+  assert.equal(absentState.value, 0, 'absent resource aliases retain the legacy zero read');
+  assert.equal(absentState.max, 100, 'absent maximum aliases retain the legacy maximum');
+  assert.equal(Object.prototype.hasOwnProperty.call(absent, 'resource'), false,
+    'the read must not materialize a missing resource alias');
+  const explicitNull = makeRoster()[0];
+  explicitNull.resource = null;
+  assert.throws(() => readAdvancedResource(explicitNull),
+    error => error.code === 'RESOURCE_STATE_UNKNOWN',
+    'explicit null remains unknown rather than being defaulted to zero');
+  const zero = makeRoster()[0];
+  zero.advanced_resource = 0;
+  assert.equal(readAdvancedResource(zero).value, 0,
+    'zero aliases remain valid and equivalent');
+  const conflicting = makeRoster()[0];
+  conflicting.advanced_resource = 1;
+  assert.throws(() => readAdvancedResource(conflicting),
+    error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'conflicting resource aliases remain a failure rather than being normalized');
+}
 
 console.log('Native token ledger settlement own-data transaction contract passed.');
