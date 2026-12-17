@@ -1029,9 +1029,15 @@ function makeDirectCombatStatObservations(unit, identity, matchId, observationBa
     ? valuesRead.value : {};
   const states = statesRead.present && statesRead.status === 'present' && isRecord(statesRead.value)
     ? statesRead.value : {};
-  const fieldsPresent = new Set(currentStatFieldPresence(unit));
+  const fieldsPresent = currentStatFieldPresence(unit);
   return DIRECT_COMBAT_STAT_FIELDS.map(field => {
-    const listedPresent = fieldsPresent.has(field);
+    let listedPresent = false;
+    for (let index = 0; index < fieldsPresent.length; index += 1) {
+      if (fieldsPresent[index] === field) {
+        listedPresent = true;
+        break;
+      }
+    }
     const valuePresent = Object.prototype.hasOwnProperty.call(values, field);
     let normalized = { value: null, knownness: 'source_field_absent' };
     let presenceKnownness = 'source_field_absent';
@@ -2737,7 +2743,9 @@ function buildActorRuntimeState({
   const resourceTransitionEvidenceRevision = sha256(resourceTransitionObservations);
   const observations = [];
   const unmatchedObservationRefs = [];
-  for (const observation of observationBatch.attackObservations) {
+  for (let observationIndex = 0;
+    observationIndex < observationBatch.attackObservations.length; observationIndex += 1) {
+    const observation = observationBatch.attackObservations[observationIndex];
     if (!isRecord(observation)
         || String(observation.matchId) !== String(matchId)
         || !Number.isSafeInteger(observation.logId) || observation.logId < 1
@@ -2787,7 +2795,10 @@ function buildActorRuntimeState({
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
-  evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
+  for (let resourceIndex = 0;
+    resourceIndex < resourceTransitionObservations.length; resourceIndex += 1) {
+    evidenceRefs.push(resourceTransitionObservations[resourceIndex].evidenceRef);
+  }
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
@@ -2797,16 +2808,24 @@ function buildActorRuntimeState({
     });
     if (conditionalAlternative) {
       latentAlternatives.push(conditionalAlternative);
-      evidenceRefs.push(...conditionalAlternative.evidenceRefs);
+      const conditionalEvidenceRefs = conditionalAlternative.evidenceRefs || [];
+      for (let evidenceIndex = 0; evidenceIndex < conditionalEvidenceRefs.length; evidenceIndex += 1) {
+        evidenceRefs.push(conditionalEvidenceRefs[evidenceIndex]);
+      }
     }
     const exchangeScopedAlternatives = makeExchangeScopedProfileAlternatives({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
       publicState, currentPrivateProfile, statusObservations, mechanicStateObservations,
       exchangeObservations: observations
     });
-    latentAlternatives.push(...exchangeScopedAlternatives);
-    for (const alternative of exchangeScopedAlternatives) {
-      evidenceRefs.push(...alternative.evidenceRefs);
+    for (let alternativeIndex = 0;
+      alternativeIndex < exchangeScopedAlternatives.length; alternativeIndex += 1) {
+      const alternative = exchangeScopedAlternatives[alternativeIndex];
+      latentAlternatives.push(alternative);
+      const alternativeEvidenceRefs = alternative.evidenceRefs || [];
+      for (let evidenceIndex = 0; evidenceIndex < alternativeEvidenceRefs.length; evidenceIndex += 1) {
+        evidenceRefs.push(alternativeEvidenceRefs[evidenceIndex]);
+      }
     }
   }
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
