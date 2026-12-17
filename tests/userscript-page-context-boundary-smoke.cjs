@@ -54,6 +54,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   const Engine = global.__require('src/core/engine.js');
   const { RandomStream } = global.__require('src/core/random_triggers.js');
   const { getSkill } = global.__require('src/core/skill_rules.js');
+  const advancedResource = global.__require('src/core/advanced_resource.js');
   const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
   const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
   attacker.effects = [
@@ -117,6 +118,12 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
       'incoming modifiers retain vulnerability-first precedence without Array iteration');
+
+    assert.throws(() => advancedResource.readAdvancedResource({ resource: null }), error =>
+      error?.code === 'RESOURCE_STATE_UNKNOWN'
+        && error.unknownFields?.length === 1
+        && error.unknownFields[0] === 'resource',
+    'an explicitly unknown resource alias retains its typed error under a poisoned Array iterator');
 
     // Non-Array array-like rosters may inherit Array.prototype from the page
     // realm. The timer boundary must inspect an own data length and traverse
@@ -211,6 +218,8 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     sacredOathExtended: false,
     source: 'Aegis Intervention'
   }], 'Aegis protection batch reprepare and commit install the complete recipient ledger');
+  assert.equal(aegisGrantAttacker.resource, 25,
+    'the Aegis action resource transition commits its +25 gain under the poisoned iterator');
   assert.ok(Array.isArray(result.uncertainty),
     'Engine preserves its uncertainty result shape without iterating caller arrays');
 }
