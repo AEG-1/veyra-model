@@ -58,7 +58,7 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   }));
 }
 
-function assess(skillName, descriptorCost, options = {}) {
+function buildAssessmentRequest(skillName, descriptorCost, options = {}) {
   const payload = battlePayload(skillName, descriptorCost, options);
   // The normal fixture models native Response.json() output. preparePayload is
   // used only by negative tests to inject malformed/out-of-contract source shapes.
@@ -129,13 +129,17 @@ function assess(skillName, descriptorCost, options = {}) {
     runtimeDecisionBinding: decisionBinding,
     runtimeProviderCallbackBinding: callbackBinding
   };
-  return R385.assessSkillAvailabilityR385({
+  return {
     roster: bridge.roster,
     actor,
     skill: getSkill(skillName),
     ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor } : {}),
     context
-  });
+  };
+}
+
+function assess(skillName, descriptorCost, options = {}) {
+  return R385.assessSkillAvailabilityR385(buildAssessmentRequest(skillName, descriptorCost, options));
 }
 
 function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor cost') {
@@ -156,6 +160,52 @@ for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
   assert.equal(result.gates.resourceReadiness.status, 'not_applicable',
     name + ' resource cost remains a separate descriptor fact');
   assert.equal(result.status, 'available');
+}
+
+// Alias-conflict diagnostics must preserve their typed error and the source
+// fields even when the page has left the Array iterator poisoned.
+{
+  const cases = [
+    {
+      label: 'numeric aliases',
+      preparePayload(payload) { payload.me.skills[0].resCost = 1; },
+      expectedFields: { resource_cost: 0, resCost: 1 }
+    },
+    {
+      label: 'boolean-like aliases',
+      preparePayload(payload) { payload.me.skills[0].full = 1; },
+      expectedFields: { requires_full_resource: 0, full: 1 }
+    }
+  ];
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex += 1) {
+    const item = cases[caseIndex];
+    // Build the source-bound bridge and R420 descriptor snapshot first; only
+    // the actual maintained R385 consumer runs inside the poisoned realm.
+    const request = buildAssessmentRequest('Slash', 0, {
+      preparePayload: item.preparePayload
+    });
+    const originalIterator = Array.prototype[Symbol.iterator];
+    let iteratorCalls = 0;
+    let failure = null;
+    const poisonedIterator = function () {
+      iteratorCalls += 1;
+      throw new Error('poisoned page Array iterator during R385 alias diagnostics');
+    };
+    try {
+      Array.prototype[Symbol.iterator] = poisonedIterator;
+      R385.assessSkillAvailabilityR385(request);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Array.prototype[Symbol.iterator] = originalIterator;
+    }
+    assert.equal(iteratorCalls, 0,
+      item.label + ': alias diagnostics must not consume the page Array iterator');
+    assert.equal(failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
+      item.label + ': conflicts retain the typed availability error');
+    assert.deepEqual(failure?.fields, item.expectedFields,
+      item.label + ': diagnostics preserve each conflicting source field and value');
+  }
 }
 
 assertUnknownCost('Slash', '0', {}, 'numeric-string zero');
