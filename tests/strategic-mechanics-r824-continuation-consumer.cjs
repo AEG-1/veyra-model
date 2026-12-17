@@ -1489,10 +1489,22 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   poisonInstalled = false;
   contextProviderCalls = 0;
   let malformedFailure = null;
+  let malformedOwnKeysCalls = 0;
+  let malformedInstallPoisonCalls = 0;
+  let malformedInstallPoisonCompleted = 0;
+  let malformedInstallPoisonFailure = null;
   let malformedDescriptorTrapCalls = 0;
   const malformedContext = new Proxy(context, {
     ownKeys(target) {
-      installPoison();
+      malformedOwnKeysCalls += 1;
+      malformedInstallPoisonCalls += 1;
+      try {
+        installPoison();
+        malformedInstallPoisonCompleted += 1;
+      } catch (error) {
+        malformedInstallPoisonFailure = error;
+        throw error;
+      }
       return originalReflectOwnKeys(target);
     },
     getOwnPropertyDescriptor() {
@@ -1500,9 +1512,39 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       throw new originalError('the caller descriptor trap failed after poisoning globals');
     }
   });
+  const malformedHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 4,
+    actorId,
+    baselineState: baseScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 100,
+      lastLogId: 101,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'mechanics-root-skill-candidate-set',
+      rationale: 'A synthetic mechanics alternative changes the controlled root action candidates while preserving the opponent target roster.',
+      evidenceRefs: ['fixture://r824/mechanics-candidate-union'],
+      options: [
+        {
+          id: 'power-slash-available',
+          assumption: 'The controlled root receives an additional Power Slash candidate against enemy-paladin-3.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'power-slash-unavailable',
+          assumption: 'The alternate mechanics world withholds that optional Power Slash candidate while retaining every Slash target.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
   try {
     MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
-      hypothesisSet,
+      hypothesisSet: malformedHypothesisSet,
       actorId,
       baselineLegalActions,
       rolloutContextProvider() {
@@ -1515,6 +1557,16 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   } finally {
     restorePoison();
   }
+  assert.equal(contextProviderCalls, 1,
+    'the second trusted hypothesis set must reach its rollout context provider');
+  assert.equal(malformedOwnKeysCalls, 1,
+    'the malformed context ownKeys trap must be entered exactly once');
+  assert.equal(malformedInstallPoisonCalls, 1,
+    'the malformed context trap must attempt intrinsic poisoning exactly once');
+  assert.equal(malformedInstallPoisonCompleted, 1,
+    'intrinsic poisoning must complete before descriptor access throws');
+  assert.equal(malformedInstallPoisonFailure, null,
+    'intrinsic poisoning must not abort before its completion flag is set');
   assert.equal(poisonInstalled, true,
     'the caller ownKeys trap must poison intrinsics before the descriptor trap throws');
   assert.equal(malformedDescriptorTrapCalls, 1,
