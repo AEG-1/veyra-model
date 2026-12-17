@@ -1,0 +1,172 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const {
+  buildPublicStateValueObservation
+} = require('../src/strategy/strategic_value_observation.js');
+const {
+  buildStrategicValueFeatures,
+  FEATURE_SCHEMA
+} = require('../src/strategy/strategic_value_features.js');
+
+function unit(id, side, position, extra = {}) {
+  return {
+    id,
+    side,
+    position,
+    class: 'Warrior',
+    role: 'fighter',
+    hp: 100,
+    maxHP: 100,
+    alive: true,
+    shield: 0,
+    tokens: 0,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    damageDealt: 0,
+    effects: [],
+    ...extra
+  };
+}
+
+const roster = [
+  unit('ally-1', 'ally', 1, {
+    reviveShieldAmount: 0,
+    reviveShieldTurns: 0,
+    chaosMarks: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true,
+    tauntTurnsRemaining: 0,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: null
+  }),
+  unit('ally-2', 'ally', 2, {
+    reviveShieldAmount: 2.5,
+    reviveShieldTurns: 2,
+    chaosMarks: 4,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false,
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Rampage Howl'
+  }),
+  unit('ally-3', 'ally', 3),
+  unit('enemy-1', 'enemy', 1, {
+    reviveShieldAmount: 3.5,
+    reviveShieldTurns: 1,
+    chaosMarks: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Taunt'
+  }),
+  unit('enemy-2', 'enemy', 2)
+];
+
+const observation = buildPublicStateValueObservation(roster, 'ally');
+const features = buildStrategicValueFeatures(observation);
+assert.equal(FEATURE_SCHEMA, 'veyra_strategic_value_features_v5');
+assert.equal(features.schema, 'veyra_strategic_value_features_v5');
+
+// Known zero/false/null are included in the known denominator, but absent
+// fields from the rest of each roster remain unknown rather than zero.
+assert.equal(features['self.revive_shield_amount_known_count'], 2);
+assert.equal(features['self.revive_shield_amount_sum'], 2.5);
+assert.equal(features['self.units_with_revive_shield'], 1);
+assert.equal(features['self.revive_shield_turns_known_count'], 2);
+assert.equal(features['self.revive_shield_turns_sum'], 2);
+assert.equal(features['opponent.revive_shield_amount_known_count'], 1);
+assert.equal(features['opponent.revive_shield_amount_sum'], 3.5);
+assert.equal(features['opponent.revive_shield_turns_known_count'], 1);
+assert.equal(features['opponent.revive_shield_turns_sum'], 1);
+
+assert.equal(features['self.chaos_marks_known_count'], 2);
+assert.equal(features['self.chaos_marks_sum'], 4);
+assert.equal(features['self.units_with_chaos_marks'], 1);
+assert.equal(features['opponent.chaos_marks_known_count'], 1);
+assert.equal(features['opponent.chaos_marks_sum'], 2);
+
+assert.equal(features['self.burn_damage_penalty_active_known_count'], 2);
+assert.equal(features['self.burn_damage_penalty_active_count'], 1);
+assert.equal(features['self.burn_damage_penalty_inactive_count'], 1);
+assert.equal(features['self.burn_action_pending_known_count'], 2);
+assert.equal(features['self.burn_action_pending_count'], 1);
+assert.equal(features['self.burn_action_not_pending_count'], 1);
+assert.equal(features['opponent.burn_damage_penalty_active_known_count'], 1);
+assert.equal(features['opponent.burn_damage_penalty_active_count'], 1);
+
+assert.equal(features['self.taunt_turns_remaining_known_count'], 2);
+assert.equal(features['self.taunt_turns_remaining_sum'], 2);
+assert.equal(features['self.units_with_taunt'], 1);
+assert.equal(features['self.taunt_skip_next_owner_end_known_count'], 2);
+assert.equal(features['self.taunt_skip_next_owner_end_count'], 1);
+assert.equal(features['self.taunt_skip_next_owner_end_false_count'], 1);
+assert.equal(features['self.taunt_source_known_count'], 2);
+assert.equal(features['self.taunt_source_null_count'], 1);
+assert.equal(features['self.taunt_source_rampage_howl_count'], 1);
+assert.equal(features['opponent.taunt_source_known_count'], 1);
+assert.equal(features['opponent.taunt_source_taunt_count'], 1);
+
+// Feature extraction is another trust boundary: the public observation may
+// not smuggle inherited or accessor-backed mechanics into a trained evaluator.
+{
+  let getterCalls = 0;
+  const accessorUnit = Object.create(
+    Object.getPrototypeOf(observation.units[0]),
+    Object.getOwnPropertyDescriptors(observation.units[0])
+  );
+  Object.defineProperty(accessorUnit, 'chaosMarks', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 0;
+    }
+  });
+  const malformed = { ...observation, units: [accessorUnit, ...observation.units.slice(1)] };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'chaosMarks' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(observation.units[2]));
+  Object.defineProperty(inheritedPrototype, 'reviveShieldAmount', {
+    configurable: true,
+    enumerable: true,
+    value: 999
+  });
+  const inheritedUnit = Object.create(
+    inheritedPrototype,
+    Object.getOwnPropertyDescriptors(observation.units[2])
+  );
+  const malformed = {
+    ...observation,
+    units: [observation.units[0], observation.units[1], inheritedUnit,
+      observation.units[3], observation.units[4]]
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'reviveShieldAmount' && error.reason === 'inherited');
+}
+
+{
+  const malformed = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 0
+      ? { ...row, tauntTurnsRemaining: 3 }
+      : row)
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'tauntTurnsRemaining' && error.reason === 'malformed_value');
+}
+
+process.stdout.write(
+  'Strategic value runtime-state feature contract passed: typed observed state, knownness and own-data boundaries are preserved.\\n'
+);
