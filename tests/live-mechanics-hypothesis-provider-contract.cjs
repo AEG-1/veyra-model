@@ -1798,6 +1798,65 @@ const unknownSameRecipientStatusSuppressesSeal = buildLiveMechanicsHypothesisSet
 assert.equal(unknownSameRecipientStatusSuppressesSeal.coverage.hypothesisGroupCount, 0,
   'an unclassified status on the same recipient remains fail-closed for Seal replacement');
 
+// A generic source status with a known recipient but absent/unmapped actor must
+// still block that recipient. The actor is not required to identify which
+// existing effect may have been refreshed on the target.
+for (const actor of [undefined, { key: 'unmapped:actor', side: 'enemy' }]) {
+  const incompleteActorStatusEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Unclassified status',
+      actor,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompleteActorStatus = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteActorStatusEvidence
+  });
+  assert.equal(incompleteActorStatus.coverage.hypothesisGroupCount, 0,
+    'a verified target with incomplete actor identity suppresses only that target Seal sensitivity');
+  assert.equal(incompleteActorStatus.coverage.generatedScenarioCount, 1);
+}
+
+// A target-only blocker is recipient-scoped: an unclassified event targeting
+// another known roster participant must not hide this independent Seal option.
+const missingActorOtherRecipientEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    actor: undefined,
+    target: { key: 'enemy:1', side: 'enemy' }
+  }]
+};
+const missingActorOtherRecipient = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: missingActorOtherRecipientEvidence
+});
+assert.equal(missingActorOtherRecipient.coverage.hypothesisGroupCount, 1,
+  'a target-only status blocker for another recipient preserves the independent Seal sensitivity');
+assert.equal(missingActorOtherRecipient.coverage.generatedScenarioCount, 2);
+
+// With no usable target, the response cannot establish which effects ledger
+// may have changed. Do not emit a Seal sensitivity for any recipient.
+const unknownTargetStatusEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    target: undefined
+  }]
+};
+const unknownTargetStatus = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: unknownTargetStatusEvidence
+});
+assert.equal(unknownTargetStatus.coverage.hypothesisGroupCount, 0,
+  'an unclassified same-response status with no usable target suppresses Seal sensitivity globally');
+assert.equal(unknownTargetStatus.coverage.generatedScenarioCount, 1);
+
 // A status observation for a different pair must not suppress the independent
 // candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
 // the final attack pair is enemy:1 -> ally:2.
