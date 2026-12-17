@@ -580,23 +580,6 @@ const rootFixtureResolver = {
   sourceRootsBySeedId,
   populationScenariosByCellAndSeedId
 };
-const fixtureRootSource = {
-  // Copy the original frozen exports before overriding non-configurable
-  // generator properties; the require-cache Proxy remains the global trap.
-  ...rootSourceModule,
-  generateSourceRoot(seedId) {
-    const sourceRoot = sourceRootsBySeedId.get(seedId);
-    if (!sourceRoot) throw new Error('fixed source-root fixture missing for ' + seedId);
-    return sourceRoot;
-  },
-  generatePopulationRoot({ seedId, populationContract }) {
-    const contract = populationContract.contract;
-    const key = contract.populationId + '::' + contract.matchMode + '::' + seedId;
-    const scenario = populationScenariosByCellAndSeedId.get(key);
-    if (!scenario) throw new Error('fixed population fixture missing for ' + key);
-    return scenario;
-  }
-};
 const validatedTrainingRootInventory = rootSource.validateR557V4TrainingRootReceiptsForTest(
   trainingRootReceiptFixture,
   lock,
