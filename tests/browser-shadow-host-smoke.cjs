@@ -2666,7 +2666,8 @@ async function main() {
       'the terminal payload is not sent through turn reconciliation');
     assert.equal(engineInputCalls, 0,
       'the terminal payload is not sent through Engine input construction');
-    assert.equal(terminalErrors.length, 0);
+    assert.equal(terminalErrors.length, 0,
+      'terminal stop must not report expected cancellation errors: ' + JSON.stringify(terminalErrors));
     assert.equal(terminalResults.length, 1,
       'terminal result callback must publish exactly once; lastResult='
         + JSON.stringify(terminalHost.getStatus().lastResult)
