@@ -204,11 +204,15 @@ assert.deepEqual(enemyActor.engineRosterProjection.engineMechanicFields, {
 const expectedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
 const originalIterator = Array.prototype[Symbol.iterator];
 let poisonedBuildIteratorCalls = 0;
+let firstPoisonedIteratorStack = null;
 let poisonedProjection = null;
 let poisonedBelief = null;
 try {
   Array.prototype[Symbol.iterator] = function () {
     poisonedBuildIteratorCalls += 1;
+    if (firstPoisonedIteratorStack === null) {
+      firstPoisonedIteratorStack = new Error('first poisoned page Array iterator use').stack;
+    }
     throw new Error('opponent belief construction or feature projection consumed the poisoned page Array iterator');
   };
   poisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projectionInput);
@@ -217,7 +221,8 @@ try {
   Array.prototype[Symbol.iterator] = originalIterator;
 }
 assert.equal(poisonedBuildIteratorCalls, 0,
-  'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator');
+  'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
+    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
 const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
   'poisoned build preserves ordered mechanic-state values and knownness');
