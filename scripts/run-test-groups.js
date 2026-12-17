@@ -122,46 +122,48 @@ async function runParallelTests(groupName, testPaths) {
   return failure ? failure.status : 0;
 }
 
-async function runGroup(groupName) {
+function resolveGroupPlan(groupName, { fast = false } = {}) {
   const tests = TEST_GROUPS[groupName];
-  if (!Array.isArray(tests)) {
-    throw new Error(`Unknown test group: ${groupName}`);
-  }
-
-  process.stdout.write(`\n=== ${groupName} (${tests.length} tests) ===\n`);
-
-  const parallelSet = groupName === 'training-evaluation'
-    ? new Set(PARALLEL_TESTS)
-    : new Set();
+  if (!Array.isArray(tests)) throw new Error(`Unknown test group: ${groupName}`);
+  const parallelSet = groupName === 'training-evaluation' ? new Set(PARALLEL_TESTS) : new Set();
   const serialTests = tests.filter(testPath => !parallelSet.has(testPath));
-  const parallelTests = tests.filter(testPath => parallelSet.has(testPath));
+  const parallelTests = fast ? [] : tests.filter(testPath => parallelSet.has(testPath));
+  const deferredTests = fast ? tests.filter(testPath => parallelSet.has(testPath)) : [];
+  return { totalTests: tests.length, serialTests, parallelTests, deferredTests };
+}
 
-  // Preserve the established order for all ordinary tests. In particular,
-  // the R824 mark-lifecycle regression completes before any large rollout
-  // fixture starts, as required by the existing group contract.
+async function runGroup(groupName, options = {}) {
+  const fast = options.fast === true;
+  const { totalTests, serialTests, parallelTests, deferredTests } = resolveGroupPlan(groupName, { fast });
+  process.stdout.write(`\n=== ${groupName} (${totalTests} tests${fast ? '; draft fast subset' : ''}) ===\n`);
+  // Preserve the established order: the focused R824 mark-lifecycle regression
+  // completes before any broader rollout fixture starts.
   for (const testPath of serialTests) {
     const status = runSerialTest(groupName, testPath);
     if (status !== 0) return status;
   }
-
+  for (const testPath of deferredTests) {
+    process.stdout.write(`[${groupName}] DEFERRED ${testPath} (full validation only; not run in Draft fast mode)\n`);
+  }
   const parallelStatus = await runParallelTests(groupName, parallelTests);
   if (parallelStatus !== 0) return parallelStatus;
-
-  process.stdout.write(
-    `\nPASS ${groupName} (${tests.length} tests; ${serialTests.length} serial, `
-      + `${parallelTests.length} parallel)\n`
-  );
+  if (deferredTests.length > 0) {
+    process.stdout.write(`\nPASS ${groupName} fast subset (${serialTests.length} executed; ${deferredTests.length} heavy fixtures deferred)\n`);
+  } else {
+    process.stdout.write(`\nPASS ${groupName} (${totalTests} tests; ${serialTests.length} serial, ${parallelTests.length} parallel)\n`);
+  }
   return 0;
 }
 
 async function main(argv = process.argv.slice(2)) {
   if (argv.length > 1) {
-    process.stderr.write('Usage: node scripts/run-test-groups.js [all|group-name]\n');
+    process.stderr.write('Usage: node scripts/run-test-groups.js [all|fast|group-name]\n');
     return 2;
   }
 
   const selection = argv[0] || 'all';
-  const groups = selection === 'all'
+  const fast = selection === 'fast';
+  const groups = selection === 'all' || fast
     ? TEST_GROUP_ORDER
     : TEST_GROUPS[selection] ? [selection] : null;
   if (!groups) {
@@ -172,11 +174,13 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   for (const groupName of groups) {
-    const status = await runGroup(groupName);
+    const status = await runGroup(groupName, { fast });
     if (status !== 0) return status;
   }
 
-  process.stdout.write(`\nPASS test contract (${groups.length} groups)\n`);
+  process.stdout.write(fast
+    ? `\nPASS draft fast smoke subset (${groups.length} groups; ${PARALLEL_TESTS.length} heavy fixtures deferred; NOT full validation)\n`
+    : `\nPASS test contract (${groups.length} groups)\n`);
   return 0;
 }
 
@@ -195,5 +199,6 @@ module.exports = {
   runSerialTest,
   runParallelTests,
   PARALLEL_TESTS,
-  PARALLEL_TEST_CONCURRENCY
+  PARALLEL_TEST_CONCURRENCY,
+  resolveGroupPlan
 };

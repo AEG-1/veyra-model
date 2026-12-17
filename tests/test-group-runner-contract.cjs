@@ -7,7 +7,8 @@ const { spawnSync } = require('node:child_process');
 const { TEST_GROUPS, TEST_GROUP_ORDER } = require('../scripts/test-groups.js');
 const {
   PARALLEL_TESTS,
-  PARALLEL_TEST_CONCURRENCY
+  PARALLEL_TEST_CONCURRENCY,
+  resolveGroupPlan
 } = require('../scripts/run-test-groups.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -55,6 +56,19 @@ for (const testPath of PARALLEL_TESTS) {
   );
 }
 
+const fullTrainingPlan = resolveGroupPlan('training-evaluation');
+assert.deepEqual(fullTrainingPlan.deferredTests, []);
+assert.deepEqual(fullTrainingPlan.parallelTests, PARALLEL_TESTS);
+const fastTrainingPlan = resolveGroupPlan('training-evaluation', { fast: true });
+assert.deepEqual(fastTrainingPlan.parallelTests, []);
+assert.deepEqual(fastTrainingPlan.deferredTests, PARALLEL_TESTS);
+assert.equal(fastTrainingPlan.serialTests.length + fastTrainingPlan.deferredTests.length,
+  TEST_GROUPS['training-evaluation'].length,
+  'Draft fast mode may defer only the explicitly inventoried heavy fixtures');
+for (const groupName of EXPECTED_GROUPS.filter(name => name !== 'training-evaluation')) {
+  assert.deepEqual(resolveGroupPlan(groupName, { fast: true }).deferredTests, []);
+}
+
 function listCjsFiles(directory, relative = 'tests') {
   const output = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -79,6 +93,7 @@ assert.ok(Object.values(intentionalExclusions).every(reason => reason.length > 1
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 assert.equal(packageJson.scripts['test:smoke'], 'node scripts/run-test-groups.js all');
+assert.equal(packageJson.scripts['test:smoke:fast'], 'node scripts/run-test-groups.js fast');
 assert.ok(packageJson.scripts['verify:source'].includes('tests/verify-source-integrity-contract.cjs'));
 for (const group of EXPECTED_GROUPS) {
   assert.equal(packageJson.scripts[`test:${group}`], `node scripts/run-test-groups.js ${group}`);

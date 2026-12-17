@@ -123,7 +123,10 @@ jobs:
         run: npm run build:refresh
       - name: Verify generated source and build outputs
         run: npm run build:verify
+      # PRs get these exact test groups from Engine validation's Draft-fast or full lane.
+      # Keep the main-branch run here because Engine validation is pull_request-only.
       - name: Exercise live mechanics, Engine action and browser lifecycle contracts
+        if: ${{ github.event_name == 'push' }}
         run: npm run test:action-runtime
       - name: Retain CI-generated manifests on failure for diagnosis
         if: failure()
@@ -141,6 +144,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Exercise R550, R273, R369 and automatic training preregistration
+        if: ${{ github.event_name == 'push' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
