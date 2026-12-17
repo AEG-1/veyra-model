@@ -674,6 +674,7 @@ function observeProviderSkills(skills) {
 // the public output array's first row or promote private caller fields.
 {
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
   let setterCalls = 0;
   let trapCalls = 0;
   let failure = null;
@@ -693,6 +694,12 @@ function observeProviderSkills(skills) {
           get() { return undefined; },
           set() { setterCalls += 1; }
         });
+        Object.defineProperty(Array.prototype, '1', {
+          configurable: true,
+          enumerable: false,
+          get() { return undefined; },
+          set() { setterCalls += 1; }
+        });
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
@@ -707,6 +714,8 @@ function observeProviderSkills(skills) {
   } finally {
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    if (originalOne) Object.defineProperty(Array.prototype, '1', originalOne);
+    else delete Array.prototype[1];
   }
   assert.equal(failure, null, 'public value roster snapshot must survive descriptor traps');
   assert.equal(trapCalls, 1, 'source provenance descriptor is read exactly once');
@@ -718,7 +727,9 @@ function observeProviderSkills(skills) {
   assert.equal(snapshot[0].armorPenBuff, undefined,
     'actor-private runtime aggregates do not become public value state');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
-    'the original inherited index descriptor is restored');
+    'the original inherited index-0 descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '1'), originalOne,
+    'the original inherited index-1 descriptor is restored');
 }
 
 // Caller Proxy traps may replace reflection globals after their trap starts.
