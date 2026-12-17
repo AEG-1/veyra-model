@@ -235,8 +235,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 201758,
-      "sha256": "5f1dcd87c48bbdeb78b6de74a00e30dcab55773da76ac6275bdea7c1c0b10f90"
+      "bytes": 203080,
+      "sha256": "ee8839b293a5a6101e66207253fcbce6032ec9826ed5edb8366285a07edbaccc"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -403,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 64334,
-      "sha256": "5421de153ca3035657b17289493a54b54e63f9b7745de269b34b374294009751"
+      "bytes": 58146,
+      "sha256": "64753facb65379cad87a9683c2f8e4bf69999b3af5aa37131ea4db65282fd7f7"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 80455,
-      "sha256": "7ca8319bc98dd709b0db0cd4cb215563c1653feee9402db98f6d9c5ac381a4e6"
+      "bytes": 64865,
+      "sha256": "2dbff2921f9577f6327f786ec5c8f02fb7de25c1af7eeaafd88a9dd4cea4443a"
     },
     {
       "id": "src/strategy/model_inference.js",

@@ -1718,15 +1718,37 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     fail('STRATEGY_RESOURCE_TRANSITION_UNDECLARED', `${skill.name} requires an explicit resourceTransition object or null`);
   }
   validateResourceTransition(envelope.resourceTransition, skill.name);
-  const ledger = envelope.tokenTransition;
-  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+  // Snapshot the envelope slot as an own data descriptor before reading it.
+  // A provider-supplied getter must not execute during candidate admission.
+  let tokenTransitionDescriptor;
+  try {
+    tokenTransitionDescriptor = Object.getOwnPropertyDescriptor(envelope, 'tokenTransition');
+  } catch (_reflectionError) {
+    fail('STRATEGY_TOKEN_TRANSITION_INVALID',
+      `${skill.name} tokenTransition descriptor could not be inspected`);
+  }
+  if (!tokenTransitionDescriptor
+      || !Object.prototype.hasOwnProperty.call(tokenTransitionDescriptor, 'value')) {
+    fail('STRATEGY_TOKEN_TRANSITION_INVALID',
+      `${skill.name} tokenTransition must be an own data property`);
+  }
+  const ledgerRaw = tokenTransitionDescriptor.value;
+  if (!ledgerRaw || typeof ledgerRaw !== 'object' || Array.isArray(ledgerRaw)) {
     fail('STRATEGY_TOKEN_TRANSITION_MISSING', `${skill.name} requires an explicit tokenTransition`);
   }
+  // Normalize nested values from own descriptors once. This rejects nested
+  // accessors without calling them and prevents later consumers from reading
+  // the provider's original object again.
+  const ledger = readOwnDataTargetRecord(
+    ledgerRaw, `${skill.name} tokenTransition`, 'STRATEGY_TOKEN_TRANSITION_INVALID');
   const missing = REQUIRED_TOKEN_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(ledger, key));
   if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
+  // Keep Native candidate admission on the same integer domain as the
+  // counterfactual runner. Fractional or unsafe values would admit actions
+  // that the Engine simulation consumer cannot execute or reconcile.
   for (const key of ['cost', 'gain', 'max']) {
-    if (typeof ledger[key] !== 'number' || !Number.isFinite(ledger[key]) || ledger[key] < 0) {
-      throw new TypeError(`${skill.name} tokenTransition.${key} must be finite and nonnegative`);
+    if (!Number.isSafeInteger(ledger[key]) || ledger[key] < 0) {
+      throw new TypeError(`${skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
   if (ledger.max <= 0 || !['before_action', 'after_action'].includes(ledger.costPhase)
@@ -1742,13 +1764,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       expectedCost: costRef.effectiveCost, actualCost: ledger.cost, observations: costRef.observations
     });
   }
-  if (typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
-    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a token balance compatible with ${skill.name}`);
+  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
+    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
   }
-  if (ledger.cost > actor.tokens) return { affordable: false };
+  if (ledger.cost > actor.tokens) return { affordable: false, tokenTransition: ledger };
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'
@@ -1862,7 +1884,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       }
     }
   }
-  return { affordable: true };
+  return { affordable: true, tokenTransition: ledger };
 }
 
 
@@ -3285,6 +3307,7 @@ function createNativeLegalActionProvider({
           break;
         }
         const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster);
+        const tokenTransition = envelopeCheck.tokenTransition;
         if (skillName === 'Aegis Intervention') {
           const specRecipients = (spec.targetMetadata?.aegisRecipientIds || []).map(String).sort();
           const envelopeRecipients = envelope.riderOutcomes?.aegisProtection?.recipientIds;
@@ -3303,7 +3326,7 @@ function createNativeLegalActionProvider({
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_unaffordable',
-            tokenCost: envelope.tokenTransition?.cost ?? null,
+            tokenCost: tokenTransition?.cost ?? null,
             actorTokens: actor.tokens,
             evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: structuredClone(envelopeCallbackBinding) } : {})
@@ -3439,14 +3462,17 @@ function createNativeLegalActionProvider({
           if (envelope.expiryClock !== 'recipient_owner_turn') {
             fail('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED', 'Sanctified Breach requires recipient_owner_turn expiryClock');
           }
-          if (envelope.tokenTransition.cost !== 3) {
+          if (tokenTransition.cost !== 3) {
             fail('STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH', 'Sanctified Breach requires captured token cost 3');
           }
         }
 
         const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses']);
         const extra = {};
-        for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
+        for (const key of Object.keys(envelope)) {
+          if (reserved.has(key)) continue;
+          extra[key] = structuredClone(envelope[key]);
+        }
         extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
           ...extra,
@@ -3458,7 +3484,7 @@ function createNativeLegalActionProvider({
           ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: structuredClone(currentViewerSkillDescriptor) } : {}),
           turnBonus: envelope.turnBonus,
           resourceTransition: structuredClone(envelope.resourceTransition),
-          tokenTransition: structuredClone(envelope.tokenTransition),
+          tokenTransition: structuredClone(tokenTransition),
           procConfig: structuredClone(envelope.procConfig || []),
           ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
           legalityEvidence: {
