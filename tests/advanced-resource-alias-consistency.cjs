@@ -295,7 +295,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   const unit = Object.assign(Object.create(prototype), { resource: 25 });
   assert.throws(() => readAdvancedResource(unit), error =>
     error.code === 'RESOURCE_STATE_UNKNOWN'
-      && error.unknownFields.includes('advancedResourceMax'));
+      && error.unknownResourceMaxFields.includes('resourceMax'));
 }
 
 {
