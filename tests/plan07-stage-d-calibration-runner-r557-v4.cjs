@@ -324,8 +324,8 @@ assert.equal(calibrationAuthorizationCalls, 1,
   'calibration must verify both upstream receipts before the partition authorization');
 assert.equal(calibrationAuthorizationCalls, 1,
   'calibration receipt must be attested before calibration authorization is issued');
-assert.equal(calibrationInventoryCalls, 1,
-  'the calibration seed inventory is issued only with the separate receipt-bound capability');
+assert.equal(calibrationInventoryCalls, 2,
+  'plan construction and frozen-plan validation each re-read only the attested calibration inventory');
 assert.equal(calibrationInventory.splitPartitionScope, 'calibration');
 assert.equal(calibrationInventory.seeds.length, 12);
 assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibration'));
