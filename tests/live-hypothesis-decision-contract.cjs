@@ -1222,7 +1222,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 {
   const [slash] = legalActions;
   let scoredWorldCount = 0;
-  function nativeMetadata(worldIndex, includeSlash) {
+  function nativeMetadata(worldIndex, includeSlash, unresolvedSkillName = null) {
     const decisionBinding = {
       decisionKey: 'native-empty-test:' + worldIndex,
       decisionStateSha256: String(worldIndex + 1).padStart(64, '0'),
@@ -1237,6 +1237,28 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       requestSha256: 'c'.repeat(64)
     });
     const skillDispositionReport = ['Slash', 'Power Slash'].map(skillName => {
+      if (!includeSlash && skillName === unresolvedSkillName) {
+        return {
+          skillName,
+          status: 'unresolved',
+          reasonCode: 'test_native_empty_set_unresolved_gate',
+          reason: 'the Native provider could not establish this skill exclusion',
+          legalActionCount: 0,
+          unresolvedGates: ['cooldown'],
+          unresolvedInputs: ['availability.cooldown'],
+          evidence: { source: 'test-only unresolved Native disposition', decisionBinding },
+          targetCoverage: {
+            evaluatedUnitIds: [],
+            eligibleUnitIds: [],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: null,
+            actionEnvelopes: []
+          }
+        };
+      }
       if (includeSlash && skillName === 'Slash') {
         return {
           skillName,
@@ -1298,7 +1320,9 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       skillDispositionReport
     };
   }
-  function provideWorldCandidateSet({ worldIndex, omitEmptyMetadata = false } = {}) {
+  function provideWorldCandidateSet({
+    worldIndex, omitEmptyMetadata = false, unresolvedEmptySkillName = null
+  } = {}) {
     const noCandidates = worldIndex !== 1;
     const actions = noCandidates ? [] : [slash];
     return {
@@ -1306,16 +1330,20 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       complete: true,
       ...(noCandidates && omitEmptyMetadata
         ? {}
-        : { metadata: nativeMetadata(worldIndex, !noCandidates) })
+        : { metadata: nativeMetadata(worldIndex, !noCandidates, unresolvedEmptySkillName) })
     };
   }
-  function scoreWorldCandidates({ omitEmptyMetadata = false } = {}) {
+  function scoreWorldCandidates({
+    omitEmptyMetadata = false, unresolvedEmptySkillName = null
+  } = {}) {
     return LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
       hypothesisSet: set,
       actorId: 'actor',
       legalActions,
       candidateSetProvider(options) {
-        return provideWorldCandidateSet({ ...options, omitEmptyMetadata });
+        return provideWorldCandidateSet({
+          ...options, omitEmptyMetadata, unresolvedEmptySkillName
+        });
       },
       scoreScenario({ legalActions: candidates }) {
         scoredWorldCount += 1;
@@ -1368,6 +1396,21 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'incomplete_native_empty_set');
   assert.equal(noMetadataRanking.recommendation.candidateHandle, null);
   assert.equal(noMetadataRanking.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
+
+  const unresolvedMetadataRanking = scoreWorldCandidates({
+    unresolvedEmptySkillName: 'Power Slash'
+  });
+  const unresolvedMetadataSlash = unresolvedMetadataRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(unresolvedMetadataSlash.conditionalRankingEligible, false,
+    'an unresolved skill exclusion must not be treated as a complete empty Native candidate set');
+  assert.equal(unresolvedMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(unresolvedMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.reasonCode,
+    'native_skill_disposition_not_explicitly_excluded');
+  assert.equal(unresolvedMetadataRanking.recommendation.candidateHandle, null);
+  assert.equal(unresolvedMetadataRanking.recommendation.status,
+    'withheld_incomplete_world_candidate_coverage');
 }
  
 // The stochastic mechanics entry point must reject unresolved legal outcomes
