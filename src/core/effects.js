@@ -1314,7 +1314,7 @@ function samePoisonOwnDataDescriptor(left, right) {
   if (left == null || right == null) return left === right;
   return Object.prototype.hasOwnProperty.call(left, 'value')
     && Object.prototype.hasOwnProperty.call(right, 'value')
-    && left.value === right.value
+    && Object.is(left.value, right.value)
     && left.writable === right.writable
     && left.enumerable === right.enumerable
     && left.configurable === right.configurable;
@@ -1376,9 +1376,10 @@ function writePoisonDataFields(unit, writes) {
         && after.writable === write.beforeDescriptor.writable
         && after.enumerable === write.beforeDescriptor.enumerable
         && after.configurable === write.beforeDescriptor.configurable
-      : after && after.writable === true;
+      : after && after.writable === true
+        && after.enumerable === true && after.configurable === true;
     if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
-        || after.value !== write.value || !attributesMatch) {
+        || !Object.is(after.value, write.value) || !attributesMatch) {
       failedWrite = write;
       break;
     }
