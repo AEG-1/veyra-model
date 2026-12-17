@@ -467,4 +467,289 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.equal(defender.bleedTurns, 2);
 }
 
+// A descriptor trap may run after the Effects module is loaded and replace
+// the ambient reflection, own-property, numeric and write operations. The
+// maintained Bleed reader and paired transaction must continue using the
+// module-captured intrinsics for the remainder of the operation.
+{
+  const target = makeTarget('bleed-reader-intrinsic-success', {
+    bleedStacks: 1, bleedTurns: 2
+  });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const originals = {
+    descriptor: nativeGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    hasOwn: nativeGetOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    integer: nativeGetOwnPropertyDescriptor(Number, 'isInteger'),
+    safeInteger: nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    reflectSet: nativeGetOwnPropertyDescriptor(Reflect, 'set'),
+    reflectDefine: nativeGetOwnPropertyDescriptor(Reflect, 'defineProperty')
+  };
+  const calls = { descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0, reflectSet: 0, reflectDefine: 0 };
+  let installed = false;
+
+  function installSpoofers() {
+    installed = true;
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', {
+      ...originals.descriptor,
+      value(value, field) {
+        if (value === target && (field === 'bleedStacks' || field === 'bleedTurns')) {
+          calls.descriptor += 1;
+          return { value: 0, writable: true, enumerable: true, configurable: true };
+        }
+        return nativeGetOwnPropertyDescriptor(value, field);
+      }
+    });
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', {
+      ...originals.hasOwn, value() { calls.hasOwn += 1; return false; }
+    });
+    nativeDefineProperty(Number, 'isInteger', {
+      ...originals.integer, value() { calls.integer += 1; return false; }
+    });
+    nativeDefineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger, value() { calls.safeInteger += 1; return false; }
+    });
+    nativeDefineProperty(Reflect, 'set', {
+      ...originals.reflectSet, value() { calls.reflectSet += 1; return false; }
+    });
+    nativeDefineProperty(Reflect, 'defineProperty', {
+      ...originals.reflectDefine, value() { calls.reflectDefine += 1; return false; }
+    });
+  }
+
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (!installed && field === 'bleedStacks') installSpoofers();
+      return nativeGetOwnPropertyDescriptor(inner, field);
+    }
+  });
+
+  try {
+    api.effects.addBleed(proxy, 1, 3);
+  } finally {
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', originals.descriptor);
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', originals.hasOwn);
+    nativeDefineProperty(Number, 'isInteger', originals.integer);
+    nativeDefineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    nativeDefineProperty(Reflect, 'set', originals.reflectSet);
+    nativeDefineProperty(Reflect, 'defineProperty', originals.reflectDefine);
+  }
+
+  assert.deepEqual(calls, {
+    descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0, reflectSet: 0, reflectDefine: 0
+  }, 'the post-trap Bleed reader/writer must not dispatch through replaced intrinsics');
+  assert.equal(target.bleedStacks, 2);
+  assert.equal(target.bleedTurns, 3);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), {
+    ...beforeStacks, value: 2
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), {
+    ...beforeTurns, value: 3
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), originals.descriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), originals.hasOwn);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isInteger'), originals.integer);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originals.safeInteger);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'set'), originals.reflectSet);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'defineProperty'), originals.reflectDefine);
+}
+
+// A later no-op setter still fails as before, and the exact paired descriptors
+// are restored with the captured Reflect.defineProperty despite a same-realm
+// replacement installed by the earlier descriptor trap.
+{
+  const target = makeTarget('bleed-reader-intrinsic-rollback', {
+    bleedStacks: 1, bleedTurns: 2
+  });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeReflectSet = Reflect.set;
+  const originals = {
+    descriptor: nativeGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    hasOwn: nativeGetOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    integer: nativeGetOwnPropertyDescriptor(Number, 'isInteger'),
+    safeInteger: nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    reflectSet: nativeGetOwnPropertyDescriptor(Reflect, 'set'),
+    reflectDefine: nativeGetOwnPropertyDescriptor(Reflect, 'defineProperty')
+  };
+  const calls = { descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0, reflectSet: 0, reflectDefine: 0 };
+  let installed = false;
+  function installSpoofers() {
+    installed = true;
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', {
+      ...originals.descriptor,
+      value(value, field) {
+        if (value === target && (field === 'bleedStacks' || field === 'bleedTurns')) {
+          calls.descriptor += 1;
+          return { value: 0, writable: true, enumerable: true, configurable: true };
+        }
+        return nativeGetOwnPropertyDescriptor(value, field);
+      }
+    });
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', {
+      ...originals.hasOwn, value() { calls.hasOwn += 1; return false; }
+    });
+    nativeDefineProperty(Number, 'isInteger', {
+      ...originals.integer, value() { calls.integer += 1; return false; }
+    });
+    nativeDefineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger, value() { calls.safeInteger += 1; return false; }
+    });
+    nativeDefineProperty(Reflect, 'set', {
+      ...originals.reflectSet, value() { calls.reflectSet += 1; return false; }
+    });
+    nativeDefineProperty(Reflect, 'defineProperty', {
+      ...originals.reflectDefine, value() { calls.reflectDefine += 1; return false; }
+    });
+  }
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (!installed && field === 'bleedStacks') installSpoofers();
+      return nativeGetOwnPropertyDescriptor(inner, field);
+    },
+    set(inner, field, value) {
+      if (field === 'bleedTurns') return true;
+      return nativeReflectSet(inner, field, value, inner);
+    }
+  });
+  let failure;
+  try {
+    api.effects.addBleed(proxy, 1, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', originals.descriptor);
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', originals.hasOwn);
+    nativeDefineProperty(Number, 'isInteger', originals.integer);
+    nativeDefineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    nativeDefineProperty(Reflect, 'set', originals.reflectSet);
+    nativeDefineProperty(Reflect, 'defineProperty', originals.reflectDefine);
+  }
+
+  assert.equal(failure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'bleedTurns');
+  assert.equal(failure?.reason, 'write_failure');
+  assert.deepEqual(calls, {
+    descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0, reflectSet: 0, reflectDefine: 0
+  }, 'Bleed rollback must use captured intrinsics after the caller trap');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), originals.descriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), originals.hasOwn);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isInteger'), originals.integer);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originals.safeInteger);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'set'), originals.reflectSet);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'defineProperty'), originals.reflectDefine);
+}
+
+// A Bleed vacancy decision must come from the captured own descriptor,
+// never a contradictory caller Proxy get trap.
+{
+  const target = makeTarget('bleed-vacant-slot-own-descriptor', {
+    bleedStacks: 0, bleedTurns: 0
+  });
+  Object.defineProperty(target, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  let slotVacantGetCalls = 0;
+  let slotVacantDescriptorCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'slotVacant') {
+        slotVacantGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(inner, field, receiver);
+    },
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'slotVacant') slotVacantDescriptorCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+
+  assert.equal(error?.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT',
+    'the own slotVacant descriptor must reject Bleed even when get lies');
+  assert.equal(slotVacantGetCalls, 0,
+    'Bleed vacancy preflight must not invoke the caller Proxy get trap');
+  assert.equal(slotVacantDescriptorCalls, 1,
+    'Bleed vacancy preflight must inspect the slotVacant own descriptor once');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+}
+
+// Owner-start Bleed eligibility and damage use one descriptor-backed snapshot.
+// A Proxy get trap that lies about both counters cannot suppress a real tick.
+{
+  const target = makeTarget('bleed-owner-start-descriptor-snapshot', {
+    hp: 1000, maxHP: 1000, bleedStacks: 2, bleedTurns: 2
+  });
+  let bleedGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'bleedStacks' || field === 'bleedTurns') {
+        bleedGetCalls += 1;
+        return 0;
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const bleedTick = events.find(event => event && event.tag === 'bleed_tick');
+  assert.ok(bleedTick, 'the descriptor-backed active Bleed state still ticks at owner start');
+  assert.equal(bleedTick.dealt, 20,
+    'owner-start damage uses the captured two-stack value, not a forged Proxy get result');
+  assert.equal(bleedGetCalls, 0,
+    'owner-start Bleed eligibility and damage must not read the Proxy counters directly');
+  assert.equal(target.hp, 980);
+  assert.equal(target.bleedStacks, 2,
+    'Bleed remains active through the recipient action');
+  assert.equal(target.bleedTurns, 2,
+    'owner-start does not consume the owner-end clock');
+}
+
+// Owner-end expiry writes the paired Bleed state through the verified writer
+// before unrelated owner-turn mutations. A true-returning no-op on the second
+// counter must roll back the first counter and leave the phase prepared.
+{
+  const target = makeTarget('bleed-owner-end-paired-noop-rollback', {
+    bleedStacks: 2, bleedTurns: 1, dotOwnerStartTicksApplied: true,
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true,
+    miracleThreadHealCut: 2, oathShieldCooldown: 2
+  });
+  const before = {
+    bleedStacks: Object.getOwnPropertyDescriptor(target, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(target, 'bleedTurns'),
+    dotOwnerStartTicksApplied: Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'),
+    burnTurns: Object.getOwnPropertyDescriptor(target, 'burnTurns'),
+    burnDamagePenaltyActive: Object.getOwnPropertyDescriptor(target, 'burnDamagePenaltyActive'),
+    burnActionPending: Object.getOwnPropertyDescriptor(target, 'burnActionPending'),
+    miracleThreadHealCut: Object.getOwnPropertyDescriptor(target, 'miracleThreadHealCut'),
+    oathShieldCooldown: Object.getOwnPropertyDescriptor(target, 'oathShieldCooldown')
+  };
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'bleedStacks') return true;
+      return Reflect.set(inner, field, value, receiver);
+    }
+  });
+  let failure;
+  try { api.effects.advanceOwnerTurn(proxy); } catch (error) { failure = error; }
+
+  assert.equal(failure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'bleedStacks');
+  assert.equal(failure?.reason, 'write_failure');
+  for (const field of Object.keys(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), before[field],
+      'failed paired expiry leaves ' + field + ' unchanged');
+  }
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
