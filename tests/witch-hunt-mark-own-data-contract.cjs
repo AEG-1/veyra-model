@@ -674,7 +674,7 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
 // before class, HP, Zeal or any owner-start effect is touched.
 {
   const owner = makeZealOwner('witch-native-slot-getter-owner');
-  const target = makeTarget('witch-native-slot-getter-target', { witchMarks: 3 });
+  const target = makeTarget('witch-native-slot-getter-target', { class: 'Paladin', witchMarks: 3 });
   delete target.slotVacant;
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
