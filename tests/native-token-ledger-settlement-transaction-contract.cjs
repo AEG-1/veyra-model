@@ -1794,6 +1794,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     rightUnorderedSet.add({ value: 'first' });
     assert.equal(isDeepStrictEqual(leftUnorderedSet, rightUnorderedSet), true,
       'Set equality must remain insertion-order independent without Array iteration');
+    const unequalUnorderedSet = new Set();
+    unequalUnorderedSet.add({ value: 'first' });
+    unequalUnorderedSet.add({ value: 'different' });
+    assert.equal(isDeepStrictEqual(leftUnorderedSet, unequalUnorderedSet), false,
+      'Set equality must still reject unequal members while the page iterator and @@hasInstance are poisoned');
 
     const mapWithShadowedSize = new Map([['entry', 1]]);
     Object.defineProperty(mapWithShadowedSize, 'size', { value: 99 });
