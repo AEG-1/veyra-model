@@ -1514,4 +1514,51 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'the validated resolver snapshot must preserve the actual material improvement');
 }
 
+// Own-data descriptor membership must not depend on Function.prototype.call
+// after an untrusted Proxy trap. Reflect.apply is captured with the descriptor
+// intrinsics so a hostile page cannot replace the invocation primitive.
+{
+  const roster = [
+    materialUnit('call-poison-ally', 'ally', { hp: 70 }),
+    materialUnit('call-poison-enemy', 'enemy', { hp: 80 })
+  ];
+  const expected = materialScore(roster);
+  const originalCallDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, 'call');
+  assert.ok(originalCallDescriptor && typeof originalCallDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let actual;
+  const poisonedCombatant = new Proxy(roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Function.prototype, 'call', {
+          value() {
+            throw new Error('material own-data checks must not use a caller-poisoned Function.prototype.call');
+          },
+          writable: originalCallDescriptor.writable,
+          enumerable: originalCallDescriptor.enumerable,
+          configurable: originalCallDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    actual = materialScore([poisonedCombatant, roster[1]]);
+  } finally {
+    Object.defineProperty(Function.prototype, 'call', originalCallDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Function.prototype.call during material snapshotting');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Function.prototype, 'call'),
+    originalCallDescriptor,
+    'restore the exact original Function.prototype.call descriptor'
+  );
+  assert.deepEqual(actual, expected,
+    'material scoring must preserve the baseline score while Function.prototype.call is poisoned');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
