@@ -99,7 +99,7 @@ function expectPoisonReflectionFailure(target, field) {
   revocable.revoke();
   let error;
   try {
-    api.effects.isPoisonActive(revocable.proxy);
+    api.effects.addPoison(revocable.proxy, 2);
   } catch (caught) {
     error = caught;
   }
@@ -137,6 +137,57 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(error.message, 'Poison poisonTurns write failed');
   assert.equal(error.message.includes('opaque Poison set trap detail'), false);
   assert.equal(target.poisonTurns, 0, 'a failed Poison write cannot advance the original duration');
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-slot-vacant-getter', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'slotVacant', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  let error;
+  try {
+    api.effects.addPoison(target, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'accessor-backed slotVacant must fail closed before Poison mutation');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'slotVacant');
+  assert.equal(error.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'Poison target validation must not invoke slotVacant getters');
+  assert.equal(target.poisonTurns, 0);
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-slot-proxy-reflection', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'slotVacant') throw new Error('opaque slotVacant descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error);
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'slotVacant');
+  assert.equal(error.reason, 'reflection_failure');
+  assert.equal(error.message, 'Poison slotVacant descriptor inspection failed');
+  assert.equal(error.message.includes('opaque slotVacant descriptor trap'), false);
+  assert.equal(target.poisonTurns, 0);
 }
 
 {
