@@ -641,7 +641,11 @@ function resolveDeterministicAction(
     ply,
     // Pass the exact frozen consumer scenario. Core resolvers can only use it
     // when the core-owned WeakMap registry recognizes this object identity.
-    hypothesisScenario
+    hypothesisScenario,
+    // StrategicPolicy is a detached deterministic forecast, so the captured
+    // support resolver must include the same action-level resource transition
+    // that the full Native transition applies after resolver completion.
+    applyResourceTransitionToResolverState: action.skill.name === 'Sanctified Breach'
   });
   if (!output || typeof output !== 'object' || !Array.isArray(output.afterState)) {
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
