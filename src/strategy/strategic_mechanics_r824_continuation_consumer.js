@@ -56,7 +56,7 @@ const R824_GUARDED_CONSTRUCTORS = [
 const R824_GUARDED_GLOBAL_BINDING_NAMES = [
   'Object', 'Array', 'String', 'RegExp', 'Function', 'Number',
   'Map', 'Set', 'Date', 'WeakMap', 'WeakSet', 'Math', 'JSON', 'Reflect', 'Symbol',
-  'Error', 'TypeError', 'RangeError'
+  'Error', 'TypeError', 'RangeError', 'structuredClone'
 ];
 const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
 for (let index = 0; index < R824_GUARDED_PROTOTYPES.length; index += 1) {
