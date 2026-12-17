@@ -6671,7 +6671,9 @@ function activeOutgoingDamageModifier(unit) {
 function activeDamageTakenModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
   const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  const effectRows = EFFECTS_ARRAY_IS_ARRAY(unit.effects) ? unit.effects : [];
+  for (let effectIndex = 0; effectIndex < effectRows.length; effectIndex += 1) {
+    const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'damage_taken' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
@@ -6799,7 +6801,15 @@ function advanceApplierAction(units, applierId, {
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
-  const unitList = Array.from(units || []);
+  let unitList;
+  if (EFFECTS_ARRAY_IS_ARRAY(units)) {
+    unitList = [];
+    for (let index = 0; index < units.length; index += 1) {
+      unitList[index] = units[index];
+    }
+  } else {
+    unitList = EFFECTS_ARRAY_FROM(units || []);
+  }
   const expired = [];
   const plans = [];
   const applierKey = String(applierId);
