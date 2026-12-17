@@ -11,11 +11,12 @@ global.__require = id => require(path.join(__dirname, '..', id));
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
-const { getSkill } = require('../src/core/skill_rules.js');
+const { getSkill, classesForSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
+const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -147,6 +148,362 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   assert.match(result.gates.skillSpecificRestrictions.reason, /token cost .* unresolved/);
   assert.equal(result.status, 'unknown',
     label + ' must make only this skill unavailable for scoring');
+}
+
+// A same-response R420 skill descriptor is richer than the static skill/rider
+// books. Until free-token proc/refund rules are modeled, any such live field
+// must prevent a zero-gain action ledger from being emitted. In particular,
+// false/zero values remain source observations, not inferred lifecycle rules.
+{
+  const envelopeProvider = CurrentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider();
+  function makeDecisionBinding(providerId) {
+    return {
+      decisionKey: 'token-lifecycle-descriptor-contract',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId,
+      providerConfigSha256: 'b'.repeat(64)
+    };
+  }
+  function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null,
+    {
+      providerId = 'veyra-r244-current-viewer-me-skills-v1',
+      includeDescriptor = true,
+      preboundDescriptor = undefined
+    } = {}) {
+    const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
+    if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
+    const currentViewerSkillDescriptor = preboundDescriptor !== undefined
+      ? preboundDescriptor
+      : includeDescriptor ? {
+        descriptor: {
+          descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0)
+        }
+      } : null;
+    const decisionBinding = makeDecisionBinding(providerId);
+    const callbackBinding = {
+      ...decisionBinding,
+      callbackKind: 'actionEnvelopeProvider',
+      callbackInvocation: 1,
+      requestSha256: 'c'.repeat(64)
+    };
+    const actor = {
+      id: 'token-lifecycle-actor',
+      side: 'ally',
+      class: actorClass,
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: actorClass === 'Cleric' ? 'Grace' : 'Rage'
+    };
+    const target = {
+      id: 'token-lifecycle-target',
+      side: 'enemy',
+      class: 'Warrior',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: 'Rage'
+    };
+    const roster = skillName === 'Slash' ? [actor, target] : [actor];
+    return envelopeProvider({
+      actor,
+      roster,
+      skill: getSkill(skillName),
+      targetSpec: {
+        targetId: skillName === 'Slash' ? target.id : null,
+        targetIds: skillName === 'Slash' ? [target.id] : [],
+        targetCount: skillName === 'Slash' ? 1 : 0,
+        targetMetadata: {}
+      },
+      currentViewerSkillDescriptor,
+      context: {
+        mode: skillName === 'Sanctified Breach' ? 'team' : 'solo',
+        runtimeDecisionBinding: decisionBinding,
+        runtimeProviderCallbackBinding: callbackBinding
+      }
+    });
+  }
+
+  const cleanRevive = resolveEnvelope('Revive', 'Cleric');
+  assert.equal(cleanRevive.tokenTransition.gain, 0,
+    'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+
+  const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
+    providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
+    includeDescriptor: false
+  });
+  assert.equal(offlineReviveWithoutDescriptor.tokenTransition.gain, 0,
+    'offline simulator decisions retain their distinct no-descriptor path');
+
+  // Normalize the test's live descriptor before poisoning. The probe below
+  // targets the downstream action-envelope consumer after the upstream R420
+  // boundary has already issued its immutable same-response snapshot.
+  function preboundLifecycleDescriptor(skillName) {
+    return {
+      descriptor: {
+        descriptorMetadata: R420.normalizeDescriptorMetadata({
+          id: 'token-lifecycle-poisoned-' + skillName,
+          name: skillName,
+          free_token_proc: false
+        }, 0)
+      }
+    };
+  }
+  const preboundLifecycleDescriptors = {
+    Heal: preboundLifecycleDescriptor('Heal'),
+    Slash: preboundLifecycleDescriptor('Slash'),
+    Revive: preboundLifecycleDescriptor('Revive'),
+    'Sanctified Breach': preboundLifecycleDescriptor('Sanctified Breach')
+  };
+  const poisonedActionCases = [
+    ['Heal', 'Cleric', 'unintegratedSkillTokenGainRule'],
+    ['Slash', 'Warrior', 'unintegratedSkillTokenGainRule'],
+    ['Revive', 'Cleric', 'ReviveTokenGainRule'],
+    ['Sanctified Breach', 'Cleric', 'SanctifiedBreachTokenGainRule']
+  ];
+
+  // Warm the canonical skill-book cache before poisoning, then prove class
+  // membership lookup itself does not destructure Object.entries() pairs.
+  const expectedReviveClasses = classesForSkill('Revive');
+  assert.ok(expectedReviveClasses.includes('Cleric'));
+
+  // The lifecycle detector and unresolved envelope path are invoked after
+  // same-realm page code has poisoned Array iteration, .some and
+  // Object.prototype.hasOwnProperty. They must use the operations captured
+  // when their modules were initialized.
+  {
+    const originalIterator = Array.prototype[Symbol.iterator];
+    const originalSome = Array.prototype.some;
+    const originalHasOwnProperty = Object.prototype.hasOwnProperty;
+    const poisonedCalls = { iterator: 0, some: 0, hasOwnProperty: 0 };
+    let detected = null;
+    let clean = null;
+    const maintainedUnresolved = [];
+    try {
+      Array.prototype[Symbol.iterator] = function poisonedIterator() {
+        poisonedCalls.iterator += 1;
+        throw new Error('Array iterator must not run while producing an unresolved token envelope');
+      };
+      Array.prototype.some = function poisonedSome() {
+        poisonedCalls.some += 1;
+        throw new Error('Array.prototype.some must not run in token lifecycle detection');
+      };
+      Object.prototype.hasOwnProperty = function poisonedHasOwnProperty() {
+        poisonedCalls.hasOwnProperty += 1;
+        throw new Error('Object.prototype.hasOwnProperty must not run in token lifecycle detection');
+      };
+      const reviveClassesDuringPoison = classesForSkill('Revive');
+      assert.equal(reviveClassesDuringPoison.length, expectedReviveClasses.length);
+      assert.equal(reviveClassesDuringPoison[0], expectedReviveClasses[0]);
+      const liveDecisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
+      detected = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { free_token_chance_mode: 'captured' } } }
+      }, { runtimeDecisionBinding: liveDecisionBinding });
+      clean = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { id: 'clean', name: 'Revive' } } }
+      }, { runtimeDecisionBinding: liveDecisionBinding });
+      // Exercise every maintained action-envelope family, not just the helper:
+      // each must enter Shared.unresolved() before iterator-backed class/rule
+      // expansion and return no fabricated token transition.
+      for (let index = 0; index < poisonedActionCases.length; index += 1) {
+        const actionCase = poisonedActionCases[index];
+        maintainedUnresolved[index] = resolveEnvelope(actionCase[0], actionCase[1], null, null, {
+          preboundDescriptor: preboundLifecycleDescriptors[actionCase[0]]
+        });
+      }
+    } finally {
+      Array.prototype[Symbol.iterator] = originalIterator;
+      Array.prototype.some = originalSome;
+      Object.prototype.hasOwnProperty = originalHasOwnProperty;
+    }
+    assert.equal(detected, true,
+      'a live token lifecycle field must still be detected while page intrinsics are poisoned');
+    assert.equal(clean, false,
+      'a complete clean live descriptor remains distinguishable under poisoned page intrinsics');
+    for (let index = 0; index < poisonedActionCases.length; index += 1) {
+      const actionCase = poisonedActionCases[index];
+      const envelope = maintainedUnresolved[index];
+      assert.equal(envelope?.status, 'unresolved',
+        actionCase[0] + ': maintained current-viewer envelope must remain unresolved under poisoned intrinsics');
+      assert.equal(envelope?.reasonCode, 'action_envelope_input_unknown');
+      assert.deepEqual(envelope?.unresolvedInputs, [actionCase[2]],
+        actionCase[0] + ': unresolved inputs remain deduplicated and lexically ordered');
+      assert.equal(Object.prototype.hasOwnProperty.call(envelope || {}, 'tokenTransition'), false,
+        actionCase[0] + ': the maintained consumer must not emit a token transition while lifecycle rules are unmodeled');
+    }
+    assert.deepEqual(poisonedCalls, { iterator: 0, some: 0, hasOwnProperty: 0 },
+      'the maintained unresolved path must not invoke any of the poisoned intrinsics');
+  }
+
+  // A rawDescriptor Proxy can replace numeric and trim helpers while its
+  // lifecycle descriptor is being inspected. The actual action-envelope
+  // consumer must still return the normal unresolved result without dispatching
+  // either poisoned intrinsic while sorting its unresolved inputs.
+  {
+    const originalSafeInteger = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+    const originalTrim = Object.getOwnPropertyDescriptor(String.prototype, 'trim');
+    const nativeDefineProperty = Object.defineProperty;
+    const poisonedCalls = { safeInteger: 0, trim: 0 };
+    let trapCalls = 0;
+    let unresolved = null;
+    let failure = null;
+    const rawDescriptor = new Proxy({ id: 'proxy-live-skill', name: 'Revive' }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'free_token_proc') {
+          trapCalls += 1;
+          nativeDefineProperty(Number, 'isSafeInteger', {
+            ...originalSafeInteger,
+            value() {
+              poisonedCalls.safeInteger += 1;
+              throw new Error('captured Number.isSafeInteger must be used after the descriptor trap');
+            }
+          });
+          nativeDefineProperty(String.prototype, 'trim', {
+            ...originalTrim,
+            value() {
+              poisonedCalls.trim += 1;
+              throw new Error('captured String.prototype.trim must be used after the descriptor trap');
+            }
+          });
+          return {
+            value: false,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      unresolved = resolveEnvelope('Revive', 'Cleric', null, null, {
+        preboundDescriptor: {
+          descriptor: { descriptorMetadata: { rawDescriptor } }
+        }
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      nativeDefineProperty(Number, 'isSafeInteger', originalSafeInteger);
+      nativeDefineProperty(String.prototype, 'trim', originalTrim);
+    }
+    assert.equal(failure, null,
+      'the maintained current-viewer consumer must survive Number/trim poisoning from the raw descriptor');
+    assert.ok(trapCalls > 0,
+      'the raw current-viewer descriptor must exercise its own-property lifecycle trap');
+    assert.equal(unresolved?.status, 'unresolved');
+    assert.equal(unresolved?.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(unresolved?.unresolvedInputs.includes('ReviveTokenGainRule'));
+    assert.equal(Object.prototype.hasOwnProperty.call(unresolved || {}, 'tokenTransition'), false,
+      'no zero-gain token transition may be emitted for the unmodelled lifecycle field');
+    assert.deepEqual(poisonedCalls, { safeInteger: 0, trim: 0 },
+      'the unresolved consumer must not dispatch the poisoned numeric or trim intrinsics');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
+  }
+
+  // The descriptor trap can replace globalThis.structuredClone immediately
+  // before the maintained unresolved consumer copies its decision binding.
+  // Use only the module-captured primitive; never re-read the mutable global.
+  {
+    const originalClone = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+    const nativeDefine = Object.defineProperty;
+    let poisonedCalls = 0;
+    let trapCalls = 0;
+    let unresolved = null;
+    let failure = null;
+    const rawDescriptor = new Proxy({ id: 'proxy-clone-live-skill', name: 'Revive' }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'free_token_proc') {
+          trapCalls += 1;
+          nativeDefine(globalThis, 'structuredClone', {
+            ...originalClone,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('R420 unresolved envelope must use its captured structuredClone');
+            }
+          });
+          return {
+            value: false,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      unresolved = resolveEnvelope('Revive', 'Cleric', null, null, {
+        preboundDescriptor: {
+          descriptor: { descriptorMetadata: { rawDescriptor } }
+        }
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      nativeDefine(globalThis, 'structuredClone', originalClone);
+    }
+    assert.equal(failure, null,
+      'maintained unresolved current-viewer envelope must survive structuredClone replacement from a descriptor trap');
+    assert.ok(trapCalls > 0, 'the raw descriptor must replace structuredClone during lifecycle inspection');
+    assert.equal(unresolved?.status, 'unresolved');
+    assert.equal(unresolved?.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(unresolved?.unresolvedInputs.includes('ReviveTokenGainRule'));
+    assert.equal(Object.prototype.hasOwnProperty.call(unresolved || {}, 'tokenTransition'), false,
+      'unmodeled token lifecycle must not create a token transition');
+    assert.equal(poisonedCalls, 0,
+      'the unresolved decision binding must use its module-captured structuredClone');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone'), originalClone,
+      'the original global structuredClone descriptor must be restored exactly');
+  }
+
+  const lifecycleFields = [
+    ['free_token_proc', false],
+    ['free_token_chance', 0],
+    ['free_token_chance_mode', 'captured'],
+    ['token_refund', 0],
+    ['token_reward', 0]
+  ];
+  const actionKinds = [
+    ['Heal', 'Cleric', 'unintegratedSkillTokenGainRule'],
+    ['Slash', 'Warrior', 'unintegratedSkillTokenGainRule'],
+    ['Revive', 'Cleric', 'ReviveTokenGainRule'],
+    ['Sanctified Breach', 'Cleric', 'SanctifiedBreachTokenGainRule']
+  ];
+  for (const [skillName, actorClass, expectedInput] of actionKinds) {
+    const envelope = resolveEnvelope(skillName, actorClass, null, null, { includeDescriptor: false });
+    assert.equal(envelope.status, 'unresolved',
+      skillName + ': a live current-viewer decision without the same-response skill descriptor must not emit an envelope');
+    assert.equal(envelope.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(envelope.unresolvedInputs.includes(expectedInput),
+      skillName + ': missing live descriptor must be retained as unresolved token lifecycle input');
+    assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
+      skillName + ': no zero-gain tokenTransition may be emitted without a bound live descriptor');
+  }
+
+  for (const [field, value] of lifecycleFields) {
+    for (const [skillName, actorClass, expectedInput] of actionKinds) {
+      const envelope = resolveEnvelope(skillName, actorClass, field, value);
+      assert.equal(envelope.status, 'unresolved',
+        skillName + ': a live ' + field + ' descriptor must not yield an action envelope');
+      assert.equal(envelope.reasonCode, 'action_envelope_input_unknown');
+      assert.ok(envelope.unresolvedInputs.includes(expectedInput),
+        skillName + ': the token lifecycle signal must be retained as an unresolved input');
+      assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
+        skillName + ': no zero-gain tokenTransition may be emitted while a lifecycle field is unmodeled');
+    }
+  }
 }
 
 for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
@@ -361,6 +718,57 @@ for (const field of ['rate', 'cost_scaled']) {
       && error.valueType === 'object'
   );
   assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
+}
+
+// A JSON-parser-owned current-viewer descriptor may cross a caller Proxy
+// ownKeys trap while R420 snapshots its raw descriptor. Capture the property
+// writer before that trap so the cloned evidence does not dispatch a page
+// replacement after the trap returns.
+{
+  const originalDefineDescriptor = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeOwnKeys = Reflect.ownKeys;
+  let poisonedCalls = 0;
+  let trapCalls = 0;
+  let metadata = null;
+  let failure = null;
+  const raw = {
+    id: 'r420-captured-define-property',
+    name: 'Revive',
+    advanced_effect_json: { key: 'token-lifecycle', turns: 2 }
+  };
+  const proxy = new Proxy(raw, {
+    ownKeys(target) {
+      trapCalls += 1;
+      Object.defineProperty = function poisonedDefineProperty() {
+        poisonedCalls += 1;
+        throw new Error('R420 must use the captured property writer after caller Proxy ownKeys');
+      };
+      return nativeOwnKeys(target);
+    }
+  });
+  try {
+    metadata = R420DescriptorMetadata.normalizeDescriptorMetadata(proxy, 11);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Object, 'defineProperty', originalDefineDescriptor);
+  }
+  assert.equal(failure, null,
+    'R420 raw descriptor cloning must survive Object.defineProperty poisoning from ownKeys');
+  assert.ok(trapCalls > 0, 'R420 raw descriptor clone must exercise the caller ownKeys trap');
+  assert.equal(poisonedCalls, 0,
+    'R420 must use the module-captured property writer after the ownKeys trap');
+  assert.equal(metadata.rawDescriptor.name, 'Revive');
+  assert.deepEqual(metadata.rawDescriptor.advanced_effect_json, {
+    key: 'token-lifecycle',
+    turns: 2
+  });
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object, 'defineProperty'),
+    originalDefineDescriptor,
+    'the original Object.defineProperty descriptor must be restored exactly'
+  );
 }
 
 // R420 must distinguish a genuine sparse hole from an inherited array slot
