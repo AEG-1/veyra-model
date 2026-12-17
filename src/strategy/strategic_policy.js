@@ -41,6 +41,10 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   getPrototypeOf: Object.getPrototypeOf,
   ownKeys: Reflect.ownKeys,
   defineProperty: Object.defineProperty,
+  objectCreate: Object.create,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapSet: WeakMap.prototype.set,
   arrayConstructor: Array,
   hasOwnProperty: Object.prototype.hasOwnProperty,
   reflectApply: Reflect.apply,
@@ -59,6 +63,32 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   min: Math.min,
   round: Math.round
 });
+
+const MATERIAL_STATE_FIELD_FAILURES = new MATERIAL_STATE_INTRINSICS.weakMapConstructor();
+
+function recordMaterialSnapshotFieldFailure(record, field, state) {
+  let failures = MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.weakMapGet, MATERIAL_STATE_FIELD_FAILURES, [record]
+  );
+  if (!failures) {
+    failures = MATERIAL_STATE_INTRINSICS.objectCreate(null);
+    MATERIAL_STATE_INTRINSICS.reflectApply(
+      MATERIAL_STATE_INTRINSICS.weakMapSet, MATERIAL_STATE_FIELD_FAILURES, [record, failures]
+    );
+  }
+  MATERIAL_STATE_INTRINSICS.defineProperty(failures, field, {
+    configurable: true, enumerable: true, writable: false, value: state
+  });
+}
+
+function readMaterialSnapshotFieldFailure(record, field) {
+  const failures = MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.weakMapGet, MATERIAL_STATE_FIELD_FAILURES, [record]
+  );
+  if (!failures) return null;
+  const descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
+  return descriptor && materialHasOwn(descriptor, 'value') ? descriptor.value : null;
+}
 
 function materialHasOwn(record, field) {
   return MATERIAL_STATE_INTRINSICS.reflectApply(
@@ -120,6 +150,8 @@ function inspectMaterialOwnField(record, field) {
   if (record == null || (typeof record !== 'object' && typeof record !== 'function')) {
     return { state: 'invalid_record' };
   }
+  const snapshotFailure = readMaterialSnapshotFieldFailure(record, field);
+  if (snapshotFailure) return { state: snapshotFailure };
   let descriptor;
   try {
     descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
@@ -374,16 +406,18 @@ function snapshotMaterialCombatant(unit, index) {
     try {
       descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, key);
     } catch (_reflectionError) {
-      failMaterialInput(key, 'reflection_failure', 'STRATEGY_MATERIAL_STATE_INVALID',
-        'state.combatants[' + index + '] field descriptor could not be read');
+      // Preserve field-level evidence; downstream typed readers abstain only
+      // when the affected material input is required by a candidate.
+      recordMaterialSnapshotFieldFailure(snapshot, key, 'reflection_failure');
+      continue;
     }
     if (!descriptor) {
-      failMaterialInput(key, 'missing_own_data', 'STRATEGY_MATERIAL_STATE_INVALID',
-        'state.combatants[' + index + '] field descriptor is missing');
+      recordMaterialSnapshotFieldFailure(snapshot, key, 'missing');
+      continue;
     }
     if (!materialHasOwn(descriptor, 'value')) {
-      failMaterialInput(key, 'accessor', 'STRATEGY_MATERIAL_STATE_INVALID',
-        'state.combatants[' + index + '] fields must be own data values');
+      recordMaterialSnapshotFieldFailure(snapshot, key, 'accessor');
+      continue;
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
       configurable: true,
