@@ -204,7 +204,8 @@ function normalizeTokenBalanceObservation(source, field, sourcePath) {
 
 function present(source, keys) {
   const out = {};
-  for (const key of keys) {
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined && source[key] !== null) {
       out[key] = source[key];
     }
@@ -260,7 +261,11 @@ function normalizeManifestMember(unitKey, value) {
   let presentFieldCount = 0;
   let validNumericFieldCount = 0;
   let invalidFieldCount = 0;
-  for (const { group, property, sourceField } of LOADOUT_FIELD_SPECS) {
+  for (let specIndex = 0; specIndex < LOADOUT_FIELD_SPECS.length; specIndex += 1) {
+    const spec = LOADOUT_FIELD_SPECS[specIndex];
+    const group = spec.group;
+    const property = spec.property;
+    const sourceField = spec.sourceField;
     const field = inspectManifestLoadoutField(
       loadout, loadoutContainer.state, sourceField, unitKey
     );
