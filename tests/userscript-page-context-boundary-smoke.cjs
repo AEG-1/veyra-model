@@ -154,6 +154,78 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let poisonedLiveHypothesisRanking = null;
   let scoredHypothesisWorlds = 0;
   let pageArrayIteratorCalls = 0;
+
+  // Build a deterministic ordinary-path control from the same bounded,
+  // unweighted alternatives. The browser bundle's isolated-realm smoke below
+  // independently verifies lazy imports while its page iterator is poisoned.
+  const ordinaryLiveHypothesisDecision =
+    global.__require('src/strategy/live_hypothesis_decision.js');
+  const ordinaryLiveHypothesisSet = ordinaryLiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: [
+      { id: 'actor', side: 'ally', position: 1, hp: 100, alive: true },
+      { id: 'recipient', side: 'ally', position: 2, hp: 70, alive: true },
+      { id: 'enemy', side: 'enemy', position: 1, hp: 80, alive: true }
+    ],
+    sourceCursor: {
+      sinceLogId: 40, lastLogId: 41, status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'aegis-recipient-clock',
+      rationale: 'A same-response cast is observed; active relation/clock is not exposed in the current roster.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'inactive',
+          assumption: 'No active protection remains at the current cursor.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [] }]
+        },
+        {
+          id: 'one-action',
+          assumption: 'One protector-owned action remains.',
+          evidenceClass: 'cross_source_inference',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [{
+            protectorId: 'actor', actionsRemaining: 1, sacredOathExtended: false, source: 'Aegis Intervention'
+          }]}]
+        },
+        {
+          id: 'two-actions',
+          assumption: 'Two protector-owned actions remain.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'recipient', path: ['aegisProtections'], op: 'set', value: [{
+            protectorId: 'actor', actionsRemaining: 2, sacredOathExtended: false, source: 'Aegis Intervention'
+          }]}]
+        }
+      ]
+    }]
+  });
+  const ordinaryLiveLegalActions = [
+    { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
+    { actionId: 'power-slash', actorId: 'actor', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy' }
+  ];
+  let ordinaryScoredHypothesisWorlds = 0;
+  const ordinaryLiveHypothesisRanking =
+    ordinaryLiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: ordinaryLiveHypothesisSet,
+      actorId: 'actor',
+      legalActions: ordinaryLiveLegalActions,
+      scoreScenario({ scenario, legalActions: candidates }) {
+        ordinaryScoredHypothesisWorlds += 1;
+        const optionId = scenario.hypothesisTrace[0].optionId;
+        const scores = optionId === 'inactive' ? [0.2, 0.5]
+          : optionId === 'one-action' ? [1, 0.4] : [0.2, 0.8];
+        return {
+          rankedActions: candidates.map((action, index) => ({
+            action,
+            decisionScore: scores[index]
+          }))
+        };
+      }
+    });
+
   try {
     Array.prototype[Symbol.iterator] = function () {
       pageArrayIteratorCalls += 1;
@@ -361,6 +433,12 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'strategic feature and live-hypothesis policy paths must not use the poisoned page Array iterator');
   assert.equal(poisonedLiveHypothesisSet?.coverage?.generatedScenarioCount, 3,
     'the real live-hypothesis consumer builds all three Aegis clock worlds under a poisoned iterator');
+  assert.equal(ordinaryScoredHypothesisWorlds, 3,
+    'the ordinary-path control scores each bounded hypothesis world');
+  assert.deepEqual(poisonedLiveHypothesisSet, ordinaryLiveHypothesisSet,
+    'hypothesis graph, scenario provenance and coverage match the ordinary path');
+  assert.deepEqual(poisonedLiveHypothesisRanking, ordinaryLiveHypothesisRanking,
+    'candidate identities, per-world scores and conditional ranking match the ordinary path');
   assert.equal(scoredHypothesisWorlds, 3,
     'the real live-hypothesis scorer visits each bounded world under a poisoned iterator');
   assert.equal(poisonedLiveHypothesisRanking?.status, 'conditional_live_analysis',
