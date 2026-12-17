@@ -8,15 +8,15 @@ const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
 
 const readinessHelper = require('../.github/scripts/r557-v4-training-artifact-readiness.cjs');
-const selectionWorkflow = fs.readFileSync(
+const readinessWorkflowSource = fs.readFileSync(
   path.join(ROOT, '.github', 'workflows', 'plan07-stage-d-model-selection.yml'), 'utf8');
-const readinessStepIndex = selectionWorkflow.indexOf(
+const readinessStepIndex = readinessWorkflowSource.indexOf(
   '- name: Require exact-run R557.4 training artifacts before model selection');
-const reservationStepIndex = selectionWorkflow.indexOf(
+const reservationStepIndex = readinessWorkflowSource.indexOf(
   '- name: Reject an already-reserved selection tag or artifact');
 assert.ok(readinessStepIndex >= 0 && reservationStepIndex > readinessStepIndex,
   'exact upstream artifact readiness must gate the selection reservation workflow');
-assert.ok(selectionWorkflow.includes('r557-v4-training-artifact-readiness.cjs'),
+assert.ok(readinessWorkflowSource.includes('r557-v4-training-artifact-readiness.cjs'),
   'the selection workflow must execute the tested readiness resolver');
 
 {
