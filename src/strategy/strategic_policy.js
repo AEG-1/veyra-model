@@ -446,11 +446,15 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
     return { valid: true, value };
   }
 
-  // The Engine consumes only these two source-state members. Copy them by own
-  // descriptor now so a nested caller Proxy/accessor cannot cross into the
-  // later Engine/structuredClone boundary after the outer roster was detached.
+  // The deterministic Engine consumes five R246 mechanic tags plus the two
+  // Advanced Resource aliases. Copy exactly those nested source-state members
+  // by own descriptor so no caller Proxy/accessor crosses into Engine cloning.
   const snapshot = MATERIAL_STATE_INTRINSICS.objectCreate(null);
-  const fields = ['advanced_resource', 'advanced_resource_max'];
+  const fields = [
+    'chaosMarks', 'stunTurns', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending',
+    'advanced_resource', 'advanced_resource_max'
+  ];
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
     let descriptor;
