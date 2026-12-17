@@ -670,6 +670,34 @@ function applyPartyGrant(units, options = {}) {
   }
 }
 
+// The diagnostic fallback "unknown" is not an actor identity. A real
+// applier whose id was removed must not be allowed to match that placeholder
+// and consume the caster-only skip latch.
+{
+  const applier = makeUnit('unknown');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient], { appliedById: 'unknown' });
+  assert.equal(applier.partyArmorPenSkipNextOwnerEnd, true);
+  assert.equal(applier.partyArmorPenApplierId, 'unknown');
+  assert.equal(Reflect.deleteProperty(applier, 'id'), true);
+  const before = descriptors(applier);
+
+  assert.throws(() => effects.advanceOwnerTurn(applier), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'unknown'
+      && error.field === 'partyArmorPenSkipNextOwnerEnd'
+      && error.reason === 'applier_mismatch',
+  'an absent recipient id must not be satisfied by the diagnostic "unknown" placeholder');
+
+  assert.deepEqual(descriptors(applier), before,
+    'missing owner identity must reject before any Party AP or unrelated owner-turn mutation');
+  assert.equal(Object.prototype.hasOwnProperty.call(applier, 'id'), false);
+  assert.equal(applier.partyArmorPenTurns, 1);
+  assert.equal(applier.partyArmorPenBuff, 0.10);
+  assert.equal(applier.partyArmorPenApplierId, 'unknown');
+  assert.equal(applier.partyArmorPenSkipNextOwnerEnd, true);
+}
+
 // The first owner-end after application belongs to the caster and consumes
 // only its skip latch; it must not decrement or clear the timed grant.
 {

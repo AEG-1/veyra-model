@@ -5909,7 +5909,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   // identity is missing or belongs to another combatant.
   if (turns.value > 0 && skipNextOwnerEnd.value === true) {
     const normalizedApplierId = applierId.value == null ? null : String(applierId.value);
-    if (normalizedApplierId === null || normalizedApplierId !== unitId) {
+    if (idValue === null || normalizedApplierId === null
+        || normalizedApplierId !== unitId) {
       throw partyArmorPenStateError(
         unitId, 'partyArmorPenSkipNextOwnerEnd', 'applier_mismatch'
       );
