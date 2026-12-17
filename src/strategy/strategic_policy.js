@@ -1292,7 +1292,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       const error = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
       error.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
       error.reasonCode = preview.reasonCode;
-      error.unresolvedInputs = preview.unresolvedInputs.slice();
+      error.unresolvedInputs = snapshotMaterialArray(preview.unresolvedInputs, 'preview.unresolvedInputs');
       error.inputValidation = preview.inputValidation;
       throw error;
     }
@@ -1696,7 +1696,7 @@ function assertDeterministicProcOutcomesResolved(resolved, label) {
   if (!uncertainty.length) return;
   const error = new Error(label + ' contains unresolved proc outcomes: ' + uncertainty.join(', '));
   error.code = 'STRATEGY_UNRESOLVED_MECHANICS';
-  error.uncertainty = uncertainty.slice();
+  error.uncertainty = copyMaterialArray(uncertainty);
   throw error;
 }
 
@@ -1892,14 +1892,18 @@ function normalizeTransitionOutput(output, label) {
   if (!MATERIAL_STATE_INTRINSICS.isArray(afterState)) throw new TypeError(`${label} must return a combatant roster or { afterState: roster }`);
   const uncertainty = MATERIAL_STATE_INTRINSICS.isArray(output) ? [] : (output?.uncertainty ?? []);
   if (!MATERIAL_STATE_INTRINSICS.isArray(uncertainty)) throw new TypeError(`${label}.uncertainty must be an array`);
-  return { afterState, events: MATERIAL_STATE_INTRINSICS.isArray(output) ? null : (output?.events ?? null), uncertainty };
+  return {
+    afterState,
+    events: MATERIAL_STATE_INTRINSICS.isArray(output) ? null : (output?.events ?? null),
+    uncertainty: snapshotMaterialArray(uncertainty, label + '.uncertainty')
+  };
 }
 
 function rejectUnresolvedMechanics(uncertainty, label) {
   if (!uncertainty.length) return;
   const error = new Error(`${label} contains unresolved mechanics: ${uncertainty.join(', ')}`);
   error.code = 'STRATEGY_UNRESOLVED_MECHANICS';
-  error.uncertainty = uncertainty.slice();
+  error.uncertainty = copyMaterialArray(uncertainty);
   throw error;
 }
 
@@ -2407,7 +2411,7 @@ async function chooseStrategicMoveStochastic({
 
   const mean = candidate => candidate.samples.reduce((sum, value) => sum + value, 0) / candidate.samples.length;
   const chosen = candidates.reduce((best, item) => mean(item) > mean(best) ? item : best, candidates[0]);
-  const ranked = candidates.slice().sort((a, b) => mean(b) - mean(a));
+  const ranked = materialArraySort(copyMaterialArray(candidates), (a, b) => mean(b) - mean(a));
   const reports = ranked.map(candidate => {
     const values = candidate.samples;
     const average = mean(candidate);
@@ -2825,8 +2829,15 @@ function chooseStrategicMove({
         if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
           const reasonCode = typeof error.reasonCode === 'string'
             ? error.reasonCode : 'deterministic_mechanics_input_unavailable';
-          const unresolvedInputs = MATERIAL_STATE_INTRINSICS.isArray(error.unresolvedInputs)
-            ? error.unresolvedInputs.slice() : ['unknown_current_mechanics_input'];
+          let unresolvedInputs = ['unknown_current_mechanics_input'];
+          if (MATERIAL_STATE_INTRINSICS.isArray(error.unresolvedInputs)) {
+            try {
+              unresolvedInputs = snapshotMaterialArray(error.unresolvedInputs, 'error.unresolvedInputs');
+            } catch (_invalidUnresolvedInputs) {
+              // The action stays unresolved even when a resolver cannot provide
+              // a safe own-data list of the missing mechanics inputs.
+            }
+          }
           unresolvedOutcomeActions.push({
             ...action,
             outcomeStatus: 'unresolved',
@@ -2928,7 +2939,7 @@ function chooseStrategicMove({
     let search = null;
     let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
     let procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(report.deterministic.procResolutionUncertainty)
-      ? report.deterministic.procResolutionUncertainty.slice() : [];
+      ? copyMaterialArray(report.deterministic.procResolutionUncertainty) : [];
     let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
     let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
       : (rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention');
@@ -2972,7 +2983,7 @@ function chooseStrategicMove({
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
         procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
-          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+          ? snapshotMaterialArray(error.uncertainty, 'error.uncertainty') : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && replyActorIds.length) {
       try {
@@ -2999,7 +3010,7 @@ function chooseStrategicMove({
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
         procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
-          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+          ? snapshotMaterialArray(error.uncertainty, 'error.uncertainty') : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && !actionValueModel && report.luck.sampling.rankingEligible) {
       decisionScore = report.luck.sampling.expectedUtility;
