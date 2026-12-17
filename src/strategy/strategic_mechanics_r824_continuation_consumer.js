@@ -161,41 +161,51 @@ function fail(code, message) {
 }
 
 function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  assertR824CallerIntrinsicsIntact();
+  if (!value || typeof value !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(value)) {
     throw new TypeError(label + ' must be a plain own-data record');
   }
   let prototype;
   let descriptors;
   try {
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
+    assertR824CallerIntrinsicsIntact();
+    descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    assertR824CallerIntrinsicsIntact();
   } catch (_error) {
+    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
     throw new TypeError(label + ' descriptors must be safely readable');
   }
   if (prototype !== Object.prototype && prototype !== null) {
     throw new TypeError(label + ' must not inherit configuration values');
   }
-  const output = Object.create(null);
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const output = R824_CAPTURED_OBJECT_CREATE(null);
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (typeof key !== 'string') throw new TypeError(label + ' cannot contain symbol keys');
     if (allowedKeys && !allowedKeys.has(key)) {
       fail('STRATEGIC_R824_ROLLOUT_OPTION_UNSUPPORTED',
         label + ' contains unsupported field: ' + key);
     }
     const descriptor = descriptors[key];
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || descriptor.enumerable !== true) {
+    if (!R824_CAPTURED_REFLECT_APPLY(
+      R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+    ) || descriptor.enumerable !== true) {
       throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
     }
-    Object.defineProperty(output, key, {
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, key, {
       value: descriptor.value,
       enumerable: true,
       configurable: true,
       writable: true
     });
   }
-  for (const key of requiredKeys) {
-    if (!Object.prototype.hasOwnProperty.call(output, key)) {
+  for (let index = 0; index < requiredKeys.length; index += 1) {
+    const key = requiredKeys[index];
+    if (!R824_CAPTURED_REFLECT_APPLY(
+      R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, output, [key]
+    )) {
       throw new TypeError(label + '.' + key + ' is required');
     }
   }
@@ -203,37 +213,48 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
 }
 
 function denseArray(value, label, minimumLength = 0) {
+  assertR824CallerIntrinsicsIntact();
   let isArray;
   let prototype;
   let descriptors;
   try {
-    isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
-    descriptors = isArray ? Object.getOwnPropertyDescriptors(value) : null;
+    isArray = R824_CAPTURED_ARRAY_IS_ARRAY(value);
+    prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
+    assertR824CallerIntrinsicsIntact();
+    descriptors = isArray ? R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value) : null;
+    if (isArray) assertR824CallerIntrinsicsIntact();
   } catch (_error) {
+    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
     throw new TypeError(label + ' could not be safely inspected');
   }
   if (!isArray || prototype !== Array.prototype || !descriptors
-      || !descriptors.length || !Object.prototype.hasOwnProperty.call(descriptors.length, 'value')) {
+      || !descriptors.length
+      || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptors.length, ['value'])) {
     throw new TypeError(label + ' must be an ordinary dense array');
   }
   const length = descriptors.length.value;
-  const keys = Reflect.ownKeys(descriptors);
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
   if (!Number.isSafeInteger(length) || length < minimumLength
-      || keys.length !== length + 1
-      || keys.some(key => typeof key !== 'string'
-        || (key !== 'length'
-          && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
+      || keys.length !== length + 1) {
     throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
   }
-  const output = [];
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    if (typeof key !== 'string' || (key !== 'length'
+        && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
+      throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
+    }
+  }
+  const output = new R824_CAPTURED_ARRAY(length);
   for (let index = 0; index < length; index += 1) {
-    const descriptor = descriptors[String(index)];
+    const descriptor = descriptors[`${index}`];
     if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
     }
-    output.push(descriptor.value);
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, `${index}`, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
   }
   return output;
 }
@@ -439,6 +460,7 @@ function normalizeContext(value, label) {
 }
 
 function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
+  assertR824CallerIntrinsicsIntact();
   state.nodes += 1;
   if (state.nodes > 100000 || depth > 20) {
     throw new TypeError(label + ' exceeds the bounded world snapshot size');
@@ -456,51 +478,63 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
   let prototype;
   let descriptors;
   try {
-    isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    isArray = R824_CAPTURED_ARRAY_IS_ARRAY(value);
+    prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
+    assertR824CallerIntrinsicsIntact();
+    descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    assertR824CallerIntrinsicsIntact();
   } catch (_error) {
+    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
     throw new TypeError(label + ' descriptors must be safely readable');
   }
   if (isArray) {
     const lengthDescriptor = descriptors.length;
     const length = lengthDescriptor?.value;
-    const keys = Reflect.ownKeys(descriptors);
+    const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
     if (prototype !== Array.prototype || !lengthDescriptor
-        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
         || !Number.isSafeInteger(length) || length < 0 || length > 10000
-        || keys.length !== length + 1
-        || keys.some(key => typeof key !== 'string'
-          || (key !== 'length'
-            && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length)))) {
+        || keys.length !== length + 1) {
       throw new TypeError(label + ' must be a dense ordinary array');
     }
-    const output = [];
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (typeof key !== 'string' || (key !== 'length'
+          && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
+        throw new TypeError(label + ' must be a dense ordinary array');
+      }
+    }
+    const output = new R824_CAPTURED_ARRAY(length);
     for (let index = 0; index < length; index += 1) {
-      const descriptor = descriptors[String(index)];
+      const descriptor = descriptors[`${index}`];
       if (!descriptor || descriptor.enumerable !== true
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
       }
-      output.push(snapshotPlainDataTree(descriptor.value,
-        label + '[' + index + ']', state, depth + 1));
+      R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, `${index}`, {
+        value: snapshotPlainDataTree(descriptor.value,
+          label + '[' + index + ']', state, depth + 1),
+        enumerable: true, configurable: true, writable: true
+      });
     }
     return output;
   }
   if (prototype !== Object.prototype && prototype !== null) {
     throw new TypeError(label + ' must contain only plain own-data records');
   }
-  const output = Object.create(null);
-  for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+  const output = R824_CAPTURED_OBJECT_CREATE(null);
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (typeof key !== 'string' || key === '__proto__' || key === 'prototype' || key === 'constructor') {
       throw new TypeError(label + ' contains an unsupported object key');
     }
     const descriptor = descriptors[key];
     if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
     }
-    Object.defineProperty(output, key, {
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, key, {
       value: snapshotPlainDataTree(descriptor.value, label + '.' + key, state, depth + 1),
       enumerable: true,
       configurable: true,
@@ -1001,6 +1035,7 @@ function evaluateMechanicsWorldWithR824({
 }
 
 function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
+  assertR824CallerIntrinsicsIntact();
   const options = ownDataRecord(input, 'input', new Set([
     'hypothesisSet', 'actorId', 'baselineLegalActions', 'rolloutContextProvider'
   ]), ['hypothesisSet', 'actorId', 'rolloutContextProvider']);
@@ -1030,6 +1065,7 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         scenario: scenarioContext,
         worldIndex
       });
+      assertR824CallerIntrinsicsIntact();
       const label = 'rolloutContextProvider world ' + worldIndex;
       const context = normalizeContext(supplied, label);
       const side = assertSharedOwnerState(initialState, context.worlds, actorId, label);
