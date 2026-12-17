@@ -72,7 +72,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null, callbackCounts = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -86,6 +86,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
   const provider = NativeActionCatalog.createNativeLegalActionProvider({
     catalog,
     availabilityProvider() {
+      if (callbackCounts) callbackCounts.availability += 1;
       return {
         status: 'available',
         evidence: 'synthetic availability fixture; not source legality evidence',
@@ -96,9 +97,11 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       };
     },
     targetProvider() {
+      if (callbackCounts) callbackCounts.target += 1;
       return targetSet;
     },
     actionEnvelopeProvider({ actor, skill }) {
+      if (callbackCounts) callbackCounts.envelope += 1;
       const envelope = {
         turnBonus: 0,
         resourceTransition: null,
@@ -1482,6 +1485,222 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(rosterGetterCalls, 0, 'roster ID accessor must never execute');
 }
 
+// Token balance/cap descriptors must be validated before structuredClone,
+// which otherwise invokes enumerable own getters and turns their return values
+// into ordinary data properties. Missing values remain missing; no defaults
+// are introduced by this preflight.
+{
+  const cases = [
+    { unitIndex: 0, field: 'tokens', label: 'actor token balance' },
+    { unitIndex: 0, field: 'tokensMax', label: 'actor token maximum' },
+    { unitIndex: 1, field: 'tokens', label: 'opponent token balance' }
+  ];
+  for (const item of cases) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    let getterCalls = 0;
+    Object.defineProperty(fixture.roster[item.unitIndex], item.field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return 100;
+      }
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    item.label + ': accessor-backed token state must fail before roster cloning');
+    assert.equal(getterCalls, 0, item.label + ': token getter must never execute');
+  }
+}
+
+// structuredClone drops non-enumerable own data fields. Reject them
+// rather than allowing a validated source balance/cap to disappear in the
+// detached Engine roster.
+{
+  for (const field of ['tokens', 'tokensMax']) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    Object.defineProperty(fixture.roster[0], field, {
+      value: field === 'tokens' ? 40 : 40,
+      enumerable: false,
+      configurable: true,
+      writable: true
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    field + ': non-enumerable token state must fail before structuredClone');
+  }
+}
+
+// Inherited token state is not a substitute for a same-record ledger. In
+// particular, a getter on Object.prototype would otherwise survive cloning
+// and could be read while reporting a missing own balance.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  delete fixture.roster[0].tokens;
+  let getterCalls = 0;
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, 'tokens');
+  Object.defineProperty(Object.prototype, 'tokens', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  try {
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    'inherited token balance getter must fail before roster cloning');
+    assert.equal(getterCalls, 0, 'inherited token getter must never execute');
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, 'tokens', original);
+    else delete Object.prototype.tokens;
+  }
+}
+
+// A caller Proxy may poison same-realm intrinsics from its descriptor traps.
+// Native roster identity and token-knownness preflight must keep using the
+// module-captured descriptor/number/string operations and indexed traversal.
+{
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const globalStringDescriptor = nativeGetOwn(globalThis, 'String');
+  const objectDescriptorDescriptor = nativeGetOwn(Object, 'getOwnPropertyDescriptor');
+  const objectPrototypeDescriptor = nativeGetOwn(Object, 'getPrototypeOf');
+  const hasOwnDescriptor = nativeGetOwn(Object.prototype, 'hasOwnProperty');
+  const safeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const iteratorDescriptor = nativeGetOwn(Array.prototype, Symbol.iterator);
+
+  function exercise(poisonOn, inheritedBalance = false) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    let getterCalls = 0;
+    let hostileCalls = 0;
+    let poisoned = false;
+    const originalUnit = fixture.roster[0];
+
+    if (inheritedBalance) {
+      delete originalUnit.tokens;
+      const inherited = Object.create(Object.getPrototypeOf(originalUnit));
+      Object.defineProperty(inherited, 'tokens', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 100;
+        }
+      });
+      Object.setPrototypeOf(originalUnit, inherited);
+    } else {
+      Object.defineProperty(originalUnit, 'tokens', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 100;
+        }
+      });
+    }
+
+    function hostile(name) {
+      return function hostileIntrinsic() {
+        hostileCalls += 1;
+        throw new Error(name + ' must not execute after a roster Proxy trap');
+      };
+    }
+    function poisonIntrinsics() {
+      if (poisoned) return;
+      poisoned = true;
+      nativeDefine(Array.prototype, Symbol.iterator, {
+        ...iteratorDescriptor,
+        value: hostile('Array.prototype[Symbol.iterator]')
+      });
+      nativeDefine(Object, 'getOwnPropertyDescriptor', {
+        ...objectDescriptorDescriptor,
+        value: hostile('Object.getOwnPropertyDescriptor')
+      });
+      nativeDefine(Object, 'getPrototypeOf', {
+        ...objectPrototypeDescriptor,
+        value: hostile('Object.getPrototypeOf')
+      });
+      nativeDefine(Object.prototype, 'hasOwnProperty', {
+        ...hasOwnDescriptor,
+        value: hostile('Object.prototype.hasOwnProperty')
+      });
+      nativeDefine(Number, 'isSafeInteger', {
+        ...safeIntegerDescriptor,
+        value: hostile('Number.isSafeInteger')
+      });
+      nativeDefine(globalThis, 'String', {
+        ...globalStringDescriptor,
+        value: hostile('String')
+      });
+    }
+
+    const proxiedUnit = new Proxy(originalUnit, {
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'tokens' && poisonOn === 'unit') poisonIntrinsics();
+        return nativeGetOwn(target, field);
+      }
+    });
+    fixture.roster[0] = proxiedUnit;
+    const rosterInput = poisonOn === 'length'
+      ? new Proxy(fixture.roster, {
+        getOwnPropertyDescriptor(target, field) {
+          if (field === 'length') poisonIntrinsics();
+          return nativeGetOwn(target, field);
+        }
+      })
+      : fixture.roster;
+
+    try {
+      assertCode(() => makeProvider({
+        ...fixture,
+        roster: rosterInput,
+        targetSpec: { targetId: fixture.enemyId },
+        coverage,
+        callbackCounts
+      }), 'STRATEGY_TOKEN_STATE_INVALID',
+      'poisoned roster/token descriptors must fail at the explicit token boundary');
+      assert.equal(hostileCalls, 0,
+        'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
+      assert.equal(getterCalls, 0,
+        'own and inherited token accessors must not execute during pre-clone validation');
+      assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+        'malformed token state must be rejected before all providers');
+    } finally {
+      nativeDefine(Array.prototype, Symbol.iterator, iteratorDescriptor);
+      nativeDefine(Object, 'getOwnPropertyDescriptor', objectDescriptorDescriptor);
+      nativeDefine(Object, 'getPrototypeOf', objectPrototypeDescriptor);
+      nativeDefine(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
+      nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
+      nativeDefine(globalThis, 'String', globalStringDescriptor);
+    }
+    assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), iteratorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), objectDescriptorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), objectPrototypeDescriptor);
+    assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), hasOwnDescriptor);
+    assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), safeIntegerDescriptor);
+    assert.deepEqual(nativeGetOwn(globalThis, 'String'), globalStringDescriptor);
+  }
+
+  exercise('length', false);
+  exercise('unit', false);
+  exercise('unit', true);
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
@@ -1715,16 +1934,34 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
-  // Slash costs zero tokens, ensuring this malformed balance reaches the
-  // safe-integer state check instead of being filtered as merely unaffordable.
+  // Slash costs zero tokens, ensuring malformed state is rejected by the
+  // pre-callback affordability gate rather than only by envelope validation.
   const fractionalBalanceSkill = 'Slash';
+  const fractionalCallbackCounts = { availability: 0, target: 0, envelope: 0 };
   assert.throws(() => makeProvider({
     ...fractionalActor,
     skillName: fractionalBalanceSkill,
     targetSpec: { targetId: fractionalActor.enemyId },
-    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId])
+    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId]),
+    callbackCounts: fractionalCallbackCounts
   }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
-  'a fractional own-data actor balance must not enter Native candidate admission');
+  'a fractional own-data actor balance must fail the pre-callback Native gate');
+  assert.deepEqual(fractionalCallbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'fractional token state must be rejected before any provider callback');
+
+  const unsafeActor = baseRoster();
+  unsafeActor.roster[0].tokens = Number.MAX_SAFE_INTEGER + 1;
+  const unsafeCallbackCounts = { availability: 0, target: 0, envelope: 0 };
+  assert.throws(() => makeProvider({
+    ...unsafeActor,
+    skillName: fractionalBalanceSkill,
+    targetSpec: { targetId: unsafeActor.enemyId },
+    coverage: coverageFor(unsafeActor.roster, [unsafeActor.enemyId]),
+    callbackCounts: unsafeCallbackCounts
+  }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
+  'an unsafe-integer actor balance must fail the pre-callback Native gate');
+  assert.deepEqual(unsafeCallbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'unsafe-integer token state must be rejected before any provider callback');
 }
 
 // The top-level tokenTransition slot must be captured as an own data
