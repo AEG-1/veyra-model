@@ -180,13 +180,13 @@ const plausibleLock = observedReceipt({
 const plausibleSelection = observedReceipt({
   schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
   receiptSha256: '5'.repeat(64),
-  trainingReceiptSha256: plausibleTraining.receiptSha256
+  trainingReceiptSha256: '1'.repeat(64)
 });
 const plausibleCalibration = observedReceipt({
   schema: 'veyra.plan07.stage_d.calibration_run.r557_v4.v1',
   receiptSha256: '6'.repeat(64),
-  selectionReceiptSha256: plausibleSelection.receiptSha256,
-  trainingReceiptSha256: plausibleTraining.receiptSha256
+  selectionReceiptSha256: '5'.repeat(64),
+  trainingReceiptSha256: '1'.repeat(64)
 });
 try {
   delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
