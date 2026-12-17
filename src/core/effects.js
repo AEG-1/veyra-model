@@ -462,44 +462,75 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   } catch (_reflectionError) {
     return null;
   }
-  const sourceParticipants = [];
-  try {
-    if (isArray) {
-      const lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
-      if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
-          || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-          || lengthDescriptor.value < 1) return null;
-      for (let index = 0; index < lengthDescriptor.value; index += 1) {
-        const slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
-        if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
-        sourceParticipants.push(slot.value);
-      }
-    } else {
-      sourceParticipants.push(value);
+  const sourceParticipants = new EFFECTS_ARRAY_CONSTRUCTOR(0);
+  const cloneInput = (() => {
+    if (!isArray) {
+      effectsWriteArrayIndex(sourceParticipants, 0, value);
+      return value;
     }
-  } catch (_reflectionError) {
-    return null;
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 1
+        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) return null;
+    const capturedRoster = new EFFECTS_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      let slot;
+      try {
+        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      } catch (_reflectionError) {
+        return null;
+      }
+      if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
+      effectsWriteArrayIndex(sourceParticipants, index, slot.value);
+      effectsWriteArrayIndex(capturedRoster, index, slot.value);
+    }
+    return capturedRoster;
+  })();
+  if (cloneInput === null) return null;
+  const ownership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
+  let hasOwnedParticipant = false;
+  for (let index = 0; index < sourceParticipants.length; index += 1) {
+    const sourceSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceParticipants, String(index));
+    if (!sourceSlot || !aegisEngineSnapshotHasOwn(sourceSlot, 'value')) return null;
+    const participant = sourceSlot.value;
+    let participantIsArray;
+    try {
+      participantIsArray = EFFECTS_ARRAY_IS_ARRAY(participant);
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (!participant || typeof participant !== 'object' || participantIsArray) return null;
+    const owned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    effectsWriteArrayIndex(ownership, index, owned);
+    if (owned) hasOwnedParticipant = true;
   }
-  if (sourceParticipants.some(participant =>
-      !participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant))) {
-    return null;
-  }
-  const ownership = sourceParticipants.map(participant =>
-    effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant));
-  if (!ownership.some(Boolean)) return null;
-  const cloned = cloneAegisEngineSnapshotValue(value, {
+  if (!hasOwnedParticipant) return null;
+  const cloned = cloneAegisEngineSnapshotValue(cloneInput, {
     active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
   }, 'enginePreviewCombatants', 0, true);
-  const clonedParticipants = EFFECTS_ARRAY_IS_ARRAY(cloned) ? cloned : [cloned];
+  const clonedParticipants = EFFECTS_ARRAY_IS_ARRAY(cloned)
+    ? cloned : new EFFECTS_ARRAY_CONSTRUCTOR(1);
+  if (!EFFECTS_ARRAY_IS_ARRAY(cloned)) effectsWriteArrayIndex(clonedParticipants, 0, cloned);
   if (clonedParticipants.length !== ownership.length) {
     throw new TypeError('Engine preview snapshot participant identity changed');
   }
   for (let index = 0; index < clonedParticipants.length; index += 1) {
-    const participant = clonedParticipants[index];
+    const clonedSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(clonedParticipants, String(index));
+    if (!clonedSlot || !aegisEngineSnapshotHasOwn(clonedSlot, 'value')) {
+      throw new TypeError('Engine preview snapshot participant is not an own data entry');
+    }
+    const participant = clonedSlot.value;
     if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
       throw new TypeError('Engine preview snapshot must contain combatant records');
     }
-    if (ownership[index]) effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    const ownershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownership, String(index));
+    if (ownershipSlot?.value === true) effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
   }
   return cloned;
 }
