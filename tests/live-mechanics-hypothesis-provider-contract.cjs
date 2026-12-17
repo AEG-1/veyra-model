@@ -1830,9 +1830,8 @@ for (const logRows of [
     currentRoster: sameRecipientPoisonRoster,
     eventEvidence: unjoinedUnknownTargetEvidence
   });
-  assert.equal(unjoinedUnknownTarget.coverage.hypothesisGroupCount, 0,
-    'an unjoined status with no usable target blocks all Judgment Seal sensitivities');
-  assert.equal(unjoinedUnknownTarget.coverage.generatedScenarioCount, 1);
+  assert.equal(unjoinedUnknownTarget, null,
+    'an unjoined status with no usable target is a global blocker and must fail the whole candidate set closed');
 }
 
 const judgmentSealUnknownSameRecipientStatusEvidence = {
