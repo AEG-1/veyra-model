@@ -120,8 +120,10 @@ function readMaterialSnapshotFieldFailure(record, field) {
   if (!failures) return null;
   const descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
   if (descriptor && materialHasOwn(descriptor, 'value')) return descriptor.value;
-  // An ownKeys failure means only the fixed allowlist above was inspected.
-  // Do not silently relabel every other field as absent on that partial row.
+  // A successfully copied allowlisted data field is authoritative even when
+  // enumeration failed; fields outside that partial snapshot remain unknown.
+  const snapshotDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
+  if (snapshotDescriptor && materialHasOwn(snapshotDescriptor, 'value')) return null;
   const enumerationFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(
     failures, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE
   );
