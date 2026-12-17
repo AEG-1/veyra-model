@@ -934,14 +934,14 @@ function resolvePublicValueContext(provider, roster, metadata = {}) {
   if (typeof provider !== 'function') throw new TypeError('valueContextProvider must be a function');
   const supplied = provider(structuredClone(roster), structuredClone(metadata));
   if (supplied == null) return null;
-  if (typeof supplied !== 'object' || Array.isArray(supplied)) {
+  if (typeof supplied !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(supplied)) {
     throw new TypeError('valueContextProvider must return a public turn/decision/history context object or null');
   }
   return supplied;
 }
 
 function normalizeAction(action, expectedActorId = null) {
-  if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('each legal action must be an object');
+  if (!action || typeof action !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(action)) throw new TypeError('each legal action must be an object');
   const actorId = idKey(action.actorId ?? expectedActorId);
   if (expectedActorId != null && actorId !== idKey(expectedActorId)) {
     throw new TypeError(`legal action actor ${actorId} does not match requested actor ${expectedActorId}`);
@@ -963,11 +963,11 @@ function normalizeAction(action, expectedActorId = null) {
   const turnBonus = action.turnBonus == null ? 1 : finite(action.turnBonus, 'action.turnBonus');
   if (turnBonus < 0) throw new RangeError('action.turnBonus cannot be negative');
   const procConfig = action.procConfig == null ? [] : action.procConfig;
-  if (!Array.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
   if (action.outcomeStatus != null) {
     if (action.outcomeStatus !== 'unresolved'
         || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
-        || !Array.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
+        || !MATERIAL_STATE_INTRINSICS.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
         || materialArraySome(action.outcomeUnresolvedInputs,
           value => typeof value !== 'string' || !value.trim())
         || new Set(action.outcomeUnresolvedInputs).size !== action.outcomeUnresolvedInputs.length
@@ -1051,7 +1051,7 @@ function validateResolverState(beforeRoster, afterRoster, action) {
 function prepareDeterministicTokenTransition(roster, action) {
   const transition = action.tokenTransition;
   if (transition == null) return null;
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
+  if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
   const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
@@ -1219,13 +1219,13 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     targetIds: action.targetIds == null ? [] : action.targetIds.map(id => idKey(id)),
     ply
   });
-  if (!output || typeof output !== 'object' || !Array.isArray(output.afterState)) {
+  if (!output || typeof output !== 'object' || !MATERIAL_STATE_INTRINSICS.isArray(output.afterState)) {
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
   }
   const afterState = validateResolverState(executionRoster, output.afterState, action);
   const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
   const resolverOutput = { events: output.events ?? null, uncertainty: output.uncertainty ?? [] };
-  if (!Array.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
   return {
     action,
     preview: { result: null, luckInputs: null },
@@ -1585,7 +1585,7 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
 }
 
 function assertDeterministicProcOutcomesResolved(resolved, label) {
-  const uncertainty = Array.isArray(resolved?.procResolutionUncertainty)
+  const uncertainty = MATERIAL_STATE_INTRINSICS.isArray(resolved?.procResolutionUncertainty)
     ? resolved.procResolutionUncertainty : [];
   if (!uncertainty.length) return;
   const error = new Error(label + ' contains unresolved proc outcomes: ' + uncertainty.join(', '));
@@ -1663,7 +1663,7 @@ function structuralUnitRef(roster, id) {
 // In partial-observation mode, event history and action handles must not leak
 // hidden formula fields, sampled RNG, or persistent participant identifiers.
 function projectPartialEvent(event, roster) {
-  if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
+  if (!event || typeof event !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(event)) return null;
   const publicFields = [
     'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
     'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -1686,14 +1686,14 @@ function projectPartialEvent(event, roster) {
 }
 
 function projectPartialEvents(events, roster) {
-  return Array.isArray(events) ? events.map(event => projectPartialEvent(event, roster)).filter(Boolean) : [];
+  return MATERIAL_STATE_INTRINSICS.isArray(events) ? events.map(event => projectPartialEvent(event, roster)).filter(Boolean) : [];
 }
 
 function projectPartialTurnObservation(turnObservation, roster) {
   const turn = turnObservation && typeof turnObservation === 'object' ? turnObservation : {};
   return {
     events: projectPartialEvents(turn.events, roster),
-    skippedActorRefs: Array.isArray(turn.skippedActorIds)
+    skippedActorRefs: MATERIAL_STATE_INTRINSICS.isArray(turn.skippedActorIds)
       ? turn.skippedActorIds.map(id => structuralUnitRef(roster, id)).filter(Boolean)
       : []
   };
@@ -1725,7 +1725,7 @@ function assertSafePartialObservation(value, label = 'observation', seen = new W
   if (!value || typeof value !== 'object') return;
   if (seen.has(value)) throw new TypeError(`${label} must not contain circular references`);
   seen.add(value);
-  if (Array.isArray(value)) {
+  if (MATERIAL_STATE_INTRINSICS.isArray(value)) {
     value.forEach((item, index) => assertSafePartialObservation(item, `${label}[${index}]`, seen));
   } else {
     for (const [key, item] of Object.entries(value)) {
@@ -1748,7 +1748,7 @@ function projectPartialAction(action, index, roster) {
     skill: typeof skillName === 'string' ? skillName : null,
     kind: action.kind ?? action.skill?.kind ?? 'attack',
     targetRef: structuralUnitRef(roster, action.targetId),
-    targetRefs: Array.isArray(action.targetIds)
+    targetRefs: MATERIAL_STATE_INTRINSICS.isArray(action.targetIds)
       ? action.targetIds.map(id => structuralUnitRef(roster, id)).filter(Boolean)
       : []
   };
@@ -1772,7 +1772,7 @@ function scenarioSeed(baseSeed, scenarioIndex) {
 
 function stableSerialize(value) {
   if (value === null) return 'null';
-  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
+  if (MATERIAL_STATE_INTRINSICS.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
   if (value && typeof value === 'object') {
     return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableSerialize(value[key])}`).join(',')}}`;
   }
@@ -1782,11 +1782,11 @@ function stableSerialize(value) {
 }
 
 function normalizeTransitionOutput(output, label) {
-  const afterState = Array.isArray(output) ? output : output?.afterState;
-  if (!Array.isArray(afterState)) throw new TypeError(`${label} must return a combatant roster or { afterState: roster }`);
-  const uncertainty = Array.isArray(output) ? [] : (output?.uncertainty ?? []);
-  if (!Array.isArray(uncertainty)) throw new TypeError(`${label}.uncertainty must be an array`);
-  return { afterState, events: Array.isArray(output) ? null : (output?.events ?? null), uncertainty };
+  const afterState = MATERIAL_STATE_INTRINSICS.isArray(output) ? output : output?.afterState;
+  if (!MATERIAL_STATE_INTRINSICS.isArray(afterState)) throw new TypeError(`${label} must return a combatant roster or { afterState: roster }`);
+  const uncertainty = MATERIAL_STATE_INTRINSICS.isArray(output) ? [] : (output?.uncertainty ?? []);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(uncertainty)) throw new TypeError(`${label}.uncertainty must be an array`);
+  return { afterState, events: MATERIAL_STATE_INTRINSICS.isArray(output) ? null : (output?.events ?? null), uncertainty };
 }
 
 function rejectUnresolvedMechanics(uncertainty, label) {
@@ -1858,7 +1858,7 @@ async function chooseStrategicMoveStochastic({
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
   assertMaterialActorAlive(actor, actorId);
-  if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
   if (typeof transitionAction !== 'function') throw new TypeError('transitionAction is required for stochastic search');
   if (!MATERIAL_STATE_INTRINSICS.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 16) throw new RangeError('maxPlies must be an integer in [1,16]');
   if (maxPlies > 1 && (typeof turnProvider !== 'function' || typeof advanceState !== 'function')) {
@@ -1995,7 +1995,7 @@ async function chooseStrategicMoveStochastic({
       const workingSchedulerState = turn.schedulerState == null
         ? entry.schedulerState : structuredClone(turn.schedulerState);
       if (turn.preparedState != null) {
-        if (!Array.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
+        if (!MATERIAL_STATE_INTRINSICS.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
         workingRoster = validateScheduledState(entry.roster, turn.preparedState, { skill: { name: 'turn preparation' } });
       }
       if (turn.done === true) {
@@ -2006,7 +2006,7 @@ async function chooseStrategicMoveStochastic({
       const nextActorId = idKey(turn.actorId);
       const nextActor = findUnit(workingRoster, nextActorId, 'scheduled actor');
       if (!nextActor.alive || nextActor.hp <= 0) throw new RangeError(`turnProvider selected nonliving actor ${nextActorId}`);
-      if (!Array.isArray(turn.legalActions) || turn.legalActions.length === 0) {
+      if (!MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) || turn.legalActions.length === 0) {
         const error = new Error(`turnProvider supplied no legal actions for ${nextActorId}; forced-pass/skip handling belongs in the scheduler`);
         error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
         throw error;
@@ -2398,13 +2398,13 @@ function searchScheduledContinuation({
       ply,
       nextPly: ply + 1
     });
-    const after = Array.isArray(schedulerOutput) ? schedulerOutput : schedulerOutput?.afterState;
-    if (!Array.isArray(after)) {
+    const after = MATERIAL_STATE_INTRINSICS.isArray(schedulerOutput) ? schedulerOutput : schedulerOutput?.afterState;
+    if (!MATERIAL_STATE_INTRINSICS.isArray(after)) {
       throw new TypeError('advanceState must return a combatant roster or { afterState: roster }');
     }
     return {
       afterState: validateScheduledState(roster, after, action),
-      events: Array.isArray(schedulerOutput) ? [] : structuredClone(schedulerOutput?.events ?? [])
+      events: MATERIAL_STATE_INTRINSICS.isArray(schedulerOutput) ? [] : structuredClone(schedulerOutput?.events ?? [])
     };
   }
 
@@ -2430,17 +2430,17 @@ function searchScheduledContinuation({
     const workingSchedulerState = turn.schedulerState == null
       ? schedulerState : structuredClone(turn.schedulerState);
     if (turn.preparedState != null) {
-      if (!Array.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
+      if (!MATERIAL_STATE_INTRINSICS.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
       workingRoster = validateScheduledState(currentRoster, turn.preparedState, { skill: { name: 'turn preparation' } });
     }
     const currentEval = scoreRoster(workingRoster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator,
-      branchValueContext(workingRoster, { stage: 'scheduled_decision', ply, remainingPlies, lastAction, schedulerState: workingSchedulerState, activeActorId: turn.actorId ?? null, legalActionCount: Array.isArray(turn.legalActions) ? turn.legalActions.length : null, legalActions: Array.isArray(turn.legalActions) ? turn.legalActions : null, perspectiveSide }, branchHistoryState));
+      branchValueContext(workingRoster, { stage: 'scheduled_decision', ply, remainingPlies, lastAction, schedulerState: workingSchedulerState, activeActorId: turn.actorId ?? null, legalActionCount: MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) ? turn.legalActions.length : null, legalActions: MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) ? turn.legalActions : null, perspectiveSide }, branchHistoryState));
     if (turn.done === true) return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
 
     const actorId = idKey(turn.actorId);
     const actor = findUnit(workingRoster, actorId, 'scheduled actor');
     assertMaterialActorAlive(actor, actorId, 'turnProvider selected nonliving actor');
-    if (!Array.isArray(turn.legalActions) || turn.legalActions.length === 0) {
+    if (!MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) || turn.legalActions.length === 0) {
       const error = new Error(`turnProvider supplied no legal actions for ${actorId}; forced-pass/skip handling belongs in the scheduler`);
       error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
       throw error;
@@ -2531,7 +2531,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
     const actor = findUnit(currentRoster, actorId, 'reply actor');
     if (!isMaterialUnitAlive(actor)) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const rawActions = legalActionsProvider(structuredClone(currentRoster), actorId, ply);
-    if (!Array.isArray(rawActions)) throw new TypeError('legalActionsProvider must return an array');
+    if (!MATERIAL_STATE_INTRINSICS.isArray(rawActions)) throw new TypeError('legalActionsProvider must return an array');
     const actions = rawActions.map(action => normalizeAction(action, actorId));
     if (!actions.length) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const maximize = String(actor.side) === String(perspectiveSide);
@@ -2610,15 +2610,15 @@ function chooseStrategicMove({
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
   assertMaterialActorAlive(actor, actorId);
-  if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
-  if (!actionResolvers || typeof actionResolvers !== 'object' || Array.isArray(actionResolvers)) throw new TypeError('actionResolvers must be an object');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
+  if (!actionResolvers || typeof actionResolvers !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(actionResolvers)) throw new TypeError('actionResolvers must be an object');
   if (stateEvaluator != null && outcomeEvaluator != null) {
     throw new TypeError('use either legacy stateEvaluator or public outcomeEvaluator, not both');
   }
   if (valueContextProvider != null && typeof valueContextProvider !== 'function') throw new TypeError('valueContextProvider must be a function');
   if (publicHistoryBranchProjector != null && typeof publicHistoryBranchProjector !== 'function') throw new TypeError('publicHistoryBranchProjector must be a function');
   const evaluatorDescriptor = describeEvaluator(stateEvaluator, outcomeEvaluator);
-  if (!Array.isArray(replyActorIds)) throw new TypeError('replyActorIds must be an array');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(replyActorIds)) throw new TypeError('replyActorIds must be an array');
   if (replyActorIds.length && typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required for reply search');
   const scheduledSearchRequested = turnProvider != null || advanceState != null;
   if (scheduledSearchRequested && (typeof turnProvider !== 'function' || typeof advanceState !== 'function')) {
@@ -2719,7 +2719,7 @@ function chooseStrategicMove({
         if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
           const reasonCode = typeof error.reasonCode === 'string'
             ? error.reasonCode : 'deterministic_mechanics_input_unavailable';
-          const unresolvedInputs = Array.isArray(error.unresolvedInputs)
+          const unresolvedInputs = MATERIAL_STATE_INTRINSICS.isArray(error.unresolvedInputs)
             ? error.unresolvedInputs.slice() : ['unknown_current_mechanics_input'];
           unresolvedOutcomeActions.push({
             ...action,
@@ -2821,7 +2821,7 @@ function chooseStrategicMove({
     }
     let search = null;
     let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
-    let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
+    let procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(report.deterministic.procResolutionUncertainty)
       ? report.deterministic.procResolutionUncertainty.slice() : [];
     let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
     let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
@@ -2865,7 +2865,7 @@ function chooseStrategicMove({
       } catch (error) {
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
-        procResolutionUncertainty = Array.isArray(error.uncertainty)
+        procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
           ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && replyActorIds.length) {
@@ -2892,7 +2892,7 @@ function chooseStrategicMove({
       } catch (error) {
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
-        procResolutionUncertainty = Array.isArray(error.uncertainty)
+        procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
           ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && !actionValueModel && report.luck.sampling.rankingEligible) {
