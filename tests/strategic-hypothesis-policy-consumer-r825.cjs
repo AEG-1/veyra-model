@@ -1732,11 +1732,14 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 }
 
 // The unresolved-outcome gate must preserve its no-choice disposition after
-// source roster traps poison Set methods. The evidence list is snapshotted as
-// dense own data and checked by bounded indexed comparison, not Set(array).
+// source roster traps poison Set methods, the Array iterator and slice(). The
+// evidence list is snapshotted as dense own data and checked by indexed
+// comparison, then copied without consulting mutable Array methods.
 {
   const originalAddDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
   const originalHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+  const originalSliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
   let poisonInstalled = false;
   let decision;
   const actor = new Proxy(materialUnit('actor', 'ally'), {
@@ -1758,6 +1761,22 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
           writable: originalHasDescriptor.writable,
           enumerable: originalHasDescriptor.enumerable,
           configurable: originalHasDescriptor.configurable
+        });
+        Object.defineProperty(Array.prototype, 'slice', {
+          value() {
+            throw new Error('unresolved candidate evidence must not use caller-poisoned Array.prototype.slice');
+          },
+          writable: originalSliceDescriptor.writable,
+          enumerable: originalSliceDescriptor.enumerable,
+          configurable: originalSliceDescriptor.configurable
+        });
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          value() {
+            throw new Error('unresolved candidate evidence must not use caller-poisoned Array iterator');
+          },
+          writable: originalIteratorDescriptor.writable,
+          enumerable: originalIteratorDescriptor.enumerable,
+          configurable: originalIteratorDescriptor.configurable
         });
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
@@ -1786,12 +1805,16 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   } finally {
     Object.defineProperty(Set.prototype, 'add', originalAddDescriptor);
     Object.defineProperty(Set.prototype, 'has', originalHasDescriptor);
+    Object.defineProperty(Array.prototype, 'slice', originalSliceDescriptor);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
   }
 
   assert.equal(poisonInstalled, true,
-    'the combatant own-data descriptor trap must poison Set methods before action validation');
+    'the combatant own-data descriptor trap must poison Set/Array methods before action validation');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originalAddDescriptor);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originalHasDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'slice'), originalSliceDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIteratorDescriptor);
   assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
   assert.equal(decision.chosenAction, null);
   assert.equal(decision.selectionBlockers.length, 1);
