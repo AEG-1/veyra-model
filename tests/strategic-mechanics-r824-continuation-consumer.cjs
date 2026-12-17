@@ -1512,36 +1512,14 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       throw new originalError('the caller descriptor trap failed after poisoning globals');
     }
   });
-  const malformedHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
-    matchId: 824,
-    turnNo: 4,
-    actorId,
-    baselineState: baseScenario.initialState,
-    sourceCursor: {
-      sinceLogId: 100,
-      lastLogId: 101,
-      status: 'contiguous_response_batch_only'
-    },
-    hypothesisGroups: [{
-      id: 'mechanics-root-skill-candidate-set',
-      rationale: 'A synthetic mechanics alternative changes the controlled root action candidates while preserving the opponent target roster.',
-      evidenceRefs: ['fixture://r824/mechanics-candidate-union'],
-      options: [
-        {
-          id: 'power-slash-available',
-          assumption: 'The controlled root receives an additional Power Slash candidate against enemy-paladin-3.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        },
-        {
-          id: 'power-slash-unavailable',
-          assumption: 'The alternate mechanics world withholds that optional Power Slash candidate while retaining every Slash target.',
-          evidenceClass: 'simulator_assumption',
-          patches: []
-        }
-      ]
-    }]
-  });
+  // Reuse the already-issued immutable two-world hypothesis set. The
+  // malformed-context probe runs after a prior same-realm poison/restore cycle;
+  // it must not reconstruct its own producer identity under that mutated realm.
+  const malformedHypothesisSet = hypothesisSet;
+  assert.ok(malformedHypothesisSet,
+    'the second malformed-context probe requires the existing trusted hypothesis set');
+  assert.equal(malformedHypothesisSet.scenarios.length, 2,
+    'the reused trusted hypothesis set must retain both producer-issued worlds');
   try {
     MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
       hypothesisSet: malformedHypothesisSet,
@@ -1557,16 +1535,18 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   } finally {
     restorePoison();
   }
-  assert.equal(contextProviderCalls, 1,
-    'the second trusted hypothesis set must reach its rollout context provider; pre-provider error: '
+  assert.equal(malformedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'malformed-context failure must report the fatal integrity sentinel before provider reachability is interpreted; received: '
       + JSON.stringify({
         name: malformedFailure?.name ?? null,
         code: malformedFailure?.code ?? null,
         message: malformedFailure?.message ?? null,
-        hypothesisSetId: malformedHypothesisSet?.hypothesisSetId ?? null,
-        scenarioCount: malformedHypothesisSet?.scenarios?.length ?? null,
-        coverage: malformedHypothesisSet?.coverage ?? null
+        hypothesisSetId: malformedHypothesisSet.hypothesisSetId,
+        scenarioCount: malformedHypothesisSet.scenarios.length,
+        coverage: malformedHypothesisSet.coverage
       }));
+  assert.equal(contextProviderCalls, 1,
+    'the existing trusted two-world set must reach its rollout context provider exactly once');
   assert.equal(malformedOwnKeysCalls, 1,
     'the malformed context ownKeys trap must be entered exactly once');
   assert.equal(malformedInstallPoisonCalls, 1,
