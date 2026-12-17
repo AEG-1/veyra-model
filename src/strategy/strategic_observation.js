@@ -109,7 +109,11 @@ const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
   tauntSkipNextOwnerEnd: 'boolean',
   tauntSource: 'nullable_taunt_source'
 });
-const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
+});
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
 
 function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
@@ -198,7 +202,7 @@ function actorObservableMechanicKnownness(field, value) {
   const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
   if (valueType === 'nullable_taunt_source') {
     if (value === null) return 'null';
-    if (typeof value === 'string' && ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES.has(value)) {
+    if (typeof value === 'string' && Object.hasOwn(ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES, value)) {
       return 'nonempty_string';
     }
     return 'malformed_type';
