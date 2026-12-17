@@ -33,6 +33,11 @@ const TARGET_RANDOMIZATION_PROTOCOL = 'sha256_policy_seed_actor_ply_target_type_
 const TARGET_TYPES = Object.freeze([
   'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
 ]);
+const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
+  'poisonedTargetMaxHpDamage', 'poisonedTargetRainMultiplier'
+]);
+const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
+const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -463,8 +468,83 @@ function snapshotTargetPublicState(unit) {
 
   snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
   snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
+  const poisonStatus = snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible);
+  snapshot.poisonedKnown = poisonStatus.known;
+  if (poisonStatus.known) snapshot.poisoned = poisonStatus.poisoned;
   return snapshot;
 }
+function snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible) {
+  let turnsDescriptor;
+  let poisonedDescriptor;
+  try {
+    turnsDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'poisonTurns');
+    poisonedDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'poisoned');
+  } catch (_reflectionError) {
+    return { known: false };
+  }
+  const turnsPresent = turnsDescriptor !== undefined;
+  const poisonedPresent = poisonedDescriptor !== undefined;
+  if (!turnsPresent && !poisonedPresent) return { known: false };
+  const isEnumerableOwnData = descriptor => descriptor
+    && descriptor.enumerable === true
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  if (!mechanicCountersEligible
+      || (turnsPresent && !isEnumerableOwnData(turnsDescriptor))
+      || (poisonedPresent && !isEnumerableOwnData(poisonedDescriptor))) {
+    return { known: false };
+  }
+
+  const turns = turnsPresent ? turnsDescriptor.value : undefined;
+  const poisoned = poisonedPresent ? poisonedDescriptor.value : undefined;
+  if (turnsPresent && (!Number.isSafeInteger(turns) || turns < 0)) {
+    return { known: false };
+  }
+  if (poisonedPresent && typeof poisoned !== 'boolean') return { known: false };
+  if (turnsPresent && poisonedPresent && (turns > 0) !== poisoned) {
+    return { known: false };
+  }
+  return {
+    known: true,
+    poisoned: turnsPresent ? turns > 0 : poisoned
+  };
+}
+
+function actorHasKnownPositiveCritChance(input) {
+  const observation = input?.observation;
+  const actorRef = observation?.perspective?.actorRef;
+  const units = observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit || unit.ref !== actorRef) continue;
+    const actorPrivateDescriptor = Object.getOwnPropertyDescriptor(unit, 'actorPrivate');
+    if (!actorPrivateDescriptor || actorPrivateDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(actorPrivateDescriptor, 'value')
+        || !isRecord(actorPrivateDescriptor.value)) return false;
+    const critChanceDescriptor = Object.getOwnPropertyDescriptor(
+      actorPrivateDescriptor.value, 'critChance'
+    );
+    if (!critChanceDescriptor || critChanceDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(critChanceDescriptor, 'value')) return false;
+    return typeof critChanceDescriptor.value === 'number'
+      && Number.isFinite(critChanceDescriptor.value)
+      && critChanceDescriptor.value > 0;
+  }
+  return false;
+}
+
+function skillHasPoisonedTargetDamageBonus(skillName, input) {
+  const riders = getSkill(skillName)?.riders;
+  if (!isRecord(riders)) return false;
+  for (let index = 0; index < POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS.length; index += 1) {
+    const value = riders[POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS[index]];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return true;
+  }
+  const critBonus = riders[POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD];
+  return typeof critBonus === 'number' && Number.isFinite(critBonus) && critBonus > 0
+    && actorHasKnownPositiveCritChance(input);
+}
+
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -476,8 +556,22 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       publicByRef.set(unit.ref, snapshotTargetPublicState(unit));
     }
   }
-  const legal = input.candidates.filter(row => row.skill === chosenSkill && row.target
-    && ['attack', 'atk'].includes(String(row.kind).toLowerCase()) && byRef.has(row.target));
+  const selectedLegal = input.candidates.filter(row => row.skill === chosenSkill && row.target
+    && ['attack', 'atk'].includes(String(row.kind).toLowerCase()));
+  let allLegalPoisonStatesKnown = selectedLegal.length > 0;
+  for (let index = 0; index < selectedLegal.length; index += 1) {
+    const targetRef = selectedLegal[index].target;
+    const publicState = byRef.has(targetRef) ? publicByRef.get(targetRef) : null;
+    if (!publicState || publicState.poisonedKnown !== true) {
+      allLegalPoisonStatesKnown = false;
+      break;
+    }
+  }
+  // Candidate references missing from the observation are unresolved legal
+  // targets, not proof that their state is irrelevant. Keep them in the
+  // completeness gate above, but only materialize targets that can be safely
+  // ranked from the actor-observable projection.
+  const legal = selectedLegal.filter(row => byRef.has(row.target));
   const unique = new Map();
   for (const row of legal) {
     const unit = byRef.get(row.target);
@@ -494,7 +588,9 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       ...(publicState.stunTurnsKnown ? { stunTurns: publicState.stunTurns } : {}),
       tauntTurnsRemainingKnown: publicState.tauntTurnsRemainingKnown,
       ...(publicState.tauntTurnsRemainingKnown
-        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {})
+        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {}),
+      poisonedKnown: publicState.poisonedKnown === true,
+      ...(publicState.poisonedKnown === true ? { poisoned: publicState.poisoned } : {})
     });
   }
   let candidates = [...unique.values()];
@@ -536,6 +632,21 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
         && publicState.alive !== false && publicState.hp > 0;
     });
     if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
+  }
+  // R384 is a simulator-only preference derived from canonical skill riders.
+  // It is applied only when every current legal target has a consistent,
+  // observable Poison state and at least one target is poisoned. Any unknown,
+  // malformed or contradictory target state leaves the existing policy pool
+  // untouched; unknown is never coerced to unpoisoned.
+  if (configuration.poisonedTargetSynergyPreference === true
+      && allLegalPoisonStatesKnown
+      && skillHasPoisonedTargetDamageBonus(chosenSkill, input)) {
+    const poisonedCandidates = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate.poisoned === true) poisonedCandidates.push(candidate);
+    }
+    if (poisonedCandidates.length > 0) candidates = poisonedCandidates;
   }
   // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize
   // its target-index mapping so provider enumeration order cannot change the
@@ -1113,7 +1224,8 @@ function snapshotGameAiConfiguration(configuration) {
     'tauntAwareTargetPreference',
     'stunAwareTargetPreference',
     'stunAvoidanceTargetPreference',
-    'retiredClientBacklineGuardHypothesis'
+    'retiredClientBacklineGuardHypothesis',
+    'poisonedTargetSynergyPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1198,6 +1310,10 @@ function createGameAiBehaviorPolicy(options = {}) {
   const profileInputs = snapshotGameAiActorProfiles(profiles, 'profiles');
   const defaultProfileInput = snapshotGameAiActorProfile(defaultProfile, 'defaultProfile');
   configuration = snapshotGameAiConfiguration(configuration);
+  if (configuration.poisonedTargetSynergyPreference != null
+      && typeof configuration.poisonedTargetSynergyPreference !== 'boolean') {
+    throw new TypeError('configuration.poisonedTargetSynergyPreference must be boolean when supplied');
+  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
@@ -1309,6 +1425,15 @@ function createGameAiBehaviorPolicy(options = {}) {
         stunAvoidanceTargetPreference: configuration.stunAvoidanceTargetPreference === true
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
+        poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_known_positive_actor_crit_chance'
+          : 'disabled',
+        poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
+          : 'not_applicable',
+        policyFamily: configuration.poisonedTargetSynergyPreference === true
+          ? 'r384_poisoned_target_synergy'
+          : 'r376_game_managed_rotation',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
@@ -1321,6 +1446,50 @@ function createGameAiBehaviorPolicy(options = {}) {
     }
   });
 }
+function r384ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+function createR384PoisonSynergyPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R384_POISON_SYNERGY_POLICY_VERSION) {
+    r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
+      'R384 poison-synergy policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.poisonedTargetSynergyPreference === false) {
+    r384ConfigurationError('R384_POISON_SYNERGY_CONFIGURATION_INVALID',
+      'R384 poison-synergy policy cannot disable its version-pinned target preference');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    poisonedTargetSynergyPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r384-poisoned-target-synergy-policy'
+      : safeOptions.id,
+    version: R384_POISON_SYNERGY_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 38401 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R384_POISON_SYNERGY_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
@@ -1467,6 +1636,8 @@ module.exports = {
   chooseTargetFromCandidates,
   normalizeTargetPosterior,
   createGameAiBehaviorPolicy,
+  createR384PoisonSynergyPolicyDescriptor,
+  R384_POISON_SYNERGY_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
