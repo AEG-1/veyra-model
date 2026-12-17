@@ -383,6 +383,65 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.equal(actor.tauntSource, null);
 }
 
+// The target check may execute a caller Proxy getter. Taunt validation
+// must not then consult page-replaced Array.isArray or Array.prototype.includes.
+{
+  const actor = makeActor('native-taunt-apply-poisons-array-intrinsics');
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  let poisonInstalled = false;
+  let includesCalls = 0;
+  let arrayIsArrayCalls = 0;
+  const proxy = new Proxy(actor, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Array.prototype, 'includes', {
+          value() { includesCalls += 1; return true; },
+          writable: originalIncludes.writable,
+          enumerable: originalIncludes.enumerable,
+          configurable: originalIncludes.configurable
+        });
+        Object.defineProperty(Array, 'isArray', {
+          value() { arrayIsArrayCalls += 1; return false; },
+          writable: originalArrayIsArray.writable,
+          enumerable: originalArrayIsArray.enumerable,
+          configurable: originalArrayIsArray.configurable
+        });
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  try {
+    assert.throws(() => effects.applyTaunt(proxy, {
+      source: 'Unsupported Source',
+      turns: 1
+    }), /Taunt source must be Taunt or Rampage Howl/,
+    'an unsupported Taunt source stays rejected after the caller target getter poisons Array intrinsics');
+  } finally {
+    Object.defineProperty(Array.prototype, 'includes', originalIncludes);
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+  }
+  assert.equal(poisonInstalled, true,
+    'the target preflight reached the caller-controlled getter');
+  assert.equal(includesCalls, 0,
+    'Taunt source validation never dispatches through the page-installed includes');
+  assert.equal(arrayIsArrayCalls, 0,
+    'Taunt record validation uses the captured Array.isArray predicate');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originalArrayIsArray);
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'rejected unsupported sources leave all three Taunt fields unchanged');
+}
+
 // The shared Effects owner-end boundary independently validates the
 // same tuple before any Poison/Burn/Bleed/Miracle Thread clock can decrement.
 {
