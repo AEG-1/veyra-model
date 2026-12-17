@@ -1202,9 +1202,14 @@ function readNativeActionRiderOutcomes(action) {
     error.reason = reason;
     throw error;
   };
-  if (!action || typeof action !== 'object' || Array.isArray(action)) {
-    fail('action_not_record');
+  if (!action || typeof action !== 'object') fail('action_not_record');
+  let isArray;
+  try {
+    isArray = Array.isArray(action);
+  } catch (error) {
+    nativeActionInputFailure('action', 'array_type_reflection_failed', error);
   }
+  if (isArray) fail('action_not_record');
   let descriptor;
   try {
     descriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
