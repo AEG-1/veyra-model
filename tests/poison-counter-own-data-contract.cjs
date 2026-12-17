@@ -1,0 +1,257 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function makeTarget(id, overrides = {}) {
+  return api.effects.makeCombatant({
+    id,
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    ...overrides
+  });
+}
+
+function descriptorPair(target) {
+  return {
+    poisonTurns: Object.getOwnPropertyDescriptor(target, 'poisonTurns'),
+    poisoned: Object.getOwnPropertyDescriptor(target, 'poisoned')
+  };
+}
+
+function assertPair(target, expected, message) {
+  assert.deepEqual(descriptorPair(target), expected, message);
+}
+
+function capturePoisonFailure(operation, expectedField, expectedReason) {
+  let error;
+  try {
+    operation();
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'the invalid Poison transaction must fail closed');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, expectedField);
+  assert.equal(error.reason, expectedReason);
+  return error;
+}
+
+// The supported additive application/refresh rule remains monotone in the
+// owner-turn clock. The compatibility boolean is committed as part of the
+// same state transition when the legacy projection is present.
+{
+  const target = makeTarget('poison-positive-refresh');
+  api.effects.addPoison(target, 3);
+  assert.equal(target.poisonTurns, 3);
+  assert.equal(target.poisoned, true);
+
+  api.effects.addPoison(target, 1);
+  assert.equal(target.poisonTurns, 3,
+    'a shorter reapplication must not shorten the existing Poison clock');
+  assert.equal(target.poisoned, true);
+
+  api.effects.addPoison(target, 5);
+  assert.equal(target.poisonTurns, 5);
+  assert.equal(target.poisoned, true);
+}
+
+for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]) {
+  const target = makeTarget('poison-invalid-duration-' + String(invalidTurns));
+  const before = descriptorPair(target);
+  assert.throws(
+    () => api.effects.addPoison(target, invalidTurns),
+    error => error instanceof TypeError
+      && error.message === 'Poison duration must be a positive safe integer number of owner turns'
+  );
+  assertPair(target, before,
+    'invalid Poison duration must not mutate either status descriptor');
+}
+
+// A Proxy that acknowledges a no-op write to the compatibility flag cannot
+// make the paired poisonTurns/poisoned transition appear successful.
+{
+  const target = makeTarget('poison-noop-flag-write');
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  capturePoisonFailure(() => api.effects.addPoison(proxy, 3), 'poisoned', 'write_failure');
+  assertPair(target, before,
+    'a failed paired Poison write must restore the exact original descriptors');
+}
+
+// A later setter may mutate an earlier field after its local postcondition
+// passed. The complete desired pair must be revalidated before success.
+{
+  const target = makeTarget('poison-cross-field-write');
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      const committed = Reflect.set(inner, key, value, inner);
+      if (committed && key === 'poisoned') Reflect.set(inner, 'poisonTurns', 0, inner);
+      return committed;
+    }
+  });
+  capturePoisonFailure(() => api.effects.addPoison(proxy, 3), 'poisonTurns', 'write_failure');
+  assertPair(target, before,
+    'cross-field Proxy mutation must roll the entire Poison pair back');
+}
+
+// A Proxy that also lies during rollback must be reported as rollback_failure;
+// the caller must not receive a successful transition or a false restoration.
+{
+  const target = makeTarget('poison-rollback-noop');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      if (key === 'poisonTurns') return true;
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 3), 'poisonTurns', 'rollback_failure'
+  );
+  assert.match(error.message, /rollback of poisonTurns failed/);
+  assert.equal(target.poisonTurns, 3,
+    'the failed rollback remains visible rather than being reported as restored');
+  assert.equal(target.poisoned, false);
+}
+
+// Re-entrant rollback traps can corrupt a field whose earlier rollback was
+// individually verified. Only the final whole-pair check detects that damage.
+{
+  const target = makeTarget('poison-rollback-cross-field');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const restored = Reflect.defineProperty(inner, key, descriptor);
+      if (restored && key === 'poisonTurns') Reflect.set(inner, 'poisoned', true, inner);
+      return restored;
+    }
+  });
+  capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 3), 'poisoned', 'rollback_failure'
+  );
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.poisoned, true,
+    'the second rollback trap mutation must remain visible as a failed rollback');
+}
+
+// The real owner-end consumer uses the same pair transaction when it advances
+// the clock after the actor's action.
+{
+  const target = makeTarget('poison-owner-end-noop-flag', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true
+  });
+  const before = descriptorPair(target);
+  const beforePhase = Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  capturePoisonFailure(
+    () => api.effects.advanceOwnerTurn(proxy), 'poisoned', 'write_failure'
+  );
+  assertPair(target, before,
+    'a failed owner-end Poison clock update restores the complete pair');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'),
+    beforePhase,
+    'a failed Poison transaction must occur before the owner-end phase marker is cleared'
+  );
+}
+
+// Poison's target preflight reads slotVacant through its own data descriptor;
+// it must reject accessors without invoking a getter and must reject a vacant
+// initiative slot before the Poison state is touched.
+{
+  const target = makeTarget('poison-vacant-slot-accessor');
+  let getterCalls = 0;
+  Object.defineProperty(target, 'slotVacant', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return false;
+    }
+  });
+  const before = descriptorPair(target);
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(target, 3), 'slotVacant', 'accessor'
+  );
+  assert.match(error.message, /own data property/);
+  assert.equal(getterCalls, 0);
+  assertPair(target, before);
+}
+{
+  const target = makeTarget('poison-vacant-slot');
+  target.slotVacant = true;
+  const before = descriptorPair(target);
+  assert.throws(
+    () => api.effects.addPoison(target, 3),
+    error => error.code === 'STRATEGY_VACANT_SLOT_NOT_COMBATANT'
+  );
+  assertPair(target, before,
+    'a vacant initiative slot must be rejected before Poison state changes');
+}
+
+// Own and inherited Poison status accessors are unavailable data, not values
+// for the Engine to coerce or evaluate.
+{
+  const target = makeTarget('poison-own-status-accessor');
+  let getterCalls = 0;
+  Object.defineProperty(target, 'poisonTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 0;
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(target, 3), 'poisonTurns', 'accessor'
+  );
+  assert.match(error.message, /own data property/);
+  assert.equal(getterCalls, 0);
+  assert.equal(target.poisoned, false);
+}
+{
+  const target = makeTarget('poison-inherited-status-accessor');
+  delete target.poisoned;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'poisoned', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return false;
+    }
+  });
+  Object.setPrototypeOf(target, prototype);
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(target, 3), 'poisoned', 'inherited_property'
+  );
+  assert.match(error.message, /inherited status is not accepted/);
+  assert.equal(getterCalls, 0);
+  assert.equal(target.poisonTurns, 0);
+}
+
+console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
