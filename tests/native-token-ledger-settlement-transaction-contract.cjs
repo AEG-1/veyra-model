@@ -2194,15 +2194,23 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   roster.push(protectedAlly);
 
   const originalLaterRow = roster[1];
-  const methodNames = ['find', 'filter', 'map', 'some'];
-  const originalDescriptors = {
-    find: Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
-    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
-    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
-    some: Object.getOwnPropertyDescriptor(Array.prototype, 'some')
+  originalLaterRow.sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false'
   };
-  const poisonedCalls = { find: 0, filter: 0, map: 0, some: 0 };
-  const poisonedStacks = { find: [], filter: [], map: [], some: [] };
+  const methodNames = ['find', 'filter', 'map', 'some', 'includes', 'every'];
+  const originalDescriptors = Object.create(null);
+  const poisonedCalls = Object.create(null);
+  const poisonedStacks = Object.create(null);
+  for (let index = 0; index < methodNames.length; index += 1) {
+    const method = methodNames[index];
+    originalDescriptors[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
+    poisonedCalls[method] = 0;
+    poisonedStacks[method] = [];
+  }
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
   let inheritedIndexSetterCalls = 0;
   let inheritedIndexSetterStack = null;
@@ -2229,6 +2237,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
                 configurable: true, enumerable: true, writable: true
               });
             }
+            // If a class whitelist regresses to live includes(), returning
+            // true would admit an unsupported class. The contract below expects
+            // the fixed indexed whitelist to reject it without reaching here.
+            if (method === 'includes') return true;
             return Reflect.apply(originalDescriptors[method].value, this, arguments);
           }
         });
@@ -2289,7 +2301,9 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the valid later-row ownKeys trap must run before post-snapshot Native logic');
   assert.equal(failure, null,
     'a valid Aegis Native transition must not dispatch through poisoned find/filter/map');
-  assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0, some: 0 },
+  assert.deepEqual(poisonedCalls, {
+    find: 0, filter: 0, map: 0, some: 0, includes: 0, every: 0
+  },
     'post-snapshot actor lookup, Aegis selection, expiry detection and substitution must not call page methods; stacks: '
       + JSON.stringify(poisonedStacks));
   assert.equal(inheritedIndexSetterCalls, 0,
@@ -2315,6 +2329,83 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }
 }
 
+
+// A later-row descriptor trap may poison membership methods before Native
+// mechanic validation and before the built-in Heal class-kit resolver. The
+// complete R246 sidecar forces sourceKeys, source-state and Burn tuple checks
+// through the poisoned phase. A poisoned includes() returns true deliberately;
+// an unsupported Warrior must still be rejected by the canonical Heal kit.
+{
+  const roster = makeRoster();
+  roster[0].class = 'Warrior';
+  const originalLaterRow = roster[1];
+  originalLaterRow.sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false'
+  };
+  const methodNames = ['includes', 'every'];
+  const originals = Object.create(null);
+  const poisonedCalls = { includes: 0, every: 0 };
+  for (let index = 0; index < methodNames.length; index += 1) {
+    const method = methodNames[index];
+    originals[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
+  }
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let ownKeysCalls = 0;
+  let failure = null;
+  roster[1] = new Proxy(originalLaterRow, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      for (let index = 0; index < methodNames.length; index += 1) {
+        const method = methodNames[index];
+        Object.defineProperty(Array.prototype, method, {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value() {
+            poisonedCalls[method] += 1;
+            if (method === 'includes') return true;
+            return Reflect.apply(originals[method].value, this, arguments);
+          }
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+
+  try {
+    const transition = NativeTransition.createNativeActionTransition();
+    transition(roster, action(), {
+      rng: new RandomStream(867),
+      eventKey: 'native-class-whitelist-includes-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < methodNames.length; index += 1) {
+      const method = methodNames[index];
+      Object.defineProperty(Array.prototype, method, originals[method]);
+    }
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+    roster[1] = originalLaterRow;
+  }
+
+  assert.ok(ownKeysCalls > 0, 'the hostile later-row ownKeys trap must run');
+  assert.equal(failure?.code, 'STRATEGY_HEAL_CLASS_NOT_VALIDATED',
+    'canonical Heal class membership must reject Warrior even when poisoned includes() would return true');
+  assert.deepEqual(poisonedCalls, { includes: 0, every: 0 },
+    'source-key, source-state, Burn tuple and class-kit checks must use indexed membership');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'), originals.includes,
+    'restore the exact Array.prototype.includes descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originals.every,
+    'restore the exact Array.prototype.every descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'restore the exact inherited numeric-index descriptor');
+}
 
 // Exercise the Engine-owned Aegis graph clone directly. Both the participant
 // roster and its nested Aegis ledger contain Array index zero; cloning must
