@@ -51,6 +51,49 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(second.partyArmorPenSkipNextOwnerEnd, false);
 }
 
+// Recipient identity duplicate detection must not depend on Set methods after
+// the first caller-controlled descriptor trap. The list is bounded by the
+// party roster, so an indexed scan preserves normalized identity semantics.
+{
+  const firstRaw = makeUnit('duplicate-recipient');
+  const secondRaw = makeUnit('duplicate-recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeSecond = descriptors(secondRaw);
+  const originalHas = Set.prototype.has;
+  const originalAdd = Set.prototype.add;
+  let poisoned = false;
+  let failure = null;
+  const first = new Proxy(firstRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id' && !poisoned) {
+        poisoned = true;
+        Set.prototype.has = function () { return false; };
+        Set.prototype.add = function () {};
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    applyPartyGrant([first, secondRaw]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Set.prototype.has = originalHas;
+    Set.prototype.add = originalAdd;
+  }
+
+  assert.equal(poisoned, true,
+    'the first recipient id descriptor trap must poison both Set identity methods');
+  assert.ok(failure instanceof TypeError,
+    'normalized duplicate recipient identity must be rejected before grant application');
+  assert.equal(failure.message, 'Duplicate party armor penetration recipient duplicate-recipient');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'duplicate identity rejection must leave the first recipient descriptor set unchanged');
+  assert.deepEqual(descriptors(secondRaw), beforeSecond,
+    'duplicate identity rejection must leave the second recipient descriptor set unchanged');
+}
+
 // A Proxy may report success for a no-op write on a later recipient. The
 // entire recipient batch must be restored before returning a write failure.
 {
