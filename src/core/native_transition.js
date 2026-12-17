@@ -439,7 +439,9 @@ function readTokenLedgerDescriptor(unit, field, {
 
 function sameTokenLedgerDescriptor(actual, expected) {
   if (actual == null || expected == null) return actual === expected;
-  for (const key of ['value', 'writable', 'enumerable', 'configurable']) {
+  const keys = ['value', 'writable', 'enumerable', 'configurable'];
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (!nativeSnapshotHasOwn(actual, key)
         || !nativeSnapshotHasOwn(expected, key)
         || !NATIVE_SNAPSHOT_OBJECT_IS(actual[key], expected[key])) return false;
@@ -449,7 +451,9 @@ function sameTokenLedgerDescriptor(actual, expected) {
 
 function sameTokenLedgerDescriptorFlags(actual, expected) {
   if (actual == null || expected == null) return actual === expected;
-  for (const key of ['writable', 'enumerable', 'configurable']) {
+  const keys = ['writable', 'enumerable', 'configurable'];
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (!nativeSnapshotHasOwn(actual, key)
         || !nativeSnapshotHasOwn(expected, key)
         || !NATIVE_SNAPSHOT_OBJECT_IS(actual[key], expected[key])) return false;
@@ -460,6 +464,24 @@ function sameTokenLedgerDescriptorFlags(actual, expected) {
 function resourceSignature(unit, label) {
   const state = readAdvancedResource(unit);
   return { value: state.value, max: state.max };
+}
+
+function mergeUniqueArrayValues(first, second) {
+  const unique = [];
+  const inputs = [first, second];
+  for (let inputIndex = 0; inputIndex < inputs.length; inputIndex += 1) {
+    const values = inputs[inputIndex];
+    if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(values)) continue;
+    for (let valueIndex = 0; valueIndex < values.length; valueIndex += 1) {
+      const value = values[valueIndex];
+      let found = false;
+      for (let existingIndex = 0; existingIndex < unique.length; existingIndex += 1) {
+        if (unique[existingIndex] === value) { found = true; break; }
+      }
+      if (!found) unique[unique.length] = value;
+    }
+  }
+  return unique;
 }
 
 /**
@@ -484,27 +506,35 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
 
   const beforeById = new Map();
   const afterById = new Map();
-  for (const [index, unit] of beforeRoster.entries()) {
+  const beforeIds = [];
+  for (let index = 0; index < beforeRoster.length; index += 1) {
+    const unit = beforeRoster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError(`pre-resolver roster unit ${index} requires id`);
     const key = String(unit.id);
     if (beforeById.has(key)) throw new TypeError(`duplicate pre-resolver combatant id ${key}`);
     beforeById.set(key, unit);
+    beforeIds[beforeIds.length] = key;
   }
-  for (const [index, unit] of afterRoster.entries()) {
+  for (let index = 0; index < afterRoster.length; index += 1) {
+    const unit = afterRoster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError(`post-resolver roster unit ${index} requires id`);
     const key = String(unit.id);
     if (afterById.has(key)) throw new TypeError(`duplicate post-resolver combatant id ${key}`);
     afterById.set(key, unit);
   }
-  if (beforeById.size !== afterById.size
-      || [...beforeById.keys()].some(key => !afterById.has(key))) {
+  let identityMismatch = beforeById.size !== afterById.size;
+  for (let index = 0; index < beforeIds.length && !identityMismatch; index += 1) {
+    if (!afterById.has(beforeIds[index])) identityMismatch = true;
+  }
+  if (identityMismatch) {
     const error = new Error(`resolver for ${action.skill.name} changed the roster identity set`);
     error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
     throw error;
   }
 
   const allowed = new Map();
-  for (const row of output.mutations) {
+  for (let mutationIndex = 0; mutationIndex < output.mutations.length; mutationIndex += 1) {
+    const row = output.mutations[mutationIndex];
     if (!row || typeof row !== 'object' || row.unitId == null || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(row.fields) || row.fields.length === 0) {
       throw new TypeError(`resolver mutation entries require unitId and non-empty fields`);
     }
@@ -512,7 +542,8 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     if (!beforeById.has(id)) throw new TypeError(`resolver mutation references unknown combatant ${id}`);
     if (allowed.has(id)) throw new TypeError(`resolver mutation manifest repeats combatant ${id}`);
     const fields = new Set();
-    for (const field of row.fields) {
+    for (let fieldIndex = 0; fieldIndex < row.fields.length; fieldIndex += 1) {
+      const field = row.fields[fieldIndex];
       if (typeof field !== 'string' || !field.trim()) throw new TypeError(`resolver mutation for ${id} contains an invalid field`);
       if (IMMUTABLE_RESOLVER_FIELDS.has(field)) {
         const error = new Error(`resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`);
@@ -528,9 +559,13 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   }
 
   const tokenLedgerSnapshotsById = new Map();
-  for (const [id, before] of beforeById) {
+  for (let beforeIndex = 0; beforeIndex < beforeIds.length; beforeIndex += 1) {
+    const id = beforeIds[beforeIndex];
+    const before = beforeById.get(id);
     const after = afterById.get(id);
-    for (const field of ['side', 'class', 'maxHP']) {
+    const immutableFields = ['side', 'class', 'maxHP'];
+    for (let immutableIndex = 0; immutableIndex < immutableFields.length; immutableIndex += 1) {
+      const field = immutableFields[immutableIndex];
       if (!isDeepStrictEqual(before[field], after[field])) {
         const error = new Error(`resolver for ${action.skill.name} changed immutable ${field} on ${id}`);
         error.code = 'STRATEGY_RESOLVER_IDENTITY_FIELD_CHANGED';
@@ -595,13 +630,31 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       throw error;
     }
 
-    const beforeKeys = new Set(Object.keys(before));
-    const afterKeys = new Set(Object.keys(after));
-    const fields = new Set([...beforeKeys, ...afterKeys]);
+    const beforeKeys = Object.keys(before);
+    const afterKeys = Object.keys(after);
+    const fields = [];
+    for (let keyIndex = 0; keyIndex < beforeKeys.length; keyIndex += 1) {
+      fields[fields.length] = beforeKeys[keyIndex];
+    }
+    for (let keyIndex = 0; keyIndex < afterKeys.length; keyIndex += 1) {
+      const candidate = afterKeys[keyIndex];
+      let present = false;
+      for (let existingIndex = 0; existingIndex < fields.length; existingIndex += 1) {
+        if (fields[existingIndex] === candidate) { present = true; break; }
+      }
+      if (!present) fields[fields.length] = candidate;
+    }
     const declared = allowed.get(id) || new Set();
-    for (const field of fields) {
-      const beforeHas = beforeKeys.has(field);
-      const afterHas = afterKeys.has(field);
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      let beforeHas = false;
+      let afterHas = false;
+      for (let keyIndex = 0; keyIndex < beforeKeys.length; keyIndex += 1) {
+        if (beforeKeys[keyIndex] === field) { beforeHas = true; break; }
+      }
+      for (let keyIndex = 0; keyIndex < afterKeys.length; keyIndex += 1) {
+        if (afterKeys[keyIndex] === field) { afterHas = true; break; }
+      }
       // Token values come from the descriptor snapshots above; never invoke a
       // resolver-owned Proxy [[Get]] after its own-data ledger has been checked.
       const beforeValue = field === 'tokens' ? beforeTokens.value
@@ -2095,7 +2148,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // detached-data path; the Engine expiry hook receives only the branded
     // participant subset.
     const aegisParticipantIds = new Set();
-    for (const unit of detachedRoster) {
+    for (let unitIndex = 0; unitIndex < detachedRoster.length; unitIndex += 1) {
+      const unit = detachedRoster[unitIndex];
       const ledger = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
       if (!ledger) continue;
       if (!nativeSnapshotHasOwn(ledger, 'value')) {
@@ -2122,7 +2176,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         && nativeSnapshotHasOwn(recipientsDescriptor, 'value')
         ? recipientsDescriptor.value : null;
       if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(recipientIds)) {
-        for (const id of recipientIds) aegisParticipantIds.add(String(id));
+        for (let recipientIndex = 0; recipientIndex < recipientIds.length; recipientIndex += 1) {
+          aegisParticipantIds.add(String(recipientIds[recipientIndex]));
+        }
       }
     }
     let roster = detachedRoster;
@@ -2183,9 +2239,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // action failure: the current hit is fully resolved and remains evaluable.
       if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
       if (action.procCatalogComplete !== true) uncertainty.push('complete eligible-proc inventory/probabilities not declared');
-      for (const proc of action.procConfig || []) {
+      const procRows = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.procConfig) ? action.procConfig : [];
+      for (let procIndex = 0; procIndex < procRows.length; procIndex += 1) {
+        const proc = procRows[procIndex];
         if (!proc || typeof proc !== 'object' || proc.chance == null || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(proc.chance))) {
-          uncertainty.push(`proc probability missing:${proc?.name || 'unnamed'}`);
+          uncertainty[uncertainty.length] = `proc probability missing:${proc?.name || 'unnamed'}`;
         }
       }
       // The same Engine-owned contract is used by direct deterministic policy
@@ -2209,8 +2267,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // Snapshot source-owned effect rows by recipient and exact own-data
       // record. This survives resolvers that return a cloned state graph while
       // distinguishing a new grant, which has no pre-action snapshot.
-      const preActionTimedEffectSnapshots = new Map();
-      for (const unit of roster) {
+      const preActionTimedEffectSnapshots = [];
+      const preActionTimedEffectUnitIds = [];
+      for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+        const unit = roster[rosterIndex];
         const idField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
         const effectsField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects');
         if (!idField || !nativeSnapshotHasOwn(idField, 'value')
@@ -2229,7 +2289,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
               || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
           snapshots.push(structuredClone(slot.value));
         }
-        if (snapshots.length) preActionTimedEffectSnapshots.set(String(idField.value), snapshots);
+        if (snapshots.length) {
+          preActionTimedEffectUnitIds[preActionTimedEffectUnitIds.length] = String(idField.value);
+          preActionTimedEffectSnapshots[preActionTimedEffectSnapshots.length] = snapshots;
+        }
       }
       const output = resolver({
         state: roster,
@@ -2251,8 +2314,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // boundary. Restrict it to pre-existing rows so an effect granted by
       // this non-attack action is not consumed by its own casting action.
       const eligibleEffectRows = new NATIVE_SNAPSHOT_WEAKSET();
-      for (const [unitId, snapshots] of preActionTimedEffectSnapshots) {
-        const unit = output.afterState.find(row => String(row.id) === unitId);
+      for (let snapshotOwnerIndex = 0; snapshotOwnerIndex < preActionTimedEffectUnitIds.length; snapshotOwnerIndex += 1) {
+        const unitId = preActionTimedEffectUnitIds[snapshotOwnerIndex];
+        const snapshots = preActionTimedEffectSnapshots[snapshotOwnerIndex];
+        let unit = null;
+        for (let afterIndex = 0; afterIndex < output.afterState.length; afterIndex += 1) {
+          if (String(output.afterState[afterIndex].id) === unitId) { unit = output.afterState[afterIndex]; break; }
+        }
         const effectsField = unit ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects') : null;
         if (!effectsField || !nativeSnapshotHasOwn(effectsField, 'value')
             || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(effectsField.value)) continue;
@@ -2268,13 +2336,23 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           }
         }
         const groups = [];
-        for (const snapshot of snapshots) {
-          const group = groups.find(row => isDeepStrictEqual(row.snapshot, snapshot));
+        for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex += 1) {
+          const snapshot = snapshots[snapshotIndex];
+          let group = null;
+          for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+            if (isDeepStrictEqual(groups[groupIndex].snapshot, snapshot)) { group = groups[groupIndex]; break; }
+          }
           if (group) group.count += 1;
-          else groups.push({ snapshot, count: 1 });
+          else groups[groups.length] = { snapshot, count: 1 };
         }
-        for (const group of groups) {
-          const matches = outputRows.filter(row => isDeepStrictEqual(row, group.snapshot));
+        for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+          const group = groups[groupIndex];
+          const matches = [];
+          for (let outputIndex = 0; outputIndex < outputRows.length; outputIndex += 1) {
+            if (isDeepStrictEqual(outputRows[outputIndex], group.snapshot)) {
+              matches[matches.length] = outputRows[outputIndex];
+            }
+          }
           if (matches.length !== 0 && matches.length !== group.count) {
             const error = new Error(
               'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row'
@@ -2283,7 +2361,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             error.unitId = unitId;
             throw error;
           }
-          for (const row of matches) eligibleEffectRows.add(row);
+          for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
+            eligibleEffectRows.add(matches[matchIndex]);
+          }
         }
       }
       const expiredSourceEffects = advanceApplierAction(output.afterState, actor.id, {
@@ -2319,17 +2399,39 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // still pending. Captures establish the dead-protector no-redirect case,
       // but do not establish whether Revive restores interception. Continue the
       // transition while carrying that precise uncertainty into the branch.
-      const revivedIds = new Set(resolverBefore.filter(beforeUnit => {
-        const afterUnit = output.afterState.find(row => String(row.id) === String(beforeUnit.id));
-        return beforeUnit.alive === false && Number(beforeUnit.hp) === 0
-          && afterUnit?.alive === true && Number(afterUnit.hp) > 0;
-      }).map(unit => String(unit.id)));
-      for (const protectorId of revivedIds) {
-        const hasPendingAegis = output.afterState.some(recipient =>
-          String(recipient.id) !== protectorId
-          && validateAegisProtectionState(recipient).some(link =>
-            Number(link.actionsRemaining) > 0 && String(link.protectorId) === protectorId));
-        if (hasPendingAegis) lifecycleUncertainty.push(`aegis_protector_revival_reactivation_unresolved:${protectorId}`);
+      const revivedIds = [];
+      for (let beforeIndex = 0; beforeIndex < resolverBefore.length; beforeIndex += 1) {
+        const beforeUnit = resolverBefore[beforeIndex];
+        let afterUnit = null;
+        for (let afterIndex = 0; afterIndex < output.afterState.length; afterIndex += 1) {
+          if (String(output.afterState[afterIndex].id) === String(beforeUnit.id)) {
+            afterUnit = output.afterState[afterIndex];
+            break;
+          }
+        }
+        if (beforeUnit.alive === false && Number(beforeUnit.hp) === 0
+            && afterUnit?.alive === true && Number(afterUnit.hp) > 0) {
+          revivedIds[revivedIds.length] = String(beforeUnit.id);
+        }
+      }
+      for (let revivedIndex = 0; revivedIndex < revivedIds.length; revivedIndex += 1) {
+        const protectorId = revivedIds[revivedIndex];
+        let hasPendingAegis = false;
+        for (let recipientIndex = 0; recipientIndex < output.afterState.length && !hasPendingAegis; recipientIndex += 1) {
+          const recipient = output.afterState[recipientIndex];
+          if (String(recipient.id) !== protectorId) {
+            const links = validateAegisProtectionState(recipient);
+            for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+              const link = links[linkIndex];
+              if (Number(link.actionsRemaining) > 0 && String(link.protectorId) === protectorId) {
+                hasPendingAegis = true;
+                break;
+              }
+            }
+          }
+        }
+        if (hasPendingAegis) lifecycleUncertainty[lifecycleUncertainty.length] =
+          `aegis_protector_revival_reactivation_unresolved:${protectorId}`;
       }
       result = { ...output, expiredSourceEffects,
         uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
