@@ -3160,6 +3160,7 @@ function witchHuntOwnerTurn(owner, enemies) {
       || (typeof ownerId === 'number' && !Number.isFinite(ownerId))) {
     witchHuntFieldError('id', 'invalid_value');
   }
+  const ownerEventId = String(ownerId);
 
   const eligible = [];
   for (const target of enemies) {
@@ -3270,7 +3271,7 @@ function witchHuntOwnerTurn(owner, enemies) {
           damageFailure?.reason || 'write_failure'
         );
       }
-      events.push({ ...damageEvent, actorId: String(ownerId), targetId: String(plan.id) });
+      events.push({ ...damageEvent, actorId: ownerEventId, targetId: String(plan.id) });
     }
 
     const markWrite = transactionWrites.find(write =>

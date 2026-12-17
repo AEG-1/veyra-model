@@ -858,4 +858,20 @@ for (const role of ['owner', 'target']) {
     'invalid owner identity must be rejected before threshold damage begins');
 }
 
+// Finite numeric owner IDs remain supported and are converted before the
+// first target mutation, matching the existing target-ID compatibility rule.
+{
+  const owner = makeOwner('witch-numeric-owner-id-placeholder');
+  Object.defineProperty(owner, 'id', {
+    value: 42, writable: true, enumerable: true, configurable: true
+  });
+  const target = makeTarget('witch-numeric-owner-id-target', { witchMarks: 9 });
+  const result = effects.witchHuntOwnerTurn(owner, [target]);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].actorId, '42');
+  assert.equal(result.events[0].targetId, target.id);
+  assert.equal(target.witchMarks, 0);
+  assert.equal(target.hp, 700);
+}
+
 console.log('Witch Hunt own-data contract passed: direct helper batches and native owner-turn preflight reject accessor/inherited state before mutation.');
