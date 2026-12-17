@@ -395,11 +395,15 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
   };
 }
 
-const IMMUTABLE_RESOLVER_FIELDS = new Set([
+const IMMUTABLE_RESOLVER_FIELDS = new Set();
+const IMMUTABLE_RESOLVER_FIELD_VALUES = [
   'id', 'side', 'class', 'maxHP', 'tokens', 'tokensMax',
   'resource', 'advancedResource', 'advanced_resource',
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
-]);
+];
+for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fieldIndex += 1) {
+  IMMUTABLE_RESOLVER_FIELDS.add(IMMUTABLE_RESOLVER_FIELD_VALUES[fieldIndex]);
+}
 
 function tokenLedgerError(code, field, reason, cause = null) {
   const error = new TypeError(`Native token ledger ${field} failed its ${reason} contract`);
