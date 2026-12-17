@@ -224,6 +224,8 @@ function summarizeSide(units, prefix) {
   const bleedTurnsKnown = units.filter(unit => unit.bleedTurnsKnown);
   const burnTurnsKnown = units.filter(unit => unit.burnTurnsKnown);
   const stunTurnsKnown = units.filter(unit => unit.stunTurnsKnown);
+  const debuffCountKnown = units.filter(unit => unit.debuffCountKnown);
+  const frostfireRemainingKnown = units.filter(unit => unit.frostfireRemainingKnown);
   const count = predicate => units.filter(predicate).length;
   const features = {
     [`${prefix}.roster_count`]: total,
@@ -287,14 +289,16 @@ function summarizeSide(units, prefix) {
     [`${prefix}.burn_turns_sum`]: burnTurnsKnown.reduce((sum, unit) => sum + unit.burnTurns, 0),
     [`${prefix}.stun_turns_known_count`]: stunTurnsKnown.length,
     [`${prefix}.stun_turns_sum`]: stunTurnsKnown.reduce((sum, unit) => sum + unit.stunTurns, 0),
-    [`${prefix}.debuff_count_sum`]: units.reduce((sum, unit) => sum + unit.debuffCount, 0),
-    [`${prefix}.frostfire_remaining_sum`]: units.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
+    [`${prefix}.debuff_count_known_count`]: debuffCountKnown.length,
+    [`${prefix}.debuff_count_sum`]: debuffCountKnown.reduce((sum, unit) => sum + unit.debuffCount, 0),
+    [`${prefix}.frostfire_remaining_known_count`]: frostfireRemainingKnown.length,
+    [`${prefix}.frostfire_remaining_sum`]: frostfireRemainingKnown.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
     [`${prefix}.units_with_poison`]: count(unit => unit.poisonStatusKnown && unit.poisonActive),
     [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurnsKnown && unit.bleedStackTurns > 0),
     [`${prefix}.units_with_burn`]: count(unit => unit.burnTurnsKnown && unit.burnTurns > 0),
     [`${prefix}.units_with_stun`]: count(unit => unit.stunTurnsKnown && unit.stunTurns > 0),
-    [`${prefix}.units_with_debuffs`]: count(unit => unit.debuffCount > 0),
-    [`${prefix}.units_with_frostfire`]: count(unit => unit.frostfireRemaining > 0)
+    [`${prefix}.units_with_debuffs`]: count(unit => unit.debuffCountKnown && unit.debuffCount > 0),
+    [`${prefix}.units_with_frostfire`]: count(unit => unit.frostfireRemainingKnown && unit.frostfireRemaining > 0)
   };
 
   const effectKinds = new Map();
@@ -397,8 +401,12 @@ function normalizeUnit(unit, index) {
     && ((bleedStacks === 0) === (bleedTurns === 0));
   const burnTurns = burnTurnsState.known ? burnTurnsState.value : 0;
   const stunTurns = stunTurnsState.known ? stunTurnsState.value : 0;
-  const debuffCount = finiteNonnegative(unit.debuffCount ?? 0, `observation.units[${index}].debuffCount`);
-  const frostfireRemaining = finiteNonnegative(unit.frostfireRemaining ?? 0, `observation.units[${index}].frostfireRemaining`);
+  const debuffCountState = readOptionalOwnRuntimeState(unit, 'debuffCount',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const frostfireRemainingState = readOptionalOwnRuntimeState(unit, 'frostfireRemaining',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const debuffCount = debuffCountState.known ? debuffCountState.value : 0;
+  const frostfireRemaining = frostfireRemainingState.known ? frostfireRemainingState.value : 0;
   const reviveShieldAmount = readOptionalOwnRuntimeState(unit, 'reviveShieldAmount',
     value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
   const reviveShieldTurns = readOptionalOwnRuntimeState(unit, 'reviveShieldTurns',
@@ -460,7 +468,9 @@ function normalizeUnit(unit, index) {
     burnTurnsKnown: burnTurnsState.known,
     stunTurns,
     stunTurnsKnown: stunTurnsState.known,
+    debuffCountKnown: debuffCountState.known,
     debuffCount,
+    frostfireRemainingKnown: frostfireRemainingState.known,
     frostfireRemaining,
     reviveShieldAmountKnown: reviveShieldAmount.known,
     reviveShieldAmount: reviveShieldAmount.value,
