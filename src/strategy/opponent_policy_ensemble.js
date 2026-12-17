@@ -2849,6 +2849,10 @@ function runOpponentPolicyEnsemble({
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
   reusePrevalidatedRootActionSet = false,
+  chaosEruptionInputsProvider = null,
+  chaosRecoveryHealMultiplierProvider = null,
+  chaosOwnerStartProviderId = null,
+  chaosOwnerStartProviderConfigHash = null,
   weights = {
   }
 }
@@ -2856,6 +2860,25 @@ function runOpponentPolicyEnsemble({
 }) {
   if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
     throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
+  }
+  if (chaosEruptionInputsProvider != null && typeof chaosEruptionInputsProvider !== 'function') {
+    throw new TypeError('chaosEruptionInputsProvider must be a function or null');
+  }
+  if (chaosRecoveryHealMultiplierProvider != null
+      && typeof chaosRecoveryHealMultiplierProvider !== 'function') {
+    throw new TypeError('chaosRecoveryHealMultiplierProvider must be a function or null');
+  }
+  const hasChaosOwnerStartProvider = chaosEruptionInputsProvider != null
+    || chaosRecoveryHealMultiplierProvider != null;
+  const chaosOwnerStartProviderIdentity = hasChaosOwnerStartProvider ? {
+    id: requiredText(chaosOwnerStartProviderId, 'chaosOwnerStartProviderId'),
+    configSha256: requiredDigest(
+      chaosOwnerStartProviderConfigHash, 'chaosOwnerStartProviderConfigHash'
+    )
+  } : null;
+  if (!hasChaosOwnerStartProvider
+      && (chaosOwnerStartProviderId != null || chaosOwnerStartProviderConfigHash != null)) {
+    throw new TypeError('Chaos owner-start provider identity requires at least one supplied provider');
   }
   const point = validateDecisionPoint(decisionPointIdentity);
   if (! Array.isArray(worlds) || worlds.length < 2)throw new TypeError('worlds must contain at least two state worlds');
@@ -3041,6 +3064,7 @@ function runOpponentPolicyEnsemble({
     maxCells,
     maxTotalBranches,
     reusePrevalidatedRootActionSet,
+    chaosOwnerStartProviderIdentity,
     weights
   };
   if (enableCellResultCache) {
@@ -3233,6 +3257,10 @@ function runOpponentPolicyEnsemble({
         maxCandidates,
         maxTotalBranches: remainingBranchBudget,
         reusePrevalidatedRootActionSet,
+        chaosEruptionInputsProvider,
+        chaosRecoveryHealMultiplierProvider,
+        chaosOwnerStartProviderId,
+        chaosOwnerStartProviderConfigHash,
         weights
       });
       if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
