@@ -7,6 +7,7 @@
   const R420_SET = Set;
   const R420_SET_ADD = R420_SET.prototype.add;
   const R420_REFLECT_APPLY = Reflect.apply;
+  const R420_DEFINE_PROPERTY = Object.defineProperty;
   
   function error(code, message, details = {}) {
     const e = new Error(message);
@@ -227,7 +228,7 @@
         }
         const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
         if (cloned !== OMIT_JSON_VALUE) {
-          Object.defineProperty(result, key, {
+          R420_DEFINE_PROPERTY(result, key, {
             value: cloned, enumerable: true, writable: true, configurable: true
           });
         }
