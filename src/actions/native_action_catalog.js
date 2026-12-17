@@ -2749,12 +2749,16 @@ function createNativeLegalActionProvider({
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+    // Check the token ledger first: this pre-clone gate is the earliest
+    // consumer of actor tokens, and must reject accessor/inherited state before
+    // any other descriptor inspection can trigger caller-owned Proxy traps.
+    // It uses its own captured reflection surface and bounded indexed reads.
+    validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput);
     // Validate primitive own-data identities before touching the optional
     // Revive clock. Clock inspection may deliberately quarantine a malformed
     // or hostile Proxy record into a detached plain snapshot; validate the
     // resulting records strictly before structuredClone.
     validateNativeRosterIdentitiesBeforeClone(rosterInput, { requirePlainUnitRecords: false });
-    validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput);
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
     validateNativeRosterIdentitiesBeforeClone(safeRosterInput);
     const roster = structuredClone(safeRosterInput);
