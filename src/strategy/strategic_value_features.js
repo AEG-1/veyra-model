@@ -8,7 +8,7 @@
 const VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v3';
 const PREVIOUS_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v2';
 const LEGACY_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v1';
-const FEATURE_SCHEMA = 'veyra_strategic_value_features_v3';
+const FEATURE_SCHEMA = 'veyra_strategic_value_features_v4';
 
 function finiteNonnegative(value, label, { optional = false } = {}) {
   if (value == null && optional) return null;
@@ -429,25 +429,52 @@ function buildStrategicValueFeatures(observation) {
   features['decision.resource_cost_sum'] = resourceCosts.reduce((sum, value) => sum + value, 0);
   features['decision.token_cost_mean'] = tokenCosts.length ? tokenCosts.reduce((sum, value) => sum + value, 0) / tokenCosts.length : 0;
   features['decision.resource_cost_mean'] = resourceCosts.length ? resourceCosts.reduce((sum, value) => sum + value, 0) / resourceCosts.length : 0;
-  features['decision.actor_known_ability_count'] = decision.available === true ? knownSkills.length : 0;
-  features['decision.actor_known_available_ability_count'] = decision.available === true
+  // Keep inventory-level knownness separate from an empty projected array.
+  // Legal-action availability alone does not prove that the runtime skill
+  // inventory was observed in this same decision context.
+  const knownSkillsObserved = decision.available === true
+    && decision.actorKnownSkillsObserved === true;
+  features['decision.actor_known_ability_inventory_observed'] = knownSkillsObserved ? 1 : 0;
+  features['decision.actor_known_ability_count'] = knownSkillsObserved ? knownSkills.length : 0;
+  features['decision.actor_known_available_ability_count'] = knownSkillsObserved
     ? knownSkills.filter(skill => skill.available === true).length : 0;
-  features['decision.actor_known_unavailable_ability_count'] = decision.available === true
+  features['decision.actor_known_unavailable_ability_count'] = knownSkillsObserved
     ? knownSkills.filter(skill => skill.available === false).length : 0;
-  features['decision.actor_known_cooldown_sum'] = decision.available === true
-    ? knownSkills.reduce((sum, skill) => sum + (Number.isFinite(skill.cooldownRemaining) ? skill.cooldownRemaining : 0), 0) : 0;
-  features['decision.actor_known_charges_sum'] = decision.available === true
-    ? knownSkills.reduce((sum, skill) => sum + (Number.isFinite(skill.chargesRemaining) ? skill.chargesRemaining : 0), 0) : 0;
+  const observedKnownSkills = knownSkillsObserved ? knownSkills : [];
+  const sumObservedSkillField = field => observedKnownSkills.reduce((sum, skill) =>
+    sum + (Number.isFinite(skill[field]) ? skill[field] : 0), 0);
+  const countObservedSkillField = field => observedKnownSkills.reduce((count, skill) =>
+    count + (Number.isFinite(skill[field]) ? 1 : 0), 0);
+  features['decision.actor_known_cooldown_sum'] = sumObservedSkillField('cooldownRemaining');
+  features['decision.actor_known_cooldown_observed_count'] = countObservedSkillField('cooldownRemaining');
+  features['decision.actor_known_charges_sum'] = sumObservedSkillField('chargesRemaining');
+  features['decision.actor_known_charges_observed_count'] = countObservedSkillField('chargesRemaining');
+  features['decision.actor_known_token_cost_sum'] = sumObservedSkillField('tokenCost');
+  features['decision.actor_known_token_cost_observed_count'] = countObservedSkillField('tokenCost');
+  features['decision.actor_known_resource_cost_sum'] = sumObservedSkillField('resourceCost');
+  features['decision.actor_known_resource_cost_observed_count'] = countObservedSkillField('resourceCost');
   for (const [skill, count] of skillCounts) features[`decision.ability.${skill}.action_count`] = count;
   for (const [kind, count] of kindCounts) features[`decision.kind.${kind}.action_count`] = count;
   for (const [mode, count] of modeCounts) features[`decision.mode.${mode}.action_count`] = count;
   for (const [variant, count] of variantCounts) features[`decision.variant.${variant}.action_count`] = count;
-  for (const skill of knownSkills) {
+  for (const skill of observedKnownSkills) {
     if (typeof skill.skillName === 'string' && skill.skillName.trim()) {
       const key = slug(skill.skillName);
       features[`decision.known_ability.${key}.available`] = skill.available === true ? 1 : skill.available === false ? 0 : -1;
-      features[`decision.known_ability.${key}.cooldown`] = Number.isFinite(skill.cooldownRemaining) ? skill.cooldownRemaining : 0;
-      features[`decision.known_ability.${key}.charges`] = Number.isFinite(skill.chargesRemaining) ? skill.chargesRemaining : 0;
+      const cooldownKnown = Number.isFinite(skill.cooldownRemaining);
+      const chargesKnown = Number.isFinite(skill.chargesRemaining);
+      const tokenCostKnown = Number.isFinite(skill.tokenCost);
+      const resourceCostKnown = Number.isFinite(skill.resourceCost);
+      // Keep numeric channels finite for training, but bind each fallback zero
+      // to explicit knownness so absence cannot masquerade as observed zero.
+      features[`decision.known_ability.${key}.cooldown`] = cooldownKnown ? skill.cooldownRemaining : 0;
+      features[`decision.known_ability.${key}.cooldown_known`] = cooldownKnown ? 1 : 0;
+      features[`decision.known_ability.${key}.charges`] = chargesKnown ? skill.chargesRemaining : 0;
+      features[`decision.known_ability.${key}.charges_known`] = chargesKnown ? 1 : 0;
+      features[`decision.known_ability.${key}.token_cost`] = tokenCostKnown ? skill.tokenCost : 0;
+      features[`decision.known_ability.${key}.token_cost_known`] = tokenCostKnown ? 1 : 0;
+      features[`decision.known_ability.${key}.resource_cost`] = resourceCostKnown ? skill.resourceCost : 0;
+      features[`decision.known_ability.${key}.resource_cost_known`] = resourceCostKnown ? 1 : 0;
     }
   }
   if (typeof turn.activeActorClass === 'string') {

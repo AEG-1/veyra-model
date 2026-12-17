@@ -277,7 +277,8 @@ function buildPublicHistoryContext(roster, perspectiveSide, context, rawToPublic
 
 function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPublicRef) {
   const unavailable = reason => Object.freeze({
-    available: false, complete: false, reason, actions: [], actorKnownSkills: []
+    available: false, complete: false, reason, actions: [],
+    actorKnownSkillsObserved: false, actorKnownSkills: []
   });
   if (context == null) return unavailable('not_supplied');
   if (!context || typeof context !== 'object' || Array.isArray(context)) {
@@ -299,8 +300,46 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     return unavailable('opponent_action_set_excluded');
   }
   if (context.legalActions.length > 256) throw new RangeError('public legal action set exceeds 256 candidates');
-  const actorKnownSkills = context.actorKnownSkills == null ? [] : context.actorKnownSkills;
-  if (!Array.isArray(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
+  // Snapshot the inventory and its optional R266 knownness sidecar exactly
+  // once. The compatibility [] output is not evidence when its sidecar is false.
+  let actorKnownSkillsDescriptor;
+  let actorKnownSkillsObservedDescriptor;
+  try {
+    actorKnownSkillsDescriptor = Object.getOwnPropertyDescriptor(context, 'actorKnownSkills');
+    actorKnownSkillsObservedDescriptor = Object.getOwnPropertyDescriptor(context, 'actorKnownSkillsObserved');
+  } catch (_) {
+    throw new TypeError('actor-known skill context could not be descriptor-snapshotted');
+  }
+  if (actorKnownSkillsDescriptor
+      && !Object.prototype.hasOwnProperty.call(actorKnownSkillsDescriptor, 'value')) {
+    throw new TypeError('actorKnownSkills must be an own data property');
+  }
+  if (actorKnownSkillsObservedDescriptor
+      && !Object.prototype.hasOwnProperty.call(actorKnownSkillsObservedDescriptor, 'value')) {
+    throw new TypeError('actorKnownSkillsObserved must be an own data property');
+  }
+  const suppliedActorKnownSkills = actorKnownSkillsDescriptor
+    ? actorKnownSkillsDescriptor.value : undefined;
+  let suppliedValueIsArray = false;
+  try {
+    suppliedValueIsArray = Array.isArray(suppliedActorKnownSkills);
+  } catch (_) {
+    throw new TypeError('actorKnownSkills could not be inspected');
+  }
+  if (suppliedActorKnownSkills != null && !suppliedValueIsArray) {
+    throw new TypeError('actorKnownSkills must be an array');
+  }
+  let actorKnownSkillsObserved;
+  if (actorKnownSkillsObservedDescriptor) {
+    const sidecar = actorKnownSkillsObservedDescriptor.value;
+    if (typeof sidecar !== 'boolean') {
+      throw new TypeError('actorKnownSkillsObserved must be boolean');
+    }
+    actorKnownSkillsObserved = sidecar === true && suppliedValueIsArray;
+  } else {
+    actorKnownSkillsObserved = suppliedValueIsArray;
+  }
+  const actorKnownSkills = actorKnownSkillsObserved ? suppliedActorKnownSkills : [];
   const rosterIds = new Set(roster.map(unit => String(unit.id)));
   for (let index = 0; index < context.legalActions.length; index++) {
     const action = context.legalActions[index];
@@ -331,7 +370,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     roster,
     actorId: context.actorId,
     legalActions: context.legalActions,
-    actorKnownSkills
+    actorKnownSkills: actorKnownSkillsObserved ? actorKnownSkills : null
   });
   const rawActorRef = projected.perspective.actorRef;
   const actorRef = rawToPublicRef.get(rawActorRef);
@@ -393,6 +432,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     complete: true,
     actorRef,
     actions: Object.freeze(actions),
+    actorKnownSkillsObserved,
     actorKnownSkills: Object.freeze(skills)
   });
 }
