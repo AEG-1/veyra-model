@@ -1046,6 +1046,74 @@ function nativeMechanicStateFailure(field, reason) {
   throw error;
 }
 
+const NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS = Object.freeze([
+  'tokens', 'tokensMax',
+  'resource', 'advancedResource', 'advanced_resource',
+  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
+]);
+
+function nativeLedgerStateFailure(field, reason, cause = null) {
+  const error = new TypeError('Native token/resource ledger fields must be own data properties');
+  error.code = 'STRATEGY_NATIVE_LEDGER_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  throw error;
+}
+
+// Validate the original fields consumed by token and Advanced Resource readers
+// before cloning. structuredClone performs ordinary [[Get]] operations; without
+// this descriptor gate, a caller getter can execute and be converted into an
+// apparently trusted data property before the later ledger validators run.
+function validateNativeLedgerState(roster) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS[fieldIndex];
+      let descriptor;
+      try {
+        descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      } catch (error) {
+        nativeLedgerStateFailure(field, 'reflection_failure', error);
+      }
+      if (descriptor) {
+        if (!nativeSnapshotHasOwn(descriptor, 'value')) {
+          nativeLedgerStateFailure(field, 'accessor');
+        }
+        if (!descriptor.enumerable) {
+          nativeLedgerStateFailure(field, 'non_enumerable');
+        }
+        continue;
+      }
+
+      // An inherited alias must not be erased by detaching the own-property
+      // graph. This is checked even when another own alias is present, because
+      // the source reader needs the complete alias set to detect conflicts.
+      let prototype;
+      try {
+        prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(unit);
+      } catch (error) {
+        nativeLedgerStateFailure(field, 'prototype_reflection_failure', error);
+      }
+      for (let depth = 0; prototype !== null; depth += 1) {
+        if (depth >= 64) nativeLedgerStateFailure(field, 'prototype_chain_invalid');
+        let inheritedDescriptor;
+        try {
+          inheritedDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
+        } catch (error) {
+          nativeLedgerStateFailure(field, 'prototype_descriptor_failure', error);
+        }
+        if (inheritedDescriptor) nativeLedgerStateFailure(field, 'inherited');
+        try {
+          prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(prototype);
+        } catch (error) {
+          nativeLedgerStateFailure(field, 'prototype_reflection_failure', error);
+        }
+      }
+    }
+  }
+}
+
 function nativeLedgerStateFailure(field, reason) {
   const error = new TypeError('Native combatants require own-data token/resource ledger fields');
   error.code = 'STRATEGY_NATIVE_LEDGER_STATE_INVALID';
@@ -1725,7 +1793,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     });
     action = actionSnapshot;
     const mechanicStateUncertainty = validateNativeMechanicState(rosterInput);
-    const detachedRoster = structuredClone(rosterInput);
+    validateNativeLedgerState(rosterInput);
+    // The full combatant graph must be detached through own descriptors too.
+    // A second structuredClone of caller-owned rows would invoke [[Get]] on
+    // token/resource aliases before their own-data contract can be enforced.
+    const detachedRoster = snapshotNativeActionValue(rosterInput, 'roster');
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
     // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
