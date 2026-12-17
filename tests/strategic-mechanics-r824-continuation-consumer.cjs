@@ -563,6 +563,10 @@ function mechanicsWorldSemanticFingerprint(worlds) {
     [String.prototype, 'slice'],
     [String.prototype, 'startsWith'],
     [String.prototype, 'localeCompare'],
+    [RegExp.prototype, 'test'],
+    [RegExp.prototype, 'exec'],
+    [Set.prototype, 'size'],
+    [Map.prototype, 'size'],
     [Function.prototype, 'call'],
     [Set.prototype, 'add'],
     [Set.prototype, 'has'],
@@ -595,13 +599,26 @@ function mechanicsWorldSemanticFingerprint(worlds) {
       const slot = guardedSlots[index];
       const descriptor = originalDescriptors[index];
       if (!descriptor || typeof descriptor.value !== 'function') continue;
-      originalDefineProperty(slot[0], slot[1], {
-        ...descriptor,
-        value: function(...args) {
+      const replacement = { ...descriptor };
+      if (typeof descriptor.value === 'function') {
+        replacement.value = function(...args) {
           poisonedCalls += 1;
           return originalReflectApply(descriptor.value, this, args);
-        }
-      });
+        };
+      }
+      if (typeof descriptor.get === 'function') {
+        replacement.get = function(...args) {
+          poisonedCalls += 1;
+          return originalReflectApply(descriptor.get, this, args);
+        };
+      }
+      if (typeof descriptor.set === 'function') {
+        replacement.set = function(...args) {
+          poisonedCalls += 1;
+          return originalReflectApply(descriptor.set, this, args);
+        };
+      }
+      originalDefineProperty(slot[0], slot[1], replacement);
     }
   }
 
