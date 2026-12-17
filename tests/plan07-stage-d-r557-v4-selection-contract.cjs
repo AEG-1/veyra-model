@@ -278,7 +278,7 @@ try {
   })), error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
   'a fully shaped caller-owned gate cannot mint a model-selection inventory capability');
   assert.throws(() => rootSource.getFinalTestSeedInventory('r557.4', {}, {}),
-    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+    error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
     'final-test inventory remains closed until its dedicated protected-main workflow is integrated');
 } finally {
   effectsModule.makeCombatant = originalMakeCombatant;
