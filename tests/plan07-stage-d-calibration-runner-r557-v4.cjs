@@ -31,7 +31,7 @@ try {
     error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
     'a copied training/selection receipt chain cannot mint calibration inventory authority outside the current calibration job');
   assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', {}, {}),
-    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+    error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
     'the calibration path cannot expose final-test identities before #496 has a dedicated workflow');
 } finally {
   if (savedCalibrationOidcUrl !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedCalibrationOidcUrl;
@@ -374,10 +374,10 @@ assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', crossPartit
   error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
   'a resealed cross-partition receipt cannot bypass calibration attestation');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', selectionReceipt, selectionReceipt),
-  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
   'final-test workflow absence is checked before any caller-supplied receipt');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', null, selectionReceipt),
-  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
   'even missing or malformed receipts cannot reach final-test inventory before its dedicated workflow exists');
 assert.equal(generationCalls, 0, 'pre-read validation cannot invoke either root generator');
 
