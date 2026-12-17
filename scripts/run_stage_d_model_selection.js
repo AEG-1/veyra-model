@@ -20,15 +20,15 @@ const TRAINING_LOCK_SCHEMA = IS_R557_V4
   ? 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1'
   : 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
 const PLAN_SCHEMA = IS_R557_V4
-  ? 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1'
+  ? 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v2'
   : 'veyra.plan07.stage_d.model_selection_plan.r494.v1';
 const ATTEMPT_SCHEMA = IS_R557_V4
   ? 'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1'
   : 'veyra.plan07.stage_d.model_selection_attempt.r494.v1';
 const RECEIPT_SCHEMA = IS_R557_V4
-  ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1'
+  ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v2'
   : 'veyra.plan07.stage_d.model_selection_receipt.r494.v1';
-const PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1';
+const PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v2';
 const PROVIDER_ID = 'veyra-public-state-win-features';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -594,6 +594,7 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
           sourceRootReceipt: sourceRoot.sourceRootReceipt,
           populationRootReceipt: populationScenario.populationRootReceipt,
           initialStateSnapshot: populationScenario.initialState,
+          syntheticOnly: populationScenario.syntheticOnly === true,
           scenario: populationScenario
         });
         populationRootReceiptRegistry.push({
@@ -747,6 +748,9 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
       const existingStateHash = stateHashByCluster.get(row.initialStateCluster);
       const existingCluster = clusterByStateHash.get(stateHash);
       if (!root || row.rootProvenanceStatus !== 'source_generated_r557'
+          || root.syntheticOnly !== true
+          || row.syntheticOnly !== true
+          || row.sourceEvidenceSha256 !== null
           || row.cluster !== row.initialStateCluster
           || stateHash !== root.initialStateSha256
           || row.sourceRootIdentitySha256 !== root.sourceRootIdentitySha256
@@ -907,7 +911,9 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               trainingClusterIds,
               trainingClusterIdsSha256: Stack.Learning.digest(trainingClusterIds),
               trainingRootIdentities,
-              trainingRootIdentitiesSha256: Stack.Learning.digest(trainingRootIdentities)
+              trainingRootIdentitiesSha256: Stack.Learning.digest(trainingRootIdentities),
+              evidenceScope: 'engine_simulator',
+              observedSourceMatchClusterCount: 0
             });
             continue;
           }
@@ -980,6 +986,7 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
           }
           const candidateCore = {
             candidateId: key + '::' + item.policyKey + '::lambda-' + lambda.toFixed(3),
+            cellKey: key,
             policyKey: item.policyKey,
             policyIdentity: {
               id: candidateModel.policyId,
@@ -1013,6 +1020,8 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
         const candidateDescriptors = candidates.map(row => row.descriptor);
         const groupCore = {
           cellKey: key,
+          populationId,
+          matchMode,
           policyKey: item.policyKey,
           policyIdentity: candidateDescriptors[0].policyIdentity,
           populationContractSha256: cell.populationContract.sha256,
@@ -1230,6 +1239,9 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             || clusterIds.some(value => typeof value !== 'string' || !value.trim())
             || new Set(clusterIds).size !== clusterIds.length
             || clusterIds.length < MIN_V4_TRAINING_SOURCE_CLUSTERS
+            || row.evidenceScope !== 'engine_simulator'
+            || !Number.isSafeInteger(row.observedSourceMatchClusterCount)
+            || row.observedSourceMatchClusterCount !== 0
             || row.trainingClusterCount !== clusterIds.length
             || !Array.isArray(rootIdentities)
             || rootIdentities.length !== clusterIds.length
@@ -1243,7 +1255,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             || group.descriptor.cellKey !== cellKey
             || group.descriptor.policyKey !== expected.policyKey
             || !same(group.descriptor.policyIdentity, expected.policyIdentity)) {
-          fail('R557.4 READY policy lacks 12 validated independent source clusters, row digest or exact candidate group: ' + cellKey,
+          fail('R557.4 READY policy lacks 12 validated independent training source-root clusters, simulator evidence scope, row digest or exact candidate group: ' + cellKey,
             'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
         }
         const seenRootIdentities = new Set();
@@ -1389,13 +1401,17 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           trainingRowsSha256: row.trainingRowsSha256.toLowerCase(),
           trainingBaselineModelSha256: row.trainingBaselineModelSha256.toLowerCase(),
           trainingClusterIds: clusterIds.slice().sort(),
+          trainingClusterIdsSha256: row.trainingClusterIdsSha256.toLowerCase(),
           trainingRootIdentities: rootIdentities.map(root => ({
             cluster: root.cluster,
             initialStateSha256: root.initialStateSha256.toLowerCase()
           })).sort((left, right) => left.cluster.localeCompare(right.cluster)),
+          trainingRootIdentitiesSha256: row.trainingRootIdentitiesSha256.toLowerCase(),
           candidateGroupSha256: group.descriptor.groupSha256,
           candidateSetSha256: group.descriptor.candidateSetSha256,
-          candidateCount: group.candidates.length
+          candidateCount: group.candidates.length,
+          evidenceScope: row.evidenceScope,
+          observedSourceMatchClusterCount: row.observedSourceMatchClusterCount
         });
       } else if (row.disposition === 'NOT_QUALIFIED' || row.disposition === 'NOT_RUN') {
         if (group || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
@@ -1472,7 +1488,12 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
       manifest.populationMatrixSha256, 'training.rootClusterManifest.populationMatrixSha256'
     ),
     trainingRootCount: TRAINING_ROOT_COUNT,
-    minimumIndependentSourceClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
+    minimumIndependentTrainingRootClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
+    evidenceScope: 'engine_simulator',
+    // v4's roots and their admitted WPR rows are all synthetic simulator
+    // evidence; never represent their cluster IDs as observed game matches.
+    observedSourceMatchClusterCount: 0,
+    observedGameWprQualification: 'NOT_QUALIFIED',
     trainingRootManifestSha256: requireSha(manifest.sha256, 'training.rootClusterManifest.sha256'),
     trainingSplitManifestSha256: requireSha(split.sha256, 'training.rootClusterManifest.splitManifest.sha256'),
     sourceRootRegistrySha256: requireSha(source.sourceRootRegistrySha256, 'training.rootClusterManifest.source.sourceRootRegistrySha256'),
@@ -1505,7 +1526,10 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
   if (IS_R557_V4) {
     const selection = seedManifest?.seeds;
     if (!isRecord(seedManifest)
-        || seedManifest.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1'
+        || seedManifest.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v2'
+        || seedManifest.evidenceScope !== 'engine_simulator'
+        || seedManifest.observedSourceMatchClusterCount !== 0
+        || seedManifest.observedGameWprQualification !== 'NOT_QUALIFIED'
         || seedManifest.rootGeneratorId !== lock.r557.rootGeneratorId
         || seedManifest.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
         || seedManifest.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
@@ -1658,6 +1682,11 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
   }
   const planCore = {
     schema: PLAN_SCHEMA,
+    ...(IS_R557_V4 ? {
+      evidenceScope: 'engine_simulator',
+      observedSourceMatchClusterCount: 0,
+      observedGameWprQualification: 'NOT_QUALIFIED'
+    } : {}),
     status: 'frozen_pre_read',
     sourceCommit: training.sourceCommit,
     selectionRunnerCommit: process.env.GITHUB_SHA || null,
@@ -1701,6 +1730,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
     floors: {
       minimumDecisiveRollouts: MIN_DECISIVE_ROLLOUTS,
       minimumDecisiveRootClusters: MIN_DECISIVE_CLUSTERS,
+      ...(IS_R557_V4 ? { minimumIndependentTrainingRootClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS } : {}),
       requirePolicySideWins: true,
       requireOpponentSideWins: true,
       insufficientDisposition: 'NOT_QUALIFIED_NO_WINNER'
@@ -1751,7 +1781,10 @@ function getR557V4SelectionTrainingAuthorization(plan) {
   return authorization;
 }
 function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
-  if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read') {
+  if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read'
+      || (IS_R557_V4 && (plan.evidenceScope !== 'engine_simulator'
+        || plan.observedSourceMatchClusterCount !== 0
+        || plan.observedGameWprQualification !== 'NOT_QUALIFIED'))) {
     fail('one-shot selection requires the exact frozen pre-read model-selection plan',
       'R494_MODEL_SELECTION_PLAN_INVALID');
   }
@@ -2286,6 +2319,11 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
     selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
     selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     evidenceClassification: 'engine_self_play_model_selection_development',
+    ...(IS_R557_V4 ? {
+      evidenceScope: frozenPlan.evidenceScope,
+      observedSourceMatchClusterCount: frozenPlan.observedSourceMatchClusterCount,
+      observedGameWprQualification: frozenPlan.observedGameWprQualification
+    } : {}),
     qualificationEligible: false,
     actionSelectionQualified: false,
     actionSubmissionEnabled: false,

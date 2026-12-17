@@ -226,6 +226,60 @@ for (const row of policyARollouts) {
   assert.ok(Number.isFinite(probability) && probability >= 0 && probability <= 1);
 }
 
+
+function assertSeatSwappedRolloutBindings(rows, policyRole) {
+  const pairById = new Map(tournament.pairs.map(result => [result.pair.pairId, result]));
+  const gameCoverage = new Map();
+  const seenDecisionStates = new Set();
+  for (const row of rows) {
+    assert.ok(Number.isSafeInteger(row.pairGameIndex) && (row.pairGameIndex === 0 || row.pairGameIndex === 1),
+      'every WPR observation must identify its exact seat-swapped game');
+    assert.match(row.decisionStateSha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isSafeInteger(row.decisionPly) && row.decisionPly >= -1 && row.decisionPly < 80);
+    const pairResult = pairById.get(row.pairId);
+    assert.ok(pairResult, 'every WPR observation must bind a completed pair');
+    const terminal = pairResult.results[row.pairGameIndex];
+    const game = pairResult.games[row.pairGameIndex];
+    assert.ok(terminal, 'the indexed seat-swapped game must have a terminal receipt');
+    assert.ok(game && Number.isSafeInteger(game.actionCount)
+      && game.actionCount >= 0 && game.actionCount <= 80,
+    'the indexed game must retain its exact bounded terminal action count');
+    if (row.decisionPly === -1) {
+      assert.equal(row.decisionSource, 'initial_state_root_fallback',
+        'a no-decision game must identify its root-only WPR fallback');
+    } else {
+      assert.equal(row.decisionSource, 'actual_decision',
+        'a nonnegative WPR ply must identify an actual policy decision');
+      assert.ok(row.decisionPly < game.actionCount,
+        'the WPR decision must occur before its exact seat-swapped game terminates');
+    }
+    const expectedOutcome = terminal.winner === 'draw' ? 'draw'
+      : policyRole === 'A' ? terminal.winner === 'A' ? 'ally' : 'enemy'
+        : terminal.winner === 'B' ? 'ally' : 'enemy';
+    assert.equal(row.outcome, expectedOutcome,
+      'the WPR outcome must match this policy role in the indexed game');
+    assert.equal(row.terminalStateSha256, terminal.terminalStateSha256,
+      'the WPR row must bind the exact terminal state for its indexed game');
+    const decisionKey = row.pairId + '::' + row.pairGameIndex + '::' + row.decisionStateSha256;
+    assert.equal(seenDecisionStates.has(decisionKey), false,
+      'a game may contribute a decision state only once after state deduplication');
+    seenDecisionStates.add(decisionKey);
+    let coverage = gameCoverage.get(row.pairId);
+    if (!coverage) {
+      coverage = new Set();
+      gameCoverage.set(row.pairId, coverage);
+    }
+    coverage.add(row.pairGameIndex);
+  }
+  assert.equal(gameCoverage.size, tournament.pairs.length,
+    'each completed pair must contribute WPR rows');
+  for (const [pairId, coverage] of gameCoverage) {
+    assert.deepEqual([...coverage].sort(), [0, 1],
+      'each completed pair must preserve WPR observations from both seat-swapped games: ' + pairId);
+  }
+}
+assertSeatSwappedRolloutBindings(policyARollouts, 'A');
+
 const policyBRollouts = tournament.rolloutsByPolicy[policyKey(policyB)] || [];
 assert.ok(policyBRollouts.length >= 20,
   'the second policy must independently meet the WPR decisive-rollout floor');
@@ -236,6 +290,8 @@ assert.ok(policyBRollouts.some(row => row.outcome === 'enemy'));
 assert.ok(policyBRollouts.every(row => row.policyId === policyB.id
   && row.policyConfigSha256 === policyB.configSha256),
 'second-policy rollouts must retain their exact policy identity/configuration');
+
+assertSeatSwappedRolloutBindings(policyBRollouts, 'B');
 
 const secondModel = Learning.trainWpr({
   rollouts: policyBRollouts,
