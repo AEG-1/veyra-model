@@ -791,8 +791,11 @@ const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = actionTransportSetFromArray([
   'server_rejected_this_turn',
   'reconciliation_blocked'
 ]);
-const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = new Set([
-  ...AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES,
+const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = actionTransportSetFromArray([
+  'outcome_unknown_requires_fresh_state',
+  'already_accepted_this_turn',
+  'server_rejected_this_turn',
+  'reconciliation_blocked',
   'accepted',
   'ambiguous',
   'rejected',
