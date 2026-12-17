@@ -793,7 +793,7 @@ async function main() {
         if (restartResult) {
           let nextTimer = null;
           for (let index = 0; index < timers.length; index += 1) {
-            if (!timers[index].cancelled && !timers[index].fired) {
+            if (!timers[index].cancelled && !timers[index].fired && timers[index].delay === 0) {
               nextTimer = timers[index];
               break;
             }
