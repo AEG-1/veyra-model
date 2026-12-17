@@ -1333,4 +1333,121 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 }
 
 
+
+// The Native bridge sends action.riderOutcomes through the Engine's branded
+// snapshot before its own action snapshot. That adjacent boundary must also
+// keep descriptor reads and own-data predicates independent of Proxy traps.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let poisonInstalled = false;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalHasOwn = Object.prototype.hasOwnProperty;
+  const originalOwnKeys = Reflect.ownKeys;
+  const nested = {};
+  Object.defineProperty(nested, 'value', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 1;
+    }
+  });
+  const nestedProxy = new Proxy(nested, {
+    ownKeys(target) {
+      poisonInstalled = true;
+      Object.getOwnPropertyDescriptor = (candidate, key) => {
+        if (candidate === nestedProxy && key === 'value') {
+          return { value: 1, writable: true, enumerable: true, configurable: true };
+        }
+        return originalGetOwn(candidate, key);
+      };
+      Object.prototype.hasOwnProperty = function () { return true; };
+      return originalOwnKeys(target);
+    }
+  });
+  supplied.riderOutcomes = { source: nestedProxy };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(764),
+      eventKey: 'native-rider-outcome-poisoned-descriptor-reader'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Object.prototype.hasOwnProperty = originalHasOwn;
+  }
+  assert.equal(poisonInstalled, true,
+    'the rider outcome nested Proxy must poison ambient descriptor and own-data methods');
+  assert.equal(failure?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'the captured descriptor reader must retain the Engine rider-outcome rejection');
+  assert.equal(getterCalls, 0,
+    'the rider outcome accessor must be rejected without executing its getter');
+  assert.equal(resolverCalls, 0,
+    'an invalid rider outcome graph must be rejected before Native resolver execution');
+  assert.deepEqual(roster, before,
+    'rider outcome descriptor poisoning must leave token/resource/roster state unchanged');
+}
+
+// Positive control: the branded Engine rider-outcome snapshot can still detach
+// valid data when Object.getOwnPropertyDescriptor is poisoned by ownKeys.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let ownKeysPoisoned = false;
+  let descriptorTrapReached = false;
+  let resolverCalls = 0;
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const raw = { marker: { source: 'captured' } };
+  const riderOutcomes = new Proxy(raw, {
+    ownKeys(target) {
+      ownKeysPoisoned = true;
+      Object.getOwnPropertyDescriptor = function () {
+        throw new Error('poisoned rider Object.getOwnPropertyDescriptor');
+      };
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapReached = true;
+      Object.getOwnPropertyDescriptor = originalGetOwn;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  supplied.riderOutcomes = riderOutcomes;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result = null;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(765),
+      eventKey: 'native-rider-outcome-poisoned-descriptor-positive'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+  }
+  assert.equal(ownKeysPoisoned, true);
+  assert.equal(descriptorTrapReached, true);
+  assert.equal(failure, null,
+    'valid rider outcomes must snapshot through the captured descriptor reader');
+  assert.equal(resolverCalls, 1);
+  assert.equal(result.afterState[0].tokens, 9);
+  assert.deepEqual(roster, before);
+}
+
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
