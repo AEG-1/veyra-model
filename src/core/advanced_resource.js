@@ -155,7 +155,13 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   const unknownResourceMaxFields = maxEntries
     .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
   if (unknownResourceFields.length || unknownResourceMaxFields.length) {
-    const unknownFields = [...unknownResourceFields, ...unknownResourceMaxFields];
+    const unknownFields = new Array(unknownResourceFields.length + unknownResourceMaxFields.length);
+    for (let index = 0; index < unknownResourceFields.length; index += 1) {
+      unknownFields[index] = unknownResourceFields[index];
+    }
+    for (let index = 0; index < unknownResourceMaxFields.length; index += 1) {
+      unknownFields[unknownResourceFields.length + index] = unknownResourceMaxFields[index];
+    }
     const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
     error.code = 'RESOURCE_STATE_UNKNOWN';
     error.unknownFields = unknownFields;
