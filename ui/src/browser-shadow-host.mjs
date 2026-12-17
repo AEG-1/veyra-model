@@ -145,17 +145,17 @@ function hasInvalidNonnegativeIntegerFields(fields, value) {
   }
   return false;
 }
-function makeClassificationCounts() {
+function makeClassificationCounts(classifications) {
   const result = HOST_OBJECT_CREATE(null);
-  for (let index = 0; index < TURN_CYCLE_CLASSIFICATIONS.length; index += 1) {
-    HOST_OBJECT_DEFINE_PROPERTY(result, TURN_CYCLE_CLASSIFICATIONS[index], {
+  for (let index = 0; index < classifications.length; index += 1) {
+    HOST_OBJECT_DEFINE_PROPERTY(result, classifications[index], {
       value: 0, writable: true, enumerable: true, configurable: true
     });
   }
   return result;
 }
-function collectAllowedUniqueReasons(value) {
-  if (!hostArrayIsArray(value)) return [];
+function collectAllowedUniqueReasons(value, allowedReasons) {
+  if (!hostArrayIsArray(value) || !allowedReasons) return [];
   const unique = new HOST_SET();
   const output = [];
   for (let index = 0; index < value.length && index < 256; index += 1) {
@@ -164,7 +164,7 @@ function collectAllowedUniqueReasons(value) {
     catch (_) { return []; }
     if (!descriptor || !hostHasOwn(descriptor, 'value')) return [];
     const reason = descriptor.value;
-    if (hostSetHas(TURN_REASON_CODES, reason) && !hostSetHas(unique, reason)) {
+    if (hostSetHas(allowedReasons, reason) && !hostSetHas(unique, reason)) {
       hostSetAdd(unique, reason);
       HOST_OBJECT_DEFINE_PROPERTY(output, HOST_STRING(output.length), {
         value: reason, writable: true, enumerable: true, configurable: true
@@ -241,16 +241,6 @@ function responseFailure(code, message) {
   return error;
 }
 
-function safeThrownErrorMessage(error) {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  try {
-    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'message');
-    if (!descriptor || !hostHasOwn(descriptor, 'value') || typeof descriptor.value !== 'string') return undefined;
-    return hostApply(HOST_STRING_SLICE, descriptor.value, [0, 200]);
-  } catch (_) {
-    return undefined;
-  }
-}
 
 function safeThrownErrorCode(error) {
   const trustedCode = hostWeakMapGet(BROWSER_ERROR_CODES, error);
@@ -265,24 +255,6 @@ function safeThrownErrorCode(error) {
     // A Proxy descriptor trap can execute, but the thrown value is never read.
     return undefined;
   }
-}
-function safeThrownErrorName(error) {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  let current = error;
-  for (let depth = 0; current !== null && depth < 6; depth += 1) {
-    let descriptor;
-    try { descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, 'name'); }
-    catch (_) { return undefined; }
-    if (descriptor) {
-      if (hostHasOwn(descriptor, 'value')) {
-        return typeof descriptor.value === 'string' ? descriptor.value : undefined;
-      }
-      return undefined;
-    }
-    try { current = HOST_OBJECT_GET_PROTOTYPE_OF(current); }
-    catch (_) { return undefined; }
-  }
-  return undefined;
 }
 function browserRunStoppedError() {
   const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
@@ -1075,7 +1047,7 @@ export function createVeyraBrowserShadowHost({
     const ledger = cycle?.ledger;
     if (!cycle || typeof cycle !== 'object' || !ledger || typeof ledger !== 'object') return null;
     const ownerTurns = hostArrayIsArray(ledger.ownerTurns) ? ledger.ownerTurns : [];
-    const classificationCounts = makeClassificationCounts();
+    const classificationCounts = makeClassificationCounts(TURN_CYCLE_CLASSIFICATIONS);
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
@@ -1275,7 +1247,7 @@ export function createVeyraBrowserShadowHost({
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
       && hostArrayIsArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
-    const reasons = collectAllowedUniqueReasons(result?.reasons);
+    const reasons = collectAllowedUniqueReasons(result?.reasons, TURN_REASON_CODES);
     const partyLeadershipStatus = hostSetHas(PARTY_LEADERSHIP_CODES, result?.partyLeadershipStatus)
       ? result.partyLeadershipStatus : 'not_observed';
     return HOST_OBJECT_FREEZE({
@@ -1331,7 +1303,7 @@ export function createVeyraBrowserShadowHost({
     try { onResult(lastResult, { pollCount }); } catch (_) { /* callbacks receive only the sanitized summary */ }
   }
 
-  function reportError(error, diagnosticPhase = null) {
+  function reportError(error) {
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
     if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
@@ -1339,8 +1311,7 @@ export function createVeyraBrowserShadowHost({
       code: safeRuntimeErrorCode(safeThrownErrorCode(error))
     });
     lastError = summary;
-    try { onError(summary, diagnosticPhase, safeThrownErrorName(error), safeThrownErrorMessage(error)); }
-    catch (_) { /* observer callbacks cannot alter the loop */ }
+    try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
   function startShadow(startOptions = null) {
@@ -1480,7 +1451,7 @@ export function createVeyraBrowserShadowHost({
                   turnNo: lastStateReadTurnNo
                 });
               } catch (error) {
-                reportError(error, 'terminal_summary');
+                reportError(error);
                 throw error;
               }
             } finally {
@@ -1659,7 +1630,7 @@ export function createVeyraBrowserShadowHost({
 
   function stopShadowAgent(stoppedAgent) {
     if (!stoppedAgent) return;
-    try { stoppedAgent.stop(); } catch (error) { reportError(error, 'agent_stop'); }
+    try { stoppedAgent.stop(); } catch (error) { reportError(error); }
   }
 
   function stopShadow() {
