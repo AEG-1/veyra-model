@@ -23,7 +23,8 @@ const DECISION_IDENTITY_FIELDS = Object.freeze([
   'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256'
 ]);
 const CALLBACK_BINDING_FIELDS = Object.freeze([
-  ...DECISION_IDENTITY_FIELDS, 'callbackKind', 'callbackInvocation', 'requestSha256'
+  'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256',
+  'callbackKind', 'callbackInvocation', 'requestSha256'
 ]);
 const CURRENT_RESPONSE_EVIDENCE = 'same-response pvp_battle_state.php me.skills descriptor; frontend-consumed field contract only; backend legality is not authenticated';
 const COOLDOWN_FIELDS = Object.freeze(['cooldownRemaining', 'cooldown_remaining']);
