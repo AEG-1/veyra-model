@@ -3588,7 +3588,8 @@ function runOpponentPolicyEnsemble({
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
       });
     } catch (error) {
-      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
+      if (error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED'
+          || error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
           || error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE'
           || error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH'
           || error?.code === 'R824_ROOT_ACTOR_MISMATCH'
