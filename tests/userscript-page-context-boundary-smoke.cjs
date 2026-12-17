@@ -103,6 +103,8 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'iterator-aegis-grant-attacker', 'ally', 'Paladin');
   const aegisGrantRecipient = makeIteratorPoisonCombatant(
     'iterator-aegis-grant-recipient', 'ally');
+  const aegisSetSecondRecipient = makeIteratorPoisonCombatant(
+    'iterator-aegis-set-second-recipient', 'ally');
   const aegisGrantDefender = makeIteratorPoisonCombatant(
     'iterator-aegis-grant-defender', 'enemy');
   const originalArrayIterator = Array.prototype[Symbol.iterator];
@@ -110,6 +112,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let shieldedResult = null;
   let aegisResult = null;
   let aegisGrantResult = null;
+  let aegisRecipientSets = null;
   let kaelanRetaliationResult = null;
   let failure = null;
   let unknownResourceError = null;
@@ -123,6 +126,11 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
       'incoming modifiers retain vulnerability-first precedence without Array iteration');
+
+    const { listAegisRecipientSets } = global.__require('src/actions/aegis_recipient_sets_shared.js');
+    aegisRecipientSets = listAegisRecipientSets([
+      aegisGrantAttacker, aegisGrantRecipient, aegisSetSecondRecipient
+    ], aegisGrantAttacker);
 
     try {
       advancedResource.readAdvancedResource({ resource: null });
@@ -250,6 +258,11 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'Engine resolves active Aegis preview cloning and recipient/protector redirect without Array iteration');
   assert.ok(aegisGrantResult,
     'Engine resolves the Aegis skill and explicit recipient grant without Array iteration');
+  assert.deepEqual(aegisRecipientSets, [
+    ['iterator-aegis-grant-recipient'],
+    ['iterator-aegis-set-second-recipient'],
+    ['iterator-aegis-grant-recipient', 'iterator-aegis-set-second-recipient']
+  ], 'Aegis candidate enumeration validates and builds one-/two-recipient sets without Array iteration');
   assert.deepEqual(aegisGrantRecipient.aegisProtections, [{
     protectorId: aegisGrantAttacker.id,
     actionsRemaining: 1,
