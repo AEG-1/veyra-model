@@ -1743,6 +1743,29 @@ assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
   'a same-response Judgment Seal status event makes an attack-only application identity ambiguous');
 assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
 
+const judgmentSealMultipleRecipientsEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+  logRows: [44, 45].map(logId => ({
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
+  })),
+  attackObservations: [
+    { ...judgmentSealAttackObservation, logId: 44 },
+    {
+      ...judgmentSealAttackObservation,
+      logId: 45,
+      target: { unitKey: 'ally:1', side: 'ally' }
+    }
+  ]
+};
+const multipleSealAttackRecipients = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealMultipleRecipientsEvidence
+});
+assert.equal(multipleSealAttackRecipients.coverage.hypothesisGroupCount, 0,
+  'distinct same-response Judgment Seal candidates must not independently create one-sided sensitivity groups');
+assert.equal(multipleSealAttackRecipients.coverage.generatedScenarioCount, 1);
+
+
 
 
 // R246 attack snapshots expose actor.unitKey/target.unitKey, not the event
