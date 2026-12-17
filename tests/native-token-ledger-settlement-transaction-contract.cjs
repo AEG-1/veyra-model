@@ -2320,11 +2320,14 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     hp: 900, maxHP: 1000, tokens: 10, tokensMax: 40,
     resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
   });
+  const sparseCloneProbe = new Array(3);
+  sparseCloneProbe[1] = 'middle';
   const recipient = effects.makeCombatant({
     id: 'aegis-clone-recipient', side: 'ally', class: 'Warrior',
     hp: 700, maxHP: 1000, tokens: 10, tokensMax: 40,
     resource: 0, resourceMax: 100, advancedResourceName: 'Rage',
-    nestedCloneProbe: [{ values: ['alpha', 'beta'] }]
+    nestedCloneProbe: [{ values: ['alpha', 'beta'] }],
+    sparseCloneProbe
   });
   effects.applyAegisProtection(recipient, protector);
   const source = [protector, recipient];
@@ -2370,6 +2373,16 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.equal(cloned[1].aegisProtections[0].actionsRemaining, 1);
   assert.deepEqual(cloned[1].nestedCloneProbe, [{ values: ['alpha', 'beta'] }],
     'ordinary nested record/array values retain their shape and order');
+  assert.equal(cloned[1].sparseCloneProbe.length, 3,
+    'sparse nested arrays retain their exact source length');
+  assert.equal(Object.prototype.hasOwnProperty.call(cloned[1].sparseCloneProbe, '0'), false,
+    'a leading hole remains a hole rather than inheriting or materializing index zero');
+  assert.equal(Object.prototype.hasOwnProperty.call(cloned[1].sparseCloneProbe, '1'), true);
+  assert.equal(cloned[1].sparseCloneProbe[1], 'middle');
+  assert.equal(Object.prototype.hasOwnProperty.call(cloned[1].sparseCloneProbe, '2'), false,
+    'a trailing hole remains a hole');
+  assert.equal(JSON.stringify(cloned[1].sparseCloneProbe), '[null,"middle",null]',
+    'sparse array JSON identity remains byte-compatible');
   assert.doesNotThrow(() => effects.validateAegisProtectionState(cloned[1]),
     'the cloned recipient carries a valid Engine-owned Aegis ledger');
 }
