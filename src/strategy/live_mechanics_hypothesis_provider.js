@@ -1534,7 +1534,8 @@ function createLiveMechanicsHypothesisSession({
         });
       }
     }
-    for (const row of recognizedAegisRows) {
+    for (let rowIndex = 0; rowIndex < recognizedAegisRows.length; rowIndex += 1) {
+      const row = recognizedAegisRows[rowIndex];
       const recipient = units.get(row.recipientId);
       if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
         // A new cast starts a fresh relation clock; earlier rows in the same
