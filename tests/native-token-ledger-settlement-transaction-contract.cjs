@@ -1164,8 +1164,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     Object.getPrototypeOf = originals.getPrototypeOf;
     Reflect.ownKeys = originals.ownKeys;
     Array.isArray = originals.isArray;
-    Number.isSafeInteger = originals.safeInteger;
     global.Number = originals.number;
+    Number.isSafeInteger = originals.safeInteger;
     RegExp.prototype.test = originals.regexpTest;
   }
   assert.equal(ownKeysPoisoned, true,
@@ -1182,6 +1182,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'a hostile descriptor snapshot must be rejected before Native resolver execution');
   assert.deepEqual(roster, before,
     'descriptor-intrinsic poisoning must leave token, resource and roster state unchanged');
+  assert.equal(Number.isSafeInteger(1), true,
+    'the original Number constructor and static predicate must both be restored for later contracts');
 }
 
 // Positive control: valid action data still snapshots when a nested ownKeys trap
