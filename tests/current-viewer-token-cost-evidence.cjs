@@ -546,6 +546,57 @@ for (const field of ['rate', 'cost_scaled']) {
   assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
 }
 
+// A JSON-parser-owned current-viewer descriptor may cross a caller Proxy
+// ownKeys trap while R420 snapshots its raw descriptor. Capture the property
+// writer before that trap so the cloned evidence does not dispatch a page
+// replacement after the trap returns.
+{
+  const originalDefineDescriptor = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeOwnKeys = Reflect.ownKeys;
+  let poisonedCalls = 0;
+  let trapCalls = 0;
+  let metadata = null;
+  let failure = null;
+  const raw = {
+    id: 'r420-captured-define-property',
+    name: 'Revive',
+    advanced_effect_json: { key: 'token-lifecycle', turns: 2 }
+  };
+  const proxy = new Proxy(raw, {
+    ownKeys(target) {
+      trapCalls += 1;
+      Object.defineProperty = function poisonedDefineProperty() {
+        poisonedCalls += 1;
+        throw new Error('R420 must use the captured property writer after caller Proxy ownKeys');
+      };
+      return nativeOwnKeys(target);
+    }
+  });
+  try {
+    metadata = R420DescriptorMetadata.normalizeDescriptorMetadata(proxy, 11);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Object, 'defineProperty', originalDefineDescriptor);
+  }
+  assert.equal(failure, null,
+    'R420 raw descriptor cloning must survive Object.defineProperty poisoning from ownKeys');
+  assert.ok(trapCalls > 0, 'R420 raw descriptor clone must exercise the caller ownKeys trap');
+  assert.equal(poisonedCalls, 0,
+    'R420 must use the module-captured property writer after the ownKeys trap');
+  assert.equal(metadata.rawDescriptor.name, 'Revive');
+  assert.deepEqual(metadata.rawDescriptor.advanced_effect_json, {
+    key: 'token-lifecycle',
+    turns: 2
+  });
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object, 'defineProperty'),
+    originalDefineDescriptor,
+    'the original Object.defineProperty descriptor must be restored exactly'
+  );
+}
+
 // R420 must distinguish a genuine sparse hole from an inherited array slot
 // without asking a caller-controlled Proxy [[HasProperty]] trap.
 for (const inheritedKind of ['data', 'accessor']) {
