@@ -1222,7 +1222,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 {
   const [slash] = legalActions;
   let scoredWorldCount = 0;
-  function nativeMetadata(worldIndex, includeSlash, unresolvedSkillName = null) {
+  function nativeMetadata(worldIndex, includeSlash, unresolvedSkillName = null, includePowerSlash = false) {
     const decisionBinding = {
       decisionKey: 'native-empty-test:' + worldIndex,
       decisionStateSha256: String(worldIndex + 1).padStart(64, '0'),
@@ -1260,6 +1260,25 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
         };
       }
       if (includeSlash && skillName === 'Slash') {
+        return {
+          skillName,
+          status: 'legal_candidates',
+          reasonCode: null,
+          legalActionCount: 1,
+          evidence: { source: 'test-only per-world Native provider' },
+          targetCoverage: {
+            evaluatedUnitIds: ['enemy'],
+            eligibleUnitIds: ['enemy'],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: callback('targetProvider', 2),
+            actionEnvelopes: []
+          }
+        };
+      }
+      if (includePowerSlash && skillName === 'Power Slash') {
         return {
           skillName,
           status: 'legal_candidates',
@@ -1384,6 +1403,103 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'explicit_complete_native_empty_set');
   assert.equal(ranking.probabilitiesAssigned, false);
   assert.equal(ranking.liveSubmissionAuthorized, false);
+
+  // A candidate may be available in more than one mechanics world. Its
+  // conditional minimum must cover every available world, while the absent
+  // world still requires a complete Native empty-set receipt.
+  let twoWorldScoreCalls = 0;
+  const twoWorldRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const includeSlash = worldIndex !== 2;
+      return {
+        legalActions: includeSlash ? [slash] : [],
+        complete: true,
+        metadata: nativeMetadata(worldIndex, includeSlash)
+      };
+    },
+    scoreScenario({ legalActions: candidates, worldIndex }) {
+      twoWorldScoreCalls += 1;
+      return {
+        rankedActions: candidates.map(action => ({
+          action, decisionScore: worldIndex === 0 ? 0.7 : 0.8
+        }))
+      };
+    }
+  });
+  const twoWorldSlash = twoWorldRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(twoWorldScoreCalls, 2);
+  assert.deepEqual(twoWorldRanking.candidateSetCoverage.allWorlds.map(row => row.candidateCount),
+    [1, 1, 0]);
+  assert.equal(twoWorldSlash.conditionalRankingEligible, true);
+  assert.deepEqual(twoWorldSlash.availability.presentWorldIndexes, [0, 1]);
+  assert.deepEqual(twoWorldSlash.availability.absentWorldIndexes, [2]);
+  assert.equal(twoWorldSlash.conditionalMinimumScore, 0.7,
+    'the conditional minimum includes every world where the candidate is available');
+  assert.equal(twoWorldSlash.worstCaseScore, null,
+    'a subset minimum is never mislabeled as an all-world worst-case score');
+  assert.equal(twoWorldRanking.recommendation.status, 'conditional_live_candidate_world_subset');
+  assert.equal(twoWorldRanking.recommendation.candidateHandle, twoWorldSlash.candidateHandle);
+  assert.deepEqual(twoWorldRanking.recommendation.conditionalAvailability.presentWorldIndexes, [0, 1]);
+  assert.deepEqual(twoWorldRanking.recommendation.conditionalAvailability.absentWorldIndexes, [2]);
+  assert.equal(twoWorldRanking.probabilitiesAssigned, false);
+  assert.equal(twoWorldRanking.liveSubmissionAuthorized, false);
+
+  // Disjoint availability sets do not justify comparing scores from
+  // unrelated worlds. Slash wins only in world 0 and Power Slash only in
+  // world 1; neither may be conditionally selected because its absent world
+  // contains a competing Native candidate rather than an empty set.
+  let disjointScoreCalls = 0;
+  const disjointRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const availableSkill = worldIndex === 0 ? 'Slash'
+        : worldIndex === 1 ? 'Power Slash' : null;
+      const actions = availableSkill === 'Slash' ? [slash]
+        : availableSkill === 'Power Slash' ? [powerSlash] : [];
+      return {
+        legalActions: actions,
+        complete: true,
+        metadata: nativeMetadata(
+          worldIndex,
+          availableSkill === 'Slash',
+          null,
+          availableSkill === 'Power Slash'
+        )
+      };
+    },
+    scoreScenario({ legalActions: candidates, worldIndex }) {
+      disjointScoreCalls += 1;
+      return {
+        rankedActions: candidates.map(action => ({
+          action, decisionScore: worldIndex === 0 ? 0.95 : 0.9
+        }))
+      };
+    }
+  });
+  assert.equal(disjointScoreCalls, 2);
+  const disjointSlash = disjointRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  const disjointPowerSlash = disjointRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(powerSlash));
+  assert.equal(disjointSlash.conditionalRankingEligible, false);
+  assert.equal(disjointPowerSlash.conditionalRankingEligible, false);
+  assert.equal(disjointSlash.availabilityByWorld[1].status, 'not_available');
+  assert.equal(disjointPowerSlash.availabilityByWorld[0].status, 'not_available');
+  assert.equal(disjointSlash.availabilityByWorld[1].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set',
+    'a world with another candidate must not be represented as an empty set');
+  assert.equal(disjointPowerSlash.availabilityByWorld[0].nativeEmptySetDisposition, null);
+  assert.equal(disjointRanking.recommendation.status,
+    'withheld_world_specific_candidate_availability');
+  assert.equal(disjointRanking.recommendation.candidateHandle, null);
+  assert.equal(disjointRanking.probabilitiesAssigned, false);
+  assert.equal(disjointRanking.liveSubmissionAuthorized, false);
 
   const noMetadataRanking = scoreWorldCandidates({ omitEmptyMetadata: true });
   const noMetadataSlash = noMetadataRanking.rankedCandidates.find(row =>
