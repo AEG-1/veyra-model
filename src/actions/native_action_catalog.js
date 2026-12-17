@@ -45,11 +45,20 @@ const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = nativeCatalogSetFromArray([
   'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
   'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
 ]);
-for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
+// This module-level registration runs during browser kernel import, so every
+// array traversal must remain independent of a page-poisoned iterator.
+for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length; ruleSetIndex += 1) {
+  const ruleSet = NON_ULTIMATE_RESOURCE_RULE_SETS[ruleSetIndex];
   const defaultFiveVFiveScope = FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE.has(ruleSet.researchId);
-  for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+  const skillEntries = Object.entries(ruleSet.skills || {});
+  for (let skillIndex = 0; skillIndex < skillEntries.length; skillIndex += 1) {
+    const skillEntry = skillEntries[skillIndex];
+    const skillName = skillEntry[0];
+    const rule = skillEntry[1];
     const current = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName) || { scopesByResource: new Map() };
-    for (const resourceName of rule.resourceNames || []) {
+    const resourceNames = rule.resourceNames || [];
+    for (let resourceIndex = 0; resourceIndex < resourceNames.length; resourceIndex += 1) {
+      const resourceName = resourceNames[resourceIndex];
       const scopes = current.scopesByResource.get(resourceName) || [];
       scopes.push({
         evidence: ruleSet.evidence,
