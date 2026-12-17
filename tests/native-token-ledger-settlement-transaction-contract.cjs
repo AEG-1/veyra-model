@@ -1794,6 +1794,15 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     rightUnorderedSet.add({ value: 'first' });
     assert.equal(isDeepStrictEqual(leftUnorderedSet, rightUnorderedSet), true,
       'Set equality must remain insertion-order independent without Array iteration');
+
+    const mapWithShadowedSize = new Map([['entry', 1]]);
+    Object.defineProperty(mapWithShadowedSize, 'size', { value: 99 });
+    assert.equal(isDeepStrictEqual(mapWithShadowedSize, new Map([['entry', 1]])), true,
+      'Map brand and cardinality must come from captured internal-slot accessors, not a shadowed size property');
+    const setWithShadowedSize = new Set(['entry']);
+    Object.defineProperty(setWithShadowedSize, 'size', { value: 99 });
+    assert.equal(isDeepStrictEqual(setWithShadowedSize, new Set(['entry'])), true,
+      'Set brand and cardinality must come from captured internal-slot accessors, not a shadowed size property');
   } catch (error) {
     failure = error;
   } finally {
