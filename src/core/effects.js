@@ -1303,8 +1303,23 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Legacy poisoned status must be writable when its Engine clock changes');
   }
-  unit.poisonTurns = turns;
-  if (status.hasLegacyFlag) unit.poisoned = turns > 0;
+  const writeOwnData = (field, value) => {
+    let committed;
+    try {
+      committed = Reflect.set(unit, field, value);
+    } catch (_writeError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${field} write failed`,
+        { field, reason: 'write_failure' });
+    }
+    if (!committed) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${field} write failed`,
+        { field, reason: 'write_failure' });
+    }
+  };
+  writeOwnData('poisonTurns', turns);
+  if (status.hasLegacyFlag) writeOwnData('poisoned', turns > 0);
   return turns;
 }
 
