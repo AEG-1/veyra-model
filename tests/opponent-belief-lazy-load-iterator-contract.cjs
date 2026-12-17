@@ -103,17 +103,24 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
 // Exercise the real public projection with a genuine normalizer-bound,
 // builder-issued belief. Module-import safety alone is insufficient: the browser
 // continues using the provider after its page Array iterator is hostile.
-function makeProjectionBelief() {
+function makeProjectionInputs() {
   const ally = {
     key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage',
+    chaos_marks: 0, stun_turns: 0, burn_turns: 0,
+    burn_damage_penalty_active: false, burn_action_pending: false,
+    taunt_turns_remaining: 0, taunt_skip_next_owner_end: false, taunt_source: null,
     effects: []
   };
   const enemy = {
     key: 'enemy-key-1', alive: true, hp: 80, hp_max: 100, shield: 10,
     tokens: 3, tokens_max: 40, role: 'Mage', advanced_resource: 12,
-    advanced_resource_max: 100, advanced_resource_name: 'Mana', effects: []
+    advanced_resource_max: 100, advanced_resource_name: 'Mana',
+    chaos_marks: 2, stun_turns: 1, burn_turns: 0,
+    burn_damage_penalty_active: false, burn_action_pending: false,
+    taunt_turns_remaining: 1, taunt_skip_next_owner_end: true, taunt_source: 'Taunt',
+    effects: []
   };
   const payload = {
     ok: true,
@@ -147,33 +154,56 @@ function makeProjectionBelief() {
   const providerSourceSha256 = crypto.createHash('sha256')
     .update(fs.readFileSync(path.join(ROOT, BELIEF_MODULE)))
     .digest('hex');
-  return liveBeliefProvider.buildOpponentRuntimeStateBelief({
+  return {
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: { ...currentViewerBinding, r244NormalizedState: normalizedState },
     observationBatch,
     providerSourceSha256
-  });
+  };
 }
 
-const issuedBelief = makeProjectionBelief();
+const projectionInput = makeProjectionInputs();
+const issuedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projectionInput);
+const enemyActor = issuedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.ok(enemyActor, 'the same-response opponent is present in the issued belief');
+assert.equal(enemyActor.mechanicStateObservations.length, 8);
+assert.equal(enemyActor.engineRosterProjection.mechanicStateCoverage.complete, true,
+  'the R173 Native projection consumes all eight source-authenticated mechanic rows');
+assert.deepEqual(enemyActor.engineRosterProjection.engineMechanicFields, {
+  chaosMarks: 2,
+  stunTurns: 1,
+  burnTurns: 0,
+  burnDamagePenaltyActive: false,
+  burnActionPending: false,
+  tauntTurnsRemaining: 1,
+  tauntSkipNextOwnerEnd: true,
+  tauntSource: 'Taunt'
+});
 const expectedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
 const originalIterator = Array.prototype[Symbol.iterator];
-let projectionIteratorCalls = 0;
-let poisonedProjection;
+let poisonedBuildIteratorCalls = 0;
+let poisonedProjection = null;
+let poisonedBelief = null;
 try {
   Array.prototype[Symbol.iterator] = function () {
-    projectionIteratorCalls += 1;
-    throw new Error('opponent feature projection consumed the poisoned page Array iterator');
+    poisonedBuildIteratorCalls += 1;
+    throw new Error('opponent belief construction or feature projection consumed the poisoned page Array iterator');
   };
-  poisonedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
+  poisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projectionInput);
+  poisonedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(poisonedBelief);
 } finally {
   Array.prototype[Symbol.iterator] = originalIterator;
 }
-assert.equal(projectionIteratorCalls, 0,
-  'the real feature projector must not use the page-owned Array iterator');
+assert.equal(poisonedBuildIteratorCalls, 0,
+  'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator');
+const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
+  'poisoned build preserves ordered mechanic-state values and knownness');
+assert.deepEqual(poisonedEnemy.engineRosterProjection, enemyActor.engineRosterProjection,
+  'poisoned build preserves the R173 Native projection and state coverage');
 assert.deepEqual(poisonedProjection, expectedProjection,
-  'poisoned-iterator projection must preserve every ordered feature and evidence disposition');
+  'poisoned build and projection preserve every ordered feature and evidence disposition');
 assert.equal(poisonedProjection.wprReady, false);
 assert.equal(poisonedProjection.decisionPointReady, false);
 assert.ok(poisonedProjection.features.some(row =>
@@ -196,6 +226,15 @@ assert.ok(poisonedProjection.features.some(row =>
 assert.ok(poisonedProjection.features.some(row =>
   row.actorRef === 'ally:1' && row.field === 'actor_skill.0.advancedSkillId' && row.value === 0),
 'the iterator-safe projection must preserve explicit zero skill identities');
+const poisonedMechanicFeatures = poisonedProjection.features.filter(row =>
+  row.actorRef === 'enemy:1' && row.field.startsWith('mechanic_state.'));
+assert.equal(poisonedMechanicFeatures.length, 8);
+assert.deepEqual(poisonedMechanicFeatures.map(row => row.value), [
+  2, 1, 0, false, false, 1, true, 'Taunt'
+]);
+assert.ok(poisonedMechanicFeatures.every(row => row.decisionEligible === false
+  && row.temporalScope === 'current_same_response_roster'),
+'current mechanic values remain same-response observations, never decision-time action evidence');
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'

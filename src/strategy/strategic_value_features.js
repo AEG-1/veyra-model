@@ -8,7 +8,7 @@
 const VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v3';
 const PREVIOUS_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v2';
 const LEGACY_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v1';
-const FEATURE_SCHEMA = 'veyra_strategic_value_features_v4';
+const FEATURE_SCHEMA = 'veyra_strategic_value_features_v5';
 
 function finiteNonnegative(value, label, { optional = false } = {}) {
   if (value == null && optional) return null;
@@ -16,6 +16,57 @@ function finiteNonnegative(value, label, { optional = false } = {}) {
     throw new TypeError(`${label} must be a finite nonnegative number`);
   }
   return value;
+}
+
+const TAUNT_SOURCE_FEATURE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
+});
+
+// Optional current mechanic fields remain unknown when absent. When supplied,
+// they must be enumerable own data properties; inherited values and accessors
+// never become model features and their getters are never invoked.
+function readOptionalOwnRuntimeState(unit, field, acceptsValue) {
+  const fail = reason => {
+    const error = new TypeError(`observation runtime state ${field} is not a valid own-data value: ${reason}`);
+    error.code = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID';
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(unit);
+    } catch (_reflectionError) {
+      fail('reflection_failure');
+    }
+    let depth = 0;
+    while (prototype !== null) {
+      if (depth >= 64) fail('prototype_depth_limit');
+      let inheritedDescriptor;
+      try {
+        inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        fail('reflection_failure');
+      }
+      if (inheritedDescriptor) fail('inherited');
+      depth += 1;
+    }
+    return { known: false, value: null };
+  }
+  if (descriptor.enumerable !== true) fail('non_enumerable');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (!acceptsValue(descriptor.value)) fail('malformed_value');
+  return { known: true, value: descriptor.value };
 }
 
 function slug(value) {
@@ -156,6 +207,14 @@ function summarizeSide(units, prefix) {
   const resourceKnown = units.filter(unit => unit.resourceFraction != null);
   const tokensKnown = units.filter(unit => unit.tokens != null);
   const damageKnown = units.filter(unit => unit.damageDealt != null);
+  const reviveShieldAmountKnown = units.filter(unit => unit.reviveShieldAmountKnown);
+  const reviveShieldTurnsKnown = units.filter(unit => unit.reviveShieldTurnsKnown);
+  const chaosMarksKnown = units.filter(unit => unit.chaosMarksKnown);
+  const burnDamagePenaltyKnown = units.filter(unit => unit.burnDamagePenaltyActiveKnown);
+  const burnActionPendingKnown = units.filter(unit => unit.burnActionPendingKnown);
+  const tauntTurnsKnown = units.filter(unit => unit.tauntTurnsRemainingKnown);
+  const tauntSkipKnown = units.filter(unit => unit.tauntSkipNextOwnerEndKnown);
+  const tauntSourceKnown = units.filter(unit => unit.tauntSourceKnown);
   const count = predicate => units.filter(predicate).length;
   const features = {
     [`${prefix}.roster_count`]: total,
@@ -173,6 +232,31 @@ function summarizeSide(units, prefix) {
     [`${prefix}.hp_le_50pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.50),
     [`${prefix}.shield_fraction_sum`]: shields.reduce((sum, value) => sum + value, 0),
     [`${prefix}.shielded_count`]: count(unit => unit.shieldFraction > 0),
+    [`${prefix}.revive_shield_amount_known_count`]: reviveShieldAmountKnown.length,
+    [`${prefix}.revive_shield_amount_sum`]: reviveShieldAmountKnown.reduce((sum, unit) => sum + unit.reviveShieldAmount, 0),
+    [`${prefix}.units_with_revive_shield`]: count(unit => unit.reviveShieldAmountKnown && unit.reviveShieldAmount > 0),
+    [`${prefix}.revive_shield_turns_known_count`]: reviveShieldTurnsKnown.length,
+    [`${prefix}.revive_shield_turns_sum`]: reviveShieldTurnsKnown.reduce((sum, unit) => sum + unit.reviveShieldTurns, 0),
+    [`${prefix}.chaos_marks_known_count`]: chaosMarksKnown.length,
+    [`${prefix}.chaos_marks_sum`]: chaosMarksKnown.reduce((sum, unit) => sum + unit.chaosMarks, 0),
+    [`${prefix}.units_with_chaos_marks`]: count(unit => unit.chaosMarksKnown && unit.chaosMarks > 0),
+    [`${prefix}.burn_damage_penalty_active_known_count`]: burnDamagePenaltyKnown.length,
+    [`${prefix}.burn_damage_penalty_active_count`]: count(unit => unit.burnDamagePenaltyActiveKnown && unit.burnDamagePenaltyActive),
+    [`${prefix}.burn_damage_penalty_inactive_count`]: count(unit => unit.burnDamagePenaltyActiveKnown && !unit.burnDamagePenaltyActive),
+    [`${prefix}.burn_action_pending_known_count`]: burnActionPendingKnown.length,
+    [`${prefix}.burn_action_pending_count`]: count(unit => unit.burnActionPendingKnown && unit.burnActionPending),
+    [`${prefix}.burn_action_not_pending_count`]: count(unit => unit.burnActionPendingKnown && !unit.burnActionPending),
+    [`${prefix}.taunt_turns_remaining_known_count`]: tauntTurnsKnown.length,
+    [`${prefix}.taunt_turns_remaining_sum`]: tauntTurnsKnown.reduce((sum, unit) => sum + unit.tauntTurnsRemaining, 0),
+    [`${prefix}.units_with_taunt`]: count(unit => unit.tauntTurnsRemainingKnown && unit.tauntTurnsRemaining > 0),
+    [`${prefix}.taunt_skip_next_owner_end_known_count`]: tauntSkipKnown.length,
+    [`${prefix}.taunt_skip_next_owner_end_count`]: count(unit => unit.tauntSkipNextOwnerEndKnown && unit.tauntSkipNextOwnerEnd),
+    [`${prefix}.taunt_skip_next_owner_end_false_count`]: count(unit => unit.tauntSkipNextOwnerEndKnown && !unit.tauntSkipNextOwnerEnd),
+    [`${prefix}.taunt_source_known_count`]: tauntSourceKnown.length,
+    [`${prefix}.taunt_source_null_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === null),
+    [`${prefix}.taunt_source_taunt_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Taunt'),
+    [`${prefix}.taunt_source_rampage_howl_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Rampage Howl'),
+    [`${prefix}.taunt_source_observed_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Observed'),
     [`${prefix}.resource_known_count`]: resourceKnown.length,
     [`${prefix}.resource_fraction_sum`]: resourceKnown.reduce((sum, unit) => sum + unit.resourceFraction, 0),
     [`${prefix}.resource_fraction_mean`]: resourceKnown.length
@@ -306,6 +390,23 @@ function normalizeUnit(unit, index) {
   const stunTurns = finiteNonnegative(unit.stunTurns ?? 0, `observation.units[${index}].stunTurns`);
   const debuffCount = finiteNonnegative(unit.debuffCount ?? 0, `observation.units[${index}].debuffCount`);
   const frostfireRemaining = finiteNonnegative(unit.frostfireRemaining ?? 0, `observation.units[${index}].frostfireRemaining`);
+  const reviveShieldAmount = readOptionalOwnRuntimeState(unit, 'reviveShieldAmount',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const reviveShieldTurns = readOptionalOwnRuntimeState(unit, 'reviveShieldTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const chaosMarks = readOptionalOwnRuntimeState(unit, 'chaosMarks',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const burnDamagePenaltyActive = readOptionalOwnRuntimeState(unit, 'burnDamagePenaltyActive',
+    value => typeof value === 'boolean');
+  const burnActionPending = readOptionalOwnRuntimeState(unit, 'burnActionPending',
+    value => typeof value === 'boolean');
+  const tauntTurnsRemaining = readOptionalOwnRuntimeState(unit, 'tauntTurnsRemaining',
+    value => Number.isSafeInteger(value) && value >= 0 && value <= 2);
+  const tauntSkipNextOwnerEnd = readOptionalOwnRuntimeState(unit, 'tauntSkipNextOwnerEnd',
+    value => typeof value === 'boolean');
+  const tauntSource = readOptionalOwnRuntimeState(unit, 'tauntSource',
+    value => value === null || (typeof value === 'string'
+      && Object.prototype.hasOwnProperty.call(TAUNT_SOURCE_FEATURE_VALUES, value)));
   const effects = unit.effects == null ? [] : unit.effects;
   if (!Array.isArray(effects)) throw new TypeError(`observation.units[${index}].effects must be an array`);
   return {
@@ -325,6 +426,22 @@ function normalizeUnit(unit, index) {
     stunTurns,
     debuffCount,
     frostfireRemaining,
+    reviveShieldAmountKnown: reviveShieldAmount.known,
+    reviveShieldAmount: reviveShieldAmount.value,
+    reviveShieldTurnsKnown: reviveShieldTurns.known,
+    reviveShieldTurns: reviveShieldTurns.value,
+    chaosMarksKnown: chaosMarks.known,
+    chaosMarks: chaosMarks.value,
+    burnDamagePenaltyActiveKnown: burnDamagePenaltyActive.known,
+    burnDamagePenaltyActive: burnDamagePenaltyActive.value,
+    burnActionPendingKnown: burnActionPending.known,
+    burnActionPending: burnActionPending.value,
+    tauntTurnsRemainingKnown: tauntTurnsRemaining.known,
+    tauntTurnsRemaining: tauntTurnsRemaining.value,
+    tauntSkipNextOwnerEndKnown: tauntSkipNextOwnerEnd.known,
+    tauntSkipNextOwnerEnd: tauntSkipNextOwnerEnd.value,
+    tauntSourceKnown: tauntSource.known,
+    tauntSource: tauntSource.value,
     effects
   };
 }
