@@ -497,7 +497,22 @@ const nativeEmptyWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechani
   })
 });
 assert.equal(nativeEmptyWorldResult.ranking.candidateSetCoverage.complete, true,
-  'a producer-bound Native empty-set disposition completes candidate coverage for the absent mechanics world');
+  'a producer-bound Native empty-set disposition completes candidate coverage for the absent mechanics world: '
+    + JSON.stringify({
+      candidateSetCoverage: {
+        complete: nativeEmptyWorldResult.ranking.candidateSetCoverage.complete,
+        allWorlds: nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds?.map(world => ({
+          worldIndex: world.worldIndex,
+          complete: world.complete,
+          candidateCount: world.candidateCount,
+          nativeEmptySetDisposition: world.nativeEmptySetDisposition
+        }))
+      },
+      candidateAvailability: nativeEmptyWorldResult.ranking.rankedCandidates[0]?.availabilityByWorld?.map(world => ({
+        worldIndex: world.worldIndex,
+        nativeEmptySetDisposition: world.nativeEmptySetDisposition
+      }))
+    }));
 assert.deepEqual(
   nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
   [0, nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds[1].candidateCount],
