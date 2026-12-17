@@ -180,7 +180,9 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a cyclic record');
     }
   }
-  state.active[state.activeCount] = value;
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(state.active, LIVE_PROVIDER_STRING(state.activeCount), {
+    value, enumerable: true, configurable: true, writable: true
+  });
   state.activeCount += 1;
   try {
     let isArray;
@@ -284,11 +286,17 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
     return output;
   } finally {
     state.activeCount -= 1;
-    state.active[state.activeCount] = undefined;
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(
+      state.active, LIVE_PROVIDER_STRING(state.activeCount), {
+        value: undefined, enumerable: true, configurable: true, writable: true
+      });
   }
 }
 
 function snapshotLiveCandidateProviderResult(providerResult) {
+  // The provider callback has returned. Refuse any realm mutation before
+  // allocating or writing the active recursion stack.
+  assertLiveProviderIntrinsicsIntact('before candidate provider snapshot');
   const state = { nodes: 0, active: new LIVE_EMPTY_ARRAY_CONSTRUCTOR(32), activeCount: 0 };
   // A raw array is the legacy callback contract. Its non-enumerable Native
   // decision metadata is carried on the detached action array.
