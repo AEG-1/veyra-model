@@ -187,7 +187,9 @@ function makeCombatant(options = {}) {
   // ledger as a data property before object destructuring/rest collection.
   // This avoids invoking a getter on the original options record.
   const safeOptions = Object.create(Object.getPrototypeOf(options));
-  for (const key of Reflect.ownKeys(options)) {
+  const optionKeys = Reflect.ownKeys(options);
+  for (let index = 0; index < optionKeys.length; index += 1) {
+    const key = optionKeys[index];
     if (key === 'aegisProtections') continue;
     const descriptor = Object.getOwnPropertyDescriptor(options, key);
     if (descriptor) Object.defineProperty(safeOptions, key, descriptor);
