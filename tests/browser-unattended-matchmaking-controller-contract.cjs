@@ -834,7 +834,10 @@ async function main() {
     'captured admission primitives must accept the exact four-method adapter');
   assert.ok(readCalls >= 1 && readCalls <= 2,
     'a post-reconciliation status refresh may run, but the initial matched state is read first');
-  assert.equal(startCalls, 1);
+  assert.equal(startCalls, 1,
+    'matched-state processing must dispatch one start operation; diagnostics: '
+      + JSON.stringify({ readCalls, startCalls, reconcileCalls, adapterCallOrder,
+        pendingBeforeStop, poisonCalls }));
   assert.deepEqual(adapterCallOrder.slice(0, 3), ['readStatus', 'startMatch', 'reconcile'],
     'the pending start is reconciled before any later coordinator state transition');
   assert.equal(pendingBeforeStop?.pendingOperation, 'start',
