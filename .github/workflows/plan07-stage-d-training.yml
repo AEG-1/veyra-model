@@ -44,7 +44,7 @@ on:
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
   pull_request:
-
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/run_stage_d_training.js
       - src/actions/**
@@ -99,7 +99,9 @@ concurrency:
 jobs:
   training-evaluation-validation:
     name: R550/R273/R369 training-evaluation and preregistration contracts
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # Keep the full R550/R273/R369 matrix off intermediate Draft pushes.
+    # Engine preflight remains active; settle the PR, then mark it ready for the exact full validation.
+    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
