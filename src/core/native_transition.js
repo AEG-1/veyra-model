@@ -38,6 +38,7 @@ const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnProperty
 const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
+const NATIVE_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const NATIVE_SNAPSHOT_ARRAY = Array;
@@ -1552,7 +1553,7 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
     nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
   }
 
-  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
     const key = ownKeys[keyIndex];
     if (typeof key !== 'string' || key.length > 128) {
@@ -1673,7 +1674,10 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     output = [];
     output.length = arrayLength;
   } else {
-    output = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+    // Match structuredClone's plain-record prototype while retaining own-data-only
+    // copying. This avoids a false resolver mutation when one consumer returns
+    // an in-place roster and another returns a structured-cloned roster.
+    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
   }
 
   NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
@@ -2041,7 +2045,7 @@ function snapshotNativeCombatantRoster(roster) {
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     const info = rowInfos[unitIndex];
     if (!info) continue;
-    const sourceRow = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+    const sourceRow = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
     const descriptors = info.descriptors;
     for (let keyIndex = 0; keyIndex < info.ownKeys.length; keyIndex += 1) {
       const key = info.ownKeys[keyIndex];
