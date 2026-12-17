@@ -411,7 +411,7 @@
       "oldId": null,
       "type": "js",
       "bytes": 73725,
-      "sha256": "85a013683c971c4a70875ee068cb78d5481418840d7ccb6251f2069f4b8f87d6"
+      "sha256": "458ca4650c3cc5df338c93c9b15d7f795f1645db27971798b12aaf44f5a763f6"
     },
     {
       "id": "src/strategy/model_inference.js",
