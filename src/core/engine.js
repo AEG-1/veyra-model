@@ -780,7 +780,7 @@ function snapshotAttackModifiers(modifiers) {
 }
 
 const ATTACKER_PROBE_FIELDS = Object.freeze([
-  'id', 'side', 'alive', 'slotVacant', 'chaosMarks',
+  'id', 'side', 'alive', 'slotVacant', 'chaosMarks', 'armorPenBuff', 'backStabPenetration',
   'class', 'advanced_class_name', 'advancedClassName', 'role',
   'advanced_resource_name', 'advancedResourceName',
   'resource', 'advancedResource', 'advanced_resource',
@@ -792,8 +792,9 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   ...ATTACKER_PROBE_FIELDS,
   'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
   'petAttackContribution', 'defenseCore', 'defenseEquipment',
-  'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
-  'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
+  'petDefenseContribution', 'petDefenseRaw',
+  // armorPenBuff and backStabPenetration are inherited from ATTACKER_PROBE_FIELDS.
+  'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
   'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
@@ -989,6 +990,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
+  if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
+    attackCombatantSnapshotFailure('armorPenBuff', 'invalid_value', attackerProbe.id);
+  }
+  const attackerBackStabPenetration = attackerProbe.backStabPenetration ?? 0;
+  if (typeof attackerBackStabPenetration !== 'number'
+      || !Number.isFinite(attackerBackStabPenetration)) {
+    attackCombatantSnapshotFailure('backStabPenetration', 'invalid_value', attackerProbe.id);
+  }
   procConfig = snapshotStatusProcConfig(procConfig);
   const inspectStunCounter = unit => {
     let descriptor;
@@ -1591,9 +1601,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const attackModifiers = snapshotAttackModifiers(modifiers);
   const pen = effectivePenetration({
     skillName: sk.name,
-    backStabBase: attackerRead.backStabPenetration || 0,
+    backStabBase: attackerBackStabPenetration,
     poisoned: isPoisonActive(defender),
-    armorPenBuff: (attackerRead.armorPenBuff || 0) + (attackModifiers.armorPenBuff || 0)
+    armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attackerRead, 'armor_penetration')
   });
   const defenderPetRaw = (defender.petDefenseRaw != null

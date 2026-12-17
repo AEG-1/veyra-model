@@ -66,6 +66,76 @@ function projectedOpponent(input) {
   return row;
 }
 
+// Party AP is a runtime aggregate used by the Engine's attack formula.
+// Expose the acting unit's own value to its selector without leaking the
+// opponent's private runtime value or adding a temporary effect to the static
+// opponent hidden-profile schema.
+{
+  const roster = makeRoster();
+  roster[0].armorPenBuff = 0.13;
+  roster[1].armorPenBuff = 0.50;
+
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+  const opponent = projectedOpponent(input);
+
+  assert.equal(actor.actorPrivate.armorPenBuff, 0.13,
+    'the acting unit must observe its current Party AP aggregate for decision-time selection');
+  assert.equal(Object.hasOwn(opponent, 'actorPrivate'), false,
+    'opponent private runtime armor penetration must not be exposed');
+  assert.equal(Object.hasOwn(opponent.public, 'armorPenBuff'), false,
+    'the actor-private runtime stat must not be promoted into public opponent state');
+}
+
+// A current-viewer source ledger can exist while omitting the Party AP
+// tuple. The Engine's default armorPenBuff: 0 must remain unknown in that case.
+{
+  const roster = makeRoster();
+  roster[0].armorPenBuff = 0;
+  roster[0].sourceFieldStates = {};
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+  assert.equal(Object.hasOwn(actor.actorPrivate, 'armorPenBuff'), false,
+    'an unobserved current-viewer Party AP tuple must not turn a simulator zero into a known feature');
+}
+
+// When the complete same-response Party AP tuple is source-observed, the
+// acting unit's aggregate remains available to its own selector.
+{
+  const roster = makeRoster();
+  roster[0].armorPenBuff = 0.13;
+  roster[0].sourceFieldStates = {
+    partyArmorPenTurns: 'number_positive',
+    partyArmorPenBuff: 'number_positive',
+    partyArmorPenApplierId: 'nonempty_string',
+    partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+  };
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+  assert.equal(actor.actorPrivate.armorPenBuff, 0.13,
+    'a fully source-observed Party AP tuple must preserve its runtime aggregate');
+}
+
+// Accessor-backed Party AP runtime state remains unknown and must not execute.
+{
+  const roster = makeRoster();
+  let getterCalls = 0;
+  Object.defineProperty(roster[0], 'armorPenBuff', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 0.13;
+    }
+  });
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+
+  assert.equal(getterCalls, 0);
+  assert.equal(Object.hasOwn(actor.actorPrivate, 'armorPenBuff'), false,
+    'an accessor cannot become an actor-private numeric decision feature');
+}
+
 // An enumerable own getter on any of the five Engine-sensitive status fields
 // must never be executed or appear as a known public observation.
 {
