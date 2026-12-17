@@ -2141,6 +2141,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const poisonedStacks = { find: [], filter: [], map: [] };
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
   let inheritedIndexSetterCalls = 0;
+  let inheritedIndexSetterStack = null;
   let ownKeysCalls = 0;
   let resolverCalls = 0;
   let result = null;
@@ -2172,7 +2173,12 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
         configurable: true,
         enumerable: false,
         get() { return undefined; },
-        set() { inheritedIndexSetterCalls += 1; }
+        set() {
+          inheritedIndexSetterCalls += 1;
+          if (inheritedIndexSetterStack === null) {
+            inheritedIndexSetterStack = new Error('inherited Array index setter').stack;
+          }
+        }
       });
       return Reflect.ownKeys(target);
     }
@@ -2216,7 +2222,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'post-snapshot actor lookup, Aegis selection and substitution must not call page methods; stacks: '
       + JSON.stringify(poisonedStacks));
   assert.equal(inheritedIndexSetterCalls, 0,
-    'post-snapshot internal arrays must not dispatch through inherited Array.prototype[0] setters');
+    'post-snapshot internal arrays must not dispatch through inherited Array.prototype[0] setters; stack: '
+      + inheritedIndexSetterStack);
   assert.equal(resolverCalls, 1,
     'the custom non-attack resolver must run once after correct Aegis participant branding');
   assert.equal(result.afterState[2].id, 'token-ledger-aegis-recipient',
