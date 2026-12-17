@@ -155,6 +155,12 @@ function snapshotUnit(value, index) {
       value: field.value
     });
   }
+  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(output, 'poisonTurns');
+  const hasPoisoned = Object.prototype.hasOwnProperty.call(output, 'poisoned');
+  if (hasPoisonTurns && hasPoisoned
+      && ((output.poisonTurns > 0) !== output.poisoned)) {
+    fail(label, 'Poison counter and boolean state disagree');
+  }
   return output;
 }
 

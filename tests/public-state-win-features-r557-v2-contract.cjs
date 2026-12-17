@@ -126,6 +126,23 @@ assert.equal(v2Features.burn_action_pending_fraction_diff, 0);
 assert.equal(v2Features.self_taunt_skip_next_owner_end_fraction, 0.5);
 assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
 
+// When both Engine Poison channels are present they describe one mechanic and
+// must not produce contradictory WPR inputs. Missing one channel remains valid.
+{
+  for (const conflict of [
+    { poisonTurns: 2, poisoned: false },
+    { poisonTurns: 0, poisoned: true }
+  ]) {
+    const rows = baseRows();
+    rows.self[0].poisonTurns = conflict.poisonTurns;
+    rows.self[0].poisoned = conflict.poisoned;
+    assert.throws(() => FeatureV2.buildPublicStateWinFeaturesV2(
+      observation(rows.self, rows.opponent)
+    ), /Poison counter and boolean state disagree/);
+  }
+}
+
+
 // An absent mechanic is represented by value=0 plus knownFraction=0. It is not
 // confused with an observed zero/false, and the side difference is unqualified.
 {
