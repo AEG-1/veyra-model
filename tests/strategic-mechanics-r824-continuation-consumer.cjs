@@ -1337,6 +1337,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [WeakSet.prototype, 'has'],
     [WeakSet.prototype, 'delete'],
     [globalThis, 'Date'],
+    [globalThis, 'Map'],
+    [globalThis, 'Set'],
+    [globalThis, 'Number'],
+    [globalThis, 'RegExp'],
     [globalThis, 'Promise'],
     [globalThis, 'WeakMap'],
     [globalThis, 'WeakSet'],
@@ -1388,7 +1392,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           || row.key === 'some' || row.key === 'every'
           || row.key === 'get' || row.key === 'set' || row.key === 'has'
           || row.key === 'add' || row.key === 'delete' || row.key === 'now' || row.key === 'getTime'
-          || row.key === 'Date' || row.key === 'Promise' || row.key === 'WeakMap' || row.key === 'WeakSet'
+          || row.key === 'Date' || row.key === 'Map' || row.key === 'Set'
+          || row.key === 'Number' || row.key === 'RegExp'
+          || row.key === 'Promise' || row.key === 'WeakMap' || row.key === 'WeakSet'
           || row.key === 'then' || row.key === 'catch' || row.key === 'finally'
           || row.key === 'resolve' || row.key === 'reject' || row.key === 'structuredClone' || row.key === 'getOwnPropertyDescriptor'
           || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
