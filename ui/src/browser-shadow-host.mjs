@@ -254,6 +254,24 @@ function safeThrownErrorCode(error) {
     return undefined;
   }
 }
+function safeThrownErrorName(error) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
+  let current = error;
+  for (let depth = 0; current !== null && depth < 6; depth += 1) {
+    let descriptor;
+    try { descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, 'name'); }
+    catch (_) { return undefined; }
+    if (descriptor) {
+      if (hostHasOwn(descriptor, 'value')) {
+        return typeof descriptor.value === 'string' ? descriptor.value : undefined;
+      }
+      return undefined;
+    }
+    try { current = HOST_OBJECT_GET_PROTOTYPE_OF(current); }
+    catch (_) { return undefined; }
+  }
+  return undefined;
+}
 function browserRunStoppedError() {
   const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
   error.code = 'VEYRA_BROWSER_RUN_STOPPED';
@@ -1301,7 +1319,7 @@ export function createVeyraBrowserShadowHost({
     try { onResult(lastResult, { pollCount }); } catch (_) { /* callbacks receive only the sanitized summary */ }
   }
 
-  function reportError(error) {
+  function reportError(error, diagnosticPhase = null) {
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
     if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
@@ -1309,7 +1327,8 @@ export function createVeyraBrowserShadowHost({
       code: safeRuntimeErrorCode(safeThrownErrorCode(error))
     });
     lastError = summary;
-    try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
+    try { onError(summary, diagnosticPhase, safeThrownErrorName(error)); }
+    catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
   function startShadow(startOptions = null) {
@@ -1619,7 +1638,7 @@ export function createVeyraBrowserShadowHost({
 
   function stopShadowAgent(stoppedAgent) {
     if (!stoppedAgent) return;
-    try { stoppedAgent.stop(); } catch (error) { reportError(error); }
+    try { stoppedAgent.stop(); } catch (error) { reportError(error, 'agent_stop'); }
   }
 
   function stopShadow() {
