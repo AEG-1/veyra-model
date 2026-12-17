@@ -3126,15 +3126,21 @@ function witchHuntOwnerTurn(owner, enemies) {
 
   // Stage every counter and every threshold-hit precondition before the first
   // write. A malformed/read-only later target cannot leave earlier marks
-  // advanced, and damage is applied before its counter is reset.
+  // advanced, and damage is applied before its counter is reset. The public
+  // helper also rejects duplicate target identities so one owner-start cannot
+  // create multiple plans from the same original counter snapshot.
+  const plannedTargetIds = new Set();
   const plans = eligible.map(target => {
     const counter = validateWitchHuntMarkState(target);
     const id = readWitchHuntOwnData(target, 'id').value;
-    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
     if (id == null || id === '' || (typeof id !== 'string' && typeof id !== 'number')
         || (typeof id === 'number' && !Number.isFinite(id))) {
       witchHuntFieldError('id', 'invalid_value');
     }
+    const targetKey = String(id);
+    if (plannedTargetIds.has(targetKey)) witchHuntFieldError('id', 'duplicate');
+    plannedTargetIds.add(targetKey);
+    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
     if (typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
       witchHuntFieldError('maxHP', 'invalid_value');
     }

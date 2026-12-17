@@ -246,6 +246,41 @@ function makeTarget(id, overrides = {}) {
   assert.equal(second.hp, 1000);
 }
 
+// Duplicate references and distinct records with one native target ID are
+// rejected during preflight. They must not create duplicate plans from the
+// same original counter snapshot or apply the execution twice.
+{
+  const owner = makeOwner('witch-mark-duplicate-reference-owner');
+  const target = makeTarget('witch-mark-duplicate-reference', { witchMarks: 8 });
+  const before = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target, target]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'id');
+    assert.equal(error.reason, 'duplicate');
+    return true;
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), before);
+  assert.equal(target.hp, 1000);
+}
+
+{
+  const owner = makeOwner('witch-mark-duplicate-id-owner');
+  const left = makeTarget('witch-mark-duplicate-id', { witchMarks: 9 });
+  const right = makeTarget('witch-mark-duplicate-id', { witchMarks: 9 });
+  const beforeLeft = Object.getOwnPropertyDescriptor(left, 'witchMarks');
+  const beforeRight = Object.getOwnPropertyDescriptor(right, 'witchMarks');
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [left, right]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'id');
+    assert.equal(error.reason, 'duplicate');
+    return true;
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(left, 'witchMarks'), beforeLeft);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(right, 'witchMarks'), beforeRight);
+  assert.equal(left.hp, 1000);
+  assert.equal(right.hp, 1000);
+}
+
 // The established tenth mark resets the target counter and resolves the
 // integer-rounded 30% max-HP damage only after all input preflight succeeds.
 {
