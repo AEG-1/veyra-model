@@ -182,8 +182,44 @@ function fail(code, message) {
   throw error;
 }
 
+function safeR824CallbackErrorField(error, key) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
+    return null;
+  }
+  try {
+    const descriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, key);
+    assertR824CallerIntrinsicsIntact();
+    if (!descriptor || !R824_CAPTURED_REFLECT_APPLY(
+      R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+    ) || typeof descriptor.value !== 'string') return null;
+    return descriptor.value.slice(0, key === 'message' ? 240 : 120);
+  } catch (_error) {
+    assertR824CallerIntrinsicsIntact();
+    return null;
+  }
+}
+
+function normalizeR824CallerError(error) {
+  const message = typeof error === 'string'
+    ? error.slice(0, 240)
+    : safeR824CallbackErrorField(error, 'message');
+  let code = safeR824CallbackErrorField(error, 'code');
+  // This code is emitted only by the captured integrity guard. Never accept
+  // a caller-thrown object as proof that a shared intrinsic was modified.
+  if (!code || code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+    code = 'R824_CALLER_CALLBACK_FAILED';
+  }
+  const normalized = new R824_CAPTURED_ERROR(message || 'R824 caller callback failed');
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(normalized, 'code', {
+    value: code, enumerable: true, configurable: true, writable: true
+  });
+  return normalized;
+}
+
 // Caller callbacks may throw after mutating same-realm intrinsics. Always
 // revalidate on both return and throw paths before control reaches the Engine.
+// Thrown values are also normalized through own data descriptors so downstream
+// catch blocks cannot invoke a caller-owned Proxy get trap for code/message.
 function invokeR824CallerCallback(callback, receiver, args) {
   assertR824CallerIntrinsicsIntact();
   let result;
@@ -191,7 +227,7 @@ function invokeR824CallerCallback(callback, receiver, args) {
     result = R824_CAPTURED_REFLECT_APPLY(callback, receiver, args);
   } catch (error) {
     assertR824CallerIntrinsicsIntact();
-    throw error;
+    throw normalizeR824CallerError(error);
   }
   assertR824CallerIntrinsicsIntact();
   return result;
