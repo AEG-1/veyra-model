@@ -2,20 +2,182 @@
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
 const STATE_READ_RETRY_MAX_DELAY_MS = 30000;
-const BROWSER_ERROR_CODES = new WeakMap();
-const BROWSER_RUN_STOPPED_ERRORS = new WeakSet();
+
+const HOST_ERROR = Error;
+const HOST_ARRAY = Array;
+const HOST_SET = Set;
+const HOST_WEAK_MAP = WeakMap;
+const HOST_WEAK_SET = WeakSet;
+const HOST_STRING = String;
+const HOST_NUMBER = Number;
+const HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const HOST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const HOST_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const HOST_OBJECT_CREATE = Object.create;
+const HOST_OBJECT_FREEZE = Object.freeze;
+const HOST_OBJECT_HAS_OWN = Object.prototype.hasOwnProperty;
+const HOST_REFLECT_APPLY = Reflect.apply;
+const HOST_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const HOST_ARRAY_IS_ARRAY = Array.isArray;
+const HOST_ARRAY_SLICE = Array.prototype.slice;
+const HOST_ARRAY_MAP = Array.prototype.map;
+const HOST_ARRAY_FILTER = Array.prototype.filter;
+const HOST_ARRAY_SOME = Array.prototype.some;
+const HOST_ARRAY_INCLUDES = Array.prototype.includes;
+const HOST_SET_HAS = Set.prototype.has;
+const HOST_SET_ADD = Set.prototype.add;
+const HOST_SET_DELETE = Set.prototype.delete;
+const HOST_WEAK_MAP_GET = WeakMap.prototype.get;
+const HOST_WEAK_MAP_SET = WeakMap.prototype.set;
+const HOST_WEAK_SET_HAS = WeakSet.prototype.has;
+const HOST_WEAK_SET_ADD = WeakSet.prototype.add;
+const HOST_STRING_TRIM = String.prototype.trim;
+const HOST_STRING_TO_UPPER_CASE = String.prototype.toUpperCase;
+const HOST_REGEXP_TEST = RegExp.prototype.test;
+const HOST_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const HOST_NUMBER_IS_INTEGER = Number.isInteger;
+const HOST_NUMBER_IS_FINITE = Number.isFinite;
+const HOST_MATH_MAX = Math.max;
+const HOST_MATH_MIN = Math.min;
+const HOST_MATH_ROUND = Math.round;
+const HOST_DATE_NOW = Date.now;
+const HOST_PROMISE_RESOLVE = Promise.resolve;
+const HOST_URL = globalThis.URL;
+const HOST_URL_SEARCH_PARAMS = globalThis.URLSearchParams;
+const HOST_URL_SEARCH_PARAMS_GET_ALL = HOST_URL_SEARCH_PARAMS?.prototype?.getAll;
+const HOST_URL_SEARCH_PARAMS_FOR_EACH = HOST_URL_SEARCH_PARAMS?.prototype?.forEach;
+const HOST_URL_GETTERS = (() => {
+  const result = HOST_OBJECT_CREATE(null);
+  const fields = ['href', 'protocol', 'username', 'password', 'hash', 'pathname', 'origin', 'searchParams', 'search'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(HOST_URL?.prototype, fields[index]);
+    if (descriptor && typeof descriptor.get === 'function') {
+      HOST_OBJECT_DEFINE_PROPERTY(result, fields[index], {
+        value: descriptor.get, enumerable: true, configurable: false, writable: false
+      });
+    }
+  }
+  return HOST_OBJECT_FREEZE(result);
+})();
+
+function hostApply(fn, receiver, args) { return HOST_REFLECT_APPLY(fn, receiver, args); }
+function hostHasOwn(value, key) { return hostApply(HOST_OBJECT_HAS_OWN, value, [key]); }
+function hostArrayIsArray(value) { try { return HOST_ARRAY_IS_ARRAY(value); } catch (_) { return false; } }
+function hostSetHas(set, value) { return hostApply(HOST_SET_HAS, set, [value]); }
+function hostSetAdd(set, value) { hostApply(HOST_SET_ADD, set, [value]); }
+function hostSetDelete(set, value) { hostApply(HOST_SET_DELETE, set, [value]); }
+function hostWeakMapGet(map, key) { return hostApply(HOST_WEAK_MAP_GET, map, [key]); }
+function hostWeakMapSet(map, key, value) { hostApply(HOST_WEAK_MAP_SET, map, [key, value]); }
+function hostWeakSetHas(set, value) { return hostApply(HOST_WEAK_SET_HAS, set, [value]); }
+function hostWeakSetAdd(set, value) { hostApply(HOST_WEAK_SET_ADD, set, [value]); }
+function hostStringTrim(value) { return hostApply(HOST_STRING_TRIM, value, []); }
+function hostStringUpper(value) { return hostApply(HOST_STRING_TO_UPPER_CASE, value, []); }
+function hostRegExpTest(expression, value) { return hostApply(HOST_REGEXP_TEST, expression, [value]); }
+function hostNumberIsSafeInteger(value) { return hostApply(HOST_NUMBER_IS_SAFE_INTEGER, HOST_NUMBER, [value]); }
+function hostNumberIsInteger(value) { return hostApply(HOST_NUMBER_IS_INTEGER, HOST_NUMBER, [value]); }
+function hostNumberIsFinite(value) { return hostApply(HOST_NUMBER_IS_FINITE, HOST_NUMBER, [value]); }
+function hostMathMax(left, right) { return hostApply(HOST_MATH_MAX, Math, [left, right]); }
+function hostMathMin(left, right) { return hostApply(HOST_MATH_MIN, Math, [left, right]); }
+function hostMathRound(value) { return hostApply(HOST_MATH_ROUND, Math, [value]); }
+function hostUrlField(url, field, URLCtor) {
+  let getter = URLCtor === HOST_URL ? HOST_URL_GETTERS[field] : undefined;
+  if (!getter) {
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(URLCtor?.prototype, field);
+    getter = descriptor && descriptor.get;
+  }
+  if (typeof getter !== 'function') throw new HOST_ERROR('URL field getter is unavailable: ' + field);
+  return hostApply(getter, url, []);
+}
+function hostUrlParams(url, URLCtor) { return hostUrlField(url, 'searchParams', URLCtor); }
+function hostUrlParamValues(url, URLCtor, key) {
+  if (typeof HOST_URL_SEARCH_PARAMS_GET_ALL !== 'function') throw new HOST_ERROR('URLSearchParams.getAll is unavailable');
+  return hostApply(HOST_URL_SEARCH_PARAMS_GET_ALL, hostUrlParams(url, URLCtor), [key]);
+}
+function hostUrlParamKeySummary(url, URLCtor) {
+  if (typeof HOST_URL_SEARCH_PARAMS_FOR_EACH !== 'function') throw new HOST_ERROR('URLSearchParams.forEach is unavailable');
+  let count = 0;
+  let invalid = false;
+  hostApply(HOST_URL_SEARCH_PARAMS_FOR_EACH, hostUrlParams(url, URLCtor), [(_value, key) => {
+    count += 1;
+    if (key !== 'match_id' && key !== 'since_log_id' && key !== 'fresh') invalid = true;
+  }]);
+  return { count, invalid };
+}
+function arraysEqual(left, right) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+function hasInvalidNonnegativeIntegerFields(fields, value) {
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (!hostNumberIsSafeInteger(value[field]) || value[field] < 0) return true;
+  }
+  return false;
+}
+function makeClassificationCounts() {
+  const result = HOST_OBJECT_CREATE(null);
+  for (let index = 0; index < TURN_CYCLE_CLASSIFICATIONS.length; index += 1) {
+    HOST_OBJECT_DEFINE_PROPERTY(result, TURN_CYCLE_CLASSIFICATIONS[index], {
+      value: 0, writable: true, enumerable: true, configurable: true
+    });
+  }
+  return result;
+}
+function collectAllowedUniqueReasons(value) {
+  if (!hostArrayIsArray(value)) return [];
+  const unique = new HOST_SET();
+  const output = [];
+  for (let index = 0; index < value.length && index < 256; index += 1) {
+    let descriptor;
+    try { descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, HOST_STRING(index)); }
+    catch (_) { return []; }
+    if (!descriptor || !hostHasOwn(descriptor, 'value')) return [];
+    const reason = descriptor.value;
+    if (hostSetHas(TURN_REASON_CODES, reason) && !hostSetHas(unique, reason)) {
+      hostSetAdd(unique, reason);
+      HOST_OBJECT_DEFINE_PROPERTY(output, HOST_STRING(output.length), {
+        value: reason, writable: true, enumerable: true, configurable: true
+      });
+    }
+  }
+  return output;
+}
+function countExplicitSkips(value) {
+  if (!hostArrayIsArray(value)) return 0;
+  let lengthDescriptor;
+  try { lengthDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length'); }
+  catch (_) { return 0; }
+  const length = lengthDescriptor && lengthDescriptor.value;
+  if (!lengthDescriptor || !hostHasOwn(lengthDescriptor, 'value')
+      || !hostNumberIsSafeInteger(length) || length < 0 || length > 4096) return 0;
+  let count = 0;
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try { descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, HOST_STRING(index)); }
+    catch (_) { return 0; }
+    if (descriptor && hostHasOwn(descriptor, 'value') && descriptor.value?.status === 'explicit') count += 1;
+  }
+  return count;
+}
+
+const BROWSER_ERROR_CODES = new HOST_WEAK_MAP();
+const BROWSER_RUN_STOPPED_ERRORS = new HOST_WEAK_SET();
 
 function fail(code, message, details = {}) {
-  const error = new Error(message);
+  const error = new HOST_ERROR(message);
   error.code = code;
-  BROWSER_ERROR_CODES.set(error, code);
-  Object.assign(error, details);
+  hostWeakMapSet(BROWSER_ERROR_CODES, error, code);
+  const fieldDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, 'field');
+  if (fieldDescriptor && hostHasOwn(fieldDescriptor, 'value')) error.field = fieldDescriptor.value;
   throw error;
 }
 
 function isStartContextArray(value, path, errorCode) {
   try {
-    return Array.isArray(value);
+    return hostArrayIsArray(value);
   } catch {
     fail(errorCode, path + ' array identity could not be inspected', { field: path });
   }
@@ -33,31 +195,31 @@ function positiveMatchId(value) {
   const text = typeof value === 'number' ? String(value) : value;
   if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
   const number = Number(text);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
+  return hostNumberIsSafeInteger(number) && number > 0 ? number : null;
 }
 
 function safeCursor(value) {
   const text = typeof value === 'number' ? String(value) : value;
   if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
   const number = Number(text);
-  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+  return hostNumberIsSafeInteger(number) && number >= 0 ? number : null;
 }
 
 function responseFailure(code, message) {
-  const error = new Error(message);
+  const error = new HOST_ERROR(message);
   error.code = code;
-  BROWSER_ERROR_CODES.set(error, code);
+  hostWeakMapSet(BROWSER_ERROR_CODES, error, code);
   error.requestSent = false;
   return error;
 }
 
 function safeThrownErrorCode(error) {
-  const trustedCode = BROWSER_ERROR_CODES.get(error);
+  const trustedCode = hostWeakMapGet(BROWSER_ERROR_CODES, error);
   if (typeof trustedCode === 'string') return trustedCode;
   if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(error, 'code');
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'code');
+    if (!descriptor || !hostHasOwn(descriptor, 'value')
         || typeof descriptor.value !== 'string') return undefined;
     return descriptor.value;
   } catch (_reflectionError) {
@@ -67,10 +229,10 @@ function safeThrownErrorCode(error) {
 }
 
 function browserRunStoppedError() {
-  const error = new Error('browser shadow session stopped before Engine input was ready');
+  const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
   error.code = 'VEYRA_BROWSER_RUN_STOPPED';
-  BROWSER_ERROR_CODES.set(error, 'VEYRA_BROWSER_RUN_STOPPED');
-  BROWSER_RUN_STOPPED_ERRORS.add(error);
+  hostWeakMapSet(BROWSER_ERROR_CODES, error, 'VEYRA_BROWSER_RUN_STOPPED');
+  hostWeakSetAdd(BROWSER_RUN_STOPPED_ERRORS, error);
   error.requestSent = false;
   return error;
 }
@@ -95,15 +257,15 @@ export function createSameOriginStateFetch({
   let stateUrl;
   try {
     pageUrl = new URLCtor(pageHref);
-    stateUrl = new URLCtor(STATE_ENDPOINT, pageUrl.href);
+    stateUrl = new URLCtor(STATE_ENDPOINT, hostUrlField(pageUrl, 'href', URLCtor));
   } catch {
     fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
   }
-  if (!['http:', 'https:'].includes(pageUrl.protocol) || pageUrl.username || pageUrl.password || pageUrl.hash
-      || !/\/pvp_battle\.php$/.test(pageUrl.pathname)) {
+  if (!['http:', 'https:'].includes(hostUrlField(pageUrl, 'protocol', URLCtor)) || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
+      || !/\/pvp_battle\.php$/.test(hostUrlField(pageUrl, 'pathname', URLCtor))) {
     fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
   }
-  const pageMatchIds = pageUrl.searchParams.getAll('match_id');
+  const pageMatchIds = hostUrlParamValues(pageUrl, URLCtor, 'match_id');
   if (pageMatchIds.length > 1 || (pageMatchIds.length === 1 && pageMatchIds[0] !== String(expectedMatchId))) {
     fail('VEYRA_BROWSER_PAGE_MATCH_MISMATCH', 'page match_id must agree with the explicitly pinned match');
   }
@@ -112,32 +274,32 @@ export function createSameOriginStateFetch({
     const rawUrl = typeof input === 'string' ? input : input?.url;
     let requestUrl;
     try {
-      requestUrl = new URLCtor(rawUrl, pageUrl.href);
+      requestUrl = new URLCtor(rawUrl, hostUrlField(pageUrl, 'href', URLCtor));
     } catch {
       throw responseFailure('VEYRA_BROWSER_STATE_URL_INVALID', 'state request URL is invalid');
     }
-    const method = String(init.method || input?.method || 'GET').toUpperCase();
+    const method = hostStringUpper(HOST_STRING(init.method || input?.method || 'GET'));
     if (method !== 'GET' || init.body != null) {
       throw responseFailure('VEYRA_BROWSER_READ_ONLY_METHOD_BLOCKED', 'browser shadow host permits read-only GET requests only');
     }
-    if (requestUrl.origin !== pageUrl.origin || requestUrl.username || requestUrl.password || requestUrl.hash
-        || requestUrl.pathname !== stateUrl.pathname) {
+    if (hostUrlField(requestUrl, 'origin', URLCtor) !== hostUrlField(pageUrl, 'origin', URLCtor) || hostUrlField(requestUrl, 'username', URLCtor) || hostUrlField(requestUrl, 'password', URLCtor) || hostUrlField(requestUrl, 'hash', URLCtor)
+        || hostUrlField(requestUrl, 'pathname', URLCtor) !== hostUrlField(stateUrl, 'pathname', URLCtor)) {
       throw responseFailure('VEYRA_BROWSER_ENDPOINT_BLOCKED', 'browser shadow host permits only the same-origin battle-state endpoint');
     }
-    const matchIds = requestUrl.searchParams.getAll('match_id');
-    const cursors = requestUrl.searchParams.getAll('since_log_id');
-    const freshFlags = requestUrl.searchParams.getAll('fresh');
-    const queryKeys = [...requestUrl.searchParams.keys()];
+    const matchIds = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('match_id');
+    const cursors = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('since_log_id');
+    const freshFlags = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('fresh');
+    const queryKeys = [...hostUrlField(requestUrl, 'search', URLCtor)Params.keys()];
     if (matchIds.length !== 1 || matchIds[0] !== String(expectedMatchId)
         || cursors.length !== 1 || safeCursor(cursors[0]) == null
         || freshFlags.length !== 1 || freshFlags[0] !== '1'
-        || queryKeys.length !== 3 || queryKeys.some(key => !['match_id', 'since_log_id', 'fresh'].includes(key))) {
+        || queryKeySummary.count !== 3 || queryKeySummary.invalid) {
       throw responseFailure('VEYRA_BROWSER_STATE_QUERY_INVALID', 'state request must bind one pinned match, one exact log cursor and fresh=1 only');
     }
 
     let response;
     try {
-      response = await fetchImpl(requestUrl.href, {
+      response = await fetchImpl(hostUrlField(requestUrl, 'href', URLCtor), {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
@@ -154,7 +316,7 @@ export function createSameOriginStateFetch({
     }
 
     const status = response && response.status;
-    if (!response || response.ok !== true || !Number.isInteger(status) || status < 200 || status >= 300
+    if (!response || response.ok !== true || !hostNumberIsInteger(status) || status < 200 || status >= 300
         || response.redirected === true || response.type === 'opaqueredirect' || response.type === 'opaque') {
       throw responseFailure('VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE', 'state response was not a verifiable same-origin 2xx response');
     }
@@ -165,9 +327,9 @@ export function createSameOriginStateFetch({
     let finalUrl;
     try { finalUrl = new URLCtor(response.url); }
     catch { throw responseFailure('VEYRA_BROWSER_STATE_FINAL_URL_INVALID', 'state response final URL is invalid'); }
-    if (finalUrl.origin !== pageUrl.origin || finalUrl.username || finalUrl.password
-        || finalUrl.pathname !== stateUrl.pathname || finalUrl.hash
-        || finalUrl.search !== requestUrl.search) {
+    if (hostUrlField(finalUrl, 'origin', URLCtor) !== hostUrlField(pageUrl, 'origin', URLCtor) || hostUrlField(finalUrl, 'username', URLCtor) || hostUrlField(finalUrl, 'password', URLCtor)
+        || hostUrlField(finalUrl, 'pathname', URLCtor) !== hostUrlField(stateUrl, 'pathname', URLCtor) || hostUrlField(finalUrl, 'hash', URLCtor)
+        || hostUrlField(finalUrl, 'search', URLCtor) !== hostUrlField(requestUrl, 'search', URLCtor)) {
       throw responseFailure('VEYRA_BROWSER_STATE_REDIRECT_BLOCKED',
         'state response did not preserve the exact pinned same-origin request URL');
     }
@@ -178,7 +340,7 @@ export function createSameOriginStateFetch({
 function readStartContextFieldDescriptor(context, field, errorCode) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(context, field);
+    descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(context, field);
   } catch {
     fail(errorCode, 'startContext.' + field + ' could not be inspected', { field });
   }
@@ -189,21 +351,21 @@ function readStartContextFieldDescriptor(context, field, errorCode) {
   // are never invoked. Reflection failures are a rejected context.
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(context);
+    prototype = HOST_OBJECT_GET_PROTOTYPE_OF(context);
   } catch {
     fail(errorCode, 'startContext prototype could not be inspected', { field });
   }
-  const visited = new Set();
+  const visited = new HOST_SET();
   let depth = 0;
   while (prototype !== null) {
-    if (depth >= 32 || visited.has(prototype)) {
+    if (depth >= 32 || hostSetHas(visited, prototype)) {
       fail(errorCode, 'startContext prototype chain is invalid', { field });
     }
-    visited.add(prototype);
+    hostSetAdd(visited, prototype);
     depth += 1;
     let inherited;
     try {
-      inherited = Object.getOwnPropertyDescriptor(prototype, field);
+      inherited = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
     } catch {
       fail(errorCode, 'startContext prototype field could not be inspected', { field });
     }
@@ -211,7 +373,7 @@ function readStartContextFieldDescriptor(context, field, errorCode) {
       fail(errorCode, 'startContext.' + field + ' must not be inherited', { field });
     }
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = HOST_OBJECT_GET_PROTOTYPE_OF(prototype);
     } catch {
       fail(errorCode, 'startContext prototype chain could not be inspected', { field });
     }
@@ -225,7 +387,7 @@ function readStartContextDataField(context, field, errorCode, required = false) 
     if (required) fail(errorCode, 'startContext.' + field + ' is required', { field });
     return undefined;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!hostHasOwn(descriptor, 'value')) {
     fail(errorCode, 'startContext.' + field + ' must be an own data property', { field });
   }
   return descriptor.value;
@@ -243,33 +405,33 @@ function assertStartContextFieldAbsent(context, field) {
 
 function snapshotStartContextValue(value, path, errorCode, state, depth) {
   if (value === null || typeof value !== 'object') return value;
-  if (depth > 12 || state.nodes >= 2048 || state.seen.has(value)) {
+  if (depth > 12 || state.nodes >= 2048 || hostSetHas(state.seen, value)) {
     fail(errorCode, path + ' contains an over-deep, oversized or cyclic value', { field: path });
   }
   state.nodes += 1;
-  state.seen.add(value);
+  hostSetAdd(state.seen, value);
 
   let snapshot;
   if (isStartContextArray(value, path, errorCode)) {
     let lengthDescriptor;
     let keys;
     try {
-      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-      keys = Reflect.ownKeys(value);
+      lengthDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+      keys = HOST_REFLECT_OWN_KEYS(value);
     } catch {
       fail(errorCode, path + ' array could not be inspected', { field: path });
     }
     const length = lengthDescriptor && lengthDescriptor.value;
     if (!lengthDescriptor
-        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(length) || length < 0 || length > 256) {
+        || !hostHasOwn(lengthDescriptor, 'value')
+        || !hostNumberIsSafeInteger(length) || length < 0 || length > 256) {
       fail(errorCode, path + ' array must have a bounded own length', { field: path });
     }
-    snapshot = new Array(length);
+    snapshot = new HOST_ARRAY(length);
     for (let index = 0; index < length; index += 1) {
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
       } catch {
         fail(errorCode, path + '[' + index + '] could not be inspected', { field: path });
       }
@@ -277,7 +439,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
         snapshot[index] = undefined;
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!hostHasOwn(descriptor, 'value')) {
         fail(errorCode, path + '[' + index + '] must be an own data property', { field: path });
       }
       snapshot[index] = snapshotStartContextValue(
@@ -291,14 +453,14 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       if (numericIndex >= 0 && numericIndex < length) continue;
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(value, key);
+        descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
       } catch {
         fail(errorCode, path + ' contains an uninspectable field', { field: path });
       }
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!descriptor || !hostHasOwn(descriptor, 'value')) {
         fail(errorCode, path + ' fields must be own data properties', { field: path });
       }
-      Object.defineProperty(snapshot, key, {
+      HOST_OBJECT_DEFINE_PROPERTY(snapshot, key, {
         value: snapshotStartContextValue(
           descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
         ),
@@ -311,26 +473,26 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
     let prototype;
     let keys;
     try {
-      prototype = Object.getPrototypeOf(value);
-      keys = Reflect.ownKeys(value);
+      prototype = HOST_OBJECT_GET_PROTOTYPE_OF(value);
+      keys = HOST_REFLECT_OWN_KEYS(value);
     } catch {
       fail(errorCode, path + ' could not be inspected', { field: path });
     }
     if (prototype !== Object.prototype && prototype !== null) {
       fail(errorCode, path + ' must not inherit configuration fields', { field: path });
     }
-    snapshot = Object.create(null);
+    snapshot = HOST_OBJECT_CREATE(null);
     for (const key of keys) {
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(value, key);
+        descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
       } catch {
         fail(errorCode, path + ' contains an uninspectable field', { field: path });
       }
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!descriptor || !hostHasOwn(descriptor, 'value')) {
         fail(errorCode, path + ' fields must be own data properties', { field: path });
       }
-      Object.defineProperty(snapshot, key, {
+      HOST_OBJECT_DEFINE_PROPERTY(snapshot, key, {
         value: snapshotStartContextValue(
           descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
         ),
@@ -340,7 +502,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       });
     }
   }
-  state.seen.delete(value);
+  hostSetDelete(state.seen, value);
   return snapshot;
 }
 
@@ -350,7 +512,7 @@ function snapshotStartContextRecord(value, path, errorCode) {
     fail(errorCode, path + ' must be a plain object when supplied', { field: path });
   }
   return snapshotStartContextValue(value, path, errorCode, {
-    seen: new Set(),
+    seen: new HOST_SET(),
     nodes: 0
   }, 0);
 }
@@ -360,22 +522,22 @@ function snapshotStartContextLayoutArray(value, path) {
       || !isStartContextArray(value, path, 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID')) return value;
   let lengthDescriptor;
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    lengthDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   } catch {
     fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID', path + ' length could not be inspected', { field: path });
   }
   const length = lengthDescriptor && lengthDescriptor.value;
   if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(length) || length < 0 || length > 64) {
+      || !hostHasOwn(lengthDescriptor, 'value')
+      || !hostNumberIsSafeInteger(length) || length < 0 || length > 64) {
     fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID', path + ' must have a bounded own array length', { field: path });
   }
 
-  const snapshot = new Array(length);
+  const snapshot = new HOST_ARRAY(length);
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
     } catch {
       fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
         path + '[' + index + '] could not be inspected', { field: path });
@@ -386,7 +548,7 @@ function snapshotStartContextLayoutArray(value, path) {
       snapshot[index] = undefined;
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!hostHasOwn(descriptor, 'value')) {
       fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
         path + '[' + index + '] must be an own data property', { field: path });
     }
@@ -420,7 +582,7 @@ function readStartContextActionResolvers(context) {
   const value = readStartContextDataField(
     context, 'actionResolvers', 'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID'
   );
-  if (value === undefined) return Object.create(null);
+  if (value === undefined) return HOST_OBJECT_CREATE(null);
   if (value === null) {
     fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
       'startContext.actionResolvers must be a plain object when supplied');
@@ -465,11 +627,11 @@ function normalizeStartContext(value) {
   const matchId = positiveMatchId(matchIdValue);
   if (!matchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'startContext.matchId must be a positive safe integer');
   if ((typeof pageUserId !== 'string' && typeof pageUserId !== 'number')
-      || String(pageUserId).trim() === '' || typeof pageUserId === 'boolean'
-      || (typeof pageUserId === 'number' && !Number.isSafeInteger(pageUserId))) {
+      || hostStringTrim(HOST_STRING(pageUserId)) === '' || typeof pageUserId === 'boolean'
+      || (typeof pageUserId === 'number' && !hostNumberIsSafeInteger(pageUserId))) {
     fail('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'startContext.pageUserId must be the explicit page account identity');
   }
-  if (!['ally', 'enemy'].includes(myBattleSide)) {
+  if (myBattleSide !== 'ally' && myBattleSide !== 'enemy') {
     fail('VEYRA_BROWSER_SIDE_INVALID', 'startContext.myBattleSide must be ally or enemy');
   }
   if (engineInputProvider != null && typeof engineInputProvider !== 'function') {
@@ -495,11 +657,11 @@ function normalizeStartContext(value) {
   // be an actual plain record. Do not turn malformed configuration into an
   // empty object, because that silently changes the selected strategy.
   const strategyOptions = strategyOptionsValue == null
-    ? Object.create(null)
+    ? HOST_OBJECT_CREATE(null)
     : snapshotStartContextRecord(
       strategyOptionsValue, 'startContext.strategyOptions', 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID'
     );
-  return Object.freeze({
+  return HOST_OBJECT_FREEZE({
     matchId,
     pageUserId,
     myBattleSide,
@@ -532,7 +694,7 @@ export function createVeyraBrowserShadowHost({
   pollIntervalMs = 650,
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
-  nowImpl = () => globalThis.performance?.now?.() ?? Date.now(),
+  nowImpl = () => globalThis.performance?.now?.() ?? hostApply(HOST_DATE_NOW, Date, []),
   onResult = () => {},
   onError = () => {},
   matchmakingApi = null,
@@ -552,7 +714,7 @@ export function createVeyraBrowserShadowHost({
   }
   if (typeof getStartContext !== 'function') fail('VEYRA_BROWSER_START_CONTEXT_REQUIRED', 'getStartContext must explicitly supply the pinned account/match context');
   if (!locationRef || typeof locationRef.href !== 'string') fail('VEYRA_BROWSER_LOCATION_REQUIRED', 'a browser page location is required');
-  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
+  if (!hostNumberIsInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
     fail('VEYRA_BROWSER_POLL_INTERVAL_INVALID', 'pollIntervalMs must be an integer between 250 and 10000');
   }
   if (typeof AbortControllerImpl !== 'function') {
@@ -568,7 +730,7 @@ export function createVeyraBrowserShadowHost({
   function localNow() {
     try {
       const value = nowImpl();
-      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+      return typeof value === 'number' && hostNumberIsFinite(value) ? value : null;
     } catch {
       return null;
     }
@@ -591,7 +753,7 @@ export function createVeyraBrowserShadowHost({
     : null;
 
   function matchmakingStatus() {
-    return matchmakingController ? matchmakingController.getStatus() : Object.freeze({
+    return matchmakingController ? matchmakingController.getStatus() : HOST_OBJECT_FREEZE({
       status: 'adapter_unavailable',
       adapterAvailable: false,
       enabled: false,
@@ -605,11 +767,11 @@ export function createVeyraBrowserShadowHost({
   function localStateReadAgeMs() {
     const now = localNow();
     if (lastStateReadAtMs == null || now == null) return null;
-    return Math.max(0, Math.round(now - lastStateReadAtMs));
+    return hostMathMax(0, hostMathRound(now - lastStateReadAtMs));
   }
 
   function safeDiagnosticCode(value, fallback = 'not_observed') {
-    return typeof value === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(value)
+    return typeof value === 'string' && hostRegExpTest(/^[a-z][a-z0-9_]{0,79}$/, value)
       ? value : fallback;
   }
 
@@ -636,8 +798,8 @@ export function createVeyraBrowserShadowHost({
   function ownDataValue(record, key) {
     if (!record || typeof record !== 'object') return undefined;
     try {
-      const descriptor = Object.getOwnPropertyDescriptor(record, key);
-      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+      return descriptor && hostHasOwn(descriptor, 'value')
         ? descriptor.value : undefined;
     } catch (_) {
       return undefined;
@@ -645,12 +807,12 @@ export function createVeyraBrowserShadowHost({
   }
 
   function boundedDiagnosticInteger(value, min, max) {
-    return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+    return hostNumberIsSafeInteger(value) && value >= min && value <= max ? value : null;
   }
 
   function isDiagnosticArray(value) {
     try {
-      return Array.isArray(value);
+      return hostArrayIsArray(value);
     } catch (_) {
       // Array.isArray throws for revoked proxies. Treat an uninspectable
       // provider value as unavailable rather than letting diagnostics stop
@@ -694,7 +856,7 @@ export function createVeyraBrowserShadowHost({
       && missingCellCount === 0
       && expectedCellCount !== null
       && completedCellCount === expectedCellCount;
-    return Object.freeze({
+    return HOST_OBJECT_FREEZE({
       schema: 'r558_v2',
       aggregation: ownDataValue(raw, 'aggregation')
           === 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells'
@@ -723,7 +885,7 @@ export function createVeyraBrowserShadowHost({
   // Codes are allowlisted exactly because error.code may originate in a
   // page-supplied provider. Prefix matching would still let that provider
   // smuggle IDs, URLs or tokens inside a syntactically valid symbolic string.
-  const SAFE_RUNTIME_ERROR_CODES = new Set([
+  const SAFE_RUNTIME_ERROR_CODES = new HOST_SET([
     'VEYRA_BROWSER_CONTEXT_INVALID',
     'VEYRA_BROWSER_START_CONTEXT_INVALID',
     'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
@@ -799,11 +961,11 @@ export function createVeyraBrowserShadowHost({
   ]);
 
   function safeRuntimeErrorCode(value) {
-    return typeof value === 'string' && SAFE_RUNTIME_ERROR_CODES.has(value)
+    return typeof value === 'string' && hostSetHas(SAFE_RUNTIME_ERROR_CODES, value)
       ? value : 'VEYRA_BROWSER_RUNTIME_ERROR';
   }
 
-  const TURN_REASON_CODES = new Set([
+  const TURN_REASON_CODES = new HOST_SET([
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
     'not_viewer_user_turn_strict_identity', 'turn_roster_user_identity_mismatch', 'turn_side_mismatch',
@@ -811,21 +973,21 @@ export function createVeyraBrowserShadowHost({
     'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
     'match_leader_status_unavailable', 'turn_number_changed'
   ]);
-  const PARTY_LEADERSHIP_CODES = new Set([
+  const PARTY_LEADERSHIP_CODES = new HOST_SET([
     'not_required_1v1', 'verified_match_leader', 'not_match_leader',
     'match_leader_status_unavailable'
   ]);
 
   function summarizeReconciliation(value) {
-    return Object.freeze({
+    return HOST_OBJECT_FREEZE({
       status: safeDiagnosticCode(value?.status),
-      currentTurnNo: Number.isSafeInteger(value?.currentTurnNo) ? value.currentTurnNo : null,
+      currentTurnNo: hostNumberIsSafeInteger(value?.currentTurnNo) ? value.currentTurnNo : null,
       accepted: value?.accepted === true,
       reconciled: value?.reconciled === true
     });
   }
 
-  const TURN_CYCLE_CLASSIFICATIONS = Object.freeze([
+  const TURN_CYCLE_CLASSIFICATIONS = HOST_OBJECT_FREEZE([
     'owner_unresolved',
     'owner_actor_mismatch',
     'owner_action_actor_unresolved',
@@ -837,10 +999,10 @@ export function createVeyraBrowserShadowHost({
     'timeout_no_action_observed',
     'no_action_observed'
   ]);
-  const TURN_CYCLE_STATUSES = new Set([
+  const TURN_CYCLE_STATUSES = new HOST_SET([
     'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
   ]);
-  const TURN_CYCLE_ERROR_PHASES = new Set([
+  const TURN_CYCLE_ERROR_PHASES = new HOST_SET([
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
     'observation_callback', 'observation_callback_async'
   ]);
@@ -852,25 +1014,25 @@ export function createVeyraBrowserShadowHost({
     const cycle = observation?.turnCycleObservation;
     const ledger = cycle?.ledger;
     if (!cycle || typeof cycle !== 'object' || !ledger || typeof ledger !== 'object') return null;
-    const ownerTurns = Array.isArray(ledger.ownerTurns) ? ledger.ownerTurns : [];
-    const classificationCounts = Object.fromEntries(TURN_CYCLE_CLASSIFICATIONS.map(code => [code, 0]));
+    const ownerTurns = hostArrayIsArray(ledger.ownerTurns) ? ledger.ownerTurns : [];
+    const classificationCounts = makeClassificationCounts();
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
     for (const turn of ownerTurns) {
-      if (Object.prototype.hasOwnProperty.call(classificationCounts, turn?.classification)) {
+      if (hostHasOwn(classificationCounts, turn?.classification)) {
         classificationCounts[turn.classification] += 1;
       }
-      actionCount += Array.isArray(turn?.actions) ? turn.actions.length : 0;
-      timeoutMarkerCount += Array.isArray(turn?.timeoutObservations) ? turn.timeoutObservations.length : 0;
-      explicitSkipCount += Array.isArray(turn?.skipObservations)
-        ? turn.skipObservations.filter(item => item?.status === 'explicit').length : 0;
+      actionCount += hostArrayIsArray(turn?.actions) ? turn.actions.length : 0;
+      timeoutMarkerCount += hostArrayIsArray(turn?.timeoutObservations) ? turn.timeoutObservations.length : 0;
+      explicitSkipCount += hostArrayIsArray(turn?.skipObservations)
+        ? countExplicitSkips(turn?.skipObservations) : 0;
     }
-    const cycleCount = Array.isArray(ledger.observedOrderCycles) ? ledger.observedOrderCycles.length : 0;
-    const unassignedEventCount = Number.isSafeInteger(ledger.counts?.unassignedEvents)
+    const cycleCount = hostArrayIsArray(ledger.observedOrderCycles) ? ledger.observedOrderCycles.length : 0;
+    const unassignedEventCount = hostNumberIsSafeInteger(ledger.counts?.unassignedEvents)
       && ledger.counts.unassignedEvents >= 0 ? ledger.counts.unassignedEvents : null;
-    return Object.freeze({
-      status: TURN_CYCLE_STATUSES.has(cycle.status) ? cycle.status : 'not_observed',
+    return HOST_OBJECT_FREEZE({
+      status: hostSetHas(TURN_CYCLE_STATUSES, cycle.status) ? cycle.status : 'not_observed',
       accepted: cycle.accepted === true,
       observedOwnerTurnCount: ownerTurns.length,
       actionCount,
@@ -878,7 +1040,7 @@ export function createVeyraBrowserShadowHost({
       explicitSkipCount,
       unassignedEventCount,
       observedOrderCycleCount: cycleCount,
-      classificationCounts: Object.freeze(classificationCounts),
+      classificationCounts: HOST_OBJECT_FREEZE(classificationCounts),
       historyBeginsAtLogZero: ledger.historyBeginsAtLogZero === true,
       fullMatchHistoryCertified: false,
       observationOnly: true,
@@ -895,9 +1057,9 @@ export function createVeyraBrowserShadowHost({
   }
 
   function summarizeTurnCycleObservationError(value) {
-    return Object.freeze({
+    return HOST_OBJECT_FREEZE({
       status: 'rejected_observation_only',
-      phase: TURN_CYCLE_ERROR_PHASES.has(value?.phase) ? value.phase : 'not_observed',
+      phase: hostSetHas(TURN_CYCLE_ERROR_PHASES, value?.phase) ? value.phase : 'not_observed',
       requestSent: false
     });
   }
@@ -938,14 +1100,14 @@ export function createVeyraBrowserShadowHost({
 
 
   function summarizeCandidateSetCoverage(value, legalActionCount) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)
+    if (!value || typeof value !== 'object' || hostArrayIsArray(value)
         || value.status !== 'complete_for_current_viewer_inventory'
         || value.scope !== 'same_response_me_skills_inventory') return null;
     const fields = [
       'inventorySkillCount', 'legalSkillCount', 'excludedSkillCount',
       'legalActionCount', 'evaluatedTargetEntries', 'eligibleTargetEntries', 'excludedTargetEntries'
     ];
-    if (fields.some(field => !Number.isSafeInteger(value[field]) || value[field] < 0)
+    if (fields.some(field => !hostNumberIsSafeInteger(value[field]) || value[field] < 0)
         || value.inventorySkillCount < 1
         || value.legalSkillCount < 1
         || value.legalSkillCount + value.excludedSkillCount !== value.inventorySkillCount
@@ -954,7 +1116,7 @@ export function createVeyraBrowserShadowHost({
         || value.eligibleTargetEntries + value.excludedTargetEntries !== value.evaluatedTargetEntries) {
       return null;
     }
-    return Object.freeze({
+    return HOST_OBJECT_FREEZE({
       status: value.status,
       scope: value.scope,
       inventorySkillCount: value.inventorySkillCount,
@@ -970,10 +1132,10 @@ export function createVeyraBrowserShadowHost({
   function summarizeResult(result) {
     const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
     const selectedSkill = result?.chosenAction?.skill != null;
-    const legalActionCount = Number.isSafeInteger(result?.legalActionCount)
+    const legalActionCount = hostNumberIsSafeInteger(result?.legalActionCount)
       && result.legalActionCount >= 0 ? result.legalActionCount : null;
     const candidateSetCoverage = summarizeCandidateSetCoverage(result?.candidateSetCoverage, legalActionCount);
-    const targetCount = Array.isArray(result?.chosenAction?.targetIds)
+    const targetCount = hostArrayIsArray(result?.chosenAction?.targetIds)
       ? result.chosenAction.targetIds.length
       : result?.chosenAction?.targetId == null ? 0 : 1;
     const hasMappedActor = typeof result?.actorId === 'string' && result.actorId.length > 0
@@ -985,52 +1147,52 @@ export function createVeyraBrowserShadowHost({
     const hypothesisDiagnosticCode = rawHypothesis && typeof rawHypothesis === 'object'
       ? 'not_observed' : safeHypothesisDiagnosticCode(rawHypothesisStatus?.code);
     const hypothesisAnalysis = rawHypothesis && typeof rawHypothesis === 'object'
-      ? Object.freeze({
+      ? HOST_OBJECT_FREEZE({
         status: safeDiagnosticCode(rawHypothesis.status, 'not_observed'),
         diagnosticCode: hypothesisDiagnosticCode,
         scenarioScoreBasis: safeHypothesisScoreBasis(
           rawHypothesis.scenarioScoreBasis ?? rawHypothesisStatus?.scenarioScoreBasis),
-        worldCount: Number.isSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
+        worldCount: hostNumberIsSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
         hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
         probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
-        recommendation: Object.freeze({
+        recommendation: HOST_OBJECT_FREEZE({
           status: safeDiagnosticCode(rawHypothesis.recommendation?.status, 'not_observed'),
           candidateHandle: typeof rawHypothesis.recommendation?.candidateHandle === 'string'
             && /^candidate:[0-9]+$/.test(rawHypothesis.recommendation.candidateHandle)
             ? rawHypothesis.recommendation.candidateHandle : null,
           liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
         }),
-        rankedCandidates: Object.freeze((Array.isArray(rawHypothesis.rankedCandidates)
+        rankedCandidates: HOST_OBJECT_FREEZE((hostArrayIsArray(rawHypothesis.rankedCandidates)
           ? rawHypothesis.rankedCandidates.slice(0, 5) : []).map(row => {
           const outcomeUnresolved = row?.status === 'outcome_unresolved';
-          return Object.freeze({
-            candidateHandle: typeof row?.candidateHandle === 'string' && /^candidate:[0-9]+$/.test(row.candidateHandle)
+          return HOST_OBJECT_FREEZE({
+            candidateHandle: typeof row?.candidateHandle === 'string' && hostRegExpTest(/^candidate:[0-9]+$/, row.candidateHandle)
               ? row.candidateHandle : null,
             ...(outcomeUnresolved ? { status: 'outcome_unresolved' } : {}),
-            scoreRange: !outcomeUnresolved && row?.scoreRange && Number.isFinite(row.scoreRange.min)
-              && Number.isFinite(row.scoreRange.max)
-              ? Object.freeze({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
-            rankRange: !outcomeUnresolved && row?.rankRange && Number.isSafeInteger(row.rankRange.best)
-              && Number.isSafeInteger(row.rankRange.worst)
-              ? Object.freeze({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
+            scoreRange: !outcomeUnresolved && row?.scoreRange && hostNumberIsFinite(row.scoreRange.min)
+              && hostNumberIsFinite(row.scoreRange.max)
+              ? HOST_OBJECT_FREEZE({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
+            rankRange: !outcomeUnresolved && row?.rankRange && hostNumberIsSafeInteger(row.rankRange.best)
+              && hostNumberIsSafeInteger(row.rankRange.worst)
+              ? HOST_OBJECT_FREEZE({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
           });
         })),
-        assumptions: Object.freeze((Array.isArray(rawHypothesis.hypothesisSet?.assumptions)
-          ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => Object.freeze({
-          assumption: typeof row?.assumption === 'string' ? row.assumption.slice(0, 240) : 'unavailable',
+        assumptions: HOST_OBJECT_FREEZE((hostArrayIsArray(rawHypothesis.hypothesisSet?.assumptions)
+          ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => HOST_OBJECT_FREEZE({
+          assumption: typeof row?.assumption === 'string' ? hostApply(HOST_ARRAY_SLICE, row.assumption, [0, 240]) : 'unavailable',
           evidenceClass: safeDiagnosticCode(row?.evidenceClass, 'unavailable')
         })))
       })
-      : Object.freeze({
+      : HOST_OBJECT_FREEZE({
         status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
         diagnosticCode: hypothesisDiagnosticCode,
         scenarioScoreBasis: safeHypothesisScoreBasis(rawHypothesisStatus?.scenarioScoreBasis),
         worldCount: null,
         hypothesisSetComplete: false,
         probabilitiesAssigned: false,
-        recommendation: Object.freeze({ status: 'not_observed', candidateHandle: null, liveSubmissionAuthorized: false }),
-        rankedCandidates: Object.freeze([]),
-        assumptions: Object.freeze([])
+        recommendation: HOST_OBJECT_FREEZE({ status: 'not_observed', candidateHandle: null, liveSubmissionAuthorized: false }),
+        rankedCandidates: HOST_OBJECT_FREEZE([]),
+        assumptions: HOST_OBJECT_FREEZE([])
       });
     const chosenDecisionBasis = result?.decision?.chosenDecisionBasis;
     const isRecognizedHypothesisSelection = chosenDecisionBasis === 'live_hypothesis_robust_min_score'
@@ -1040,7 +1202,7 @@ export function createVeyraBrowserShadowHost({
     const recommendedCandidateHandle = rawHypothesis?.recommendation?.candidateHandle;
     const selectedCandidateHandle = chosenAction && isRecognizedHypothesisSelection
       && typeof recommendedCandidateHandle === 'string'
-      && /^candidate:(0|[1-9][0-9]*)$/.test(recommendedCandidateHandle)
+      && hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, recommendedCandidateHandle)
       ? recommendedCandidateHandle : null;
     // The maintained transport sets chosenDecisionBasis only after mapping
     // that exact candidate handle back into the verified legal-action array.
@@ -1050,22 +1212,22 @@ export function createVeyraBrowserShadowHost({
         : chosenDecisionBasis == null ? 'configured_policy' : 'not_observed';
     const unresolvedOutcomeAbstention = !chosenAction
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
-      && Array.isArray(result?.decision?.selectionBlockers)
+      && hostArrayIsArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
-    const reasons = Array.isArray(result?.reasons)
-      ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
-    const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
+    const reasons = hostArrayIsArray(result?.reasons)
+      ? [...new HOST_SET(result.reasons.filter(reason => hostSetHas(TURN_REASON_CODES, reason)))] : [];
+    const partyLeadershipStatus = hostSetHas(PARTY_LEADERSHIP_CODES, result?.partyLeadershipStatus)
       ? result.partyLeadershipStatus : 'not_observed';
-    return Object.freeze({
+    return HOST_OBJECT_FREEZE({
       status: safeDiagnosticCode(result?.status, 'unknown'),
       actorTurnStatus: result?.status === 'not_ready' ? 'not_eligible'
         : hasMappedActor ? 'current_viewer_actor_verified' : 'not_observed',
-      eligibilityReasons: Object.freeze(reasons),
+      eligibilityReasons: HOST_OBJECT_FREEZE(reasons),
       partyLeadershipStatus,
-      turnNo: Number.isSafeInteger(result?.turnNo) ? result.turnNo : null,
+      turnNo: hostNumberIsSafeInteger(result?.turnNo) ? result.turnNo : null,
       stateReadTurnNo: lastStateReadTurnNo,
-      ...(reasons.includes('match_ended') ? {
-        terminalOutcome: Object.freeze({
+      ...(hostApply(HOST_ARRAY_INCLUDES, reasons, ['match_ended']) ? {
+        terminalOutcome: HOST_OBJECT_FREEZE({
           status: 'ended_outcome_unmapped',
           outcomeKnown: false,
           winnerSide: null,
@@ -1079,7 +1241,7 @@ export function createVeyraBrowserShadowHost({
       candidateSetStatus: candidateSetCoverage?.status
         ?? (legalActionCount == null ? 'not_observed' : 'completeness_unverified'),
       candidateSetCoverage,
-      selectedAction: Object.freeze({
+      selectedAction: HOST_OBJECT_FREEZE({
         status: chosenAction ? 'selected'
           : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome' : 'not_selected',
         actionType: chosenAction
@@ -1088,12 +1250,12 @@ export function createVeyraBrowserShadowHost({
         selectionBasis,
         targetCount
       }),
-      requestOutcome: Object.freeze({
+      requestOutcome: HOST_OBJECT_FREEZE({
         status: safeDiagnosticCode(result?.submission?.status, 'not_attempted'),
         requestSent: result?.submission?.requestSent === true
       }),
       reconciliation: lastReconciliation
-        ? Object.freeze({ ...lastReconciliation }) : Object.freeze({ status: 'not_observed' }),
+        ? HOST_OBJECT_FREEZE({ ...lastReconciliation }) : HOST_OBJECT_FREEZE({ status: 'not_observed' }),
       hypothesisAnalysis,
       multiWorldAnalysis,
       turnCycleObservation: lastTurnCycleObservation,
@@ -1112,8 +1274,8 @@ export function createVeyraBrowserShadowHost({
   function reportError(error) {
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
-    if (BROWSER_RUN_STOPPED_ERRORS.has(error)) return;
-    const summary = Object.freeze({ code: safeRuntimeErrorCode(safeThrownErrorCode(error)) });
+    if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
+    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(safeThrownErrorCode(error)) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
@@ -1131,7 +1293,7 @@ export function createVeyraBrowserShadowHost({
       } catch {
         fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page is no longer the pinned battle page');
       }
-      const startPageMatchIds = startPageUrl.searchParams.getAll('match_id');
+      const startPageMatchIds = hostUrlParamValues(startPageUrl, URLCtor, 'match_id');
       const assertCurrentPageContext = () => {
         let currentPageUrl;
         try {
@@ -1139,12 +1301,12 @@ export function createVeyraBrowserShadowHost({
         } catch {
           fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page is no longer the pinned battle page');
         }
-        const currentMatchIds = currentPageUrl.searchParams.getAll('match_id');
-        if (currentPageUrl.origin !== startPageUrl.origin
-            || currentPageUrl.pathname !== startPageUrl.pathname
-            || currentPageUrl.username || currentPageUrl.password || currentPageUrl.hash
+        const currentMatchIds = hostUrlParamValues(currentPageUrl, URLCtor, 'match_id');
+        if (hostUrlField(currentPageUrl, 'origin', URLCtor) !== startPageUrl.origin
+            || hostUrlField(currentPageUrl, 'pathname', URLCtor) !== startPageUrl.pathname
+            || hostUrlField(currentPageUrl, 'username', URLCtor) || hostUrlField(currentPageUrl, 'password', URLCtor) || hostUrlField(currentPageUrl, 'hash', URLCtor)
             || currentMatchIds.length !== startPageMatchIds.length
-            || currentMatchIds.some((value, index) => value !== startPageMatchIds[index])
+            || !arraysEqual(currentMatchIds, startPageMatchIds)
             || (currentMatchIds.length === 1 && currentMatchIds[0] !== String(context.matchId))) {
           fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page no longer matches the explicitly started battle context');
         }
@@ -1215,7 +1377,7 @@ export function createVeyraBrowserShadowHost({
             // lifecycle cancellation, not a reconnect failure and must not
             // increment diagnostics or influence retry backoff.
             if (safeThrownErrorCode(error) === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') throw error;
-            stateReadReconnectAttempts = Math.min(stateReadReconnectAttempts + 1, Number.MAX_SAFE_INTEGER);
+            stateReadReconnectAttempts = hostMathMin(stateReadReconnectAttempts + 1, Number.MAX_SAFE_INTEGER);
             throw error;
           }
           // Discard responses fetched during SPA navigation before they can be
@@ -1226,7 +1388,7 @@ export function createVeyraBrowserShadowHost({
           stateReadReconnectAttempts = 0;
           stateReadNextRetryDelayMs = null;
           lastStateReadAtMs = localNow();
-          lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
+          lastStateReadTurnNo = hostNumberIsSafeInteger(payload?.match?.turn_no)
             ? payload.match.turn_no : null;
 
           // An explicit same-response terminal flag ends this observation
@@ -1252,7 +1414,7 @@ export function createVeyraBrowserShadowHost({
             lastReconciliation = summarizeReconciliation(value);
             return value;
           } catch (error) {
-            lastReconciliation = Object.freeze({ status: 'reconciliation_error' });
+            lastReconciliation = HOST_OBJECT_FREEZE({ status: 'reconciliation_error' });
             throw error;
           }
         },
@@ -1292,7 +1454,7 @@ export function createVeyraBrowserShadowHost({
           throw error;
         }
         if (provided && typeof provided.then === 'function') {
-          return Promise.resolve(provided).then(value => {
+          return hostApply(HOST_PROMISE_RESOLVE, Promise, [provided]).then(value => {
             enforceCurrentPageContext();
             return value;
           }, error => {
@@ -1304,10 +1466,10 @@ export function createVeyraBrowserShadowHost({
         return provided;
       };
       const schedulePoll = (callback, delayMs) => {
-        const baseDelayMs = Number.isSafeInteger(delayMs) && delayMs >= 0 ? delayMs : pollIntervalMs;
-        const retryExponent = Math.min(Math.max(0, stateReadReconnectAttempts - 1), 20);
+        const baseDelayMs = hostNumberIsSafeInteger(delayMs) && delayMs >= 0 ? delayMs : pollIntervalMs;
+        const retryExponent = hostMathMin(hostMathMax(0, stateReadReconnectAttempts - 1), 20);
         const scheduledDelayMs = stateReadReconnectAttempts > 0
-          ? Math.min(STATE_READ_RETRY_MAX_DELAY_MS, baseDelayMs * (2 ** retryExponent))
+          ? hostMathMin(STATE_READ_RETRY_MAX_DELAY_MS, baseDelayMs * (2 ** retryExponent))
           : baseDelayMs;
         stateReadNextRetryDelayMs = stateReadReconnectAttempts > 0
           ? scheduledDelayMs : null;
@@ -1361,7 +1523,7 @@ export function createVeyraBrowserShadowHost({
         clearTimeoutImpl,
         AbortControllerImpl
       });
-      pinned = Object.freeze({
+      pinned = HOST_OBJECT_FREEZE({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
         myBattleSide: context.myBattleSide
@@ -1438,7 +1600,7 @@ export function createVeyraBrowserShadowHost({
     return started;
   }
 
-  return Object.freeze({
+  return HOST_OBJECT_FREEZE({
     startShadow,
     startUnattendedMatchmaking,
     stopUnattendedMatchmaking,
@@ -1446,7 +1608,7 @@ export function createVeyraBrowserShadowHost({
     stop,
     tickNow,
     getStatus() {
-      return Object.freeze({
+      return HOST_OBJECT_FREEZE({
         status: running ? 'shadow_running' : lastError ? 'shadow_stopped_error' : 'shadow_stopped',
         mode: 'shadow_only',
         shadowAvailable: true,
