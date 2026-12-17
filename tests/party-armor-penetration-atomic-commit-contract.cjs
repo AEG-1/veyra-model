@@ -61,6 +61,7 @@ function applyPartyGrant(units, options = {}) {
   const beforeSecond = descriptors(secondRaw);
   const originalHas = Set.prototype.has;
   const originalAdd = Set.prototype.add;
+  const originalTrim = String.prototype.trim;
   let poisoned = false;
   let failure = null;
   const first = new Proxy(firstRaw, {
@@ -69,6 +70,9 @@ function applyPartyGrant(units, options = {}) {
         poisoned = true;
         Set.prototype.has = function () { return false; };
         Set.prototype.add = function () {};
+        String.prototype.trim = function () {
+          throw new Error('poisoned String.trim');
+        };
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
     }
@@ -81,6 +85,7 @@ function applyPartyGrant(units, options = {}) {
   } finally {
     Set.prototype.has = originalHas;
     Set.prototype.add = originalAdd;
+    String.prototype.trim = originalTrim;
   }
 
   assert.equal(poisoned, true,
