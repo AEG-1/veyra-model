@@ -554,9 +554,10 @@ function compose(enginePolicy, gameManagedPolicy) {
           id: ROOT_ID,
           side: 'ally',
           position: 1,
-          // Keep the first response cycle survivable, but let the slower
-          // all-game-managed control reach a known terminal result inside 32 plies.
-          hp: 600000,
+          // Both first-cycle responses are at most 42k base attack each.
+          // 200k preserves the complete first response cycle while allowing
+          // the slower all-game-managed control to terminalize inside 32 plies.
+          hp: 200000,
           attackCore: 12000,
           defenseCore: 1000
         }),
