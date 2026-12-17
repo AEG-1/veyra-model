@@ -201,6 +201,14 @@ function nativeSnapshotAppendArrayValue(array, value) {
   return array;
 }
 
+function nativeSnapshotCopyArrayValues(values) {
+  const copy = new NATIVE_SNAPSHOT_ARRAY(values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    nativeSnapshotWriteArrayIndex(copy, index, values[index]);
+  }
+  return copy;
+}
+
 function capturedHealResolver({ state, action, actor, target }) {
   if (!target) throw new TypeError('Heal requires targetId');
   const skill = getSkill('Heal');
@@ -2371,7 +2379,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
-    let uncertainty = mechanicStateUncertainty.slice();
+    let uncertainty = nativeSnapshotCopyArrayValues(mechanicStateUncertainty);
     let lifecycleUncertainty = [];
     if (action.skill.kind === 'atk') {
       const defender = byId(roster, action.targetId, 'target');
@@ -2626,7 +2634,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           `aegis_protector_revival_reactivation_unresolved:${protectorId}`);
       }
       result = { ...output, expiredSourceEffects,
-        uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
+        uncertainty: nativeSnapshotCopyArrayValues(uncertainty),
+        lifecycleUncertainty: nativeSnapshotCopyArrayValues(lifecycleUncertainty) };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
       return finish(output.afterState, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
