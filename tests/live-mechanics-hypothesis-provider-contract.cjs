@@ -1744,6 +1744,9 @@ assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
 
 // A fully classified Poison status on the same recipient is a separate Engine
 // ledger and must not suppress an independent final Judgment Seal sensitivity.
+const sameRecipientPoisonRoster = structuredClone(roster);
+sameRecipientPoisonRoster[1].poisoned = true;
+sameRecipientPoisonRoster[1].sourceFieldStates.poisoned = 'boolean_true';
 const judgmentSealSameRecipientPoisonEvidence = {
   ...judgmentSealCompetingStatusEvidence,
   effectObservations: [{
@@ -1754,19 +1757,24 @@ const judgmentSealSameRecipientPoisonEvidence = {
   }]
 };
 const sameRecipientPoisonKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
-  ...input, eventEvidence: judgmentSealSameRecipientPoisonEvidence
+  ...input,
+  currentRoster: sameRecipientPoisonRoster,
+  eventEvidence: judgmentSealSameRecipientPoisonEvidence
 });
-assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 2,
-  'a classified Poison event may retain its own group without suppressing a separate Seal sensitivity');
-assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 4,
-  'the independent Poison and Seal groups must be fully enumerated rather than suppressing either mechanic');
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
+  'known active Poison on the same recipient does not suppress the independent Seal group');
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
 assert.deepEqual(
   sameRecipientPoisonKeepsSealSensitivity.coverage.optionCoverageByGroup[
     'judgment-seal-recipient-warrior-2-44'
   ],
   ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock'],
-  'both Judgment Seal alternatives remain present alongside the distinct Poison alternatives'
+  'both Judgment Seal alternatives remain present alongside a known Poison state'
 );
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
+'known active Poison remains visible because its remaining clock is not established');
+
 assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
   row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
 'a known Poison observation remains visible as its own unmodeled mechanic');
@@ -2663,14 +2671,19 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       { ...judgmentSealAttackObservation, logId: 45 }
     ]
   };
+  const combinedRoster = structuredClone(input.currentRoster);
+  combinedRoster[1].poisoned = true;
+  combinedRoster[1].sourceFieldStates.poisoned = 'boolean_true';
   const combined = buildLiveMechanicsHypothesisSet({
     ...input,
+    currentRoster: combinedRoster,
     eventEvidence: combinedEvidence
   });
   assert.equal(combined.coverage.hypothesisGroupCount, 5,
-    'Aegis lifecycle/allocation plus Poison, Bleed and Burn remain independent source-linked groups');
+    'Aegis lifecycle/allocation, Bleed, Burn and Seal remain independent source-linked groups');
   assert.equal(combined.coverage.generatedScenarioCount, 240,
-    '3 Aegis lifecycle × 2 allocation × 2 Poison × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap');
+    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap; active Poison remains known and unweighted');
+
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   const combinedOptionCoverage = combined.coverage.optionCoverageByGroup;
@@ -2683,15 +2696,18 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(combined.coverage.probabilitiesAssigned, false,
     'the complete cross-product remains unweighted simulator assumptions');
   assert.equal(Object.keys(combinedOptionCoverage).length, 5);
-  const combinedPoisonGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
-    groupId.startsWith('poison-recipient-warrior-2-log-42'));
+  const combinedSealGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId === 'judgment-seal-recipient-warrior-2-45');
   const combinedBleedGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
     groupId.startsWith('bleed-recipient-warrior-2-log-43'));
-  assert.ok(combinedPoisonGroup, 'the combined response must retain the independent Poison alternatives');
-  assert.ok(combinedBleedGroup, 'the combined response must retain the independent Bleed alternatives');
-  assert.deepEqual(combinedPoisonGroup[1], [
-    'expired-before-decision-cursor', 'active-at-applied-duration'
+  assert.ok(!Object.keys(combinedOptionCoverage).some(groupId =>
+    groupId.startsWith('poison-recipient-warrior-2-log-42')),
+  'the known active Poison field remains in the baseline rather than creating speculative duration worlds');
+  assert.ok(combinedSealGroup, 'the final Seal attack retains its own independent sensitivity group');
+  assert.deepEqual(combinedSealGroup[1], [
+    'no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock'
   ]);
+  assert.ok(combinedBleedGroup, 'the combined response must retain the independent Bleed alternatives');
   assert.deepEqual(combinedBleedGroup[1], [
     'expired-before-decision-cursor',
     'active-1-stack-at-applied-duration',
