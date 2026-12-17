@@ -136,7 +136,7 @@ function projectedOpponent(input) {
     'an accessor cannot become an actor-private numeric decision feature');
 }
 
-// An enumerable own getter on any of the five Engine-sensitive status fields
+// An enumerable own getter on any of the six Engine-sensitive mechanic fields
 // must never be executed or appear as a known public observation.
 {
   const getterCalls = Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0]));
