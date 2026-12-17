@@ -74,6 +74,79 @@ function noMutationResolver({ state }) {
   assert.equal(result.events[0].tokensAfter, 9);
 }
 
+// The action snapshot must detach the entire nested caller-owned data
+// graph before structuredClone. Plain nested getters in skill, procConfig or
+// modifiers must fail before a resolver, token settlement or resource change.
+{
+  const cases = [
+    {
+      label: 'skill-name',
+      field: 'action.skill.name',
+      install(invalidAction, onGetter) {
+        const skill = { ...invalidAction.skill };
+        Object.defineProperty(skill, 'name', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 'Heal'; }
+        });
+        invalidAction.skill = skill;
+      }
+    },
+    {
+      label: 'proc-config-chance',
+      field: 'action.procConfig.0.chance',
+      install(invalidAction, onGetter) {
+        const proc = { id: 'nested-proc' };
+        Object.defineProperty(proc, 'chance', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 0.25; }
+        });
+        invalidAction.procConfig = [proc];
+      }
+    },
+    {
+      label: 'modifier-value',
+      field: 'action.modifiers.damage.value',
+      install(invalidAction, onGetter) {
+        const damage = {};
+        Object.defineProperty(damage, 'value', {
+          enumerable: true,
+          configurable: true,
+          get() { onGetter(); return 2; }
+        });
+        invalidAction.modifiers = { damage };
+      }
+    }
+  ];
+
+  for (const item of cases) {
+    let getterCalls = 0;
+    let resolverCalls = 0;
+    const roster = makeRoster();
+    const invalidAction = action();
+    item.install(invalidAction, () => { getterCalls += 1; });
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(750), eventKey: 'native-action-nested-own-data-' + item.label
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === item.field
+      && error.reason === 'accessor',
+    item.label + ': nested getters must be rejected during descriptor snapshotting');
+
+    assert.equal(getterCalls, 0, item.label + ': nested caller getter must never execute');
+    assert.equal(resolverCalls, 0, item.label + ': invalid nested data must not reach the resolver');
+    assert.equal(roster[0].tokens, 10, item.label + ': token balance remains unchanged');
+    assert.equal(roster[0].tokensMax, 40, item.label + ': token maximum remains unchanged');
+    assert.equal(roster[0].resource, 0, item.label + ': resource balance remains unchanged');
+    assert.equal(roster[1].hp, 1000, item.label + ': target state remains unchanged');
+  }
+}
+
 // A custom resolver may not replace the bridge-owned token balance with an
 // accessor which claims to be unchanged. The validator must reject by
 // descriptor before invoking either getter or setter.
