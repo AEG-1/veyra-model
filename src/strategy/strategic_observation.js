@@ -360,7 +360,11 @@ function snapshotActorObservablePublicRosterUnit(unit, index) {
     if (!entry) continue;
     Object.defineProperty(safeSource, key, entry.value);
   }
-  return snapshotActorObservableRosterUnit(safeSource, index);
+  const safeUnit = snapshotActorObservableRosterUnit(safeSource, index);
+  if (safeUnit.id == null || safeUnit.side == null) {
+    throw new TypeError('public-value roster row ' + index + ' requires own data id and side');
+  }
+  return safeUnit;
 }
 
 function snapshotActorObservablePublicRoster(roster) {
