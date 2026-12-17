@@ -513,4 +513,70 @@ function noMutationResolver({ state }) {
   }
 }
 
+// Nested resourceTransition operands must cross the same own-data
+// boundary as tokenTransition. structuredClone() reads nested properties and
+// would otherwise execute a caller getter before the resource reducer can
+// inspect its descriptor.
+{
+  for (const [label, transition, expectedField] of [
+    ['gain-accessor', Object.defineProperty({}, 'gain', {
+      enumerable: true,
+      configurable: true,
+      get() { throw new Error('resource gain getter must not execute'); }
+    }), 'gain'],
+    ['formula-accessor', {
+      formula: Object.defineProperty({}, 'before', {
+        enumerable: true,
+        configurable: true,
+        get() { throw new Error('resource formula getter must not execute'); }
+      })
+    }, 'formula.before']
+  ]) {
+    const roster = makeRoster();
+    let resolverCalls = 0;
+    const invalidAction = action();
+    invalidAction.resourceTransition = transition;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(748), eventKey: 'native-resource-own-data-' + label
+    }), error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+      && error.field === expectedField,
+    label + ': nested resource operands must be descriptor-validated before cloning');
+    assert.equal(resolverCalls, 0, label + ': invalid resource operands must not reach a resolver');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[0].tokensMax, 40);
+  }
+}
+
+// A valid Proxy-backed resourceTransition must be normalized from its own
+// descriptors. Its ordinary [[Get]] trap must never participate in cloning.
+{
+  const roster = makeRoster();
+  const raw = { gain: 3, max: 100, consumeAtMax: false, gainOnlyIfAlive: true };
+  let getCalls = 0;
+  const resourceTransition = new Proxy(raw, {
+    get(target, key, receiver) {
+      if (['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'].includes(key)) {
+        getCalls += 1;
+        throw new Error('resourceTransition [[Get]] must not execute: ' + String(key));
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const supplied = action();
+  supplied.resourceTransition = resourceTransition;
+  const resolver = ({ state }) => ({
+    afterState: state.slice(), mutations: [], uncertainty: []
+  });
+  const result = transitionWith(resolver)(roster, supplied, {
+    rng: new RandomStream(749), eventKey: 'native-resource-descriptor-proxy'
+  });
+  assert.equal(getCalls, 0,
+    'Native action snapshotting must not invoke nested resourceTransition [[Get]] traps');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');

@@ -8,8 +8,9 @@
 const { resolveAttack, collectProcResolutionUncertainty, snapshotRiderOutcomes } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
-const { readAdvancedResource } = __require("src/core/advanced_resource.js");
-const { applyResourceTransition } = __require("src/core/advanced_resource.js");
+const {
+  readAdvancedResource, applyResourceTransition, snapshotResourceTransition
+} = __require("src/core/advanced_resource.js");
 const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLayerState,
   validateManaShieldLayerState, validateDivineBarrierLayerState, validateRunicMomentumLayerState,
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
@@ -1315,6 +1316,18 @@ function snapshotNativeActionData(action) {
     tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value);
   }
 
+  // resourceTransition is another nested caller-owned record. Capture only
+  // the operands consumed by the canonical Engine reducer before
+  // structuredClone(), which would otherwise invoke nested getters.
+  const resourceDescriptor = descriptors.get('resourceTransition');
+  let resourceTransition = undefined;
+  if (resourceDescriptor?.enumerable) {
+    if (!Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')) {
+      nativeActionInputFailure('resourceTransition', 'accessor');
+    }
+    resourceTransition = snapshotResourceTransition(resourceDescriptor.value);
+  }
+
   // Match object-spread's enumerable-field semantics without invoking the
   // caller's [[Get]] trap. The validated action becomes a private ordinary
   // record before structuredClone and resolver execution.
@@ -1326,7 +1339,7 @@ function snapshotNativeActionData(action) {
       nativeActionInputFailure('action.' + key, 'accessor');
     }
     Object.defineProperty(snapshot, key, {
-      value: descriptor.value,
+      value: key === 'resourceTransition' ? resourceTransition : descriptor.value,
       writable: true,
       enumerable: true,
       configurable: true
