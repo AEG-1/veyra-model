@@ -295,8 +295,8 @@ assert.throws(() => Runner.validateCalibrationSeedInventory(calibrationInventory
   { modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
   error => error.code === 'R495_V4_SELECTION_SEED_MISMATCH');
 assert.equal(generationCalls, 0);
-assert.throws(() => Runner.makeCalibrationRootBundle([], [], training, selectionReceipt, guardedStack),
-  error => error.code === 'R495_V4_CALIBRATION_PARTITION_INVALID');
+assert.equal(typeof Runner.makeCalibrationRootBundle, 'undefined',
+  'calibration root-bundle construction is internal to the validated one-shot execution path');
 assert.equal(generationCalls, 0, 'invalid calibration partition must fail before any root generation');
 
 function deterministicAssignments(clusters) {
