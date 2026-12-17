@@ -2018,7 +2018,10 @@ function applySkillHeal(target, options = undefined) {
   } catch (error) {
     const mapped = new Error('Skill Heal requires valid recipient Poison state');
     mapped.code = error?.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
-      ? 'STRATEGY_HEAL_STATUS_STATE_CONFLICT' : 'STRATEGY_HEAL_STATUS_STATE_INVALID';
+      ? 'STRATEGY_HEAL_STATUS_STATE_CONFLICT'
+      : error?.reason === 'untrusted_missing_own_data'
+        ? 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE'
+        : 'STRATEGY_HEAL_STATUS_STATE_INVALID';
     mapped.field = 'poisonTurns|poisoned';
     throw mapped;
   }
