@@ -496,6 +496,121 @@ function mechanicsWorldSemanticFingerprint(worlds) {
   }));
 }
 
+// Caller-owned Proxy reflection traps can mutate same-realm collection
+// intrinsics before the mechanics consumer enters its Engine/Ensemble path.
+// The consumer must quarantine those mutations for the full synchronous call,
+// preserve the exact caller-visible descriptors afterward, and produce the
+// same candidate availability, rankings and simulator-issued receipts.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalReflectApply = Reflect.apply;
+  const guardedSlots = [
+    [Reflect, 'ownKeys'],
+    [Reflect, 'apply'],
+    [Object, 'create'],
+    [Object, 'defineProperty'],
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'getOwnPropertyDescriptors'],
+    [Object, 'hasOwn'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Array.prototype, Symbol.iterator],
+    [Array.prototype, 'push'],
+    [Array.prototype, 'includes'],
+    [Array.prototype, 'some'],
+    [Array.prototype, 'every'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'map'],
+    [Array.prototype, 'entries'],
+    [Array.prototype, 'slice'],
+    [Set.prototype, 'add'],
+    [Set.prototype, 'has'],
+    [Set.prototype, Symbol.iterator],
+    [Map.prototype, 'get'],
+    [Map.prototype, 'has'],
+    [Map.prototype, 'set'],
+    [Map.prototype, Symbol.iterator],
+    [Number, 'isSafeInteger'],
+    [Number, 'isFinite'],
+    [Function.prototype, 'call']
+  ];
+  const originalDescriptors = [];
+  for (let index = 0; index < guardedSlots.length; index += 1) {
+    originalDescriptors[index] = originalGetOwnPropertyDescriptor(
+      guardedSlots[index][0], guardedSlots[index][1]
+    );
+  }
+  let poisonedCalls = 0;
+  let poisonTrapCalls = 0;
+
+  function poisonIntrinsics() {
+    poisonTrapCalls += 1;
+    for (let index = 0; index < guardedSlots.length; index += 1) {
+      const slot = guardedSlots[index];
+      const descriptor = originalDescriptors[index];
+      if (!descriptor || typeof descriptor.value !== 'function') continue;
+      originalDefineProperty(slot[0], slot[1], {
+        ...descriptor,
+        value: function(...args) {
+          poisonedCalls += 1;
+          return originalReflectApply(descriptor.value, this, args);
+        }
+      });
+    }
+  }
+
+  function restoreIntrinsics() {
+    for (let index = 0; index < guardedSlots.length; index += 1) {
+      originalDefineProperty(guardedSlots[index][0], guardedSlots[index][1],
+        originalDescriptors[index]);
+    }
+  }
+
+  let poisonedResult = null;
+  try {
+    poisonedResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider(args) {
+        const context = rolloutContextProvider(args);
+        return new Proxy(context, {
+          ownKeys(target) {
+            const keys = originalReflectOwnKeys(target);
+            poisonIntrinsics();
+            return keys;
+          }
+        });
+      }
+    });
+  } finally {
+    restoreIntrinsics();
+  }
+
+  assert.ok(poisonTrapCalls > 0,
+    'the caller-owned context Proxy must exercise the poisoned ownKeys boundary');
+  assert.equal(poisonedCalls, 0,
+    'the public R824 consumer and its downstream Engine path must not call poisoned intrinsics');
+  for (let index = 0; index < guardedSlots.length; index += 1) {
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(guardedSlots[index][0], guardedSlots[index][1]),
+      originalDescriptors[index],
+      'the exact original intrinsic descriptor must be restored: ' + String(guardedSlots[index][1])
+    );
+  }
+  assert.deepEqual(
+    mechanicsWorldSemanticFingerprint(poisonedResult.worldPolicyEvaluations),
+    mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+    'poisoned-context snapshots must preserve candidate identities, availability, cell outcomes and continuation receipts'
+  );
+  assert.deepEqual(
+    poisonedResult.ranking,
+    result.ranking,
+    'poisoned-context snapshots must preserve the complete conditional candidate ranking'
+  );
+}
+
 assert.ok(result.worldPolicyEvaluations.every(world =>
   world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
 'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
