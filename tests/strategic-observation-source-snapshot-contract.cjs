@@ -116,6 +116,63 @@ function projectedOpponent(input) {
     'a fully source-observed Party AP tuple must preserve its runtime aggregate');
 }
 
+// A hostile roster descriptor trap must not be able to replace the Party AP
+// source-marker allowlist with a permissive Array.prototype.includes. The
+// marker set is intentionally incomplete/mismatched, so armorPenBuff must
+// remain unknown even when the page method is poisoned to always return true.
+{
+  const roster = makeRoster();
+  const actor = roster[0];
+  actor.armorPenBuff = 0.13;
+  actor.sourceFieldStates = {
+    partyArmorPenTurns: 'number_positive',
+    partyArmorPenBuff: 'malformed_marker',
+    partyArmorPenApplierId: 'nonempty_string',
+    partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+  };
+
+  const originalIncludesDescriptor =
+    Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  let descriptorTrapCalls = 0;
+  let poisonedIncludesCalls = 0;
+  let input = null;
+  try {
+    const hostileActor = new Proxy(actor, {
+      getOwnPropertyDescriptor(target, key) {
+        descriptorTrapCalls += 1;
+        if (descriptorTrapCalls === 1) {
+          Object.defineProperty(Array.prototype, 'includes', {
+            configurable: true,
+            enumerable: originalIncludesDescriptor.enumerable,
+            writable: true,
+            value() {
+              poisonedIncludesCalls += 1;
+              return true;
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    input = build([hostileActor, roster[1]]);
+  } finally {
+    Object.defineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+  }
+
+  assert.ok(descriptorTrapCalls > 0,
+    'the hostile actor descriptor trap must execute before Party AP marker validation');
+  assert.equal(poisonedIncludesCalls, 0,
+    'Party AP marker validation must not call the page-poisoned includes method');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludesDescriptor,
+    'the exact original Array.prototype.includes descriptor must be restored'
+  );
+  const projectedActor = input.observation.units.find(unit => unit.side === 'self');
+  assert.equal(Object.hasOwn(projectedActor.actorPrivate, 'armorPenBuff'), false,
+    'a poisoned permissive marker predicate must not promote malformed Party AP source state');
+}
+
 // Accessor-backed Party AP runtime state remains unknown and must not execute.
 {
   const roster = makeRoster();
