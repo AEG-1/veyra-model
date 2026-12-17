@@ -8,9 +8,12 @@ const {
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
 
-const MECHANIC_FIELDS = [
+const OBSERVED_STATE_FIELDS = [
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns',
-  'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining'
+  'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining',
+  'tauntSkipNextOwnerEnd', 'tauntSource'
 ];
 
 function makeUnit(id, side, extras = {}) {
@@ -136,31 +139,33 @@ function projectedOpponent(input) {
     'an accessor cannot become an actor-private numeric decision feature');
 }
 
-// An enumerable own getter on any of the five Engine-sensitive status fields
+// An enumerable own getter on any R244/R246 status or mechanic field
 // must never be executed or appear as a known public observation.
 {
-  const getterCalls = Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0]));
+  const getterCalls = Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 0]));
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
-    sourceFieldStates: Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 'accessor']))
+    sourceFieldStates: Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 'accessor']))
   });
-  for (const field of MECHANIC_FIELDS) {
+  for (const field of OBSERVED_STATE_FIELDS) {
     Object.defineProperty(target, field, {
       configurable: true,
       enumerable: true,
       get() {
         getterCalls[field] += 1;
+        if (field === 'tauntSource') return 'Taunt';
         return field === 'burnDamagePenaltyActive' || field === 'burnActionPending'
-          ? true : 7;
+          || field === 'tauntSkipNextOwnerEnd' ? true : 7;
       }
     });
   }
   const input = build([makeRoster()[0], target]);
-  assert.deepEqual(getterCalls, Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0])));
+  assert.deepEqual(getterCalls, Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 0])));
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false);
+  for (const field of OBSERVED_STATE_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'an accessor-backed mechanic field must not become a public observation: ' + field);
+  }
 }
 
 // Inherited accessors and inherited data values remain unknown. The prototype
@@ -169,29 +174,63 @@ function projectedOpponent(input) {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
     sourceFieldStates: {
-      stunTurns: 'inherited', burnTurns: 'inherited', tauntTurnsRemaining: 'inherited'
+      poisonTurns: 'inherited',
+      poisoned: 'inherited',
+      bleedStacks: 'inherited',
+      bleedTurns: 'inherited',
+      reviveShieldAmount: 'inherited',
+      reviveShieldTurns: 'inherited',
+      chaosMarks: 'inherited',
+      stunTurns: 'inherited',
+      burnTurns: 'inherited',
+      burnDamagePenaltyActive: 'inherited',
+      burnActionPending: 'inherited',
+      tauntTurnsRemaining: 'inherited',
+      tauntSkipNextOwnerEnd: 'inherited',
+      tauntSource: 'inherited'
     }
   });
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperties(prototype, {
+    poisonTurns: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 2; }
+    },
+    poisoned: { configurable: true, enumerable: true, value: true },
+    bleedStacks: { configurable: true, enumerable: true, value: 2 },
+    bleedTurns: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 3; }
+    },
+    reviveShieldAmount: { configurable: true, enumerable: true, value: 2.5 },
+    reviveShieldTurns: { configurable: true, enumerable: true, value: 2 },
+    chaosMarks: { configurable: true, enumerable: true, value: 4 },
     stunTurns: {
       configurable: true, enumerable: true,
       get() { getterCalls += 1; return 3; }
     },
     burnTurns: { configurable: true, enumerable: true, value: 2 },
+    burnDamagePenaltyActive: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return true; }
+    },
+    burnActionPending: { configurable: true, enumerable: true, value: true },
     tauntTurnsRemaining: {
       configurable: true, enumerable: true,
       get() { getterCalls += 1; return 1; }
-    }
+    },
+    tauntSkipNextOwnerEnd: { configurable: true, enumerable: true, value: true },
+    tauntSource: { configurable: true, enumerable: true, value: 'Rampage Howl' }
   });
   Object.setPrototypeOf(target, prototype);
   const input = build([makeRoster()[0], target]);
   assert.equal(getterCalls, 0);
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false);
+  for (const field of OBSERVED_STATE_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'an inherited runtime-state field must not become a public observation: ' + field);
+  }
 }
 
 // Exact own-data zero/false and the valid Burn final-action latch survive.
@@ -199,49 +238,143 @@ function projectedOpponent(input) {
 {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 3,
+    reviveShieldAmount: 2.5,
+    reviveShieldTurns: 2,
     chaosMarks: 0,
     stunTurns: 0,
     burnTurns: 0,
     burnDamagePenaltyActive: false,
     burnActionPending: true,
     tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Rampage Howl',
     sourceFieldStates: {
+      poisonTurns: 'number_positive',
+      poisoned: 'boolean_true',
+      bleedStacks: 'number_positive',
+      bleedTurns: 'number_positive',
+      reviveShieldAmount: 'number_positive',
+      reviveShieldTurns: 'number_positive',
       chaosMarks: 'number_zero',
       stunTurns: 'number_zero',
       burnTurns: 'number_zero',
       burnDamagePenaltyActive: 'boolean_false',
       burnActionPending: 'boolean_true',
-      tauntTurnsRemaining: 'number_positive'
+      tauntTurnsRemaining: 'number_positive',
+      tauntSkipNextOwnerEnd: 'boolean_true',
+      tauntSource: 'nonempty_string'
     }
   });
   const input = build([makeRoster()[0], target]);
   const opponent = projectedOpponent(input);
+  assert.equal(opponent.public.poisonTurns, 2);
+  assert.equal(opponent.public.poisoned, true);
+  assert.equal(opponent.public.bleedStacks, 2);
+  assert.equal(opponent.public.bleedTurns, 3);
+  assert.equal(opponent.public.reviveShieldAmount, 2.5,
+    'the observed fractional Revive shield amount must reach the actor-observable selector');
+  assert.equal(opponent.public.reviveShieldTurns, 2,
+    'the observed Revive shield clock must reach the actor-observable selector');
+  assert.equal(opponent.public.chaosMarks, 0,
+    'observed zero Chaos Marks must reach the actor-observable selector');
   assert.equal(opponent.public.stunTurns, 0);
   assert.equal(opponent.public.burnTurns, 0);
+  assert.equal(opponent.public.burnDamagePenaltyActive, false,
+    'observed false Burn penalty must remain distinct from unavailable state');
+  assert.equal(opponent.public.burnActionPending, true,
+    'the observed final-action Burn latch must reach the actor-observable selector');
   assert.equal(opponent.public.tauntTurnsRemaining, 1,
     'the valid observed Taunt clock must reach the actor-observable selector');
+  assert.equal(opponent.public.tauntSkipNextOwnerEnd, true,
+    'the observed Taunt owner-end skip latch must reach the actor-observable selector');
+  assert.equal(opponent.public.tauntSource, 'Rampage Howl',
+    'the observed Taunt source must reach the actor-observable selector');
+}
+
+// An expired Taunt is distinct from an unavailable Taunt tuple. Its exact
+// zero/false/null state is retained rather than inferred from omitted fields.
+{
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    poisonTurns: 0,
+    poisoned: false,
+    bleedStacks: 0,
+    bleedTurns: 0,
+    reviveShieldAmount: 0,
+    reviveShieldTurns: 0,
+    tauntTurnsRemaining: 0,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: null,
+    sourceFieldStates: {
+      poisonTurns: 'number_zero',
+      poisoned: 'boolean_false',
+      bleedStacks: 'number_zero',
+      bleedTurns: 'number_zero',
+      reviveShieldAmount: 'number_zero',
+      reviveShieldTurns: 'number_zero',
+      tauntTurnsRemaining: 'number_zero',
+      tauntSkipNextOwnerEnd: 'boolean_false',
+      tauntSource: 'null'
+    }
+  });
+  const opponent = projectedOpponent(build([makeRoster()[0], target]));
+  assert.equal(opponent.public.poisonTurns, 0);
+  assert.equal(opponent.public.poisoned, false);
+  assert.equal(opponent.public.bleedStacks, 0);
+  assert.equal(opponent.public.bleedTurns, 0);
+  assert.equal(opponent.public.reviveShieldAmount, 0);
+  assert.equal(opponent.public.reviveShieldTurns, 0);
+  assert.equal(opponent.public.tauntTurnsRemaining, 0);
+  assert.equal(opponent.public.tauntSkipNextOwnerEnd, false);
+  assert.equal(Object.hasOwn(opponent.public, 'tauntSource'), true);
+  assert.equal(opponent.public.tauntSource, null);
 }
 
 // Malformed values and source-tag mismatches are omitted rather than coerced.
 {
   const malformed = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    poisonTurns: '2',
+    poisoned: 'true',
+    bleedStacks: -1,
+    bleedTurns: 1.5,
+    reviveShieldAmount: '2.5',
+    reviveShieldTurns: 1.5,
+    chaosMarks: '0',
     stunTurns: '3',
     burnTurns: 1,
+    burnDamagePenaltyActive: 0,
+    burnActionPending: 'pending',
     tauntTurnsRemaining: 3,
+    tauntSkipNextOwnerEnd: 1,
+    tauntSource: 'Untrusted Source',
     sourceFieldStates: {
+      poisonTurns: 'nonempty_string',
+      poisoned: 'nonempty_string',
+      bleedStacks: 'number_negative',
+      bleedTurns: 'number_positive',
+      reviveShieldAmount: 'nonempty_string',
+      reviveShieldTurns: 'number_positive',
+      chaosMarks: 'nonempty_string',
       stunTurns: 'nonempty_string',
-      burnTurns: 'number_zero'
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'malformed_type',
+      burnActionPending: 'nonempty_string',
+      tauntTurnsRemaining: 'number_out_of_range',
+      tauntSkipNextOwnerEnd: 'malformed_type',
+      tauntSource: 'nonempty_string'
     }
   });
   const input = build([makeRoster()[0], malformed]);
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false,
-    'a string clock cannot become a numeric status feature');
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false,
-    'a mismatched source-state tag cannot authorize the copied value');
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false,
-    'an out-of-range Taunt clock cannot become an actor-observable target preference');
+  for (const field of OBSERVED_STATE_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'malformed or mismatched runtime state must remain unknown: ' + field);
+  }
 }
 
 // A getter inside the own-data sourceFieldStates map is untrusted too.
@@ -249,6 +382,54 @@ function projectedOpponent(input) {
 {
   let stateGetterCalls = 0;
   const sourceFieldStates = {};
+  Object.defineProperty(sourceFieldStates, 'poisonTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'poisoned', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'boolean_true';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'bleedStacks', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'bleedTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'reviveShieldAmount', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'reviveShieldTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
   Object.defineProperty(sourceFieldStates, 'stunTurns', {
     configurable: true,
     enumerable: true,
@@ -265,15 +446,58 @@ function projectedOpponent(input) {
       return 'number_positive';
     }
   });
+  Object.defineProperty(sourceFieldStates, 'tauntSkipNextOwnerEnd', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'boolean_true';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'tauntSource', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'nonempty_string';
+    }
+  });
   const target = makeUnit('enemy-1', 'enemy', {
-    position: 1, stunTurns: 0, tauntTurnsRemaining: 1, sourceFieldStates
+    position: 1,
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 3,
+    reviveShieldAmount: 2.5,
+    reviveShieldTurns: 2,
+    stunTurns: 0,
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Taunt',
+    sourceFieldStates
   });
   const input = build([makeRoster()[0], target]);
   assert.equal(stateGetterCalls, 0);
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'poisonTurns'), false,
+    'an accessor-backed Poison clock tag cannot authorize the raw clock');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'poisoned'), false,
+    'an accessor-backed Poison flag tag cannot authorize the raw flag');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'bleedStacks'), false,
+    'an accessor-backed Bleed stack tag cannot authorize the raw stacks');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'bleedTurns'), false,
+    'an accessor-backed Bleed clock tag cannot authorize the raw clock');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldAmount'), false,
+    'an accessor-backed Revive amount tag cannot authorize the raw amount');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldTurns'), false,
+    'an accessor-backed Revive clock tag cannot authorize the raw clock');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'stunTurns'), false,
     'an accessor-backed sidecar tag cannot authorize the raw status value');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntTurnsRemaining'), false,
     'an accessor-backed Taunt sidecar tag cannot authorize the raw clock');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntSkipNextOwnerEnd'), false,
+    'an accessor-backed Taunt sidecar tag cannot authorize the raw latch');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntSource'), false,
+    'an accessor-backed Taunt sidecar tag cannot authorize the raw source');
 }
 
 // A nested display effect accessor is omitted from the safe snapshot too;
