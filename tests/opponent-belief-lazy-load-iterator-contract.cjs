@@ -152,6 +152,24 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
               }
             });
           }
+          sourceDescriptorTrapControl.originalArrayZeroDescriptor =
+            Object.getOwnPropertyDescriptor(Array.prototype, '0');
+          Object.defineProperty(Array.prototype, '0', {
+            configurable: true,
+            enumerable: false,
+            set(value) {
+              if (sourceDescriptorTrapControl.phase === 'r246') {
+                sourceDescriptorTrapControl.r246NumericSetterCalls += 1;
+                // Preserve R246's pre-boundary behavior while the adversarial
+                // property is installed by creating the receiver's own slot.
+                Object.defineProperty(this, '0', {
+                  value, enumerable: true, writable: true, configurable: true
+                });
+              } else {
+                sourceDescriptorTrapControl.providerNumericSetterCalls += 1;
+              }
+            }
+          });
         }
         return Reflect.getOwnPropertyDescriptor(target, property);
       }
@@ -311,7 +329,10 @@ const sourceDescriptorTrapControl = {
   phase: 'r246',
   installed: false,
   r246MethodCalls: 0,
-  providerMethodCalls: 0
+  providerMethodCalls: 0,
+  originalArrayZeroDescriptor: null,
+  r246NumericSetterCalls: 0,
+  providerNumericSetterCalls: 0
 };
 let methodPoisonFailure = null;
 let methodPoisonedBelief = null;
@@ -331,6 +352,9 @@ try {
       if (descriptor) Object.defineProperty(Array.prototype, method, descriptor);
       else delete Array.prototype[method];
     }
+    const numericDescriptor = sourceDescriptorTrapControl.originalArrayZeroDescriptor;
+    if (numericDescriptor) Object.defineProperty(Array.prototype, '0', numericDescriptor);
+    else delete Array.prototype[0];
   }
 }
 assert.equal(sourceDescriptorTrapControl.installed, true,
@@ -339,6 +363,8 @@ assert.equal(methodPoisonFailure, null,
   'the real belief build and feature projection must tolerate page-poisoned Array methods');
 assert.equal(sourceDescriptorTrapControl.providerMethodCalls, 0,
   'the R246-to-R173-to-feature path must not invoke page-owned Array methods after the snapshot boundary');
+assert.equal(sourceDescriptorTrapControl.providerNumericSetterCalls, 0,
+  'the R246-to-R173-to-feature path must not invoke inherited numeric setters while building result arrays');
 const methodPoisonedEnemy = methodPoisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.ok(methodPoisonedEnemy);
 assert.deepEqual(methodPoisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
