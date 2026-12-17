@@ -1217,12 +1217,18 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     hypothesisEvidenceClasses,
     ...(trace.length > 0 ? { hypothesisAssumptions } : {})
   };
-  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
+  // R824 keeps the issuer's Native disposition report intact for
+  // explicit-empty proof validation and carries its richer, consumer-derived
+  // target partition separately. Prefer that report for candidate diagnostics
+  // without substituting it into the proof-bearing Native metadata.
+  const dispositionReport = Array.isArray(metadata?.candidateDispositionReport)
+    ? metadata.candidateDispositionReport : metadata?.skillDispositionReport;
+  if (!Array.isArray(dispositionReport)) {
     return { status: 'unresolved_provider_disposition', ...provenance };
   }
   const skillName = typeof action?.skill === 'string'
     ? action.skill : action?.skill?.name;
-  const rows = metadata.skillDispositionReport.filter(row =>
+  const rows = dispositionReport.filter(row =>
     String(row?.skillName ?? '') === String(skillName ?? ''));
   if (rows.length !== 1) {
     return { status: 'unresolved_provider_disposition', ...provenance };
