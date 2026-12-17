@@ -632,18 +632,23 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
     };
     const value = components.hp + components.shield + components.alive + components.resource - components.statusPenalty;
     const sign = String(snapshot.side) === String(perspectiveSide) ? 1 : -1;
-    rows[index] = {
-      id: snapshot.id,
-      side: snapshot.side,
-      class: snapshot.className,
-      alive: snapshot.alive,
-      hpFraction: snapshot.hp / snapshot.maxHP,
-      shieldFraction,
-      resourceFraction,
-      status,
-      components,
-      signedValue: sign * value
-    };
+    MATERIAL_STATE_INTRINSICS.defineProperty(rows, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        id: snapshot.id,
+        side: snapshot.side,
+        class: snapshot.className,
+        alive: snapshot.alive,
+        hpFraction: snapshot.hp / snapshot.maxHP,
+        shieldFraction,
+        resourceFraction,
+        status,
+        components,
+        signedValue: sign * value
+      }
+    });
   }
 
   // Preserve Set's string-identity de-duplication without consulting the
@@ -660,7 +665,14 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
         break;
       }
     }
-    if (!alreadyPresent) livingSides[livingSides.length] = side;
+    if (!alreadyPresent) {
+      MATERIAL_STATE_INTRINSICS.defineProperty(livingSides, String(livingSides.length), {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: side
+      });
+    }
   }
 
   let terminal = null;

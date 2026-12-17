@@ -1178,15 +1178,17 @@ assert.equal(accessorCalled, false);
   assert.equal(expected.terminal?.status, 'side_eliminated');
   assert.equal(expected.terminal?.winningSide, 'ally');
 
-  const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce'];
+  const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce', '0', '1'];
   const originalDescriptors = [];
   for (let index = 0; index < poisonedKeys.length; index += 1) {
     originalDescriptors[index] = {
       key: poisonedKeys[index],
       descriptor: Object.getOwnPropertyDescriptor(Array.prototype, poisonedKeys[index])
     };
-    assert.ok(originalDescriptors[index].descriptor,
-      'the exact Array intrinsic descriptor must exist before poisoning');
+    if (poisonedKeys[index] !== '0' && poisonedKeys[index] !== '1') {
+      assert.ok(originalDescriptors[index].descriptor,
+        'the exact Array intrinsic descriptor must exist before poisoning');
+    }
   }
 
   let poisonInstalled = false;
@@ -1197,14 +1199,26 @@ assert.equal(accessorCalled, false);
         poisonInstalled = true;
         for (let index = 0; index < originalDescriptors.length; index += 1) {
           const original = originalDescriptors[index];
-          Object.defineProperty(Array.prototype, original.key, {
-            value() {
-              throw new Error('material scoring must not use a caller-poisoned Array intrinsic');
-            },
-            writable: original.descriptor.writable,
-            enumerable: original.descriptor.enumerable,
-            configurable: original.descriptor.configurable
-          });
+          Object.defineProperty(Array.prototype, original.key,
+            original.key === '0' || original.key === '1'
+              ? {
+                get() {
+                  throw new Error('material scoring must not invoke an inherited numeric getter');
+                },
+                set() {
+                  throw new Error('material scoring must not invoke an inherited numeric setter');
+                },
+                enumerable: original.descriptor?.enumerable ?? false,
+                configurable: true
+              }
+              : {
+                value() {
+                  throw new Error('material scoring must not use a caller-poisoned Array intrinsic');
+                },
+                writable: original.descriptor.writable,
+                enumerable: original.descriptor.enumerable,
+                configurable: original.descriptor.configurable
+              });
         }
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
@@ -1220,7 +1234,11 @@ assert.equal(accessorCalled, false);
   } finally {
     for (let index = 0; index < originalDescriptors.length; index += 1) {
       const original = originalDescriptors[index];
-      Object.defineProperty(Array.prototype, original.key, original.descriptor);
+      if (original.descriptor) {
+        Object.defineProperty(Array.prototype, original.key, original.descriptor);
+      } else {
+        delete Array.prototype[original.key];
+      }
     }
   }
 
