@@ -34,10 +34,26 @@ const PUBLIC_EVENT_FIELDS = Object.freeze([
   'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
 ]);
 
-const FORBIDDEN_FIELD_TOKENS = new Set([
+function createIndexedSet(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    result.add(values[index]);
+  }
+  return result;
+}
+
+const FORBIDDEN_FIELD_TOKENS = createIndexedSet([
   'id', 'playerid', 'userid', 'username', 'displayname', 'name', 'level', 'rank',
   'profile', 'elo', 'rating', 'skillinventory', 'skills', 'loadout', 'build',
   'equipment', 'gear', 'pet', 'pets', 'inventory', 'signature', 'history'
+]);
+
+const ALLOWED_FIELD_TOKENS = createIndexedSet([
+  'actorknownskills', 'skillname', 'skill', 'attackcore', 'attackequipment',
+  'petattackcontribution', 'petattackraw', 'defensecore', 'defenseequipment',
+  'petdefensecontribution', 'petdefenseraw', 'critchance', 'critmultiplier',
+  'retaliationcritchance', 'retaliationcritmultiplier', 'evadechance',
+  'backstabpenetration', 'outgoingmultiplier', 'damagetakenmultiplier'
 ]);
 
 function fieldTokens(field) {
@@ -52,13 +68,7 @@ function isForbiddenField(field) {
   const compact = String(field).replace(/[^a-z0-9]/gi, '').toLowerCase();
   // These are explicit current-match stat channels or deliberately visible skill
   // labels; they are not static equipment/pet inventories or a player feature.
-  const allowed = new Set([
-    'actorknownskills', 'skillname', 'skill', 'attackcore', 'attackequipment',
-    'petattackcontribution', 'petattackraw', 'defensecore', 'defenseequipment',
-    'petdefensecontribution', 'petdefenseraw', 'critchance', 'critmultiplier',
-    'retaliationcritchance', 'retaliationcritmultiplier', 'evadechance',
-    'backstabpenetration', 'outgoingmultiplier', 'damagetakenmultiplier'
-  ]);
+  const allowed = ALLOWED_FIELD_TOKENS;
   if (allowed.has(compact)) return false;
   return fieldTokens(field).some(token => FORBIDDEN_FIELD_TOKENS.has(token))
     || ['playerid', 'actorid', 'targetid', 'userid'].includes(compact);
@@ -73,7 +83,14 @@ function assertAllowedFieldList(fields, defaults, label) {
   if (!Array.isArray(fields) || fields.some(field => typeof field !== 'string' || !field.trim())) {
     throw new TypeError(`${label} must be an array of nonempty field names`);
   }
-  const normalized = [...new Set(fields)];
+  const normalized = [];
+  const seenFields = new Set();
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (seenFields.has(field)) continue;
+    seenFields.add(field);
+    normalized.push(field);
+  }
   const forbidden = normalized.filter(isForbiddenField);
   if (forbidden.length) {
     const error = new TypeError(`${label} contains forbidden identity/profile/build fields: ${forbidden.join(', ')}`);
@@ -141,7 +158,9 @@ function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
   }
   seen.set(value, output);
 
-  for (const key of Object.keys(descriptors)) {
+  const descriptorKeys = Object.keys(descriptors);
+  for (let keyIndex = 0; keyIndex < descriptorKeys.length; keyIndex += 1) {
+    const key = descriptorKeys[keyIndex];
     if (array && key === 'length') continue;
     const descriptor = descriptors[key];
     if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -169,7 +188,7 @@ function actorObservableInheritedFieldState(unit, field) {
   } catch (_reflectionError) {
     return 'reflection_error';
   }
-  const seen = new Set([unit]);
+  const seen = createIndexedSet([unit]);
   for (let depth = 0; prototype !== null; depth += 1) {
     if (depth >= 64 || seen.has(prototype)) return 'reflection_error';
     seen.add(prototype);
@@ -232,7 +251,9 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     return { status: 'malformed', fields: Object.create(null) };
   }
   const fields = Object.create(null);
-  for (const field of Object.keys(descriptors)) {
+  const descriptorFields = Object.keys(descriptors);
+  for (let fieldIndex = 0; fieldIndex < descriptorFields.length; fieldIndex += 1) {
+    const field = descriptorFields[fieldIndex];
     const fieldDescriptor = descriptors[field];
     if (!Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) {
       fields[field] = 'source_state_accessor';
@@ -262,10 +283,12 @@ function snapshotActorObservableRosterUnit(unit, index) {
   }
 
   const safeUnit = {};
-  const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
+  const mechanicFields = createIndexedSet(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
   ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
-  for (const field of Object.keys(descriptors)) {
+  const descriptorFields = Object.keys(descriptors);
+  for (let fieldIndex = 0; fieldIndex < descriptorFields.length; fieldIndex += 1) {
+    const field = descriptorFields[fieldIndex];
     if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
     const descriptor = descriptors[field];
     if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
@@ -277,12 +300,17 @@ function snapshotActorObservableRosterUnit(unit, index) {
   }
 
   const safeSourceFieldStates = {};
-  for (const [field, state] of Object.entries(sourceStates.fields)) {
+  const sourceStateEntries = Object.entries(sourceStates.fields);
+  for (let entryIndex = 0; entryIndex < sourceStateEntries.length; entryIndex += 1) {
+    const field = sourceStateEntries[entryIndex][0];
+    const state = sourceStateEntries[entryIndex][1];
     Object.defineProperty(safeSourceFieldStates, field, {
       configurable: true, enumerable: true, writable: true, value: state
     });
   }
-  for (const field of Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES)) {
+  const mechanicFieldNames = Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES);
+  for (let mechanicIndex = 0; mechanicIndex < mechanicFieldNames.length; mechanicIndex += 1) {
+    const field = mechanicFieldNames[mechanicIndex];
     const descriptor = descriptors[field];
     let observedState;
     let value;
@@ -396,7 +424,9 @@ function hasCompletePartyArmorPenSourceState(unit) {
       || !isRecord(sourceDescriptor.value)) return false;
 
   const sourceStates = sourceDescriptor.value;
-  for (const field of Object.keys(PARTY_ARMOR_PEN_SOURCE_MARKERS)) {
+  const markerFields = Object.keys(PARTY_ARMOR_PEN_SOURCE_MARKERS);
+  for (let markerIndex = 0; markerIndex < markerFields.length; markerIndex += 1) {
+    const field = markerFields[markerIndex];
     let fieldDescriptor;
     try {
       fieldDescriptor = Object.getOwnPropertyDescriptor(sourceStates, field);
@@ -418,7 +448,8 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     side: String(unit.side),
     public: {}
   };
-  for (const field of publicFields) {
+  for (let publicIndex = 0; publicIndex < publicFields.length; publicIndex += 1) {
+    const field = publicFields[publicIndex];
     if (!Object.hasOwn(unit, field)) continue;
     if (field === 'effects') {
       output.public.effects = projectEffects(unit.effects);
@@ -435,11 +466,13 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
   }
   if (String(unit.id) === String(actorId)) {
     output.actorPrivate = {};
-    for (const field of actorPrivateFields) {
+    for (let privateIndex = 0; privateIndex < actorPrivateFields.length; privateIndex += 1) {
+      const field = actorPrivateFields[privateIndex];
       const value = safeScalar(unit[field]);
       if (value !== undefined) output.actorPrivate[field] = value;
     }
-    for (const field of ACTOR_PRIVATE_RUNTIME_FIELDS) {
+    for (let runtimeIndex = 0; runtimeIndex < ACTOR_PRIVATE_RUNTIME_FIELDS.length; runtimeIndex += 1) {
+      const field = ACTOR_PRIVATE_RUNTIME_FIELDS[runtimeIndex];
       if (field === 'armorPenBuff' && !hasCompletePartyArmorPenSourceState(unit)) continue;
       let descriptor;
       try {
@@ -523,7 +556,9 @@ function projectActorKnownSkills(skills) {
     }
 
     const projected = { index, skillName: name };
-    for (const field of ['available', 'cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost', 'mode']) {
+    const skillFieldNames = ['available', 'cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost', 'mode'];
+    for (let skillFieldIndex = 0; skillFieldIndex < skillFieldNames.length; skillFieldIndex += 1) {
+      const field = skillFieldNames[skillFieldIndex];
       const value = safeScalar(ownDataValue(skill, field, label));
       if (value !== undefined) projected[field] = value;
     }
@@ -553,7 +588,9 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
           ? action.outcomeUnresolvedInputs.filter(value => typeof value === 'string').slice() : []
       } : {})
     };
-    for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
+    const actionFieldNames = ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost'];
+    for (let actionFieldIndex = 0; actionFieldIndex < actionFieldNames.length; actionFieldIndex += 1) {
+      const field = actionFieldNames[actionFieldIndex];
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
     }
@@ -568,7 +605,7 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const recipientIds = action.riderOutcomes?.aegisProtection?.recipientIds;
       if (!Array.isArray(recipientIds) || recipientIds.length < 1 || recipientIds.length > 2
           || recipientIds.some(id => id == null || !String(id).trim())
-          || new Set(recipientIds.map(String)).size !== recipientIds.length) {
+          || createIndexedSet(recipientIds.map(String)).size !== recipientIds.length) {
         const error = new TypeError('Aegis Intervention actor-observable candidate requires one or two unique explicit recipient IDs');
         error.code = 'STRATEGIC_OBSERVATION_AEGIS_RECIPIENTS_INVALID';
         throw error;
@@ -593,7 +630,8 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
 function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
-  for (const field of PUBLIC_EVENT_FIELDS) {
+  for (let eventFieldIndex = 0; eventFieldIndex < PUBLIC_EVENT_FIELDS.length; eventFieldIndex += 1) {
+    const field = PUBLIC_EVENT_FIELDS[eventFieldIndex];
     if (!Object.hasOwn(event, field)) continue;
     const value = safeScalar(event[field]);
     if (value !== undefined) projected[field] = value;
@@ -622,12 +660,12 @@ function projectSchedulerState(schedulerState, refs) {
     throw new TypeError('schedulerState has an incomplete cycle order, cursor, eligibility set, or cycle number');
   }
   const order = schedulerState.order.map(id => targetRef(id, refs));
-  if (order.some(ref => !ref) || new Set(order).size !== order.length || order.length !== refs.size
+  if (order.some(ref => !ref) || createIndexedSet(order).size !== order.length || order.length !== refs.size
       || [...refs.values()].some(ref => !order.includes(ref))) {
     throw new RangeError('schedulerState order must cover every structural combatant exactly once');
   }
   const eligibleIds = schedulerState.eligibleActorIds.map(String);
-  if (new Set(eligibleIds).size !== eligibleIds.length
+  if (createIndexedSet(eligibleIds).size !== eligibleIds.length
       || eligibleIds.some(id => !schedulerState.order.some(orderId => String(orderId) === id))) {
     throw new RangeError('schedulerState eligibleActorIds must be a unique subset of its exact initiative order');
   }
@@ -731,7 +769,10 @@ function projectVeyraDecisionObservation({
 function deepFreezeSelectorInput(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
-    for (const child of Object.values(value)) deepFreezeSelectorInput(child);
+    const children = Object.values(value);
+    for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
+      deepFreezeSelectorInput(children[childIndex]);
+    }
   }
   return value;
 }
@@ -924,7 +965,8 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
   }
   const ids = new Set();
   const sideCounts = { ally: 0, enemy: 0 };
-  for (const [index, unit] of roster.entries()) {
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null || !['ally', 'enemy'].includes(String(unit.side))) {
       throw new TypeError(`roster[${index}] requires a unique id and ally/enemy side`);
     }
@@ -944,10 +986,11 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
     throw new Error('R368 could not obtain the engine observation field contract');
   }
   const requiredPaths = opponentUnits.flatMap(unit => actorPrivateFields.map(field => `${String(unit.id)}.${field}`));
-  const requiredSet = new Set(requiredPaths);
+  const requiredSet = createIndexedSet(requiredPaths);
   const seen = new Map();
   const invalidDimensions = [];
-  for (const [index, dimension] of domainManifest.dimensions.entries()) {
+  for (let index = 0; index < domainManifest.dimensions.length; index += 1) {
+    const dimension = domainManifest.dimensions[index];
     if (!dimension || typeof dimension !== 'object' || typeof dimension.unitId !== 'string'
         || typeof dimension.field !== 'string') {
       invalidDimensions.push({ index, reason: 'dimension_requires_unitId_and_field' });
@@ -967,7 +1010,7 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
     .map(([path, count]) => ({ path, count })).sort((a, b) => a.path.localeCompare(b.path));
   const unexpectedPaths = declaredPaths.filter(path => !requiredSet.has(path)).sort();
   const actorUnitIds = roster.filter(unit => String(unit.side) === perspectiveSide).map(unit => String(unit.id));
-  const publicFieldNames = new Set(publicFields);
+  const publicFieldNames = createIndexedSet(publicFields);
   const declaredPublicOrActorPaths = unexpectedPaths.filter(path => {
     const dot = path.indexOf('.');
     const unitId = path.slice(0, dot);

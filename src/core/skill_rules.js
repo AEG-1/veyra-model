@@ -49,9 +49,14 @@ function getSkill(name, overrides = {}) {
   };
 }
 function classesForSkill(name) {
-  return Object.entries(skillBook().kits || {})
-    .filter(([, skills]) => Array.isArray(skills) && skills.includes(name))
-    .map(([className]) => className);
+  const entries = Object.entries(skillBook().kits || {});
+  const classes = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const skills = entry[1];
+    if (Array.isArray(skills) && skills.includes(name)) classes.push(entry[0]);
+  }
+  return classes;
 }
 function barRules() { const b = skillBook(); return { barBonus: b.barBonus || {}, barBonusDef: b.barBonusDef || {} }; }
 module.exports = { skillBook, riderBook, skillCostEvidence, getSkill, classesForSkill, barRules };
