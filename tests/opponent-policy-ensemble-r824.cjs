@@ -2444,6 +2444,9 @@ try {
   const result = bindingEnvelope.output;
   assert.equal(bindingEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
+  assert.equal(bindingEnvelope.receipt.worldInventorySha256,
+    runner.hashJson(result.evaluation.worldInventory),
+    'the candidate-binding receipt must commit the producer world-inventory completeness envelope');
   assert.equal(invocation,
   4);
   assert.equal(policyFactoryCalls,
@@ -2647,6 +2650,28 @@ try {
     }),
     error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
     'the opt-in receipt validator must reject a substituted original verified action even if execution identity is unchanged'
+  );
+
+  const changedWorldInventoryEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        worldInventory: {
+          complete: true,
+          completenessEvidenceRef: 'fixture://r824/forged-complete-world-inventory',
+          completenessEvidenceSha256: DIGEST('f')
+        }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedWorldInventoryEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the opt-in receipt validator must reject a changed world-inventory completeness claim even when every world-policy cell is unchanged'
   );
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
     row.terminalOutcome
