@@ -823,7 +823,10 @@ async function main() {
           if (nextTimer) {
             nextTimer.fired = true;
             nextTimer.callback();
-            for (let index = 0; index < 256 && reconcileCalls === 0; index += 1) await nativePromiseResolveSafe();
+            for (let index = 0; index < 256
+                && controller.getStatus().status === 'reconciling'; index += 1) {
+              await nativePromiseResolveSafe();
+            }
             afterReconcile = controller.getStatus();
           }
         }
