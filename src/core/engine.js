@@ -12,7 +12,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   applyTaunt,
-  cleanseBurnDamagePenalty, mirrorAegisCounter, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
+  cleanseBurnDamagePenalty, mirrorAegisCounter, clericPassive, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
@@ -2136,12 +2136,42 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
       : cloneCombatantSnapshot(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
+  let previewTargetEvent = null;
   if (!incomingAegisPreviewTarget) {
-    applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
+    previewTargetEvent = applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
       ignoreShield: !!sk.pierce,
       source: attackerRead.id || 'attacker',
       tag: sk.name || 'attack_preflight'
     });
+  }
+  // Cleric Passive is a deterministic recipient-side effect of a positive,
+  // non-Mirror primary attack. Preflight the real helper on the same damaged
+  // recipient clones so Poison/Miracle Thread validation cannot fail after
+  // the live exchange has already mutated HP.
+  const applyClericPassive = (recipient, incomingDamage) => {
+    const applied = clericPassive(recipient, attackerRead, {
+      mirror: false,
+      incomingDamage
+    });
+    if (!applied) return null;
+    const poisonedBeforeHeal = isPoisonActive(recipient);
+    return {
+      effect: 'cleric_passive_heal',
+      ownerId: String(recipient.id),
+      recipientId: String(recipient.id),
+      sourceActorId: String(attackerRead.id),
+      phase: 'after_primary_hit',
+      trigger: { event: 'primary_attack', mirror: false, incomingDamage },
+      poisonedBeforeHeal,
+      poisonHealingMultiplier: poisonedBeforeHeal ? 0.5 : 1,
+      ...applied
+    };
+  };
+  if (incomingAegis && !evaded && targetCritDamage > 0 && incomingAegisPreview) {
+    applyClericPassive(previewDefender, incomingAegisPreview.recipientResult.input);
+    applyClericPassive(previewProtector, incomingAegisPreview.protectorResult.input);
+  } else {
+    applyClericPassive(previewDefender, previewTargetEvent?.input ?? 0);
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
@@ -2606,6 +2636,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     targetEvent = applyDamage(defender, evaded ? 0 : targetCritDamage, {
       ignoreShield: !!sk.pierce, source: attacker.id || 'attacker', tag: sk.name || 'attack'
     });
+  }
+  // Apply the passive separately to every participant who actually received
+  // a primary-hit share. Aegis aggregates its display event, but each recipient
+  // owns its own class, Poison, and healing state.
+  if (aegisRedirect && incomingAegis) {
+    const recipientPassive = applyClericPassive(defender, aegisRedirect.recipientResult.input);
+    const protectorPassive = applyClericPassive(incomingAegis.protector, aegisRedirect.protectorResult.input);
+    if (recipientPassive) riderEvents.push(recipientPassive);
+    if (protectorPassive) riderEvents.push(protectorPassive);
+  } else {
+    const recipientPassive = applyClericPassive(defender, targetEvent.input);
+    if (recipientPassive) riderEvents.push(recipientPassive);
   }
   // Captured rule: an evade cancels the hit but not the exchange retaliation.
   const appendMirrorAegisCounterHypothesis = phase => {
