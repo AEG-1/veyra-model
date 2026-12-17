@@ -710,7 +710,8 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     });
     if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
   }
-  // R384 is a simulator-only preference derived from canonical skill riders.
+  // R384 is a simulator-only preference derived from canonical skill riders
+  // and explicitly named Engine target-value special cases.
   // It is applied only when every current legal target has a consistent,
   // observable Poison state and at least one target is poisoned. Any unknown,
   // malformed or contradictory target state leaves the existing policy pool
