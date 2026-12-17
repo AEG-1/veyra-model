@@ -354,7 +354,7 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     const className = kitNames[kitIndex];
     const skills = kits[className];
     if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills) && skills.includes('Sanctified Breach')) {
-      allowedClasses[allowedClasses.length] = className;
+      nativeSnapshotAppendArrayValue(allowedClasses, className);
     }
   }
   if (!allowedClasses.includes(actor.class)) {
@@ -418,7 +418,13 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
       skill: 'Sanctified Breach',
       buffRate: 0.10,
       durationFullTurns: 1,
-      recipientIds: applied.targets.map(String),
+      recipientIds: (() => {
+      const recipientIds = [];
+      for (let index = 0; index < applied.targets.length; index += 1) {
+        nativeSnapshotAppendArrayValue(recipientIds, String(applied.targets[index]));
+      }
+      return recipientIds;
+    })(),
       appliedById: String(actor.id),
       expiryClock: applied.expiryClock
     }
@@ -507,7 +513,7 @@ function mergeUniqueArrayValues(first, second) {
       for (let existingIndex = 0; existingIndex < unique.length; existingIndex += 1) {
         if (unique[existingIndex] === value) { found = true; break; }
       }
-      if (!found) unique[unique.length] = value;
+      if (!found) nativeSnapshotAppendArrayValue(unique, value);
     }
   }
   return unique;
@@ -542,7 +548,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     const key = String(unit.id);
     if (beforeById.has(key)) throw new TypeError(`duplicate pre-resolver combatant id ${key}`);
     beforeById.set(key, unit);
-    beforeIds[beforeIds.length] = key;
+    nativeSnapshotAppendArrayValue(beforeIds, key);
   }
   for (let index = 0; index < afterRoster.length; index += 1) {
     const unit = afterRoster[index];
@@ -666,7 +672,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     const afterKeys = Object.keys(after);
     const fields = [];
     for (let keyIndex = 0; keyIndex < beforeKeys.length; keyIndex += 1) {
-      fields[fields.length] = beforeKeys[keyIndex];
+      nativeSnapshotAppendArrayValue(fields, beforeKeys[keyIndex]);
     }
     for (let keyIndex = 0; keyIndex < afterKeys.length; keyIndex += 1) {
       const candidate = afterKeys[keyIndex];
@@ -674,7 +680,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       for (let existingIndex = 0; existingIndex < fields.length; existingIndex += 1) {
         if (fields[existingIndex] === candidate) { present = true; break; }
       }
-      if (!present) fields[fields.length] = candidate;
+      if (!present) nativeSnapshotAppendArrayValue(fields, candidate);
     }
     const declared = allowed.get(id) || new Set();
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
@@ -833,7 +839,7 @@ function validateTokenTransition(actor, transition, skillName) {
   const missing = [];
   for (let fieldIndex = 0; fieldIndex < required.length; fieldIndex += 1) {
     const key = required[fieldIndex];
-    if (!nativeSnapshotHasOwn(transition, key)) missing[missing.length] = key;
+    if (!nativeSnapshotHasOwn(transition, key)) nativeSnapshotAppendArrayValue(missing, key);
   }
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
   const numericFields = ['cost', 'gain', 'max'];
@@ -933,7 +939,7 @@ function applyTokenGain(actor, token) {
   const attempted = [];
   let writeFailure = null;
   const performWrite = (field, operation) => {
-    attempted.push(field);
+    nativeSnapshotAppendArrayValue(attempted, field);
     let accepted;
     try {
       accepted = operation();
@@ -1309,7 +1315,7 @@ function validateNativeMechanicState(roster) {
     const validateMechanicField = (field, valueType, descriptor) => {
       if (!descriptor) {
         if (hasInheritedField(field)) nativeMechanicStateFailure(field, 'inherited');
-        missing[missing.length] = field;
+        nativeSnapshotAppendArrayValue(missing, field);
         return;
       }
       if (!descriptor.enumerable
@@ -1410,13 +1416,13 @@ function validateNativeMechanicState(roster) {
           if (['number_zero', 'number_positive', 'boolean_true', 'boolean_false'].includes(stateDescriptor.value)) {
             nativeMechanicStateFailure(field, 'source_state_mismatch');
           }
-          uncertainty.push('native_mechanic_state_unknown:' + field);
+          nativeSnapshotAppendArrayValue(uncertainty, 'native_mechanic_state_unknown:' + field);
         }
       }
     }
 
     for (let missingIndex = 0; missingIndex < missing.length; missingIndex += 1) {
-      uncertainty.push('native_mechanic_state_unknown:' + missing[missingIndex]);
+      nativeSnapshotAppendArrayValue(uncertainty, 'native_mechanic_state_unknown:' + missing[missingIndex]);
     }
 
     const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
@@ -1453,7 +1459,7 @@ function validateNativeMechanicState(roster) {
         break;
       }
     }
-    if (!duplicate) uniqueUncertainty[uniqueUncertainty.length] = value;
+    if (!duplicate) nativeSnapshotAppendArrayValue(uniqueUncertainty, value);
   }
   return uniqueUncertainty;
 }
@@ -1818,7 +1824,7 @@ function snapshotNativeActionData(action) {
       nativeActionInputFailure('action', 'descriptor_reflection_failed', error);
     }
     if (!descriptor) nativeActionInputFailure('action', 'descriptor_missing');
-    descriptorRecords[keyIndex] = { key, descriptor };
+    nativeSnapshotWriteArrayIndex(descriptorRecords, keyIndex, { key, descriptor });
     if (key === 'tokenTransition') tokenDescriptor = descriptor;
     if (key === 'resourceTransition') resourceDescriptor = descriptor;
   }
@@ -2186,7 +2192,7 @@ function snapshotNativeCombatantRoster(roster) {
     if (info.unsupportedPrototype) {
       nativeActionInputFailure('roster[' + unitIndex + ']', 'unsupported_record_type');
     }
-    sourceRows[unitIndex] = sourceRow;
+    nativeSnapshotWriteArrayIndex(sourceRows, unitIndex, sourceRow);
   }
 
   const snapshotState = {
@@ -2202,10 +2208,10 @@ function snapshotNativeCombatantRoster(roster) {
   }
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     if (!sourceRows[unitIndex]) continue;
-    detachedRoster[unitIndex] = snapshotNativeActionValue(
+    nativeSnapshotWriteArrayIndex(detachedRoster, unitIndex, snapshotNativeActionValue(
       sourceRows[unitIndex], 'roster[' + unitIndex + ']', snapshotState, 1,
       NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
-    );
+    ));
   }
 
   const mechanicStateUncertainty = validateNativeMechanicState(detachedRoster);
@@ -2377,12 +2383,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) {
         lifecycleUncertainty = mergeUniqueArrayValues(lifecycleUncertainty, result.lifecycleUncertainty);
       }
-      if (action.procCatalogComplete !== true) uncertainty.push('complete eligible-proc inventory/probabilities not declared');
+      if (action.procCatalogComplete !== true) nativeSnapshotAppendArrayValue(uncertainty, 'complete eligible-proc inventory/probabilities not declared');
       const procRows = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.procConfig) ? action.procConfig : [];
       for (let procIndex = 0; procIndex < procRows.length; procIndex += 1) {
         const proc = procRows[procIndex];
         if (!proc || typeof proc !== 'object' || proc.chance == null || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(proc.chance))) {
-          uncertainty[uncertainty.length] = `proc probability missing:${proc?.name || 'unnamed'}`;
+          nativeSnapshotAppendArrayValue(uncertainty, `proc probability missing:${proc?.name || 'unnamed'}`);
         }
       }
       // The same Engine-owned contract is used by direct deterministic policy
@@ -2432,13 +2438,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           const applierField = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot.value, 'applierId');
           if (!applierField || !nativeSnapshotHasOwn(applierField, 'value')
               || applierField.value == null || String(applierField.value) !== String(actor.id)) continue;
-          snapshots.push(snapshotNativeActionValue(
+          nativeSnapshotAppendArrayValue(snapshots, snapshotNativeActionValue(
             slot.value, 'timedEffectSnapshot', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
           ));
         }
         if (snapshots.length) {
-          preActionTimedEffectUnitIds[preActionTimedEffectUnitIds.length] = String(idField.value);
-          preActionTimedEffectSnapshots[preActionTimedEffectSnapshots.length] = snapshots;
+          nativeSnapshotAppendArrayValue(preActionTimedEffectUnitIds, String(idField.value));
+          nativeSnapshotAppendArrayValue(preActionTimedEffectSnapshots, snapshots);
         }
       }
       const output = resolver({
@@ -2446,7 +2452,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         action: snapshotNativeActionValue(action, 'resolverAction'),
         actor,
         target: action.targetId == null ? null : byId(roster, action.targetId, 'target'),
-        targetIds: (action.targetIds || []).map(String),
+        targetIds: (() => {
+          const sourceIds = action.targetIds || [];
+          const targetIds = [];
+          for (let index = 0; index < sourceIds.length; index += 1) {
+            nativeSnapshotAppendArrayValue(targetIds, String(sourceIds[index]));
+          }
+          return targetIds;
+        })(),
         rng: context.rng,
         eventKey: context.eventKey || action.eventKey,
         scenarioIndex: context.scenarioIndex,
@@ -2486,12 +2499,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           const slot = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectsField.value, String(index));
           if (slot && nativeSnapshotHasOwn(slot, 'value')
               && slot.value && typeof slot.value === 'object' && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(slot.value)) {
-            outputRows.push(slot.value);
+            nativeSnapshotAppendArrayValue(outputRows, slot.value);
             // Resolver outputs may preserve detached null-prototype records or
             // return a structured clone with ordinary prototypes. Normalize
             // only the comparison copy; retain original row identity for the
             // eligible-effect WeakSet below.
-            outputRowSnapshots.push(snapshotNativeActionValue(
+            nativeSnapshotAppendArrayValue(outputRowSnapshots, snapshotNativeActionValue(
               slot.value, 'timedEffectOutput', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
             ));
           }
@@ -2504,14 +2517,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             if (isDeepStrictEqual(groups[groupIndex].snapshot, snapshot)) { group = groups[groupIndex]; break; }
           }
           if (group) group.count += 1;
-          else groups[groups.length] = { snapshot, count: 1 };
+          else nativeSnapshotAppendArrayValue(groups, { snapshot, count: 1 });
         }
         for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
           const group = groups[groupIndex];
           const matches = [];
           for (let outputIndex = 0; outputIndex < outputRows.length; outputIndex += 1) {
             if (isDeepStrictEqual(outputRowSnapshots[outputIndex], group.snapshot)) {
-              matches[matches.length] = outputRows[outputIndex];
+              nativeSnapshotAppendArrayValue(matches, outputRows[outputIndex]);
             }
           }
           if (matches.length !== 0 && matches.length !== group.count) {
@@ -2554,7 +2567,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         if (aegisExpired.length) output.aegisExpired = aegisExpired;
       }
       if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.uncertainty)) {
-        uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
+        nativeSnapshotAppendArrayValue(uncertainty, `resolver uncertainty ledger missing:${action.skill.name}`);
       } else uncertainty = mergeUniqueArrayValues(mechanicStateUncertainty, output.uncertainty);
       // A dead Aegis protector can be revived while its source-action clock is
       // still pending. Captures establish the dead-protector no-redirect case,
@@ -2572,7 +2585,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         }
         if (beforeUnit.alive === false && Number(beforeUnit.hp) === 0
             && afterUnit?.alive === true && Number(afterUnit.hp) > 0) {
-          revivedIds[revivedIds.length] = String(beforeUnit.id);
+          nativeSnapshotAppendArrayValue(revivedIds, String(beforeUnit.id));
         }
       }
       for (let revivedIndex = 0; revivedIndex < revivedIds.length; revivedIndex += 1) {
@@ -2591,8 +2604,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             }
           }
         }
-        if (hasPendingAegis) lifecycleUncertainty[lifecycleUncertainty.length] =
-          `aegis_protector_revival_reactivation_unresolved:${protectorId}`;
+        if (hasPendingAegis) nativeSnapshotAppendArrayValue(lifecycleUncertainty,
+          `aegis_protector_revival_reactivation_unresolved:${protectorId}`);
       }
       result = { ...output, expiredSourceEffects,
         uncertainty: uncertainty.slice(), lifecycleUncertainty: lifecycleUncertainty.slice() };
@@ -2619,11 +2632,16 @@ function finish(afterState, action, result, token, uncertainty, beforeState, pub
     ply: context.ply
   });
   if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(events)) throw new TypeError('publicEventProjector must return an array');
-  const projectedEvents = lifecycleUncertainty.length
-    ? events.map(event => event && typeof event === 'object'
-      ? { ...event, lifecycleUncertainty: mergeUniqueArrayValues(event.lifecycleUncertainty || [], lifecycleUncertainty) }
-      : event)
-    : events;
+  let projectedEvents = events;
+  if (lifecycleUncertainty.length) {
+    projectedEvents = [];
+    for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
+      const event = events[eventIndex];
+      nativeSnapshotAppendArrayValue(projectedEvents, event && typeof event === 'object'
+        ? { ...event, lifecycleUncertainty: mergeUniqueArrayValues(event.lifecycleUncertainty || [], lifecycleUncertainty) }
+        : event);
+    }
+  }
   return { afterState, events: projectedEvents, uncertainty };
 }
 
