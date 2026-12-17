@@ -1188,15 +1188,6 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(fairFirstWorldFailureCount, 2,
     'both policy cells in the failing world receive one attempt before their recovery');
 
-  const fairCells = [
-    ...secondPage.evaluation.worldCells,
-    ...thirdPage.diagnostics.cells.filter(row => row.status === 'complete').map(row => row.cell),
-    ...fourthPage.evaluation.worldCells,
-    ...fifthPage.evaluation.worldCells,
-    ...recoveredPage.evaluation.worldCells
-  ];
-  // The two fresh cells on page three are completed or deferred independently;
-  // gather the complete cell results from the scheduler's returned coverage.
   const completedFairCells = [
     ...secondPage.evaluation.worldCells,
     ...fourthPage.evaluation.worldCells,
