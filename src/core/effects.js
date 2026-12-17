@@ -5663,7 +5663,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   // ordinary property access would execute a caller-owned getter / Proxy trap
   // before the recipient batch has even been snapshotted.
   const appliedByIdSnapshot = readPartyArmorPenOwnerTurnField(
-    options, 'options', 'appliedById', null, descriptorOps
+    options, 'options', 'appliedById', null
   );
   const appliedById = appliedByIdSnapshot.value;
   if (typeof buffRate !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(buffRate) || buffRate < 0) {
@@ -5976,7 +5976,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   return { targets: targetIds, buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
-function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback, descriptorOps = null) {
+function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
   let descriptor;
   try {
     descriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
