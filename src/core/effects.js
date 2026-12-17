@@ -5666,15 +5666,15 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     options, 'options', 'appliedById', null
   );
   const appliedById = appliedByIdSnapshot.value;
-  if (typeof buffRate !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(buffRate) || buffRate < 0) {
+  if (typeof buffRate !== 'number' || !descriptorOps.numberIsFinite(buffRate) || buffRate < 0) {
     throw new TypeError('Party armor penetration buffRate must be a primitive finite non-negative number');
   }
-  if (!PARTY_AP_NUMBER_IS_SAFE_INTEGER(duration) || duration < 1) {
+  if (!descriptorOps.numberIsSafeInteger(duration) || duration < 1) {
     throw new TypeError('Party armor penetration duration must be a positive safe integer');
   }
   const isValidPartyArmorPenId = value =>
     partyApIsNonBlankString(value)
-    || (typeof value === 'number' && PARTY_AP_NUMBER_IS_FINITE(value))
+    || (typeof value === 'number' && descriptorOps.numberIsFinite(value))
     || typeof value === 'bigint';
   if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
     throw new TypeError('Party armor penetration applier id must be a primitive recipient id');
@@ -5743,15 +5743,15 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // Validate the captured own-data values before arithmetic. Do not coerce
     // malformed client state or invoke valueOf/Symbol.toPrimitive hooks.
     const currentTurns = prepared.partyArmorPenTurns.value;
-    if (typeof currentTurns !== 'number' || !PARTY_AP_NUMBER_IS_SAFE_INTEGER(currentTurns) || currentTurns < 0) {
+    if (typeof currentTurns !== 'number' || !descriptorOps.numberIsSafeInteger(currentTurns) || currentTurns < 0) {
       throw partyArmorPenStateError(id, 'partyArmorPenTurns', 'invalid_value');
     }
     const currentPartyBuff = prepared.partyArmorPenBuff.value;
-    if (typeof currentPartyBuff !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(currentPartyBuff) || currentPartyBuff < 0) {
+    if (typeof currentPartyBuff !== 'number' || !descriptorOps.numberIsFinite(currentPartyBuff) || currentPartyBuff < 0) {
       throw partyArmorPenStateError(id, 'partyArmorPenBuff', 'invalid_value');
     }
     const currentArmorBuff = prepared.armorPenBuff.value;
-    if (typeof currentArmorBuff !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(currentArmorBuff)) {
+    if (typeof currentArmorBuff !== 'number' || !descriptorOps.numberIsFinite(currentArmorBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'invalid_value');
     }
     const currentApplierId = prepared.partyArmorPenApplierId.value;
@@ -5771,7 +5771,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       throw error;
     }
     const nextArmorPenBuff = currentArmorBuff + buffRate;
-    if (!PARTY_AP_NUMBER_IS_FINITE(nextArmorPenBuff)) {
+    if (!descriptorOps.numberIsFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
     staged[stagedCount] = {
