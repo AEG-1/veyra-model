@@ -330,7 +330,11 @@ function cloneAegisEngineOwnedCombatants(value) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
   for (let index = 0; index < participants.length; index += 1) {
-    const participant = participants[index];
+    const participantSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participants, String(index));
+    if (!participantSlot || !aegisEngineSnapshotHasOwn(participantSlot, 'value')) {
+      aegisEngineSnapshotFailure('aegisEngineSnapshot[' + String(index) + ']', 'participant_slot_invalid');
+    }
+    const participant = participantSlot.value;
     if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
       throw new TypeError('Aegis Engine snapshot must contain combatant records');
     }
