@@ -1220,7 +1220,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const allCombatants = [];
   const appendUniqueCombatant = unit => {
     for (let index = 0; index < allCombatants.length; index += 1) {
-      if (allCombatants[index] === unit) return;
+      const prior = allCombatants[index];
+      if (prior === unit || (prior !== prior && unit !== unit)) return;
     }
     allCombatants[allCombatants.length] = unit;
   };
@@ -1526,7 +1527,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const ids = allCombatants.map(unit => String(unit?.id));
     const exactSoloRoster = Array.isArray(combatants) && combatants.length === 2 && allCombatants.length === 2
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(ids).size === 2 && countDistinctIndexed(allCombatants.map(unit => String(unit?.side))) === 2
+      && countDistinctIndexed(ids) === 2 && countDistinctIndexed(allCombatants.map(unit => String(unit?.side))) === 2
       && String(attackerRead.side) !== String(defender.side);
     const rosterIds = Array.isArray(combatants) ? combatants.map(unit => String(unit?.id)) : [];
     const sideSummary = summarizeFiveBySide(allCombatants);
@@ -2903,6 +2904,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
             base: targetEvent.dealt, minimumOne: true,
             expiryClock: grant.layer.expiryClock, layer: { ...grant.layer }
           });
+          }
         } else {
           const applied = applyDivineBarrierShield(attacker, targetEvent.dealt, { applierId: attacker.id });
           riderEvents.push({ effect: 'divine_barrier_shield_grant', recipientId: attacker.id,
