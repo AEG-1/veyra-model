@@ -589,6 +589,54 @@ const validatedTrainingRootInventory = rootSource.validateR557V4TrainingRootRece
 );
 assert.equal(validatedTrainingRootInventory.trainingClusters.length, 20);
 assert.equal(validatedTrainingRootInventory.rootsByCell.size, 6);
+
+// Two source receipts with the same initial-state hash cannot be counted as
+// independent training clusters merely because their seed/actor/initiative
+// identities differ. Mutate a receipt, recompute its digest and cluster link,
+// and prove the receipt-only validator rejects the alias before population
+// receipt or fixture-snapshot resolution.
+{
+  const aliasedTrainingReceipt = structuredClone(trainingRootReceiptFixture);
+  const manifest = aliasedTrainingReceipt.source.rootClusterManifest;
+  const firstCell = manifest.cells[0];
+  const firstRoot = firstCell.roots[0];
+  const aliasedRoot = firstCell.roots[1];
+  const aliasedIdentity = {
+    ...aliasedRoot.sourceRootReceipt.identity,
+    initialStateSha256: firstRoot.sourceRootReceipt.identity.initialStateSha256
+  };
+  const receiptCore = {
+    ...aliasedRoot.sourceRootReceipt,
+    identity: aliasedIdentity
+  };
+  delete receiptCore.sha256;
+  const sourceRootIdentitySha256 = fixtureDigest(aliasedIdentity);
+  const clusterId = fixtureDigest({
+    schema: fixtureSchemas.clusterIdentity,
+    sourceRootIdentitySha256
+  });
+  receiptCore.sourceRootIdentitySha256 = sourceRootIdentitySha256;
+  receiptCore.clusterId = clusterId;
+  const sourceRootReceipt = {
+    ...receiptCore,
+    sha256: fixtureDigest(receiptCore)
+  };
+  aliasedRoot.sourceRootIdentitySha256 = sourceRootIdentitySha256;
+  aliasedRoot.clusterId = clusterId;
+  aliasedRoot.sourceRootReceiptSha256 = sourceRootReceipt.sha256;
+  aliasedRoot.sourceRootReceipt = sourceRootReceipt;
+  const manifestCore = { ...manifest };
+  delete manifestCore.sha256;
+  manifest.sha256 = fixtureDigest(manifestCore);
+  assert.throws(() => rootSource.validateR557V4TrainingRootReceiptsForTest(
+    aliasedTrainingReceipt,
+    lock,
+    trainingSeedInventoryForRootTest,
+    new Map(lock.cells.map(cell => [cell.cellKey, cell])),
+    rootFixtureResolver
+  ), error => error.code === 'R557_PRESELECTION_AUTHORIZATION_ROOT_STATE_ALIAS',
+  'different source-root receipts cannot count the same initial combat state as independent roots');
+}
 for (const [cellKey, rootsByCluster] of validatedTrainingRootInventory.rootsByCell) {
   assert.equal(rootsByCluster.size, 20, cellKey + ' must contain all 20 independently validated roots');
   assert.ok([...rootsByCluster.values()].every(root => root.syntheticOnly === true),
