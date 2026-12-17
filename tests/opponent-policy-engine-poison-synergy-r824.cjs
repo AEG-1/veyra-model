@@ -25,9 +25,10 @@ function makeInput(
   actorCritChance = 0.25,
   actorEffects = [],
   actorHp = 1000,
-  actorMaxHP = 1000
+  actorMaxHP = 1000,
+  { omitActorHp = false, omitActorMaxHP = false } = {}
 ) {
-  const roster = [{
+  const actor = {
     id: OWNER_ID,
     side: 'ally',
     class: actorClass,
@@ -41,7 +42,10 @@ function makeInput(
     resourceMax: 100,
     critChance: actorCritChance,
     effects: actorEffects
-  }];
+  };
+  if (omitActorHp) delete actor.hp;
+  if (omitActorMaxHP) delete actor.maxHP;
+  const roster = [actor];
   const legalActions = [];
 
   for (let index = 0; index < targetRows.length; index += 1) {
@@ -241,17 +245,13 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     'a wounded Final Sentence actor must prefer the known-poisoned target because its Engine lifesteal rate doubles');
 
   const missingHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], 500, 1000);
-  const missingActor = missingHealthInput.observation.units.find(unit => unit.side === 'self');
-  delete missingActor.public.maxHP;
+    0.25, [], 500, 1000, { omitActorMaxHP: true });
   assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
     missingHealthInput, 'candidate:0',
     'missing actor maxHP must not be treated as lifesteal headroom');
 
   const malformedHealthInput = makeInput('Final Sentence', targetRows, 'Inquisitor',
-    0.25, [], 500, 1000);
-  const malformedActor = malformedHealthInput.observation.units.find(unit => unit.side === 'self');
-  malformedActor.public.hp = '500';
+    0.25, [], '500', 1000);
   assertSelectedLegalTarget(makeR384Policy('Final Sentence', 'Inquisitor').policy,
     malformedHealthInput, 'candidate:0',
     'malformed actor hp must not be treated as lifesteal headroom');
