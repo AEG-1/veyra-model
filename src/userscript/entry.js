@@ -82,6 +82,15 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
+  // Capture the descriptor APIs used to install/restore optional History
+  // method wrappers. Do not look them up again after page scripts can replace
+  // globals during the userscript lifetime.
+  const objectCtor = ownDataGlobal('Object');
+  const objectDefinePropertyImpl = objectCtor
+    ? captureObjectMethod(objectCtor, 'defineProperty') : null;
+  const objectGetOwnPropertyDescriptorImpl = objectCtor
+    ? captureObjectMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
+
   function removeInstallMarkers(installed) {
     for (const key of INSTALL_MARKER_KEYS) {
       try {
@@ -378,6 +387,7 @@
   let routeNavigationListener = null;
   let routeNavigationRemoveEventListener = null;
   const routeNavigationEvents = [];
+  const historyMutationHooks = [];
   let visibilityChangeListener = null;
   let visibilityChangeRemoveEventListener = null;
   try {
@@ -488,6 +498,101 @@
     routeNavigationRemoveEventListener = null;
   }
 
+  // pushState() and replaceState() do not emit popstate or hashchange.
+  // Observe those two History API mutations at the History prototype so an
+  // SPA route change cancels the old match synchronously. The wrappers forward
+  // the exact receiver/arguments/result and never inspect caller-supplied state.
+  function restoreHistoryMutationHooks() {
+    if (!objectGetOwnPropertyDescriptorImpl || !objectDefinePropertyImpl) {
+      historyMutationHooks.length = 0;
+      return;
+    }
+    for (const hook of historyMutationHooks.slice().reverse()) {
+      let current;
+      try {
+        current = objectGetOwnPropertyDescriptorImpl(hook.target, hook.name);
+      } catch (_) {
+        continue;
+      }
+      if (!current
+          || !Object.prototype.hasOwnProperty.call(current, 'value')
+          || current.value !== hook.wrapper) {
+        // Page code replaced the wrapper; do not overwrite its later change.
+        continue;
+      }
+      try {
+        objectDefinePropertyImpl(hook.target, hook.name, hook.originalDescriptor);
+      } catch (_) { /* leave an inert wrapper rather than strand teardown */ }
+    }
+    historyMutationHooks.length = 0;
+  }
+
+  function installHistoryMutationHooks() {
+    if (!routeNavigationListener
+        || !reflectApplyImpl
+        || !objectGetOwnPropertyDescriptorImpl
+        || !objectDefinePropertyImpl) return;
+    const historyConstructor = ownDataGlobal('History');
+    if (typeof historyConstructor !== 'function') return;
+    const prototypeSnapshot = readDataProperty(historyConstructor, 'prototype');
+    const historyPrototype = prototypeSnapshot.status === 'valid'
+      ? prototypeSnapshot.value : null;
+    if (!historyPrototype || (typeof historyPrototype !== 'object'
+        && typeof historyPrototype !== 'function')) return;
+
+    try {
+      for (const name of ['pushState', 'replaceState']) {
+        const descriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
+        if (!descriptor
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || typeof descriptor.value !== 'function'
+            || descriptor.writable !== true
+            || descriptor.configurable !== true) {
+          throw new Error('History mutation method is not safely replaceable');
+        }
+        const originalMethod = descriptor.value;
+        const wrapper = function (...args) {
+          let before = null;
+          try {
+            const href = locationRef && locationRef.href;
+            if (typeof href === 'string') before = href;
+          } catch (_) { /* the original History operation remains authoritative */ }
+          const result = reflectApplyImpl(originalMethod, this, args);
+          let after = null;
+          try {
+            const href = locationRef && locationRef.href;
+            if (typeof href === 'string') after = href;
+          } catch (_) { /* a later host poll still enforces the pinned URL */ }
+          if (before !== null && after !== null && before !== after) {
+            try { routeNavigationListener(); } catch (_) { /* never change History API results */ }
+          }
+          return result;
+        };
+        const hook = {
+          target: historyPrototype,
+          name,
+          wrapper,
+          originalDescriptor: { ...descriptor }
+        };
+        historyMutationHooks.push(hook);
+        objectDefinePropertyImpl(historyPrototype, name, {
+          ...descriptor,
+          value: wrapper
+        });
+        const installedDescriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
+        if (!installedDescriptor
+            || !Object.prototype.hasOwnProperty.call(installedDescriptor, 'value')
+            || installedDescriptor.value !== wrapper) {
+          throw new Error('History mutation wrapper installation did not persist');
+        }
+      }
+    } catch (_) {
+      restoreHistoryMutationHooks();
+    }
+  }
+
+  installHistoryMutationHooks();
+
   // A visibility transition means the page is no longer in the same
   // foreground interaction context. Stop rather than polling in the
   // background or trying to inspect a page-controlled visibility getter.
@@ -541,6 +646,7 @@
     routeNavigationEvents.length = 0;
     routeNavigationListener = null;
     routeNavigationRemoveEventListener = null;
+    restoreHistoryMutationHooks();
     if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
       try {
         reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
