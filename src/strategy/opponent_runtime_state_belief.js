@@ -3058,9 +3058,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
         controlledActorPrivateDimensions: privateDimensionKnownness(
           worldContext.controlledActorUnobservedPrivateDimensions),
-        controlledActorDirectCombatStatFieldsPresent: [
-          ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
-        ].sort(),
+        controlledActorDirectCombatStatFieldsPresent:
+          (worldContext.controlledActorDirectCombatStatFieldsPresent || []).slice().sort(),
         controlledActorDirectCombatStats: (worldContext.controlledActorDirectCombatStatObservations || [])
           .map(item => ({
             field: item.field,
@@ -3136,9 +3135,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         side: worldContext.controlledActorSide,
         slot: worldContext.controlledActorSlot,
         publicState: stableValue(worldContext.controlledActorPublicState),
-        directCombatStatFieldsPresent: [
-          ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
-        ].sort(),
+        directCombatStatFieldsPresent:
+          (worldContext.controlledActorDirectCombatStatFieldsPresent || []).slice().sort(),
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
@@ -3222,17 +3220,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         engineRosterProjection: {
           schema: R173_ENGINE_ROSTER_SCHEMA,
           rosterShape: { ...worldContext.rosterShape },
-          actors: [
-            worldContext.controlledActorRuntimeState.engineRosterProjection,
-            ...teammates.map(row => row.engineRosterProjection),
-            ...opponents.map(row => row.engineRosterProjection)
-          ],
-          allActorsReady: [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
-            .every(row => row.engineRosterProjection.engineRosterReady),
+          actors: actorStates.map(row => row.engineRosterProjection),
+          allActorsReady: actorStates.every(row => row.engineRosterProjection.engineRosterReady),
           supportedNativeShape: worldContext.rosterShape.supportedNativeShape,
           engineRosterReady: worldContext.rosterShape.supportedNativeShape
-            && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
-              .every(row => row.engineRosterProjection.engineRosterReady),
+            && actorStates.every(row => row.engineRosterProjection.engineRosterReady),
           scenarioDecisionReady: false,
           scenarioBlockers: R173_SCENARIO_BLOCKERS.slice()
         },
@@ -3778,22 +3770,21 @@ function buildOpponentRuntimeStateBelief({
       supportedNativeRosterShape: rosterShape.supportedNativeShape,
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
-      observedExchangeCount: [controlledActor, ...teammates, ...opponents]
+      observedExchangeCount: allBeliefActors
         .reduce((sum, unit) => sum + unit.exchangeObservations.length, 0),
-      decisionEligibleExchangeCount: [controlledActor, ...teammates, ...opponents]
+      decisionEligibleExchangeCount: allBeliefActors
         .reduce((sum, unit) => sum + unit.decisionTimeExchangeObservations.length, 0),
       opponentsWithExchangeStats: currentViewerBindingVerified
         ? opponents.filter(unit => unit.exchangeObservations.length > 0).length : 0,
       opponentsWithDecisionTimeExchangeStats: currentViewerBindingVerified
         ? opponents.filter(unit => unit.decisionTimeExchangeObservations.length > 0).length : 0,
       currentPrivateProfilesEstablished: currentViewerBindingVerified
-        ? [controlledActor, ...teammates, ...opponents]
-          .filter(unit => Object.values(unit.currentPrivateProfile.channels)
-            .some(channel => channel.value !== null)).length : 0,
+        ? allBeliefActors.filter(unit => Object.values(unit.currentPrivateProfile.channels)
+          .some(channel => channel.value !== null)).length : 0,
       privateProfileRevisionKnown: false,
-      observedResourceTransitionCount: [controlledActor, ...teammates, ...opponents]
+      observedResourceTransitionCount: allBeliefActors
         .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
-      observedCurrentMechanicStateCount: [controlledActor, ...teammates, ...opponents]
+      observedCurrentMechanicStateCount: allBeliefActors
         .reduce((sum, unit) => sum + unit.mechanicStateObservations.filter(row =>
           row.evidenceClass === 'observed_context').length, 0),
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
