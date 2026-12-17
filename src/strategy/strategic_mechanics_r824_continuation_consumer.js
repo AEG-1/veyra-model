@@ -41,6 +41,163 @@ const R824_INTRINSICS = Object.freeze({
   mapSet: Map.prototype.set
 });
 
+const R824_GUARDED_INTRINSIC_SLOTS = [
+  [Object, 'create'],
+  [Object, 'defineProperty'],
+  [Object, 'freeze'],
+  [Object, 'getPrototypeOf'],
+  [Object, 'getOwnPropertyDescriptor'],
+  [Object, 'getOwnPropertyDescriptors'],
+  [Object, 'keys'],
+  [Object, 'entries'],
+  [Object, 'values'],
+  [Object, 'hasOwn'],
+  [Object.prototype, 'hasOwnProperty'],
+  [Reflect, 'ownKeys'],
+  [Reflect, 'apply'],
+  [Reflect, 'deleteProperty'],
+  [Array, 'isArray'],
+  [Array.prototype, Symbol.iterator],
+  [Array.prototype, 'entries'],
+  [Array.prototype, 'push'],
+  [Array.prototype, 'pop'],
+  [Array.prototype, 'shift'],
+  [Array.prototype, 'unshift'],
+  [Array.prototype, 'map'],
+  [Array.prototype, 'filter'],
+  [Array.prototype, 'some'],
+  [Array.prototype, 'every'],
+  [Array.prototype, 'includes'],
+  [Array.prototype, 'indexOf'],
+  [Array.prototype, 'slice'],
+  [Array.prototype, 'sort'],
+  [Array.prototype, 'join'],
+  [Array.prototype, 'concat'],
+  [Array.prototype, 'reduce'],
+  [Array.prototype, 'forEach'],
+  [Array.prototype, 'find'],
+  [Array.prototype, 'findIndex'],
+  [Array.prototype, 'flatMap'],
+  [Number, 'isFinite'],
+  [Number, 'isSafeInteger'],
+  [Number, 'isInteger'],
+  [String.prototype, 'trim'],
+  [String.prototype, 'toLowerCase'],
+  [String.prototype, 'includes'],
+  [String.prototype, 'slice'],
+  [String.prototype, 'startsWith'],
+  [Function.prototype, 'call'],
+  [Set.prototype, 'add'],
+  [Set.prototype, 'has'],
+  [Set.prototype, 'values'],
+  [Set.prototype, 'entries'],
+  [Set.prototype, Symbol.iterator],
+  [Map.prototype, 'get'],
+  [Map.prototype, 'has'],
+  [Map.prototype, 'set'],
+  [Map.prototype, 'values'],
+  [Map.prototype, 'entries'],
+  [Map.prototype, Symbol.iterator],
+  [Math, 'min'],
+  [Math, 'max'],
+  [JSON, 'stringify']
+];
+const R824_GUARDED_INTRINSIC_DESCRIPTORS = [];
+for (let index = 0; index < R824_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+  const slot = R824_GUARDED_INTRINSIC_SLOTS[index];
+  R824_GUARDED_INTRINSIC_DESCRIPTORS[index] =
+    R824_INTRINSICS.objectGetOwnPropertyDescriptor(slot[0], slot[1]);
+}
+const R824_GUARDED_GLOBAL_BINDINGS = [
+  ['Object', Object],
+  ['Reflect', Reflect],
+  ['Array', Array],
+  ['Number', Number],
+  ['String', String],
+  ['Set', Set],
+  ['Map', Map],
+  ['Math', Math],
+  ['JSON', JSON]
+];
+const R824_GUARDED_GLOBAL_DESCRIPTORS = [];
+for (let index = 0; index < R824_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+  const binding = R824_GUARDED_GLOBAL_BINDINGS[index];
+  R824_GUARDED_GLOBAL_DESCRIPTORS[index] =
+    R824_INTRINSICS.objectGetOwnPropertyDescriptor(globalThis, binding[0]);
+}
+let R824_ACTIVE_INTRINSIC_GUARD = null;
+
+function r824DescriptorsEqual(current, expected) {
+  if (!current || !expected) return current === expected;
+  return current.value === expected.value
+    && current.get === expected.get
+    && current.set === expected.set
+    && current.enumerable === expected.enumerable
+    && current.configurable === expected.configurable
+    && current.writable === expected.writable;
+}
+
+function r824CreateIntrinsicGuardState() {
+  const savedSlots = [];
+  const changedSlots = [];
+  const savedGlobals = [];
+  const changedGlobals = [];
+  for (let index = 0; index < R824_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+    r824Define(savedSlots, String(index), null);
+    r824Define(changedSlots, String(index), false);
+  }
+  for (let index = 0; index < R824_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+    r824Define(savedGlobals, String(index), null);
+    r824Define(changedGlobals, String(index), false);
+  }
+  return { savedSlots, changedSlots, savedGlobals, changedGlobals };
+}
+
+function r824RestoreDescriptor(target, key, descriptor) {
+  if (descriptor) {
+    R824_INTRINSICS.objectDefineProperty(target, key, descriptor);
+  } else {
+    R824_INTRINSICS.reflectDeleteProperty(target, key);
+  }
+}
+
+function r824QuarantineChangedIntrinsics() {
+  const state = R824_ACTIVE_INTRINSIC_GUARD;
+  if (!state) return;
+  for (let index = 0; index < R824_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+    const slot = R824_GUARDED_INTRINSIC_SLOTS[index];
+    const current = R824_INTRINSICS.objectGetOwnPropertyDescriptor(slot[0], slot[1]);
+    if (!r824DescriptorsEqual(current, R824_GUARDED_INTRINSIC_DESCRIPTORS[index])) {
+      r824Define(state.savedSlots, R824_INTRINSICS.string(index), current);
+      r824Define(state.changedSlots, R824_INTRINSICS.string(index), true);
+      r824RestoreDescriptor(slot[0], slot[1], R824_GUARDED_INTRINSIC_DESCRIPTORS[index]);
+    }
+  }
+  for (let index = 0; index < R824_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+    const binding = R824_GUARDED_GLOBAL_BINDINGS[index];
+    const current = R824_INTRINSICS.objectGetOwnPropertyDescriptor(globalThis, binding[0]);
+    if (!r824DescriptorsEqual(current, R824_GUARDED_GLOBAL_DESCRIPTORS[index])
+        || !current || current.value !== binding[1]) {
+      r824Define(state.savedGlobals, R824_INTRINSICS.string(index), current);
+      r824Define(state.changedGlobals, R824_INTRINSICS.string(index), true);
+      r824RestoreDescriptor(globalThis, binding[0], R824_GUARDED_GLOBAL_DESCRIPTORS[index]);
+    }
+  }
+}
+
+function r824RestoreCallerIntrinsicState(state) {
+  for (let index = 0; index < R824_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+    if (!state.changedSlots[index]) continue;
+    const slot = R824_GUARDED_INTRINSIC_SLOTS[index];
+    r824RestoreDescriptor(slot[0], slot[1], state.savedSlots[index]);
+  }
+  for (let index = 0; index < R824_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+    if (!state.changedGlobals[index]) continue;
+    const binding = R824_GUARDED_GLOBAL_BINDINGS[index];
+    r824RestoreDescriptor(globalThis, binding[0], state.savedGlobals[index]);
+  }
+}
+
 function r824Apply(fn, receiver, args) {
   return R824_INTRINSICS.reflectApply(fn, receiver, args);
 }
@@ -134,8 +291,10 @@ function r824SnapshotOwnDescriptors(value, label, maximumKeys) {
   try {
     keys = R824_INTRINSICS.reflectOwnKeys(value);
   } catch (_error) {
+    r824QuarantineChangedIntrinsics();
     throw new TypeError(label + ' descriptors must be safely readable');
   }
+  r824QuarantineChangedIntrinsics();
   if (!R824_INTRINSICS.arrayIsArray(keys) || keys.length > maximumKeys) {
     throw new TypeError(label + ' exceeds its bounded own-property limit');
   }
@@ -146,8 +305,10 @@ function r824SnapshotOwnDescriptors(value, label, maximumKeys) {
     try {
       descriptor = R824_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
     } catch (_error) {
+      r824QuarantineChangedIntrinsics();
       throw new TypeError(label + ' descriptors must be safely readable');
     }
+    r824QuarantineChangedIntrinsics();
     if (descriptor) r824Define(descriptors, key, descriptor);
   }
   return { keys, descriptors };
@@ -195,8 +356,10 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   try {
     prototype = R824_INTRINSICS.objectGetPrototypeOf(value);
   } catch (_error) {
+    r824QuarantineChangedIntrinsics();
     throw new TypeError(label + ' descriptors must be safely readable');
   }
+  r824QuarantineChangedIntrinsics();
   if (prototype !== R824_INTRINSICS.objectPrototype && prototype !== null) {
     throw new TypeError(label + ' must not inherit configuration values');
   }
@@ -231,8 +394,10 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     isArray = R824_INTRINSICS.arrayIsArray(value);
     prototype = R824_INTRINSICS.objectGetPrototypeOf(value);
   } catch (_error) {
+    r824QuarantineChangedIntrinsics();
     throw new TypeError(label + ' could not be safely inspected');
   }
+  r824QuarantineChangedIntrinsics();
   if (!isArray || prototype !== R824_INTRINSICS.arrayPrototype) {
     throw new TypeError(label + ' must be an ordinary dense array');
   }
@@ -474,8 +639,10 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     isArray = R824_INTRINSICS.arrayIsArray(value);
     prototype = R824_INTRINSICS.objectGetPrototypeOf(value);
   } catch (_error) {
+    r824QuarantineChangedIntrinsics();
     throw new TypeError(label + ' descriptors must be safely readable');
   }
+  r824QuarantineChangedIntrinsics();
   const snapshot = r824SnapshotOwnDescriptors(value, label,
     isArray ? 10001 : 256);
   const descriptors = snapshot.descriptors;
