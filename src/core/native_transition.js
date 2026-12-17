@@ -331,9 +331,16 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     error.code = 'STRATEGY_SANCTIFIED_BREACH_KIND_MISMATCH';
     throw error;
   }
-  const allowedClasses = Object.entries(skillBook().kits || {})
-    .filter(([, skills]) => NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills) && skills.includes('Sanctified Breach'))
-    .map(([className]) => className);
+  const kits = skillBook().kits || {};
+  const kitNames = Object.keys(kits);
+  const allowedClasses = [];
+  for (let kitIndex = 0; kitIndex < kitNames.length; kitIndex += 1) {
+    const className = kitNames[kitIndex];
+    const skills = kits[className];
+    if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills) && skills.includes('Sanctified Breach')) {
+      allowedClasses[allowedClasses.length] = className;
+    }
+  }
   if (!allowedClasses.includes(actor.class)) {
     const error = new Error(`Sanctified Breach is not in the ${actor.class} class kit`);
     error.code = 'STRATEGY_SKILL_NOT_IN_CLASS_KIT';
@@ -725,12 +732,19 @@ function createCaptureBackedActionResolvers() {
 function composeCaptureBackedActionResolvers(...resolverTables) {
   const effective = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
   const defaults = createCaptureBackedActionResolvers();
-  for (const [name, resolver] of Object.entries(defaults)) {
+  const defaultNames = Object.keys(defaults);
+  for (let defaultIndex = 0; defaultIndex < defaultNames.length; defaultIndex += 1) {
+    const name = defaultNames[defaultIndex];
+    const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(defaults, name);
+    if (!descriptor || !descriptor.enumerable || !nativeSnapshotHasOwn(descriptor, 'value')) {
+      throw new TypeError('captured action resolver defaults must be enumerable own data functions');
+    }
     NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(effective, name, {
-      value: resolver, enumerable: true, writable: true, configurable: true
+      value: descriptor.value, enumerable: true, writable: true, configurable: true
     });
   }
-  for (const table of resolverTables) {
+  for (let tableIndex = 0; tableIndex < resolverTables.length; tableIndex += 1) {
+    const table = resolverTables[tableIndex];
     // Omitted resolver tables use the canonical defaults. Explicit null is a
     // malformed caller override and must not silently erase that distinction.
     if (table === undefined) continue;
@@ -741,7 +755,9 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
     if (prototype !== Object.prototype && prototype !== null) {
       throw new TypeError('actionResolvers must not inherit resolver entries');
     }
-    for (const key of NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table)) {
+    const tableKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table);
+    for (let keyIndex = 0; keyIndex < tableKeys.length; keyIndex += 1) {
+      const key = tableKeys[keyIndex];
       if (typeof key !== 'string' || !key.trim()) {
         throw new TypeError('actionResolvers keys must be nonempty strings');
       }
@@ -764,7 +780,9 @@ function assertCaptureBackedActionResolverTable(table) {
       || NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(table) !== null || !Object.isFrozen(table)) {
     throw new TypeError('effective actionResolvers must be a frozen null-prototype resolver table');
   }
-  for (const required of ['Heal', 'Revive', 'Sanctified Breach']) {
+  const requiredResolvers = ['Heal', 'Revive', 'Sanctified Breach'];
+  for (let requiredIndex = 0; requiredIndex < requiredResolvers.length; requiredIndex += 1) {
+    const required = requiredResolvers[requiredIndex];
     const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, required);
     if (!descriptor || !descriptor.enumerable
         || !nativeSnapshotHasOwn(descriptor, 'value')
@@ -772,7 +790,9 @@ function assertCaptureBackedActionResolverTable(table) {
       throw new TypeError(`effective actionResolvers must retain the captured ${required} resolver`);
     }
   }
-  for (const key of NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table)) {
+  const tableKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table);
+  for (let keyIndex = 0; keyIndex < tableKeys.length; keyIndex += 1) {
+    const key = tableKeys[keyIndex];
     const descriptor = typeof key === 'string' ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, key) : null;
     if (!descriptor || !descriptor.enumerable
         || !nativeSnapshotHasOwn(descriptor, 'value')
@@ -2252,7 +2272,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     if (aegisParticipantIds.size > 0) {
       const participants = detachedRoster.filter(unit => aegisParticipantIds.has(String(unit.id)));
       const brandedParticipants = cloneAegisEngineOwnedCombatants(participants);
-      const brandedById = new Map(brandedParticipants.map(unit => [String(unit.id), unit]));
+      // Populate the lookup directly: Map(arrayOfPairs) consumes the page's
+      // potentially poisoned Array iterator in this same-realm transition.
+      const brandedById = new Map();
+      for (let participantIndex = 0; participantIndex < brandedParticipants.length; participantIndex += 1) {
+        const participant = brandedParticipants[participantIndex];
+        brandedById.set(String(participant.id), participant);
+      }
       roster = detachedRoster.map(unit => brandedById.get(String(unit.id)) || unit);
     }
     const actor = byId(roster, action.actorId, 'actor');
