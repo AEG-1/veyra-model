@@ -41,10 +41,12 @@ function baseRows() {
   const self = [
     unit('self', 1, {
       chaosMarks: 0, poisoned: true, reviveShieldAmount: 0, reviveShieldTurns: 0,
+      tauntTurnsRemaining: 0,
       burnDamagePenaltyActive: false, burnActionPending: true, tauntSkipNextOwnerEnd: false
     }),
     unit('self', 2, {
       chaosMarks: 4, poisoned: false, reviveShieldAmount: 2.5, reviveShieldTurns: 2,
+      tauntTurnsRemaining: 2,
       burnDamagePenaltyActive: true, burnActionPending: false, tauntSkipNextOwnerEnd: true
     }),
     unit('self', 3), unit('self', 4), unit('self', 5)
@@ -52,6 +54,7 @@ function baseRows() {
   const opponent = [
     unit('opponent', 1, {
       chaosMarks: 2, poisoned: false, reviveShieldAmount: 0, reviveShieldTurns: 0,
+      tauntTurnsRemaining: 3,
       burnDamagePenaltyActive: false, burnActionPending: false, tauntSkipNextOwnerEnd: false
     }),
     unit('opponent', 2, {
@@ -126,6 +129,15 @@ assert.equal(v2Features.burn_action_pending_fraction_diff, 0);
 assert.equal(v2Features.self_taunt_skip_next_owner_end_fraction, 0.5);
 assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
 
+assert.equal(v2Features.self_taunt_turns_remaining_mean, 1);
+assert.equal(v2Features.self_taunt_turns_remaining_mean_known_fraction, 0.4,
+  'observed zero and positive Taunt clocks are known; omitted rows remain unknown');
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 3);
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean_known_fraction, 0.2,
+  'only the one opponent with an observed Taunt clock contributes to knownness');
+assert.equal(v2Features.taunt_turns_remaining_mean_diff, -2);
+assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
+
 // When both Engine Poison channels are present they describe one mechanic and
 // must not produce contradictory WPR inputs. Missing one channel remains valid.
 {
@@ -158,7 +170,8 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     'revive_shield_turns_mean',
     'burn_damage_penalty_active_fraction',
     'burn_action_pending_fraction',
-    'taunt_skip_next_owner_end_fraction'
+    'taunt_skip_next_owner_end_fraction',
+    'taunt_turns_remaining_mean'
   ];
   for (let metricIndex = 0; metricIndex < metrics.length; metricIndex += 1) {
     const metric = metrics[metricIndex];
@@ -322,6 +335,8 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     ['reviveShieldAmount', -0.5],
     ['reviveShieldAmount', '2'],
     ['reviveShieldTurns', 1.5],
+    ['tauntTurnsRemaining', -1],
+    ['tauntTurnsRemaining', 1.5],
     ['burnDamagePenaltyActive', 0],
     ['burnActionPending', 'true'],
     ['tauntSkipNextOwnerEnd', null]
