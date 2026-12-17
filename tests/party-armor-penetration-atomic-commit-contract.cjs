@@ -229,17 +229,24 @@ function applyPartyGrant(units, options = {}) {
       throw new Error('Symbol.toPrimitive must not run');
     }
   };
-  const applier = makeUnit('applier');
-  const recipient = makeUnit('recipient');
-  Object.defineProperty(recipient, 'armorPenBuff', {
-    value: hostile, writable: true, enumerable: true, configurable: true
-  });
-  assert.throws(() => applyPartyGrant([applier, recipient]), error =>
-    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
-      && error.unitId === 'recipient'
-      && error.field === 'armorPenBuff'
-      && error.reason === 'invalid_value');
-  assert.equal(coercionCalls, 0);
+  for (const field of [
+    'partyArmorPenTurns',
+    'partyArmorPenBuff',
+    'armorPenBuff',
+    'partyArmorPenApplierId'
+  ]) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    Object.defineProperty(recipient, field, {
+      value: hostile, writable: true, enumerable: true, configurable: true
+    });
+    assert.throws(() => applyPartyGrant([applier, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.unitId === 'recipient'
+        && error.field === field
+        && error.reason === 'invalid_value');
+    assert.equal(coercionCalls, 0);
+  }
 
   const cleanApplier = makeUnit('applier');
   const cleanRecipient = makeUnit('recipient');
