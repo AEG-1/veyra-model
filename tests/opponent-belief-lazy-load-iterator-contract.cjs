@@ -144,7 +144,7 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
                 sourceDescriptorTrapControl.providerMethodCalls += 1;
                 if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
                   sourceDescriptorTrapControl.providerMethodCallDetail =
-                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
+                    method + '\n' + new Error('Array method invoked after R246 snapshot').stack;
                 }
                 if (method === 'includes' || method === 'some') return true;
                 if (method === 'every') return false;
@@ -282,7 +282,7 @@ try {
 }
 assert.equal(poisonedBuildIteratorCalls, 0,
   'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
-    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
+    + (firstPoisonedIteratorStack ? '\nFirst iterator consumer:\n' + firstPoisonedIteratorStack : ''));
 const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
   'poisoned build preserves ordered mechanic-state values and knownness');
@@ -403,7 +403,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const observationSource = fs.readFileSync(path.join(ROOT, observationModule), 'utf8');
   const observationContext = vm.createContext({});
   const observationFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + observationSource + '\\n})',
+    '(function(module, exports, __require) {\n' + observationSource + '\n})',
     observationContext,
     { timeout: 30000 }
   );
@@ -435,7 +435,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(observationLoadSource, observationContext, { timeout: 30000 });
   assert.equal(observationContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual R246 observation adapter must initialize while the page iterator is poisoned');
@@ -451,7 +451,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const featureSource = fs.readFileSync(path.join(ROOT, featureModule), 'utf8');
   const featureContext = vm.createContext({});
   const featureFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + featureSource + '\\n})',
+    '(function(module, exports, __require) {\n' + featureSource + '\n})',
     featureContext,
     { timeout: 30000 }
   );
@@ -477,7 +477,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(featureLoadSource, featureContext, { timeout: 30000 });
   assert.equal(featureContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual strategic value feature module must initialize while the page iterator is poisoned');
@@ -495,7 +495,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const policySource = fs.readFileSync(path.join(ROOT, policyModule), 'utf8');
   const policyContext = vm.createContext({});
   const policyFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + policySource + '\\n})',
+    '(function(module, exports, __require) {\n' + policySource + '\n})',
     policyContext,
     { timeout: 30000 }
   );
@@ -532,7 +532,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(policyLoadSource, policyContext, { timeout: 30000 });
   assert.equal(policyContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual policy runtime module must initialize while the page iterator is poisoned');
@@ -549,7 +549,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const transportSource = fs.readFileSync(path.join(ROOT, transportModule), 'utf8');
   const transportContext = vm.createContext({});
   const transportFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + transportSource + '\\n})',
+    '(function(module, exports, __require) {\n' + transportSource + '\n})',
     transportContext,
     { timeout: 30000 }
   );
@@ -589,7 +589,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(transportLoadSource, transportContext, { timeout: 30000 });
   assert.equal(transportContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual game-client action transport must initialize while the page iterator is poisoned');
@@ -606,7 +606,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const tickSource = fs.readFileSync(path.join(ROOT, tickModule), 'utf8');
   const tickContext = vm.createContext({});
   const tickFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + tickSource + '\\n})',
+    '(function(module, exports, __require) {\n' + tickSource + '\n})',
     tickContext,
     { timeout: 30000 }
   );
@@ -634,7 +634,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(tickLoadSource, tickContext, { timeout: 30000 });
   assert.equal(tickContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual capture tick reconciler must initialize while the page iterator is poisoned');
@@ -651,7 +651,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const turnSource = fs.readFileSync(path.join(ROOT, turnModule), 'utf8');
   const turnContext = vm.createContext({});
   const turnFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + turnSource + '\\n})',
+    '(function(module, exports, __require) {\n' + turnSource + '\n})',
     turnContext,
     { timeout: 30000 }
   );
@@ -680,7 +680,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(turnLoadSource, turnContext, { timeout: 30000 });
   assert.equal(turnContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual capture turn-cycle observer must initialize while the page iterator is poisoned');
@@ -697,7 +697,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const currentViewerSource = fs.readFileSync(path.join(ROOT, currentViewerModule), 'utf8');
   const currentViewerContext = vm.createContext({});
   const currentViewerFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + currentViewerSource + '\\n})',
+    '(function(module, exports, __require) {\n' + currentViewerSource + '\n})',
     currentViewerContext,
     { timeout: 30000 }
   );
@@ -735,7 +735,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(currentViewerLoadSource, currentViewerContext, { timeout: 30000 });
   assert.equal(currentViewerContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual current-viewer legal-action provider must initialize while the page iterator is poisoned');
@@ -751,7 +751,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const hypothesisSource = fs.readFileSync(path.join(ROOT, hypothesisModule), 'utf8');
   const hypothesisContext = vm.createContext({});
   const hypothesisFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + hypothesisSource + '\\n})',
+    '(function(module, exports, __require) {\n' + hypothesisSource + '\n})',
     hypothesisContext,
     { timeout: 30000 }
   );
@@ -779,7 +779,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(hypothesisLoadSource, hypothesisContext, { timeout: 30000 });
   assert.equal(hypothesisContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual live mechanics hypothesis module must initialize while the page iterator is poisoned');
@@ -803,7 +803,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     { timeout: 30000 }
   );
   const policyFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + policySource + '\\n})',
+    '(function(module, exports, __require) {\n' + policySource + '\n})',
     policyContext,
     { timeout: 30000 }
   );
@@ -835,7 +835,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(policyLoadSource, policyContext, { timeout: 30000 });
   assert.equal(policyContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the policy runtime and compact policy info must work while the page iterator is poisoned');
