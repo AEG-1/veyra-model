@@ -280,26 +280,51 @@ function snapshotRosterReferences(roster) {
   return snapshot;
 }
 
+function appendMaterialArrayValue(array, value) {
+  const index = array.length;
+  MATERIAL_STATE_INTRINSICS.defineProperty(array, String(index), {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value
+  });
+}
+
 function normalizeRoster(roster) {
   const snapshot = snapshotRosterReferences(roster);
-  const ids = new Set();
-  const sides = new Set();
+  const ids = [];
+  const sides = [];
   for (let index = 0; index < snapshot.length; index += 1) {
     const unit = snapshot[index];
     if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
       throw new TypeError('each combatant must be an object');
     }
     const key = idKey(readMaterialOwnIdentity(unit, 'id'));
-    if (ids.has(key)) throw new TypeError('duplicate combatant id: ' + key);
-    ids.add(key);
-    const side = readMaterialOwnIdentity(unit, 'side');
-    sides.add(String(side));
+    for (let seenIndex = 0; seenIndex < ids.length; seenIndex += 1) {
+      if (ids[seenIndex] === key) {
+        throw new TypeError('duplicate combatant id: ' + key);
+      }
+    }
+    appendMaterialArrayValue(ids, key);
+
+    const side = String(readMaterialOwnIdentity(unit, 'side'));
+    let sideSeen = false;
+    for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+      if (sides[sideIndex] === side) {
+        sideSeen = true;
+        break;
+      }
+    }
+    if (!sideSeen) appendMaterialArrayValue(sides, side);
+
     readMaterialOwnBoolean(unit, 'alive', {
       required: true,
       code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
     });
   }
-  if (sides.size !== 2) throw new TypeError('strategic move policy requires exactly two sides; received ' + sides.size);
+  if (sides.length !== 2) {
+    throw new TypeError('strategic move policy requires exactly two sides; received ' + sides.length);
+  }
   return snapshot;
 }
 
@@ -923,17 +948,25 @@ function validateResolverState(beforeRoster, afterRoster, action) {
     throw new TypeError(`resolver for ${action.skill.name} changed roster size`);
   }
 
-  const beforeById = new Map();
+  const beforeIds = [];
+  const beforeUnits = [];
   for (let index = 0; index < safeBeforeRoster.length; index += 1) {
     const before = safeBeforeRoster[index];
     const beforeId = idKey(readMaterialOwnIdentity(before, 'id'));
-    beforeById.set(beforeId, before);
+    appendMaterialArrayValue(beforeIds, beforeId);
+    appendMaterialArrayValue(beforeUnits, before);
   }
 
   for (let index = 0; index < safeAfterRoster.length; index += 1) {
     const after = safeAfterRoster[index];
     const afterId = idKey(readMaterialOwnIdentity(after, 'id'));
-    const before = beforeById.get(afterId);
+    let before = null;
+    for (let beforeIndex = 0; beforeIndex < beforeIds.length; beforeIndex += 1) {
+      if (beforeIds[beforeIndex] === afterId) {
+        before = beforeUnits[beforeIndex];
+        break;
+      }
+    }
     if (!before) throw new TypeError(`resolver for ${action.skill.name} introduced combatant ${afterId}`);
     const beforeSide = readMaterialOwnIdentity(before, 'side');
     const afterSide = readMaterialOwnIdentity(after, 'side');
@@ -1471,9 +1504,24 @@ function assertDeterministicProcOutcomesResolved(resolved, label) {
 }
 
 function hasTerminalSideOutcome(roster) {
-  const living = new Set(roster.filter(unit => isMaterialUnitAlive(unit))
-    .map(unit => String(readMaterialOwnIdentity(unit, 'side'))));
-  return living.size <= 1;
+  const livingSides = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (!isMaterialUnitAlive(unit)) continue;
+    const side = String(readMaterialOwnIdentity(unit, 'side'));
+    let sideSeen = false;
+    for (let sideIndex = 0; sideIndex < livingSides.length; sideIndex += 1) {
+      if (livingSides[sideIndex] === side) {
+        sideSeen = true;
+        break;
+      }
+    }
+    if (!sideSeen) {
+      appendMaterialArrayValue(livingSides, side);
+      if (livingSides.length > 1) return false;
+    }
+  }
+  return true;
 }
 
 function validateScheduledState(beforeRoster, afterRoster, action) {
