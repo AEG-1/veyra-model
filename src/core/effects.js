@@ -128,16 +128,16 @@ function assertEngineOwnedAegisParticipant(participant, label) {
   };
   // WeakSet membership is an identity-only check: a Proxy around a valid
   // combatant is not admitted and no property/descriptor trap is invoked.
-  if (!participant || typeof participant !== 'object' || Array.isArray(participant)
-      || !ENGINE_OWNED_AEGIS_COMBATANTS.has(participant)
-      || Object.getPrototypeOf(participant) !== Object.prototype) reject();
+  if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)
+      || EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant) !== EFFECTS_OBJECT_PROTOTYPE) reject();
 
   // Constructor-owned state is expected to remain ordinary own data. Reject a
   // later accessor/prototype rewrite before direct field reads can execute any
   // caller-controlled callback during batch preparation or commit.
   const readOwnData = key => {
-    const descriptor = Object.getOwnPropertyDescriptor(participant, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) reject();
+    const descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+    if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) reject();
     return descriptor.value;
   };
   const id = readOwnData('id');
@@ -146,13 +146,13 @@ function assertEngineOwnedAegisParticipant(participant, label) {
   const maxHP = readOwnData('maxHP');
   const alive = readOwnData('alive');
   readOwnData('aegisProtections');
-  const vacant = Object.getOwnPropertyDescriptor(participant, 'slotVacant');
-  if ((vacant && !Object.prototype.hasOwnProperty.call(vacant, 'value'))
+  const vacant = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'slotVacant');
+  if ((vacant && !effectsHasOwnProperty(vacant, 'value'))
       || (vacant && vacant.value === true)
-      || (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id)))
-      || (typeof side !== 'string' && !(typeof side === 'number' && Number.isFinite(side)))
-      || typeof hp !== 'number' || !Number.isFinite(hp)
-      || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
+      || (typeof id !== 'string' && !(typeof id === 'number' && EFFECTS_NUMBER_IS_FINITE(id)))
+      || (typeof side !== 'string' && !(typeof side === 'number' && EFFECTS_NUMBER_IS_FINITE(side)))
+      || typeof hp !== 'number' || !EFFECTS_NUMBER_IS_FINITE(hp)
+      || typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0
       || typeof alive !== 'boolean') reject();
 }
 
@@ -385,7 +385,7 @@ function cloneAegisEngineOwnedCombatants(value) {
       value: createEngineOwnedAegisProtectionLedger(sourceLedger),
       writable: true, enumerable: true, configurable: true
     });
-    ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
+    effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
     assertEngineOwnedAegisParticipant(participant, 'Aegis preview participant');
   }
   return cloned;
@@ -451,7 +451,7 @@ function makeCombatant(options = {}) {
     radiantGuardSacredOathBundle = null, aegisProtections = [], ...rest
   } = safeOptions;
   const clonedAegisProtections = createEngineOwnedAegisProtectionLedger(aegisProtections);
-  if (!id || !side || !(maxHP > 0) || !Number.isFinite(maxHP)) throw new TypeError('Combatant requires id, side and positive maxHP');
+  if (!id || !side || !(maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(maxHP)) throw new TypeError('Combatant requires id, side and positive maxHP');
   const initialResource = resource ?? rest.advancedResource ?? rest.advanced_resource ?? 0;
   const initialResourceMax = resourceMax ?? rest.resource_max ?? rest.advancedResourceMax ?? rest.advanced_resource_max ?? 100;
   if (!Number.isFinite(initialResource) || initialResource < 0 || !Number.isFinite(initialResourceMax) || initialResourceMax <= 0 || initialResource > initialResourceMax) {
@@ -496,7 +496,7 @@ function makeCombatant(options = {}) {
   validateRadiantGuardSacredOathBundleState(unit);
   validateAegisProtectionState(unit);
   inspectShieldLedger(unit);
-  ENGINE_OWNED_AEGIS_COMBATANTS.add(unit);
+  effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, unit);
   return unit;
 }
 
@@ -3467,8 +3467,8 @@ function preflightWitchHuntDamage(target, damage, targetId) {
   const hp = hpState.value;
   const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
   readWitchHuntOwnData(target, 'shield');
-  if (alive !== true || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
-      || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0 || hp > maxHP) {
+  if (alive !== true || typeof hp !== 'number' || !EFFECTS_NUMBER_IS_FINITE(hp) || hp <= 0
+      || typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0 || hp > maxHP) {
     witchHuntFieldError('hp/alive/maxHP', 'invalid_value');
   }
 
@@ -3683,14 +3683,14 @@ function witchHuntOwnerTurn(owner, enemies) {
     const counter = validateWitchHuntMarkState(target);
     const id = readWitchHuntOwnData(target, 'id').value;
     if (id == null || id === '' || (typeof id !== 'string' && typeof id !== 'number')
-        || (typeof id === 'number' && !Number.isFinite(id))) {
+        || (typeof id === 'number' && !EFFECTS_NUMBER_IS_FINITE(id))) {
       witchHuntFieldError('id', 'invalid_value');
     }
     const targetKey = String(id);
     if (plannedTargetIds.has(targetKey)) witchHuntFieldError('id', 'duplicate');
     plannedTargetIds.add(targetKey);
     const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
-    if (typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
+    if (typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0) {
       witchHuntFieldError('maxHP', 'invalid_value');
     }
     const marksBefore = counter.marks;
@@ -5384,11 +5384,11 @@ function assertSupportShieldGrantReady(owner, source = 'Support shield') {
 }
 
 function radiantGuardShieldAmount(maxHP) {
-  if (!(maxHP > 0) || !Number.isFinite(maxHP)) throw new TypeError('Radiant Guard requires positive finite maxHP');
+  if (!(maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(maxHP)) throw new TypeError('Radiant Guard requires positive finite maxHP');
   return jsRound(maxHP * 0.12);
 }
 function sacredOathShieldAmount(maxHP) {
-  if (!(maxHP > 0) || !Number.isFinite(maxHP)) throw new TypeError('Sacred Oath requires positive finite maxHP');
+  if (!(maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(maxHP)) throw new TypeError('Sacred Oath requires positive finite maxHP');
   return jsRound(maxHP * 0.18);
 }
 
