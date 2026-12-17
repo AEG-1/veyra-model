@@ -1,0 +1,691 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
+
+function makeUnit(id) {
+  const unit = effects.makeCombatant({
+    id,
+    side: 'ally',
+    class: 'Paladin',
+    hp: 1000,
+    maxHP: 1000,
+    tokens: 20,
+    tokensMax: 100
+  });
+  unit.armorPenBuff = 0.03;
+  return unit;
+}
+
+function descriptors(unit) {
+  return Object.getOwnPropertyDescriptors(unit);
+}
+
+function applyPartyGrant(units, options = {}) {
+  return effects.partyArmorPenetration(units, 0.10, 1, { appliedById: 'applier', ...options });
+}
+
+// Positive control: preserve the established grant values, recipient order,
+// caster skip latch, and additive contribution to an existing armor buff.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const result = applyPartyGrant([first, second]);
+
+  assert.deepEqual(result, {
+    targets: ['applier', 'recipient'],
+    buffRate: 0.10,
+    duration: 1,
+    appliedById: 'applier',
+    expiryClock: 'recipient_owner_turn'
+  });
+  for (const unit of [first, second]) {
+    assert.equal(unit.partyArmorPenBuff, 0.10);
+    assert.equal(unit.partyArmorPenTurns, 1);
+    assert.equal(unit.partyArmorPenApplierId, 'applier');
+    assert.equal(unit.armorPenBuff, 0.13);
+  }
+  assert.equal(first.partyArmorPenSkipNextOwnerEnd, true);
+  assert.equal(second.partyArmorPenSkipNextOwnerEnd, false);
+}
+
+// A Proxy may report success for a no-op write on a later recipient. The
+// entire recipient batch must be restored before returning a write failure.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && (error.recipientId ?? error.unitId) === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst,
+    'an earlier recipient must be rolled back when a later recipient acknowledges a no-op');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the no-op recipient and every other field must retain its exact original descriptors');
+}
+
+// A supported legacy recipient may omit optional Party AP ledger fields.
+// If a later Proxy acknowledges a no-op write to one such field, rollback's
+// delete must compare reflected undefined with the captured null absence marker
+// as the same original state, not misreport rollback failure.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  assert.equal(Reflect.deleteProperty(laterRaw, 'partyArmorPenTurns'), true);
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  assert.equal(Object.prototype.hasOwnProperty.call(beforeLater, 'partyArmorPenTurns'), false);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && (error.recipientId ?? error.unitId) === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst,
+    'the earlier recipient must be fully restored after a later missing-field no-op');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the originally absent optional counter must remain absent after successful rollback');
+  assert.equal(Object.prototype.hasOwnProperty.call(laterRaw, 'partyArmorPenTurns'), false);
+}
+
+// A later recipient's write may mutate a field on an earlier recipient after
+// that earlier field has already been committed. Verify the complete batch,
+// then restore all recipients rather than only the field that triggered the
+// final postcondition failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let sideEffectApplied = false;
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenApplierId'
+          && descriptor.value === 'applier'
+          && !sideEffectApplied) {
+        sideEffectApplied = true;
+        Object.defineProperty(firstRaw, 'partyArmorPenTurns', {
+          value: 77, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([firstRaw, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.equal(sideEffectApplied, true);
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'cross-recipient mutations must be rolled back to the first recipient snapshot');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the later recipient must also return to its complete original descriptor set');
+}
+
+// Descriptor inspection is another Proxy trap boundary. A later
+// recipient can mutate an earlier recipient after that earlier row passed
+// the first verification sweep; the final whole-batch sweep must detect it.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let skipDescriptorReads = 0;
+  let sideEffectApplied = false;
+  const later = new Proxy(laterRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'partyArmorPenSkipNextOwnerEnd') {
+        skipDescriptorReads += 1;
+        // Calls 1 and 2 are the initial snapshot and pre-write validation;
+        // call 3 is the last field in the first post-write verification sweep.
+        if (skipDescriptorReads === 3 && !sideEffectApplied) {
+          sideEffectApplied = true;
+          Reflect.defineProperty(firstRaw, 'armorPenBuff', {
+            ...beforeFirst.armorPenBuff,
+            value: 0.77
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => effects.partyArmorPenetration(
+    [firstRaw, later], 0.10, 1, { appliedById: 'applier' }
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'armorPenBuff'
+      && error.reason === 'final_batch_postcondition_mismatch');
+  assert.equal(sideEffectApplied, true,
+    'the later recipient descriptor trap must run after the first recipient was verified');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'the final sweep must force rollback of the already-verified earlier recipient');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the complete later recipient descriptor set must also be restored');
+}
+
+// Options are input state too: an own getter must never execute while reading
+// appliedById, and rejection must precede all recipient writes.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getterCalls = 0;
+  const options = {};
+  Object.defineProperty(options, 'appliedById', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('appliedById getter must not execute');
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.field === 'appliedById'
+      && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// A Proxy get trap is not an input reader. The own data descriptor is used,
+// and an invalid captured value is rejected without invoking [[Get]].
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getCalls = 0;
+  const options = new Proxy({ appliedById: { toString() {
+    throw new Error('object identity must not be coerced');
+  } } }, {
+    get(target, field, receiver) {
+      if (field === 'appliedById') {
+        getCalls += 1;
+        throw new Error('appliedById Proxy get trap must not execute');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error => error instanceof TypeError
+    && /primitive recipient id/.test(error.message));
+  assert.equal(getCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// Options descriptor/prototype reflection failures must also be normalized
+// before the recipient batch is touched.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  const options = new Proxy({}, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'appliedById') throw new Error('opaque options descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'options'
+      && error.field === 'appliedById'
+      && error.reason === 'reflection_failure'
+      && !error.message.includes('opaque options descriptor trap'));
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  const options = new Proxy({}, {
+    has(target, field) {
+      if (field === 'appliedById') throw new Error('opaque options has trap');
+      return Reflect.has(target, field);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'options'
+      && error.field === 'appliedById'
+      && error.reason === 'reflection_failure'
+      && !error.message.includes('opaque options has trap'));
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// An inherited option is not equivalent to a captured caller-supplied own
+// value; it is rejected without running the inherited getter.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'appliedById', {
+    get() {
+      getterCalls += 1;
+      return 'applier';
+    }
+  });
+  const options = Object.create(prototype);
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.field === 'appliedById'
+      && error.reason === 'inherited_property');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
+// A restore trap can report false after applying the exact descriptor.
+// The final whole-batch verification, not the trap return value, decides
+// whether rollback actually failed.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (field === 'partyArmorPenBuff' && descriptor.value === 0) return false;
+      return accepted;
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && (error.recipientId ?? error.unitId) === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'a false restore result is not a rollback failure when the full original descriptor set is restored');
+}
+
+// Rollback itself is a batch: a later restore trap can corrupt a recipient
+// whose field was already restored. The final whole-batch check must surface
+// the residual mismatch as rollback failure rather than ordinary write failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let rollbackSideEffect = false;
+  const first = new Proxy(firstRaw, {
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (field === 'armorPenBuff'
+          && Object.is(descriptor.value, beforeFirst.armorPenBuff.value)
+          && !rollbackSideEffect) {
+        rollbackSideEffect = true;
+        Reflect.defineProperty(laterRaw, 'partyArmorPenTurns', {
+          value: 77, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return accepted;
+    }
+  });
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED'
+      && (error.recipientId ?? error.unitId) === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'final_restore_postcondition_mismatch');
+  assert.equal(rollbackSideEffect, true);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(firstRaw, 'armorPenBuff'),
+    beforeFirst.armorPenBuff,
+    'the first recipient write itself is restored even when a later rollback trap corrupts another recipient'
+  );
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(laterRaw, 'partyArmorPenTurns'),
+    { value: 77, writable: true, enumerable: true, configurable: true },
+    'the un-restorable residual is explicitly surfaced rather than silently accepted'
+  );
+  assert.deepEqual(descriptors(laterRaw), {
+    ...beforeLater,
+    partyArmorPenTurns: { value: 77, writable: true, enumerable: true, configurable: true }
+  });
+}
+
+
+// Descriptor values are state, not coercion inputs. Reject malformed numeric
+// strings, booleans and objects without invoking user-defined conversion hooks.
+{
+  const invalidCases = [
+    ['partyArmorPenTurns', '1'],
+    ['partyArmorPenTurns', -1],
+    ['partyArmorPenTurns', 1.5],
+    ['partyArmorPenTurns', Number.MAX_SAFE_INTEGER + 1],
+    ['partyArmorPenBuff', true],
+    ['partyArmorPenBuff', -0.01],
+    ['armorPenBuff', '0.03'],
+    ['partyArmorPenSkipNextOwnerEnd', 'false']
+  ];
+  for (const [field, value] of invalidCases) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    Object.defineProperty(recipient, field, {
+      value, writable: true, enumerable: true, configurable: true
+    });
+    const beforeApplier = descriptors(applier);
+    const beforeRecipient = descriptors(recipient);
+    assert.throws(() => applyPartyGrant([applier, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && (error.recipientId ?? error.unitId) === 'recipient'
+        && error.field === field
+        && error.reason === 'invalid_value');
+    assert.deepEqual(descriptors(applier), beforeApplier,
+      field + ': a later invalid recipient must not alter an earlier valid recipient');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': invalid preflight must retain the recipient\'s exact descriptor set');
+  }
+}
+
+// Existing recipient ledger objects and the applier id must never execute
+// valueOf/Symbol.toPrimitive during preflight or error construction.
+{
+  let coercionCalls = 0;
+  const hostile = {
+    valueOf() {
+      coercionCalls += 1;
+      throw new Error('valueOf must not run');
+    },
+    [Symbol.toPrimitive]() {
+      coercionCalls += 1;
+      throw new Error('Symbol.toPrimitive must not run');
+    }
+  };
+  for (const field of [
+    'partyArmorPenTurns',
+    'partyArmorPenBuff',
+    'armorPenBuff',
+    'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd'
+  ]) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    Object.defineProperty(recipient, field, {
+      value: hostile, writable: true, enumerable: true, configurable: true
+    });
+    const beforeApplier = descriptors(applier);
+    const beforeRecipient = descriptors(recipient);
+    assert.throws(() => applyPartyGrant([applier, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && (error.recipientId ?? error.unitId) === 'recipient'
+        && error.field === field
+        && error.reason === 'invalid_value');
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(applier), beforeApplier,
+      field + ': an invalid later ledger must leave the earlier recipient untouched');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': the rejected hostile value must retain its full descriptor set');
+  }
+
+  const cleanApplier = makeUnit('applier');
+  const cleanRecipient = makeUnit('recipient');
+  const beforeCleanApplier = descriptors(cleanApplier);
+  const beforeCleanRecipient = descriptors(cleanRecipient);
+  assert.throws(() => applyPartyGrant([cleanApplier, cleanRecipient], {
+    appliedById: hostile
+  }), error => error instanceof TypeError
+    && /primitive recipient id/.test(error.message));
+  assert.equal(coercionCalls, 0);
+  assert.deepEqual(descriptors(cleanApplier), beforeCleanApplier,
+    'invalid appliedById must not mutate the recipient designated as its owner');
+  assert.deepEqual(descriptors(cleanRecipient), beforeCleanRecipient,
+    'invalid appliedById must not mutate any other recipient');
+
+  // The argument contract is strict too: neither a string nor an object is a
+  // numeric buff rate, and no coercion hook may run before rejection.
+  const rateFirst = makeUnit('applier');
+  const rateSecond = makeUnit('recipient');
+  const beforeRateFirst = descriptors(rateFirst);
+  const beforeRateSecond = descriptors(rateSecond);
+  for (const invalidRate of ['0.10', hostile]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [rateFirst, rateSecond], invalidRate, 1, { appliedById: 'applier' }
+    ), TypeError);
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(rateFirst), beforeRateFirst);
+    assert.deepEqual(descriptors(rateSecond), beforeRateSecond);
+  }
+
+  for (const invalidDuration of ['1', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [rateFirst, rateSecond], 0.10, invalidDuration, { appliedById: 'applier' }
+    ), TypeError);
+    assert.deepEqual(descriptors(rateFirst), beforeRateFirst);
+    assert.deepEqual(descriptors(rateSecond), beforeRateSecond);
+  }
+}
+
+// Recipient-owner-end expiry is a separate real consumer of the Party AP
+// ledger. A no-op clock decrement must reject the turn and restore every
+// coupled field before any unrelated owner-turn state changes.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const before = descriptors(recipient);
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 0) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(recipient), before,
+    'a no-op owner-end clock write must restore the entire Party AP ledger');
+}
+
+// A failed descriptor inspection during rollback must not be mistaken
+// for an absent descriptor already being restored. The Proxy below applies
+// the owner-end skip-latch write, returns failure, and throws on the first
+// rollback inspection; the rollback path must still attempt the delete.
+{
+  const recipient = makeUnit('legacy-owner-end-recipient');
+  assert.equal(Reflect.deleteProperty(recipient, 'partyArmorPenSkipNextOwnerEnd'), true);
+  const before = descriptors(recipient);
+  let writeAttempted = false;
+  let rollbackInspectionThrew = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenSkipNextOwnerEnd' && descriptor.value === false) {
+        writeAttempted = true;
+        Reflect.defineProperty(target, field, descriptor);
+        return false;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (writeAttempted && !rollbackInspectionThrew
+          && field === 'partyArmorPenSkipNextOwnerEnd') {
+        rollbackInspectionThrew = true;
+        throw new Error('one-shot rollback descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'legacy-owner-end-recipient'
+      && error.field === 'partyArmorPenSkipNextOwnerEnd'
+      && error.reason === 'write_threw');
+  assert.equal(rollbackInspectionThrew, true);
+  assert.deepEqual(descriptors(recipient), before,
+    'rollback must delete an originally absent field even when its first descriptor inspection throws');
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    recipient, 'partyArmorPenSkipNextOwnerEnd'
+  ), false);
+}
+
+// Descriptor verification is itself a Proxy boundary. A later recipient
+// field inspection may mutate an earlier field that was already checked;
+// the second batch pass must detect the stale expiry and roll back all fields.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const before = descriptors(recipient);
+  let writesFinished = false;
+  let injected = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (accepted && field === 'partyArmorPenApplierId' && descriptor.value === null) {
+        writesFinished = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(target, field) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+      if (writesFinished && !injected && field === 'armorPenBuff') {
+        injected = true;
+        Reflect.defineProperty(target, 'partyArmorPenTurns', {
+          ...before.partyArmorPenTurns, value: 77
+        });
+      }
+      return descriptor;
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.equal(injected, true);
+  assert.deepEqual(descriptors(recipient), before,
+    'cross-field mutation during owner-end verification must roll back the exact original Party AP ledger');
+  assert.equal(recipient.partyArmorPenTurns, 1);
+  assert.equal(recipient.partyArmorPenBuff, 0.10);
+  assert.equal(recipient.armorPenBuff, 0.13);
+}
+
+// The recipient's own owner-turn expiry clears the temporary contribution
+// exactly once while preserving the recipient's pre-existing armor penetration.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  assert.equal(recipient.armorPenBuff, 0.13);
+  assert.equal(recipient.partyArmorPenTurns, 1);
+
+  const result = effects.advanceOwnerTurn(recipient);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+  assert.equal(recipient.partyArmorPenBuff, 0);
+  assert.equal(recipient.partyArmorPenApplierId, null);
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.armorPenBuff, 0.03,
+    'expiry subtracts only the Party AP contribution and preserves the original armor buff');
+  assert.equal(result.partyArmorPenTurns, 0);
+  assert.equal(result.partyArmorPenApplierId, null);
+
+  // A subsequent owner-end must not subtract the expired contribution again.
+  effects.advanceOwnerTurn(recipient);
+  assert.equal(recipient.armorPenBuff, 0.03);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+}
+
+// The one-owner-end skip latch is caster-owned, not recipient-controlled.
+// An active grant with a missing or mismatched applier must fail before any
+// Party AP or unrelated owner-turn state is mutated.
+{
+  for (const [label, applierId] of [
+    ['mismatched-applier', 'applier'],
+    ['missing-applier', null]
+  ]) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    applyPartyGrant([applier, recipient]);
+    recipient.partyArmorPenApplierId = applierId;
+    recipient.partyArmorPenSkipNextOwnerEnd = true;
+    const before = descriptors(recipient);
+
+    assert.throws(() => effects.advanceOwnerTurn(recipient), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.unitId === 'recipient'
+        && error.field === 'partyArmorPenSkipNextOwnerEnd'
+        && error.reason === 'applier_mismatch',
+    label + ': a non-caster must not consume the caster-only owner-end skip');
+
+    assert.deepEqual(descriptors(recipient), before,
+      label + ': invalid skip ownership must reject before all owner-turn mutations');
+    assert.equal(recipient.partyArmorPenTurns, 1);
+    assert.equal(recipient.partyArmorPenBuff, 0.10);
+    assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, true);
+  }
+}
+
+// The first owner-end after application belongs to the caster and consumes
+// only its skip latch; it must not decrement or clear the timed grant.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const beforeRecipient = descriptors(recipient);
+  effects.advanceOwnerTurn(applier);
+  assert.equal(applier.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(applier.partyArmorPenTurns, 1);
+  assert.equal(applier.partyArmorPenBuff, 0.10);
+  assert.equal(applier.armorPenBuff, 0.13);
+  assert.equal(recipient.partyArmorPenTurns, 1,
+    'an ally recipient keeps the same duration while the caster consumes its skip latch');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'partyArmorPenTurns'),
+    beforeRecipient.partyArmorPenTurns);
+}
+
+console.log('Party armor penetration atomic commit contract passed: positive control, strict argument and ledger preflight, zero-coercion behavior, unchanged recipient descriptors, and complete transaction/rollback guarantees verified.');
