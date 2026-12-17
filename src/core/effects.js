@@ -3035,7 +3035,10 @@ function preflightWitchHuntDamage(target, damage, targetId) {
 }
 
 function sameWitchHuntOwnDataDescriptor(left, right) {
-  if (left == null || right == null) return left === right;
+  // Object.getOwnPropertyDescriptor() returns undefined for an absent field,
+  // while transaction snapshots normalize absence to null. Both represent
+  // the same no-own-descriptor state and must compare equal during rollback.
+  if (left == null || right == null) return left == null && right == null;
   return Object.prototype.hasOwnProperty.call(left, 'value')
     && Object.prototype.hasOwnProperty.call(right, 'value')
     && Object.is(left.value, right.value)
