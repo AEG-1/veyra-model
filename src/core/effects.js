@@ -5448,6 +5448,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
     }
     return {
       value: defaultValue,
+      descriptor: null,
       validate() {
         let current;
         let inheritedNow;
@@ -5480,6 +5481,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
 
   return {
     value: descriptor.value,
+    descriptor: { ...descriptor },
     validate() {
       let current;
       try {
@@ -5507,10 +5509,76 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
   };
 }
 
-function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
+function samePartyArmorPenDescriptor(actual, expected) {
+  // Object.getOwnPropertyDescriptor() reports an absent property as
+  // undefined, while transaction snapshots normalize absence to null.
+  // Both represent the same missing descriptor; present data descriptors
+  // still require exact value and flag equality below.
+  if (actual == null && expected == null) return true;
+  if (actual == null || expected == null) return false;
+  return Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function expectedPartyArmorPenDescriptor(prepared, value) {
+  const original = prepared.descriptor;
+  if (original === null) {
+    return { value, writable: true, enumerable: true, configurable: true };
+  }
+  if (original.configurable) {
+    return {
+      value,
+      writable: true,
+      enumerable: original.enumerable,
+      configurable: true
+    };
+  }
+  return { ...original, value };
+}
+
+function partyArmorPenTransactionError(code, write, reason, cause = null) {
+  const phase = code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED' ? 'rollback' : 'write';
+  const error = new Error(
+    `Party armor penetration ${phase} failed for recipient ${write.unitId} field ${write.field}: ${reason}`
+  );
+  error.code = code;
+  error.unitId = write.unitId;
+  error.field = write.field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  return error;
+}
+
+function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
-  if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
-  if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+  if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
+    throw partyArmorPenStateError('options', 'appliedById', 'invalid_options');
+  }
+  // Read options through an own data descriptor. Parameter destructuring or
+  // ordinary property access would execute a caller-owned getter / Proxy trap
+  // before the recipient batch has even been snapshotted.
+  const appliedByIdSnapshot = readPartyArmorPenOwnerTurnField(
+    options, 'options', 'appliedById', null
+  );
+  const appliedById = appliedByIdSnapshot.value;
+  if (typeof buffRate !== 'number' || !Number.isFinite(buffRate) || buffRate < 0) {
+    throw new TypeError('Party armor penetration buffRate must be a primitive finite non-negative number');
+  }
+  if (!Number.isSafeInteger(duration) || duration < 1) {
+    throw new TypeError('Party armor penetration duration must be a positive safe integer');
+  }
+  const isValidPartyArmorPenId = value =>
+    (typeof value === 'string' && value.trim() !== '')
+    || (typeof value === 'number' && Number.isFinite(value))
+    || typeof value === 'bigint';
+  if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
+    throw new TypeError('Party armor penetration applier id must be a primitive recipient id');
+  }
+  const normalizedApplierId = appliedById == null ? null : String(appliedById);
 
   const fields = {
     armorPenBuff: 0,
@@ -5521,6 +5589,9 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   };
   const ids = new Set();
   const staged = [];
+  let stagedCount = 0;
+  const fieldEntries = Object.entries(fields);
+  const fieldNames = Object.keys(fields);
   for (let index = 0; index < units.length; index += 1) {
     const slot = Object.getOwnPropertyDescriptor(units, String(index));
     if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
@@ -5551,51 +5622,240 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     ids.add(id);
 
     const prepared = {};
-    for (const [field, fallback] of Object.entries(fields)) {
+    for (let fieldIndex = 0; fieldIndex < fieldEntries.length; fieldIndex += 1) {
+      const [field, fallback] = fieldEntries[fieldIndex];
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
-    // Preserve the existing fail-closed stacking decision, but read only the
-    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
-    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
-        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
-        || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
+    // Validate the captured own-data values before arithmetic. Do not coerce
+    // malformed client state or invoke valueOf/Symbol.toPrimitive hooks.
+    const currentTurns = prepared.partyArmorPenTurns.value;
+    if (typeof currentTurns !== 'number' || !Number.isSafeInteger(currentTurns) || currentTurns < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenTurns', 'invalid_value');
+    }
+    const currentPartyBuff = prepared.partyArmorPenBuff.value;
+    if (typeof currentPartyBuff !== 'number' || !Number.isFinite(currentPartyBuff) || currentPartyBuff < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenBuff', 'invalid_value');
+    }
+    const currentArmorBuff = prepared.armorPenBuff.value;
+    if (typeof currentArmorBuff !== 'number' || !Number.isFinite(currentArmorBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'invalid_value');
+    }
+    const currentApplierId = prepared.partyArmorPenApplierId.value;
+    if (currentApplierId !== null && !isValidPartyArmorPenId(currentApplierId)) {
+      throw partyArmorPenStateError(id, 'partyArmorPenApplierId', 'invalid_value');
+    }
+    const skipNextOwnerEnd = prepared.partyArmorPenSkipNextOwnerEnd.value;
+    if (typeof skipNextOwnerEnd !== 'boolean') {
+      throw partyArmorPenStateError(id, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+    }
+
+    // Preserve the established fail-closed stacking decision.
+    if (currentTurns > 0 || currentPartyBuff > 0 || skipNextOwnerEnd) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
-    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
+    const nextArmorPenBuff = currentArmorBuff + buffRate;
     if (!Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
-    staged.push({
+    staged[stagedCount] = {
       unit,
       id,
+      // Recipient identity is a transaction precondition just like the AP
+      // ledger. Retain its complete own-data descriptor so later recipient
+      // Proxy traps cannot change the caster/recipient relationship unseen.
+      idDescriptor: { ...idDescriptor },
       prepared,
       next: {
         armorPenBuff: nextArmorPenBuff,
         partyArmorPenBuff: buffRate,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+        partyArmorPenApplierId: normalizedApplierId,
+        partyArmorPenSkipNextOwnerEnd: normalizedApplierId != null && id === normalizedApplierId
       }
-    });
+    };
+    stagedCount += 1;
   }
 
-  if (appliedById != null && !ids.has(String(appliedById))) {
-    const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
+  if (normalizedApplierId != null && !ids.has(normalizedApplierId)) {
+    const error = new Error(`Party armor penetration applier ${normalizedApplierId} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
 
-  for (const row of staged) {
-    for (const field of Object.keys(fields)) row.prepared[field].validate();
-  }
-  for (const row of staged) {
-    for (const field of Object.keys(fields)) row.prepared[field].write(row.next[field]);
+  for (let rowIndex = 0; rowIndex < stagedCount; rowIndex += 1) {
+    const row = staged[rowIndex];
+    for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
+      row.prepared[fieldNames[fieldIndex]].validate();
+    }
   }
 
-  return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
+  // A party grant is one multi-recipient ledger transaction. A Proxy on a
+  // later recipient may acknowledge a no-op write or mutate a field already
+  // written on an earlier recipient, so do not publish success until the
+  // complete descriptor set has reached its intended state.
+  const writeSet = [];
+  let writeCount = 0;
+  for (let rowIndex = 0; rowIndex < stagedCount; rowIndex += 1) {
+    const row = staged[rowIndex];
+    // Identity is not a mutation target, but it is a no-change member of the
+    // same transaction: verify and, if a trap changed it, restore it exactly.
+    writeSet[writeCount] = {
+      unit: row.unit,
+      unitId: row.id,
+      field: 'id',
+      prepared: null,
+      value: undefined,
+      beforeDescriptor: row.idDescriptor,
+      afterDescriptor: row.idDescriptor,
+      preconditionOnly: true
+    };
+    writeCount += 1;
+    for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
+      const field = fieldNames[fieldIndex];
+      const prepared = row.prepared[field];
+      writeSet[writeCount] = {
+        unit: row.unit,
+        unitId: row.id,
+        field,
+        prepared,
+        value: row.next[field],
+        beforeDescriptor: prepared.descriptor,
+        afterDescriptor: expectedPartyArmorPenDescriptor(prepared, row.next[field])
+      };
+      writeCount += 1;
+    }
+  }
+
+  let writeFailure = null;
+  for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+    const write = writeSet[writeIndex];
+    if (write.preconditionOnly) continue;
+    try {
+      write.prepared.write(write.value);
+    } catch (error) {
+      writeFailure = { write, reason: 'write_threw', cause: error };
+      break;
+    }
+  }
+  if (!writeFailure) {
+    for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+      const write = writeSet[writeIndex];
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+      } catch (error) {
+        writeFailure = { write, reason: 'post_write_reflection_failed', cause: error };
+        break;
+      }
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+        writeFailure = { write, reason: 'postcondition_mismatch' };
+        break;
+      }
+    }
+  }
+  if (!writeFailure) {
+    // Descriptor inspection is itself an external Proxy trap boundary. A
+    // later recipient can mutate an earlier recipient after its row passed
+    // the first verification loop, so verify the entire batch once more after
+    // every first-pass inspection trap has completed.
+    for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+      const write = writeSet[writeIndex];
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+      } catch (error) {
+        writeFailure = { write, reason: 'final_post_write_reflection_failed', cause: error };
+        break;
+      }
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+        writeFailure = { write, reason: 'final_batch_postcondition_mismatch' };
+        break;
+      }
+    }
+  }
+
+  if (writeFailure) {
+    let rollbackFailure = null;
+    // Restore every descriptor in the original recipient batch, not only
+    // fields reached before the failed write. Proxy traps may mutate another
+    // recipient or a field that the application path did not need to change.
+    for (let writeIndex = writeCount - 1; writeIndex >= 0; writeIndex -= 1) {
+      const write = writeSet[writeIndex];
+      let alreadyRestored = false;
+      try {
+        alreadyRestored = samePartyArmorPenDescriptor(
+          Object.getOwnPropertyDescriptor(write.unit, write.field),
+          write.beforeDescriptor
+        );
+      } catch (_reflectionError) {
+        // Attempt the exact descriptor restore; the complete final pass below
+        // decides whether rollback actually succeeded.
+      }
+      if (alreadyRestored) continue;
+
+      try {
+        if (write.beforeDescriptor === null) {
+          Reflect.deleteProperty(write.unit, write.field);
+        } else {
+          Reflect.defineProperty(write.unit, write.field, write.beforeDescriptor);
+        }
+      } catch (_restoreError) {
+        // The complete final descriptor pass is authoritative. A trap may
+        // throw or return false after applying the requested restoration; if
+        // it did not restore the target, the final pass reports that residue.
+      }
+    }
+
+    // Verify the entire original descriptor set after every rollback trap has
+    // run. A later defineProperty trap must not silently corrupt a field whose
+    // individual restore appeared successful earlier in the reverse pass.
+    // Descriptor reads are external Proxy traps too: a later recipient can
+    // mutate an earlier recipient after its row passed this first sweep.
+    // Repeat the complete sweep so those one-shot re-entrant mutations are
+    // reported as residual rollback failures on the second pass.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+        const write = writeSet[writeIndex];
+        let actual;
+        try {
+          actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+        } catch (error) {
+          if (rollbackFailure === null) {
+            rollbackFailure = { write, reason: 'final_restore_reflection_failed', cause: error };
+          }
+          continue;
+        }
+        if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor)
+            && rollbackFailure === null) {
+          rollbackFailure = { write, reason: 'final_restore_postcondition_mismatch' };
+        }
+      }
+    }
+
+    if (rollbackFailure) {
+      throw partyArmorPenTransactionError(
+        'STRATEGY_PARTY_AP_ROLLBACK_FAILED',
+        rollbackFailure.write,
+        rollbackFailure.reason,
+        rollbackFailure.cause || null
+      );
+    }
+    throw partyArmorPenTransactionError(
+      'STRATEGY_PARTY_AP_WRITE_FAILED',
+      writeFailure.write,
+      writeFailure.reason,
+      writeFailure.cause || null
+    );
+  }
+
+  const targetIds = new Array(stagedCount);
+  for (let targetIndex = 0; targetIndex < stagedCount; targetIndex += 1) {
+    targetIds[targetIndex] = staged[targetIndex].id;
+  }
+  return { targets: targetIds, buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
 function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
@@ -5656,7 +5916,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     ['armorPenBuff', armorPenBuff, 0]
   ];
   const validateSourceSnapshots = () => {
-    for (const [field, snapshot, fallback] of sourceSnapshots) {
+    for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
+      const [field, snapshot, fallback] = sourceSnapshots[snapshotIndex];
       const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
       const expected = snapshot.descriptor;
       const actual = current.descriptor;
@@ -5689,6 +5950,18 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   if (typeof skipNextOwnerEnd.value !== 'boolean') {
     throw partyArmorPenStateError(unitId, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
   }
+  // The one-owner-end skip is a caster-only latch. A recipient cannot
+  // extend a Party AP grant by supplying a true latch whose captured applier
+  // identity is missing or belongs to another combatant.
+  if (turns.value > 0 && skipNextOwnerEnd.value === true) {
+    const normalizedApplierId = applierId.value == null ? null : String(applierId.value);
+    if (idValue === null || normalizedApplierId === null
+        || normalizedApplierId !== unitId) {
+      throw partyArmorPenStateError(
+        unitId, 'partyArmorPenSkipNextOwnerEnd', 'applier_mismatch'
+      );
+    }
+  }
   if (typeof armorPenBuff.value !== 'number' || !Number.isFinite(armorPenBuff.value)) {
     throw partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
   }
@@ -5699,6 +5972,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   let nextSkip = skipNextOwnerEnd.value;
   let nextArmorPenBuff = armorPenBuff.value;
   const writes = [];
+  let writeCount = 0;
   const stage = (field, fallback, nextValue, force = false) => {
     const current = field === 'partyArmorPenTurns' ? turns
       : field === 'partyArmorPenBuff' ? partyBuff
@@ -5706,10 +5980,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           : field === 'partyArmorPenSkipNextOwnerEnd' ? skipNextOwnerEnd
             : armorPenBuff;
     if (force || !Object.is(current.value, nextValue)) {
-      writes.push({
+      writes[writeCount] = {
+        field,
         destination: preparePartyArmorPenField(unit, unitId, field, fallback),
         value: nextValue
-      });
+      };
+      writeCount += 1;
     }
   };
 
@@ -5746,12 +6022,145 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       // Other owner-turn preflights run before this transition point. Preserve
       // the original read snapshot across that interval as well.
       validateSourceSnapshots();
-      for (const write of writes) write.destination.validate();
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+        writes[writeIndex].destination.validate();
+      }
       // Destination reflection can re-enter the unit through a Proxy trap.
       // Revalidate the original source snapshot after the complete destination
       // pass, immediately before the separate write pass.
       validateSourceSnapshots();
-      for (const write of writes) write.destination.write(write.value);
+
+      // The recipient-owner-end clock is a coupled ledger transition too:
+      // expiry can decrement the clock and clear the applied buff, applier id
+      // and aggregate contribution. A Proxy may acknowledge a no-op write or
+      // mutate an already-written field from a later setter, so snapshot and
+      // verify every source field, including fields not scheduled for change.
+      const transactionSet = [];
+      let transactionCount = 0;
+      for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
+        const [field, snapshot] = sourceSnapshots[snapshotIndex];
+        let write = null;
+        for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+          const candidate = writes[writeIndex];
+          if (candidate.field === field) {
+            write = candidate;
+            break;
+          }
+        }
+        const beforeDescriptor = snapshot.descriptor
+          ? { ...snapshot.descriptor } : null;
+        transactionSet[transactionCount] = {
+          unit,
+          unitId,
+          field,
+          beforeDescriptor,
+          expectedDescriptor: write
+            ? expectedPartyArmorPenDescriptor(write.destination, write.value)
+            : beforeDescriptor
+        };
+        transactionCount += 1;
+      }
+
+      let writeFailure = null;
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+        const write = writes[writeIndex];
+        try {
+          write.destination.write(write.value);
+        } catch (error) {
+          writeFailure = { write: { unitId, field: write.field }, reason: 'write_threw', cause: error };
+          break;
+        }
+      }
+
+      const inspectTransaction = () => {
+        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+          const row = transactionSet[transactionIndex];
+          let actual;
+          try {
+            actual = Object.getOwnPropertyDescriptor(unit, row.field);
+          } catch (error) {
+            return { write: row, reason: 'post_write_reflection_failed', cause: error };
+          }
+          if (!samePartyArmorPenDescriptor(actual, row.expectedDescriptor)) {
+            return { write: row, reason: 'postcondition_mismatch' };
+          }
+        }
+        return null;
+      };
+
+      if (!writeFailure) writeFailure = inspectTransaction();
+      if (!writeFailure) {
+        // A later getOwnPropertyDescriptor Proxy trap can mutate an earlier
+        // field after its first-pass check. Complete a second batch pass after
+        // every first-pass reflection trap has finished.
+        writeFailure = inspectTransaction();
+      }
+
+      if (writeFailure) {
+        let rollbackFailure = null;
+        for (let transactionIndex = transactionCount - 1; transactionIndex >= 0; transactionIndex -= 1) {
+          const row = transactionSet[transactionIndex];
+          let alreadyRestored = false;
+          try {
+            alreadyRestored = samePartyArmorPenDescriptor(
+              Object.getOwnPropertyDescriptor(unit, row.field),
+              row.beforeDescriptor
+            );
+          } catch (_reflectionError) {
+            // An unavailable descriptor is not evidence of restoration. Still
+            // attempt the original descriptor/delete; the final sweeps decide.
+          }
+          if (alreadyRestored) continue;
+
+          try {
+            if (row.beforeDescriptor === null) {
+              Reflect.deleteProperty(unit, row.field);
+            } else {
+              Reflect.defineProperty(unit, row.field, row.beforeDescriptor);
+            }
+          } catch (_restoreError) {
+            // The complete post-rollback sweeps are authoritative.
+          }
+        }
+
+        // Verify the entire original source snapshot after every restoration
+        // trap has completed. A second pass catches cross-field mutations
+        // triggered by a descriptor trap in the first verification pass.
+        for (let pass = 0; pass < 2; pass += 1) {
+          for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+            const row = transactionSet[transactionIndex];
+            let actual;
+            try {
+              actual = Object.getOwnPropertyDescriptor(unit, row.field);
+            } catch (error) {
+              if (rollbackFailure === null) {
+                rollbackFailure = { write: row, reason: 'final_restore_reflection_failed', cause: error };
+              }
+              continue;
+            }
+            if (!samePartyArmorPenDescriptor(actual, row.beforeDescriptor)
+                && rollbackFailure === null) {
+              rollbackFailure = { write: row, reason: 'final_restore_postcondition_mismatch' };
+            }
+          }
+        }
+
+        if (rollbackFailure) {
+          throw partyArmorPenTransactionError(
+            'STRATEGY_PARTY_AP_ROLLBACK_FAILED',
+            rollbackFailure.write,
+            rollbackFailure.reason,
+            rollbackFailure.cause || null
+          );
+        }
+        throw partyArmorPenTransactionError(
+          'STRATEGY_PARTY_AP_WRITE_FAILED',
+          writeFailure.write,
+          writeFailure.reason,
+          writeFailure.cause || null
+        );
+      }
+
       return {
         partyArmorPenTurns: nextTurns,
         partyArmorPenBuff: nextPartyBuff,
@@ -6024,7 +6433,9 @@ function advanceOwnerTurn(unit) {
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
     // rows remain live until their own action advances them.
-    for (const update of recipientTimedEffectPlan.counterUpdates) {
+    const counterUpdates = recipientTimedEffectPlan.counterUpdates;
+    for (let updateIndex = 0; updateIndex < counterUpdates.length; updateIndex += 1) {
+      const update = counterUpdates[updateIndex];
       update.effect.turns = update.nextTurns;
     }
     unit.effects = recipientTimedEffectPlan.nextEffects;
