@@ -17,6 +17,9 @@ const RESOURCE_TRANSITION_DEFINE_PROPERTY = Object.defineProperty;
 const RESOURCE_TRANSITION_CREATE = Object.create;
 const RESOURCE_TRANSITION_FREEZE = Object.freeze;
 const RESOURCE_TRANSITION_ARRAY_IS_ARRAY = Array.isArray;
+const RESOURCE_TRANSITION_NUMBER_IS_FINITE = Number.isFinite;
+const RESOURCE_TRANSITION_MATH_MIN = Math.min;
+const RESOURCE_TRANSITION_MATH_MAX = Math.max;
 const RESOURCE_TRANSITION_REFLECT_APPLY = Reflect.apply;
 
 function resourceTransitionHasOwn(value, key) {
@@ -60,7 +63,7 @@ function resourceOwnerTurnError(message, code, details = {}) {
  * lifecycle; it is not a universal class/resource scheduler.
  */
 function previewInquisitorZealOwnerTurnGain(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
     throw resourceOwnerTurnError('unit must be a combatant object', 'RESOURCE_OWNER_TURN_INPUT_INVALID');
   }
   const names = [];
@@ -97,16 +100,16 @@ function previewInquisitorZealOwnerTurnGain(unit) {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires explicit current resource and maximum fields',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceFields, maxFields });
   }
-  if (!Number.isInteger(state.value) || state.max !== 100 || (state.value !== 25 && state.value !== 75)) {
+  if (state.max !== 100 || (state.value !== 25 && state.value !== 75)) {
     throw resourceOwnerTurnError('Captured Inquisitor Zeal owner-turn gain requires a captured pre-gain value of 25 or 75 with max 100',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resource: state.value, max: state.max, supportedBeforeValues: [25, 75] });
   }
-  const after = Math.min(state.max, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN);
+  const after = RESOURCE_TRANSITION_MATH_MIN(state.max, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN);
   const transition = {
     status: 'previewed', resource: 'Zeal', before: state.value, after, max: state.max,
     requestedGain: INQUISITOR_OWNER_TURN_ZEAL_GAIN,
     appliedGain: after - state.value,
-    overflow: Math.max(0, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN - state.max),
+    overflow: RESOURCE_TRANSITION_MATH_MAX(0, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN - state.max),
     consumedBeforeGain: false
   };
   Object.defineProperty(transition, RESOURCE_ALIAS_KEYS, {
@@ -122,7 +125,7 @@ function applyInquisitorZealOwnerTurnGain(unit) {
 }
 
 function finiteNonnegative(value, label) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  if (typeof value !== 'number' || !RESOURCE_TRANSITION_NUMBER_IS_FINITE(value) || value < 0) {
     throw new TypeError(`${label} must be a finite nonnegative number`);
   }
   return value;
@@ -143,7 +146,7 @@ function unknownResourceField(field) {
 function readOwnResourceField(record, key, field = key) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(record, key);
+    descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch (_reflectionError) {
     unknownResourceField(field);
   }
@@ -157,7 +160,7 @@ function readOwnResourceField(record, key, field = key) {
     if (inherited) unknownResourceField(field);
     return { present: false, value: undefined, descriptor: null };
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!resourceTransitionHasOwn(descriptor, 'value')) {
     unknownResourceField(field);
   }
   return { present: true, value: descriptor.value, descriptor };
@@ -178,7 +181,7 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
   // Simulator-owned actors have no browser wire provenance and retain the
   // established in-memory numeric contract. R244 current-viewer actors carry
   // explicit source states, including absence and coercible non-number types.
-  if (!statesEntry.present || !states || typeof states !== 'object' || Array.isArray(states)) return;
+  if (!statesEntry.present || !states || typeof states !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(states)) return;
   const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField);
   if (!stateEntry.present) return;
   if (resourceArrayIncludes(allowedStates, stateEntry.value)) return;
@@ -193,7 +196,7 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 
 /** Read one canonical resource value without guessing when aliases conflict. */
 function readAdvancedResource(unit, { max: maxOverride } = {}) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('unit must be a combatant object');
+  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) throw new TypeError('unit must be a combatant object');
   const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
   assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
@@ -400,9 +403,9 @@ function applyAdvancedResourceAction(unit, { gain = 25, max = null, consumeAtMax
   // no post-action gain. Partial meter remains intact on death.
   const gainAllowed = !gainOnlyIfAlive || unit.alive !== false;
   const appliedRequest = gainAllowed ? gain : 0;
-  const after = Math.min(state.max, beforeGain + appliedRequest);
+  const after = RESOURCE_TRANSITION_MATH_MIN(state.max, beforeGain + appliedRequest);
   const appliedGain = after - beforeGain;
-  const overflow = Math.max(0, beforeGain + appliedRequest - state.max);
+  const overflow = RESOURCE_TRANSITION_MATH_MAX(0, beforeGain + appliedRequest - state.max);
   writeAdvancedResource(unit, after, state.max, state[RESOURCE_ALIAS_KEYS]);
   return {
     status: 'applied', beforeAction: state.value, beforeGain, max: state.max,
@@ -445,7 +448,7 @@ function applyCapturedAdvancedResourceTransition(unit, formula) {
     });
   }
   if (after > max || after < before) throw resourceMismatch('Captured resource after-value is outside the valid gain range', { before, after, max });
-  const expectedAfter = Math.min(max, before + CAPTURED_ACTION_GAIN);
+  const expectedAfter = RESOURCE_TRANSITION_MATH_MIN(max, before + CAPTURED_ACTION_GAIN);
   if (after !== expectedAfter) {
     throw resourceMismatch('Captured resource gain differs from the established +25 action transition', {
       before, after, max, expectedAfter, expectedGain: CAPTURED_ACTION_GAIN, capturedGain: after - before
@@ -456,7 +459,7 @@ function applyCapturedAdvancedResourceTransition(unit, formula) {
   return {
     status: 'replayed', beforeAction: state.value, beforeGain: before, max,
     consumedBeforeGain: consumed, requestedGain: CAPTURED_ACTION_GAIN, appliedGain: gain,
-    overflow: Math.max(0, before + CAPTURED_ACTION_GAIN - max), after
+    overflow: RESOURCE_TRANSITION_MATH_MAX(0, before + CAPTURED_ACTION_GAIN - max), after
   };
 }
 
@@ -565,7 +568,7 @@ function snapshotResourceTransition(transition) {
 
 function applyResourceTransition(unit, transition) {
   if (transition == null) return null;
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
+  if (!transition || typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
     throw new TypeError('resourceTransition must be an object');
   }
   if (transition.formula) return applyCapturedAdvancedResourceTransition(unit, transition.formula);
