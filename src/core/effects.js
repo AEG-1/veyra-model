@@ -5231,7 +5231,12 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
 }
 
 function samePartyArmorPenDescriptor(actual, expected) {
-  if (actual == null || expected == null) return actual === expected;
+  // Object.getOwnPropertyDescriptor() reports an absent property as
+  // undefined, while transaction snapshots normalize absence to null.
+  // Both represent the same missing descriptor; present data descriptors
+  // still require exact value and flag equality below.
+  if (actual == null && expected == null) return true;
+  if (actual == null || expected == null) return false;
   return Object.prototype.hasOwnProperty.call(actual, 'value')
     && Object.prototype.hasOwnProperty.call(expected, 'value')
     && Object.is(actual.value, expected.value)

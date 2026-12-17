@@ -76,6 +76,36 @@ function applyPartyGrant(units, options = {}) {
     'the no-op recipient and every other field must retain its exact original descriptors');
 }
 
+// A supported legacy recipient may omit optional Party AP ledger fields.
+// If a later Proxy acknowledges a no-op write to one such field, rollback's
+// delete must compare reflected undefined with the captured null absence marker
+// as the same original state, not misreport rollback failure.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  assert.equal(Reflect.deleteProperty(laterRaw, 'partyArmorPenTurns'), true);
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  assert.equal(Object.prototype.hasOwnProperty.call(beforeLater, 'partyArmorPenTurns'), false);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && (error.recipientId ?? error.unitId) === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst,
+    'the earlier recipient must be fully restored after a later missing-field no-op');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the originally absent optional counter must remain absent after successful rollback');
+  assert.equal(Object.prototype.hasOwnProperty.call(laterRaw, 'partyArmorPenTurns'), false);
+}
+
 // A later recipient's write may mutate a field on an earlier recipient after
 // that earlier field has already been committed. Verify the complete batch,
 // then restore all recipients rather than only the field that triggered the
