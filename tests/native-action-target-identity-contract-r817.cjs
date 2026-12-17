@@ -1490,7 +1490,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   const cases = [
     { unitIndex: 0, field: 'tokens', label: 'actor token balance' },
     { unitIndex: 0, field: 'tokensMax', label: 'actor token maximum' },
-    { unitIndex: 2, field: 'tokens', label: 'opponent token balance' }
+    { unitIndex: 1, field: 'tokens', label: 'opponent token balance' }
   ];
   for (const item of cases) {
     const fixture = baseRoster();
