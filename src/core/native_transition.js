@@ -472,6 +472,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     allowed.set(id, fields);
   }
 
+  const tokenLedgerSnapshotsById = new Map();
   for (const [id, before] of beforeById) {
     const after = afterById.get(id);
     for (const field of ['side', 'class', 'maxHP']) {
@@ -502,8 +503,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     // cannot disguise a getter/setter as an unchanged token balance.
     const beforeTokens = readTokenLedgerDescriptor(before, 'tokens');
     const afterTokens = readTokenLedgerDescriptor(after, 'tokens', { writable: true });
-    readTokenLedgerDescriptor(before, 'tokensMax', { required: false });
-    readTokenLedgerDescriptor(after, 'tokensMax', { required: false });
+    const beforeTokensMax = readTokenLedgerDescriptor(before, 'tokensMax', { required: false });
+    const afterTokensMax = readTokenLedgerDescriptor(after, 'tokensMax', { required: false });
+    tokenLedgerSnapshotsById.set(id, {
+      beforeTokens, afterTokens, beforeTokensMax, afterTokensMax
+    });
     if (typeof afterTokens.value !== 'number' || !Number.isFinite(afterTokens.value)
         || afterTokens.value < 0 || !Object.is(afterTokens.value, beforeTokens.value)) {
       const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
@@ -527,7 +531,13 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     for (const field of fields) {
       const beforeHas = beforeKeys.has(field);
       const afterHas = afterKeys.has(field);
-      const changed = beforeHas !== afterHas || !isDeepStrictEqual(before[field], after[field]);
+      // Token values come from the descriptor snapshots above; never invoke a
+      // resolver-owned Proxy [[Get]] after its own-data ledger has been checked.
+      const beforeValue = field === 'tokens' ? beforeTokens.value
+        : field === 'tokensMax' ? beforeTokensMax?.value : before[field];
+      const afterValue = field === 'tokens' ? afterTokens.value
+        : field === 'tokensMax' ? afterTokensMax?.value : after[field];
+      const changed = beforeHas !== afterHas || !isDeepStrictEqual(beforeValue, afterValue);
       if (!changed) continue;
       if (IMMUTABLE_RESOLVER_FIELDS.has(field)) {
         const error = new Error(`resolver for ${action.skill.name} changed protected field ${id}.${field}`);
@@ -547,12 +557,14 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   }
 
   const afterActor = afterById.get(String(action.actorId));
+  const actorTokenSnapshot = tokenLedgerSnapshotsById.get(String(action.actorId));
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
-  if (afterActor.tokens !== expectedTokens) {
+  const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
+  if (!actorTokenSnapshot || !Object.is(actualActorTokens, expectedTokens)) {
     const error = new Error(`resolver for ${action.skill.name} changed actor token ledger before settlement`);
     error.code = 'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT';
     error.expected = expectedTokens;
-    error.actual = afterActor.tokens;
+    error.actual = actualActorTokens;
     throw error;
   }
   return afterRoster;
@@ -871,7 +883,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
     actorAliveAfter: actorAfter.alive,
     actorHpDelta: actorAfter.hp - actorBefore.hp,
     actorShieldDelta: Number(actorAfter.shield || 0) - Number(actorBefore.shield || 0),
-    tokensAfter: actorAfter.tokens,
+    tokensAfter: tokenResult.after,
     tokenCost: tokenResult.cost,
     tokenGain: tokenResult.appliedGain
   };

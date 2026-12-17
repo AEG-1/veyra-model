@@ -105,6 +105,33 @@ function noMutationResolver({ state }) {
     'a resolver-owned accessor must not mutate the caller-owned source roster');
 }
 
+// A Proxy get trap cannot override a token value that was already
+// established by a valid own data descriptor. Resolver-mutation validation
+// must reuse its descriptor snapshot all the way through the manifest audit.
+{
+  let tokenGetCalls = 0;
+  const roster = makeRoster();
+  const proxyActor = new Proxy(roster[0], {
+    get(target, key, receiver) {
+      if (key === 'tokens' || key === 'tokensMax') {
+        tokenGetCalls += 1;
+        return 0;
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const tokenLedger = {
+    before: 10, afterCost: 5, cost: 5,
+    costPhase: 'after_action'
+  };
+  const validated = NativeTransition.validateResolverMutation(
+    roster, [proxyActor, roster[1]], { mutations: [] }, action(), tokenLedger
+  );
+  assert.strictEqual(validated[0], proxyActor);
+  assert.equal(tokenGetCalls, 0,
+    'resolver token validation and manifest comparison must never invoke token [[Get]] traps');
+}
+
 // Reflect.set returning true is not proof of settlement. Roll the exact token
 // descriptor back when a Proxy acknowledges but discards the requested value.
 {
