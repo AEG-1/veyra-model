@@ -1744,7 +1744,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       'typed preflight error metadata must be defined as own data without inherited Error.prototype setters');
     assert.equal(failure.unitIndex, 0);
     assert.equal(failure.field, 'tokens');
-    assert.equal(failure.reason, 'accessor');
+    assert.equal(failure.reason, inheritedBalance ? 'inherited' : 'accessor');
     assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
       'malformed token state must be rejected before all providers');
     assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), iteratorDescriptor);
