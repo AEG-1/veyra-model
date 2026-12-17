@@ -17,6 +17,25 @@ const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
+// Status-proc configuration is inspected during browser Engine setup, which
+// may occur after same-realm page code has poisoned Array iteration. Capture
+// the Set intrinsics before that boundary and populate sets by indexed reads.
+const ENGINE_SET_CONSTRUCTOR = Set;
+const ENGINE_SET_HAS = Set.prototype.has;
+const ENGINE_SET_ADD = Set.prototype.add;
+const ENGINE_REFLECT_APPLY = Reflect.apply;
+
+function engineSetHas(set, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
+}
+function engineSetAdd(set, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_SET_ADD, set, [value]);
+}
+function engineSetFromArray(values) {
+  const result = new ENGINE_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) engineSetAdd(result, values[index]);
+  return result;
+}
 
 // Final Wish's poison burst is a separate, shield-piercing post-hit damage
 // transaction. Capture-backed Aegis cases split this burst independently of
@@ -248,21 +267,22 @@ function inspectStatusProcPrototype(proc, index, fields) {
     reject('prototype', 'must be inspectable');
   }
   const firstPrototype = prototype;
-  const visited = new Set([proc]);
-  const inheritedFields = new Set();
+  const visited = engineSetFromArray([proc]);
+  const inheritedFields = new ENGINE_SET_CONSTRUCTOR();
   for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || visited.has(prototype)) {
+    if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || engineSetHas(visited, prototype)) {
       reject('prototype', 'chain must be finite and acyclic');
     }
-    visited.add(prototype);
-    for (const field of fields) {
+    engineSetAdd(visited, prototype);
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(prototype, field);
       } catch (_reflectionError) {
         reject(field, 'descriptor must be inspectable');
       }
-      if (descriptor) inheritedFields.add(field);
+      if (descriptor) engineSetAdd(inheritedFields, field);
     }
     try {
       prototype = Object.getPrototypeOf(prototype);
