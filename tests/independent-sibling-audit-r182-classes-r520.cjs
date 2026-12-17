@@ -723,7 +723,10 @@ function r540ResolveDeathMarkCrit(poisonTurns, seed) {
   const target = r540Fighter({
     id: 'r540-crit-target', side: 'enemy', className: 'Paladin', critChance: 0
   });
-  if (poisonTurns > 0) target.poisonTurns = poisonTurns;
+  if (poisonTurns > 0) {
+    target.poisonTurns = poisonTurns;
+    target.poisoned = true;
+  }
   const result = api.engine.resolveAttack({
     attacker: actor,
     defender: target,

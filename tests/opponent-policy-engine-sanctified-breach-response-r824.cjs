@@ -81,7 +81,10 @@ function makeScenario(scenarioId, clericAttackEquipment) {
       attackCore: position === 1 ? 1000 : position === 2 ? 28000 : 8000,
       attackEquipment: position === 1 ? clericAttackEquipment : 0
     });
-    if (position === 2) enemy.poisonTurns = 1;
+    if (position === 2) {
+      enemy.poisonTurns = 1;
+      enemy.poisoned = true;
+    }
     initialState.push(ally, enemy);
     initiativeOrder.push(allyId, enemyId);
   }

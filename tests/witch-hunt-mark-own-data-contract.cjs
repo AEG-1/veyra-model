@@ -585,6 +585,7 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   const owner = makeOwner();
   const first = makeTarget('witch-mark-slot-valid-first', { witchMarks: 2 });
   const second = makeTarget('witch-mark-slot-inherited-getter', { witchMarks: 9 });
+  delete second.slotVacant;
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(second));
   Object.defineProperty(prototype, 'slotVacant', {
@@ -609,6 +610,9 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   const second = makeTarget('witch-mark-invalid-shield-second', {
     witchMarks: 9, shield: 50
   });
+  // An aggregate-only generic remainder is valid; a positive Revive layer
+  // without its required owner-turn clock is the malformed ledger case.
+  second.reviveShieldAmount = 50;
   assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, second]));
   assert.equal(first.witchMarks, 2);
   assert.equal(second.witchMarks, 9);
@@ -670,7 +674,8 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
 // before class, HP, Zeal or any owner-start effect is touched.
 {
   const owner = makeZealOwner('witch-native-slot-getter-owner');
-  const target = makeTarget('witch-native-slot-getter-target', { witchMarks: 3 });
+  const target = makeTarget('witch-native-slot-getter-target', { class: 'Paladin', witchMarks: 3 });
+  delete target.slotVacant;
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperty(prototype, 'slotVacant', {

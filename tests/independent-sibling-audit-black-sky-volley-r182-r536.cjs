@@ -178,6 +178,7 @@ assert.ok(secondCast.owner.blackSkyRainQueue.every(x=>x.turnsRemaining===2));
 // enemy-1 is cleansed after cast; enemy-2 becomes poisoned after cast.
 rig[1].poisoned=false;
 rig[2].poisonTurns=3;
+rig[2].poisoned=true;
 const lifecycle=api.nativeTurnPreparation.createNativeTurnLifecycle();
 const firstStart=lifecycle.prepareActorTurn(rig,firstCast.owner.id);
 assert.ok(firstStart.statusPhaseOrder.includes('black_sky_rain_tick'));
@@ -197,6 +198,7 @@ firstCast.owner.dotOwnerStartTicksApplied=false;
 rig[1].poisonTurns=2;
 rig[1].poisoned=true;
 rig[2].poisonTurns=0;
+rig[2].poisoned=false;
 const secondStart=lifecycle.prepareActorTurn(rig,firstCast.owner.id);
 assert.ok(secondStart.statusPhaseOrder.includes('black_sky_rain_tick'));
 const secondTicks=secondStart.events.filter(x=>x.phase==='black_sky_rain_tick');
