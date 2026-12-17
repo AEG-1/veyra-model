@@ -1,6 +1,22 @@
 
 'use strict';
 
+const TOKEN_BOUNDARY_ARRAY_IS_ARRAY = Array.isArray;
+const TOKEN_BOUNDARY_ARRAY_PROTOTYPE = Array.prototype;
+const TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const TOKEN_BOUNDARY_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const TOKEN_BOUNDARY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const TOKEN_BOUNDARY_REFLECT_APPLY = Reflect.apply;
+const TOKEN_BOUNDARY_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const TOKEN_BOUNDARY_NUMBER = Number;
+const TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const TOKEN_BOUNDARY_STRING = String;
+const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
+
+function tokenBoundaryHasOwn(target, key) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
+}
+
 const { sha256Hex } = __require("src/core/sha256.js");
 
 // Catalog-driven V4 legal-action assembly. Ultimate full-meter readiness and
@@ -308,20 +324,47 @@ function inspectOptionalReviveShieldTurns(unit) {
  */
 // Tokens and their optional maximum are consumed after the roster clone by the
 // native candidate and transition ledgers. structuredClone reads enumerable
-// own accessors, so reject accessor-backed balances/caps here rather than
-// allowing a caller getter to manufacture a valid-looking cloned balance.
+// own accessors and drops non-enumerable values. Inspect descriptors without
+// executing getters or consulting page-owned reflection/iteration methods.
+function inspectInheritedTokenLedgerField(record, field) {
+  let prototype;
+  try {
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(record);
+  } catch (_reflectionError) {
+    return { status: 'invalid', reason: 'reflection_failure' };
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32) return { status: 'invalid', reason: 'reflection_failure' };
+    let descriptor;
+    try {
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    if (descriptor) return { status: 'present' };
+    try {
+      prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(prototype);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    depth += 1;
+  }
+  return { status: 'absent' };
+}
+
 function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
   let lengthDescriptor;
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(rosterInput, 'length');
+    lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(rosterInput, 'length');
   } catch (_reflectionError) {
     fail('STRATEGY_TOKEN_STATE_INVALID',
       'roster length descriptor could not be inspected before token-ledger validation',
       { field: 'roster', reason: 'reflection_failure' });
   }
   const length = lengthDescriptor?.value;
-  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(length) || length < 0 || length > 10000) {
+  if (!lengthDescriptor || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(length) || length < 0 || length > 10000) {
     fail('STRATEGY_TOKEN_STATE_INVALID',
       'roster requires a bounded own-data length before token-ledger validation',
       { field: 'roster', reason: 'invalid_length' });
@@ -329,28 +372,31 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
   for (let unitIndex = 0; unitIndex < length; unitIndex += 1) {
     let unitDescriptor;
     try {
-      unitDescriptor = Object.getOwnPropertyDescriptor(rosterInput, String(unitIndex));
+      unitDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(
+        rosterInput, TOKEN_BOUNDARY_STRING(unitIndex)
+      );
     } catch (_reflectionError) {
       fail('STRATEGY_TOKEN_STATE_INVALID',
         'roster token-ledger unit descriptor could not be inspected before cloning',
         { unitIndex, field: 'roster', reason: 'reflection_failure' });
     }
-    if (!unitDescriptor || !Object.prototype.hasOwnProperty.call(unitDescriptor, 'value')) {
+    if (!unitDescriptor || !tokenBoundaryHasOwn(unitDescriptor, 'value')) {
       fail('STRATEGY_TOKEN_STATE_INVALID',
         'roster token-ledger unit must remain an own data element before cloning',
         { unitIndex, field: 'roster', reason: 'missing_own_data' });
     }
     const unit = unitDescriptor.value;
-    for (const field of ['tokens', 'tokensMax']) {
+    for (let fieldIndex = 0; fieldIndex < 2; fieldIndex += 1) {
+      const field = fieldIndex === 0 ? 'tokens' : 'tokensMax';
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+        descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
       } catch (_reflectionError) {
         fail('STRATEGY_TOKEN_STATE_INVALID',
           'roster token-ledger field could not be inspected before cloning',
           { unitIndex, field, reason: 'reflection_failure' });
       }
-      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (descriptor && !tokenBoundaryHasOwn(descriptor, 'value')) {
         fail('STRATEGY_TOKEN_STATE_INVALID',
           'roster token-ledger fields must be own data properties before cloning',
           { unitIndex, field, reason: 'accessor' });
@@ -361,7 +407,7 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
           { unitIndex, field, reason: 'non_enumerable' });
       }
       if (!descriptor) {
-        const inherited = inspectInheritedDataDescriptor(unit, field);
+        const inherited = inspectInheritedTokenLedgerField(unit, field);
         if (inherited.status !== 'absent') {
           fail('STRATEGY_TOKEN_STATE_INVALID',
             'roster token-ledger fields must not be inherited before cloning',
@@ -497,11 +543,13 @@ function validateCanonicalSkillTokenCost(skill) {
 
 function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
   const costRef = validateCanonicalSkillTokenCost(skill);
-  if (!Object.prototype.hasOwnProperty.call(actor, 'tokens')
-      || typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0) {
+  if (!tokenBoundaryHasOwn(actor, 'tokens')
+      || typeof actor.tokens !== 'number'
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens)
+      || actor.tokens < 0) {
     fail('STRATEGY_TOKEN_STATE_INVALID',
-      `actor ${actorId} requires an explicit finite nonnegative token balance before legal-action generation`,
-      { actorId: String(actorId), tokens: actor.tokens, evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice() });
+      `actor ${actorId} requires an explicit nonnegative safe-integer token balance before legal-action generation`,
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), tokens: actor.tokens, evidence: TOKEN_AFFORDABILITY_EVIDENCE.slice() });
   }
   const requiredTokens = costRef.effectiveCost;
   const affordable = actor.tokens >= requiredTokens;
@@ -810,14 +858,133 @@ const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/
 
 function normalizeNativeTargetIdentity(value, label, code = 'STRATEGY_TARGET_SPEC_ID_INVALID') {
   if (typeof value === 'string') {
-    if (value.trim()) return value;
-  } else if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    if (TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, value, [])) return value;
+  } else if (typeof value === 'number' && TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(value)) {
     // Preserve legacy primitive numeric IDs used by offline Native callers.
     // Never coerce caller objects or boxed primitives: conversion may execute
     // attacker-controlled Symbol.toPrimitive/valueOf/toString code.
-    return String(value);
+    return TOKEN_BOUNDARY_STRING(value);
   }
   fail(code, label + ' must be a nonempty primitive string or safe-integer numeric identity');
+}
+
+function validateNativeRosterIdentitiesBeforeClone(roster, options = {}) {
+  const requirePlainUnitRecords = options.requirePlainUnitRecords !== false;
+  let isArray;
+  try {
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster);
+  } catch (_) {
+    fail('STRATEGY_ROSTER_ID_INVALID', 'roster array identity could not be inspected before cloning');
+  }
+  if (!isArray) fail('STRATEGY_ROSTER_ID_INVALID', 'roster must be an array before cloning');
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
+  } catch (_) {
+    fail('STRATEGY_ROSTER_ID_INVALID', 'roster length descriptor could not be inspected before cloning');
+  }
+  if (!lengthDescriptor
+      || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > 10000
+      || lengthDescriptor.enumerable !== false
+      || lengthDescriptor.configurable !== false) {
+    fail('STRATEGY_ROSTER_ID_INVALID', 'roster must have a bounded own array length before cloning');
+  }
+  const length = lengthDescriptor.value;
+
+  let prototype;
+  let keys;
+  try {
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(roster);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(roster);
+  } catch (_) {
+    fail('STRATEGY_ROSTER_ID_INVALID', 'roster prototype or own keys could not be inspected before cloning');
+  }
+  if (prototype !== TOKEN_BOUNDARY_ARRAY_PROTOTYPE || keys.length !== length + 1) {
+    fail('STRATEGY_ROSTER_ID_INVALID', 'roster must be a dense ordinary array before cloning');
+  }
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    if (key === 'length') continue;
+    if (typeof key !== 'string') {
+      fail('STRATEGY_ROSTER_ID_INVALID', 'roster must contain only dense in-range indexes before cloning');
+    }
+    const numericIndex = TOKEN_BOUNDARY_NUMBER(key);
+    if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(numericIndex)
+        || numericIndex < 0
+        || TOKEN_BOUNDARY_STRING(numericIndex) !== key
+        || numericIndex >= length) {
+      fail('STRATEGY_ROSTER_ID_INVALID', 'roster must contain only dense in-range indexes before cloning');
+    }
+  }
+
+  for (let index = 0; index < length; index += 1) {
+    let unitDescriptor;
+    try {
+      unitDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(roster, TOKEN_BOUNDARY_STRING(index));
+    } catch (_) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} descriptor could not be inspected before cloning`);
+    }
+    if (!unitDescriptor || !tokenBoundaryHasOwn(unitDescriptor, 'value')
+        || unitDescriptor.enumerable !== true) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be an own enumerable data element before cloning`);
+    }
+    const unit = unitDescriptor.value;
+    if (!unit || typeof unit !== 'object') {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
+    }
+    if (requirePlainUnitRecords) {
+      let isPlainRecord = false;
+      try {
+        const unitIsArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unit);
+        if (!unitIsArray) {
+          const unitPrototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unit);
+          if (unitPrototype === null) {
+            isPlainRecord = true;
+          } else {
+            // Accept ordinary records from another JavaScript realm (for
+            // example, an isolated userscript host) without accepting class
+            // instances or records with arbitrary custom prototypes.
+            const prototypeParent = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(unitPrototype);
+            const constructorDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unitPrototype, 'constructor');
+            if (prototypeParent === null
+                && constructorDescriptor
+                && tokenBoundaryHasOwn(constructorDescriptor, 'value')
+                && typeof constructorDescriptor.value === 'function') {
+              const constructorPrototypeDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(
+                constructorDescriptor.value, 'prototype');
+              isPlainRecord = Boolean(constructorPrototypeDescriptor
+                && tokenBoundaryHasOwn(constructorPrototypeDescriptor, 'value')
+                && constructorPrototypeDescriptor.value === unitPrototype);
+            }
+          }
+        }
+      } catch (_) {
+        fail('STRATEGY_ROSTER_ID_INVALID',
+          `roster unit ${index} record identity could not be inspected before cloning`);
+      }
+      if (!isPlainRecord) {
+        fail('STRATEGY_ROSTER_ID_INVALID',
+          `roster unit ${index} must be a plain combatant record before cloning`);
+      }
+    }
+    let idDescriptor;
+    try {
+      idDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+    } catch (_) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
+    }
+    if (!idDescriptor || !tokenBoundaryHasOwn(idDescriptor, 'value')
+        || idDescriptor.enumerable !== true || idDescriptor.value == null) {
+      fail('STRATEGY_ROSTER_ID_INVALID',
+        `roster unit ${index} requires an own enumerable data ID before cloning`);
+    }
+    normalizeNativeTargetIdentity(
+      idDescriptor.value, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
+  }
 }
 
 function validateNativeRosterIdentitiesBeforeClone(roster, options = {}) {
