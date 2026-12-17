@@ -30,6 +30,7 @@ jobs:
         run: |
           npm run build:refresh
           npm run build:verify
+      # Re-run the exact own-data regression after correcting the fixture invocation.
       - name: Verify the Native token ledger own-data and integer contract
         run: node tests/native-action-target-identity-contract-r817.cjs
       - name: Run the retained mechanics suite
