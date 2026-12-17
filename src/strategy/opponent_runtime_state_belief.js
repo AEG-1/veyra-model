@@ -72,7 +72,10 @@ const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v3';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
-  'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
+  'id', 'side', 'position', 'class', 'chaosMarks',
+  // Keep lazy same-realm module loading independent of the page Array iterator.
+  'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
   'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',

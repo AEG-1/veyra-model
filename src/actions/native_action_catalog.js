@@ -765,10 +765,13 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   const nativeUltimateBlocked = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'blocked');
   const nativeUltimateUnknown = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'unknown');
   const allBlocked = providerBlocked.length > 0 || nativeUltimateBlocked;
-  const unresolvedGates = [
-    ...providerUnresolved,
-    ...(nativeUltimateUnknown ? ['ultimateReadiness'] : [])
-  ];
+  // This provider can execute after a same-realm page has replaced the
+  // shared Array iterator. Preserve provider ordering with indexed reads.
+  const unresolvedGates = [];
+  for (let index = 0; index < providerUnresolved.length; index += 1) {
+    unresolvedGates[unresolvedGates.length] = providerUnresolved[index];
+  }
+  if (nativeUltimateUnknown) unresolvedGates[unresolvedGates.length] = 'ultimateReadiness';
   if (nativeUltimateUnknown && unresolvedAvailabilityPolicy !== 'exclude_skill' && !allBlocked) {
     fail('STRATEGY_SKILL_AVAILABILITY_UNRESOLVED',
       `native ultimate readiness for ${actorId}:${skillName} is unresolved`,
