@@ -403,8 +403,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 125865,
-      "sha256": "4be4120e5a2c74a456a10aedd7b05b9224f42c5d68d7968cf7b7e4133c54c6bb"
+      "bytes": 168057,
+      "sha256": "28269e61c826c451ad82017c38b2e3c5b91624fb0858c0d834110cf57960ec3a"
     },
     {
       "id": "src/strategy/policy_runtime.js",
