@@ -139,7 +139,7 @@ function projectedOpponent(input) {
     'an accessor cannot become an actor-private numeric decision feature');
 }
 
-// An enumerable own getter on any Engine-sensitive mechanic field
+// An enumerable own getter on any R244/R246 status or mechanic field
 // must never be executed or appear as a known public observation.
 {
   const getterCalls = Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 0]));
@@ -229,7 +229,7 @@ function projectedOpponent(input) {
   const opponent = projectedOpponent(input);
   for (const field of OBSERVED_STATE_FIELDS) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
-      'an inherited mechanic field must not become a public observation: ' + field);
+      'an inherited runtime-state field must not become a public observation: ' + field);
   }
 }
 
@@ -373,7 +373,7 @@ function projectedOpponent(input) {
   const opponent = projectedOpponent(input);
   for (const field of OBSERVED_STATE_FIELDS) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
-      'malformed or mismatched mechanic state must remain unknown: ' + field);
+      'malformed or mismatched runtime state must remain unknown: ' + field);
   }
 }
 
