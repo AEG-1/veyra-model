@@ -1886,7 +1886,6 @@ function addBleed(target, stacks = 1, turns = 2) {
 }
 // Capture Burn transaction primitives before any caller-owned status Proxy can run a trap.
 const BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-const BURN_STATUS_DEFINE_PROPERTY = Object.defineProperty;
 const BURN_STATUS_CREATE = Object.create;
 const BURN_STATUS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const BURN_STATUS_OBJECT_IS = Object.is;
@@ -2117,7 +2116,7 @@ function addBurn(target, turns) {
     throw new TypeError('Burn duration must be explicitly supplied');
   }
   const current = inspectBurnStatus(target);
-  const nextTurns = Math.max(current.turns, turns);
+  const nextTurns = current.turns > turns ? current.turns : turns;
 
   // Preflight every destination before the first write. Burn's turn clock and
   // one-action penalty latches are updated together; a bad descriptor must not

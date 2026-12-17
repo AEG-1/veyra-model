@@ -713,6 +713,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     objectIs: Object.is,
     includes: Array.prototype.includes,
     safeInteger: Number.isSafeInteger,
+    mathMax: Math.max,
     reflectApply: Reflect.apply,
     reflectSet: Reflect.set,
     reflectDefine: Reflect.defineProperty
@@ -732,6 +733,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
         Object.is = function () { return false; };
         Array.prototype.includes = function () { return false; };
         Number.isSafeInteger = function () { return false; };
+        Math.max = function () { throw new Error('poisoned Math.max'); };
         Reflect.apply = function () { throw new Error('poisoned Reflect.apply'); };
         Reflect.set = function () { return true; };
         Reflect.defineProperty = function () { return true; };
@@ -751,6 +753,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     Object.is = originals.objectIs;
     Array.prototype.includes = originals.includes;
     Number.isSafeInteger = originals.safeInteger;
+    Math.max = originals.mathMax;
     Reflect.apply = originals.reflectApply;
     Reflect.set = originals.reflectSet;
     Reflect.defineProperty = originals.reflectDefine;
@@ -782,6 +785,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     objectIs: Object.is,
     includes: Array.prototype.includes,
     safeInteger: Number.isSafeInteger,
+    mathMax: Math.max,
     reflectApply: Reflect.apply,
     reflectSet: Reflect.set,
     reflectDefine: Reflect.defineProperty
@@ -801,6 +805,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
         Object.is = function () { return false; };
         Array.prototype.includes = function () { return false; };
         Number.isSafeInteger = function () { return false; };
+        Math.max = function () { throw new Error('poisoned Math.max'); };
         Reflect.apply = function () { throw new Error('poisoned Reflect.apply'); };
         Reflect.set = function () { return true; };
         Reflect.defineProperty = function () { return true; };
@@ -827,6 +832,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     Object.is = originals.objectIs;
     Array.prototype.includes = originals.includes;
     Number.isSafeInteger = originals.safeInteger;
+    Math.max = originals.mathMax;
     Reflect.apply = originals.reflectApply;
     Reflect.set = originals.reflectSet;
     Reflect.defineProperty = originals.reflectDefine;
