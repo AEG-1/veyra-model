@@ -117,6 +117,14 @@ assert.equal(v2Features.revive_shield_amount_fraction_of_max_hp_diff, -0.125);
 assert.equal(v2Features.self_revive_shield_turns_mean, 1);
 assert.equal(v2Features.opponent_revive_shield_turns_mean, 1);
 
+assert.equal(v2Features.self_taunt_turns_remaining_mean, 1);
+assert.equal(v2Features.self_taunt_turns_remaining_mean_known_fraction, 0.4,
+  'explicit zero and positive Taunt clocks are known; absent actors remain unknown');
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 3);
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean_known_fraction, 0.2);
+assert.equal(v2Features.taunt_turns_remaining_mean_diff, -2);
+assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
+
 assert.equal(v2Features.self_burn_damage_penalty_active_fraction, 0.5);
 assert.equal(v2Features.self_burn_damage_penalty_active_fraction_known_fraction, 0.4);
 assert.equal(v2Features.opponent_burn_damage_penalty_active_fraction, 0);
@@ -168,6 +176,7 @@ assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
     'poisoned_fraction',
     'revive_shield_amount_fraction_of_max_hp',
     'revive_shield_turns_mean',
+    'taunt_turns_remaining_mean',
     'burn_damage_penalty_active_fraction',
     'burn_action_pending_fraction',
     'taunt_skip_next_owner_end_fraction',
