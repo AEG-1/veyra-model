@@ -41,6 +41,8 @@ const roster = [
     chaosMarks: 0,
     burnDamagePenaltyActive: false,
     burnActionPending: true,
+    debuffCount: 0,
+    frostfireEffects: [],
     tauntTurnsRemaining: 0,
     tauntSkipNextOwnerEnd: false,
     tauntSource: null
@@ -53,6 +55,8 @@ const roster = [
     chaosMarks: 4,
     burnDamagePenaltyActive: true,
     burnActionPending: false,
+    debuffCount: 2,
+    frostfireEffects: [{ remainingDamage: 3 }],
     tauntTurnsRemaining: 2,
     tauntSkipNextOwnerEnd: true,
     tauntSource: 'Rampage Howl'
@@ -66,6 +70,8 @@ const roster = [
     chaosMarks: 2,
     burnDamagePenaltyActive: true,
     burnActionPending: true,
+    debuffCount: 1,
+    frostfireEffects: [],
     tauntTurnsRemaining: 1,
     tauntSkipNextOwnerEnd: true,
     tauntSource: 'Taunt'
@@ -153,6 +159,17 @@ assert.equal(features['self.units_with_stun'], 1);
 assert.equal(features['opponent.stun_turns_known_count'], 1);
 assert.equal(features['opponent.stun_turns_sum'], 0);
 assert.equal(features['opponent.units_with_stun'], 0);
+
+assert.equal(features['self.debuff_count_known_count'], 2);
+assert.equal(features['self.debuff_count_sum'], 2);
+assert.equal(features['self.units_with_debuffs'], 1);
+assert.equal(features['opponent.debuff_count_known_count'], 1);
+assert.equal(features['opponent.debuff_count_sum'], 1);
+assert.equal(features['self.frostfire_remaining_known_count'], 2);
+assert.equal(features['self.frostfire_remaining_sum'], 3);
+assert.equal(features['self.units_with_frostfire'], 1);
+assert.equal(features['opponent.frostfire_remaining_known_count'], 1);
+assert.equal(features['opponent.frostfire_remaining_sum'], 0);
 
 // A partial Bleed pair is not a zero-duration status. Its independently
 // observed stack count is retained, but it contributes no stack-turn total.
