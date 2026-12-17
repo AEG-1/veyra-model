@@ -704,6 +704,218 @@ function exerciseHistoryNavigationStopsControllers() {
 }
 exerciseHistoryNavigationStopsControllers();
 
+// The History API can change the page URL without emitting popstate or
+// hashchange. The userscript observes pushState/replaceState, stops both
+// controllers only when the URL actually changes, preserves method semantics,
+// and restores the prototype on teardown without overwriting later page edits.
+function exerciseHistoryApiMutationsStopControllers() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  const locationRef = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
+  const calls = [];
+  let running = false;
+  let matchmakingRunning = false;
+  let stopCalls = 0;
+  let panelRefreshCalls = 0;
+  let panelDestroyCalls = 0;
+  let client = null;
+
+  function HistoryCtor() {}
+  const originalPushState = function (state, title, url) {
+    calls.push({ method: 'pushState', receiver: this, state, title, url });
+    if (url !== undefined && url !== null) locationRef.href = new URL(url, locationRef.href).href;
+    return 'push-result';
+  };
+  const originalReplaceState = function (state, title, url) {
+    calls.push({ method: 'replaceState', receiver: this, state, title, url });
+    if (url !== undefined && url !== null) locationRef.href = new URL(url, locationRef.href).href;
+    return 'replace-result';
+  };
+  HistoryCtor.prototype.pushState = originalPushState;
+  HistoryCtor.prototype.replaceState = originalReplaceState;
+  const historyRef = Object.create(HistoryCtor.prototype);
+
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { running = true; return true; },
+        startUnattendedMatchmaking() { matchmakingRunning = true; return true; },
+        stop() {
+          stopCalls += 1;
+          const wasRunning = running || matchmakingRunning;
+          running = false;
+          matchmakingRunning = false;
+          return wasRunning;
+        },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return {
+        refresh() { panelRefreshCalls += 1; return true; },
+        destroy() { panelDestroyCalls += 1; }
+      };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: locationRef,
+    history: historyRef,
+    History: HistoryCtor,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('History API fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the userscript installs with History API support available');
+  assert.strictEqual(HistoryCtor.prototype.pushState === originalPushState, false,
+    'pushState is wrapped while the userscript is installed');
+  assert.strictEqual(HistoryCtor.prototype.replaceState === originalReplaceState, false,
+    'replaceState is wrapped while the userscript is installed');
+
+  assert.equal(client.startShadow({ pageUserId: 'history-api-user', myBattleSide: 'ally' }), true);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  assert.equal(running, true);
+  assert.equal(matchmakingRunning, true);
+
+  const stateOnly = Object.freeze({ routeState: 'same-url' });
+  assert.equal(historyRef.pushState(stateOnly, 'state-only'), 'push-result',
+    'the wrapper preserves the native method return value');
+  assert.equal(stopCalls, 0,
+    'a state-only History update with no URL change does not stop the current session');
+  assert.equal(calls.length, 1);
+  assert.strictEqual(calls[0].receiver, historyRef,
+    'the original method receives the original History instance as its receiver');
+  assert.strictEqual(calls[0].state, stateOnly,
+    'the original method receives the original state object without inspection or cloning');
+
+  const routeState = Object.freeze({ route: 'next-match' });
+  assert.equal(historyRef.pushState(routeState, 'next-match', '/pvp_battle.php?match_id=7002'), 'push-result');
+  assert.equal(stopCalls, 1,
+    'pushState route changes synchronously stop both controllers');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false);
+  assert.equal(panelRefreshCalls, 1);
+  assert.strictEqual(calls[1].receiver, historyRef);
+  assert.strictEqual(calls[1].state, routeState);
+  assert.equal(calls[1].url, '/pvp_battle.php?match_id=7002');
+
+  assert.equal(client.startShadow({ pageUserId: 'history-api-user', myBattleSide: 'ally' }), true);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  assert.equal(historyRef.replaceState(Object.freeze({ route: 'replaced' }),
+    'replace-match', '/pvp_battle.php?match_id=7003'), 'replace-result');
+  assert.equal(stopCalls, 2,
+    'replaceState route changes synchronously stop both controllers');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false);
+  assert.equal(panelRefreshCalls, 2);
+  assert.equal(calls[2].method, 'replaceState');
+
+  // Page code may replace a wrapper while the userscript is installed. On
+  // teardown, restore the still-owned wrapper but do not clobber that later
+  // page change.
+  const pageReplacement = function pageReplacement() { return 'page-owned'; };
+  HistoryCtor.prototype.pushState = pageReplacement;
+  assert.equal(installed.destroy(), true);
+  assert.strictEqual(HistoryCtor.prototype.pushState, pageReplacement,
+    'teardown does not overwrite a page-owned replacement');
+  assert.strictEqual(HistoryCtor.prototype.replaceState, originalReplaceState,
+    'teardown restores the History method that the userscript still owns');
+  assert.equal(panelDestroyCalls, 1);
+  assert.equal(stopCalls, 3,
+    'explicit teardown still performs its full final Stop after History API observation');
+}
+exerciseHistoryApiMutationsStopControllers();
+
+// When the second History method cannot be wrapped, roll back the first
+// wrapper and keep the read-only userscript install usable.
+function exerciseHistoryApiPartialRegistrationRollsBack() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  const locationRef = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
+  function HistoryCtor() {}
+  const originalPushState = function () { return 'push'; };
+  HistoryCtor.prototype.pushState = originalPushState;
+  Object.defineProperty(HistoryCtor.prototype, 'replaceState', {
+    configurable: true,
+    enumerable: false,
+    get() { return 'not-a-method'; }
+  });
+  const context = vm.createContext({
+    document: documentRef,
+    location: locationRef,
+    history: Object.create(HistoryCtor.prototype),
+    History: HistoryCtor,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('History rollback fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        return {
+          stop() { return false; },
+          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+          tickNow() { return false; }
+        };
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
+    },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'a partially unavailable History API hook does not prevent userscript installation');
+  assert.strictEqual(HistoryCtor.prototype.pushState, originalPushState,
+    'the first wrapper is restored when the second method is not a data function');
+  assert.equal(typeof Object.getOwnPropertyDescriptor(
+    HistoryCtor.prototype, 'replaceState'
+  )?.get, 'function', 'the page-owned replaceState accessor remains unchanged');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
+}
+exerciseHistoryApiPartialRegistrationRollsBack();
+
 // If the page rejects the second history-listener registration, roll back the
 // first listener so a partial lifecycle hook is never left installed.
 function exerciseHistoryListenerRegistrationFailureRollsBack() {
