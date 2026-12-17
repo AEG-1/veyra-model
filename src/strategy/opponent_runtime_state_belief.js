@@ -235,7 +235,18 @@ function isRecord(value) {
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+    const normalized = {};
+    const keys = Object.keys(value).sort();
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      Object.defineProperty(normalized, key, {
+        value: stableValue(value[key]),
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    }
+    return normalized;
   }
   return value;
 }
