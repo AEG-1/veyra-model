@@ -3107,6 +3107,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     thresholdReached: evasionResolved ? chaosMarksAfter >= 9 : null,
     resolvesAt: 'next_owner_turn_start'
   };
+  // The Engine can be invoked after page code has left the shared Array
+  // iterator poisoned. Assemble uncertainty rows by indexed reads rather
+  // than array spread/filter/map iteration.
+  const uncertainty = [];
+  const appendUncertainty = outcome => {
+    if (outcome.status === 'unknown_probability'
+        || outcome.status === 'unsupported_proc_effect') {
+      uncertainty[uncertainty.length] = outcome.status === 'unsupported_proc_effect'
+        ? (outcome.effect || 'unknown_effect') + ':unsupported_proc_effect'
+        : (outcome.label || outcome.name);
+    }
+  };
+  appendUncertainty(crit);
+  appendUncertainty(retaliationCrit);
+  appendUncertainty(evade);
+  for (let procIndex = 0; procIndex < procs.length; procIndex += 1) {
+    appendUncertainty(procs[procIndex]);
+  }
+  if (hasMirrorAegisCounterOutcome) {
+    uncertainty[uncertainty.length] =
+      'mirror_aegis_trigger_and_application_timing_are_simulator_assumptions';
+  }
   return {
     clash: { attackerScore: clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment),
       defenderScore: clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment), attackerWins, defenseWins },
@@ -3123,15 +3145,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
-    uncertainty: [
-      ...[crit, retaliationCrit, evade, ...procs]
-        .filter(x => x.status === 'unknown_probability' || x.status === 'unsupported_proc_effect')
-        .map(x => x.status === 'unsupported_proc_effect'
-          ? (x.effect || 'unknown_effect') + ':unsupported_proc_effect'
-          : (x.label || x.name)),
-      ...(hasMirrorAegisCounterOutcome
-        ? ['mirror_aegis_trigger_and_application_timing_are_simulator_assumptions'] : [])
-    ],
+    uncertainty,
     // Keep this separate from action-preview uncertainty: the immediate hit is
     // fully deterministic, while only the future dormant-link lifecycle is not.
     lifecycleUncertainty: aegisLifecycleUncertainty
