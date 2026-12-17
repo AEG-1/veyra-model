@@ -1514,6 +1514,20 @@ function nativeProofArrayIndexKey(key, length) {
 // traps may mutate the page's Array/Set/Map/Number/Object/String/Reflect
 // methods; this projection uses only module-load captures and indexed own-data
 // descriptors, preserves holes/accessors as invalid, and bounds the graph.
+function rethrowNativeCallerIntegritySentinel(error) {
+  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return;
+  let descriptor;
+  try {
+    descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'code');
+  } catch (_) {
+    return;
+  }
+  if (nativeProofDescriptorHasValue(descriptor)
+      && descriptor.value === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+    throw error;
+  }
+}
+
 function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraArrayKey = null) {
   state.nodeCount += 1;
   if (state.nodeCount > ACTION_TRANSPORT_MAX_NATIVE_GRAPH_NODES || depth > 32) {
@@ -1533,7 +1547,8 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
     isArray = ACTION_TRANSPORT_ARRAY_IS_ARRAY(value);
     prototype = ACTION_TRANSPORT_GET_PROTOTYPE_OF(value);
     keys = ACTION_TRANSPORT_REFLECT_OWN_KEYS(value);
-  } catch (_) {
+  } catch (error) {
+    rethrowNativeCallerIntegritySentinel(error);
     return { valid: false, value: undefined };
   }
 
@@ -1544,7 +1559,8 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
     let lengthDescriptor;
     try {
       lengthDescriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
-    } catch (_) {
+    } catch (error) {
+      rethrowNativeCallerIntegritySentinel(error);
       return { valid: false, value: undefined };
     }
     if (!nativeProofDescriptorHasValue(lengthDescriptor)
@@ -1584,7 +1600,8 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
       let descriptor;
       try {
         descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
-      } catch (_) {
+      } catch (error) {
+        rethrowNativeCallerIntegritySentinel(error);
         return { valid: false, value: undefined };
       }
       if (!nativeProofDescriptorHasValue(descriptor) || descriptor.enumerable !== true) {
@@ -1603,7 +1620,8 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
       let descriptor;
       try {
         descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(value, extraArrayKey);
-      } catch (_) {
+      } catch (error) {
+        rethrowNativeCallerIntegritySentinel(error);
         return { valid: false, value: undefined };
       }
       if (!nativeProofDescriptorHasValue(descriptor)) {
@@ -1636,7 +1654,8 @@ function snapshotNativeDecisionProofValue(value, state, label, depth = 0, extraA
     let descriptor;
     try {
       descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
-    } catch (_) {
+    } catch (error) {
+      rethrowNativeCallerIntegritySentinel(error);
       return { valid: false, value: undefined };
     }
     if (!nativeProofDescriptorHasValue(descriptor) || descriptor.enumerable !== true) {
