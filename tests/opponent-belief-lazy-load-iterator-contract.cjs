@@ -168,6 +168,27 @@ const issuedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projecti
 const enemyActor = issuedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.ok(enemyActor, 'the same-response opponent is present in the issued belief');
 assert.equal(enemyActor.mechanicStateObservations.length, 8);
+assert.deepEqual(enemyActor.mechanicStateObservations.map(row => [
+  row.field, row.value, row.knownness, row.sourceFieldState,
+  row.evidenceClass, row.sourcePath, row.matchId, row.turnNo, row.observedAtLogId
+]), [
+  ['chaosMarks', 2, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.chaosMarks', '7001', 7, 5],
+  ['stunTurns', 1, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.stunTurns', '7001', 7, 5],
+  ['burnTurns', 0, 'observed_numeric_zero', 'number_zero', 'observed_context',
+    'teams.enemy.players_by_num.1.burnTurns', '7001', 7, 5],
+  ['burnDamagePenaltyActive', false, 'observed_boolean_false', 'boolean_false', 'observed_context',
+    'teams.enemy.players_by_num.1.burnDamagePenaltyActive', '7001', 7, 5],
+  ['burnActionPending', false, 'observed_boolean_false', 'boolean_false', 'observed_context',
+    'teams.enemy.players_by_num.1.burnActionPending', '7001', 7, 5],
+  ['tauntTurnsRemaining', 1, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntTurnsRemaining', '7001', 7, 5],
+  ['tauntSkipNextOwnerEnd', true, 'observed_boolean_true', 'boolean_true', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntSkipNextOwnerEnd', '7001', 7, 5],
+  ['tauntSource', 'Taunt', 'observed_enum_value', 'nonempty_string', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntSource', '7001', 7, 5]
+], 'R246 actor-state rows stay source-bound as they cross the R824 belief contract');
 assert.equal(enemyActor.engineRosterProjection.mechanicStateCoverage.complete, true,
   'the R173 Native projection consumes all eight source-authenticated mechanic rows');
 assert.deepEqual(enemyActor.engineRosterProjection.engineMechanicFields, {
