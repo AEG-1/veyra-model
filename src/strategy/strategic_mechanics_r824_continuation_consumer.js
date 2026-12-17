@@ -44,6 +44,8 @@ const R824_INTRINSICS = Object.freeze({
   mathMax: Math.max,
   mathRound: Math.round,
   jsonStringify: JSON.stringify,
+  regexpTest: RegExp.prototype.test,
+  regexpExec: RegExp.prototype.exec,
   setConstructor: Set,
   setAdd: Set.prototype.add,
   setHas: Set.prototype.has,
@@ -110,18 +112,22 @@ const R824_GUARDED_INTRINSIC_SLOTS = [
   [String.prototype, 'slice'],
   [String.prototype, 'startsWith'],
   [String.prototype, 'localeCompare'],
+  [RegExp.prototype, 'test'],
+  [RegExp.prototype, 'exec'],
   [Math, 'min'],
   [Math, 'max'],
   [Math, 'round'],
   [Function.prototype, 'call'],
   [Set.prototype, 'add'],
   [Set.prototype, 'has'],
+  [Set.prototype, 'size'],
   [Set.prototype, 'values'],
   [Set.prototype, 'entries'],
   [Set.prototype, Symbol.iterator],
   [Map.prototype, 'get'],
   [Map.prototype, 'has'],
   [Map.prototype, 'set'],
+  [Map.prototype, 'size'],
   [Map.prototype, 'values'],
   [Map.prototype, 'entries'],
   [Map.prototype, Symbol.iterator],
@@ -144,7 +150,8 @@ const R824_GUARDED_GLOBAL_BINDINGS = [
   ['Set', Set],
   ['Map', Map],
   ['Math', Math],
-  ['JSON', JSON]
+  ['JSON', JSON],
+  ['RegExp', RegExp]
 ];
 const R824_GUARDED_GLOBAL_DESCRIPTORS = [];
 for (let index = 0; index < R824_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
@@ -281,6 +288,10 @@ function r824StringLower(value) {
 
 function r824StringIncludes(value, search) {
   return r824Apply(R824_INTRINSICS.stringIncludes, value, [search]);
+}
+
+function r824RegexTest(expression, value) {
+  return r824Apply(R824_INTRINSICS.regexpTest, expression, [value]);
 }
 
 function r824MakeSet(values = []) {
@@ -466,7 +477,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
     if (r824StringIncludes(r824StringLower(field), 'sha256')
-        && !/^[a-f0-9]{64}$/i.test(identity[field])) {
+        && !r824RegexTest(/^[a-f0-9]{64}$/i, identity[field])) {
       throw new TypeError(label + '.' + field + ' must be a SHA-256 digest');
     }
   }
@@ -494,8 +505,8 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   if (point.schema !== Ensemble.DECISION_POINT_SCHEMA
       || typeof point.actorId !== 'string' || !r824StringTrim(point.actorId)
       || !r824ArrayIncludes(['ally', 'enemy'], point.side)
-      || !/^[a-f0-9]{64}$/i.test(point.rootStateSha256)
-      || !/^[a-f0-9]{64}$/i.test(point.candidateSetSha256)
+      || !r824RegexTest(/^[a-f0-9]{64}$/i, point.rootStateSha256)
+      || !r824RegexTest(/^[a-f0-9]{64}$/i, point.candidateSetSha256)
       || !R824_INTRINSICS.numberIsSafeInteger(point.candidateCount)
       || point.candidateCount < 1 || point.candidateCount > 256) {
     throw new TypeError('decisionPointIdentity does not match the maintained R824 decision-point schema');
@@ -505,8 +516,8 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     actorId: point.actorId,
     side: point.side,
     decisionCursor: normalizeCursor(point.decisionCursor),
-    rootStateSha256: point.rootStateSha256.toLowerCase(),
-    candidateSetSha256: point.candidateSetSha256.toLowerCase(),
+    rootStateSha256: r824StringLower(point.rootStateSha256),
+    candidateSetSha256: r824StringLower(point.candidateSetSha256),
     candidateCount: point.candidateCount
   });
 }function normalizeWorldInventory(value) {
@@ -523,13 +534,13 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   if (typeof inventory.completenessEvidenceRef !== 'string'
       || !r824StringTrim(inventory.completenessEvidenceRef)
       || typeof inventory.completenessEvidenceSha256 !== 'string'
-      || !/^[a-f0-9]{64}$/i.test(inventory.completenessEvidenceSha256)) {
+      || !r824RegexTest(/^[a-f0-9]{64}$/i, inventory.completenessEvidenceSha256)) {
     throw new TypeError('complete worldInventory requires a completeness evidence reference and SHA-256 digest');
   }
   return R824_INTRINSICS.objectFreeze({
     complete: true,
     completenessEvidenceRef: inventory.completenessEvidenceRef,
-    completenessEvidenceSha256: inventory.completenessEvidenceSha256.toLowerCase()
+    completenessEvidenceSha256: r824StringLower(inventory.completenessEvidenceSha256)
   });
 }function normalizeRolloutOptions(value) {
   const supplied = value == null
@@ -987,7 +998,7 @@ function buildDecisionPointIdentity(preflight, decisionCursor, sourceIdentity = 
     candidateSetSha256: Runner.hashJson(preflight.legalActions),
     candidateCount: preflight.legalActions.length
   };
-  if (sourceIdentity == null) return Object.freeze(derived);
+  if (sourceIdentity == null) return R824_INTRINSICS.objectFreeze(derived);
   if (sourceIdentity.schema !== Ensemble.DECISION_POINT_SCHEMA
       || sourceIdentity.actorId !== preflight.actorId
       || sourceIdentity.side !== preflight.side
@@ -1032,7 +1043,7 @@ function normalizeWorldInventoryCoverage(value) {
   if (typeof inventory.completenessEvidenceRef !== 'string'
       || !r824StringTrim(inventory.completenessEvidenceRef)
       || typeof inventory.completenessEvidenceSha256 !== 'string'
-      || !/^[a-f0-9]{64}$/i.test(inventory.completenessEvidenceSha256)) {
+      || !r824RegexTest(/^[a-f0-9]{64}$/i, inventory.completenessEvidenceSha256)) {
     fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
       'a declared-complete world inventory requires its evidence reference and SHA-256 digest');
   }
@@ -1040,7 +1051,7 @@ function normalizeWorldInventoryCoverage(value) {
     complete: true,
     scope: 'declared_complete_inventory',
     completenessEvidenceRef: r824StringTrim(inventory.completenessEvidenceRef),
-    completenessEvidenceSha256: inventory.completenessEvidenceSha256.toLowerCase()
+    completenessEvidenceSha256: r824StringLower(inventory.completenessEvidenceSha256)
   });
 }function candidateRowsForMatrix(evaluation, candidateCount) {
   const worldInventoryCoverage = normalizeWorldInventoryCoverage(evaluation?.worldInventory);
@@ -1069,15 +1080,15 @@ function normalizeWorldInventoryCoverage(value) {
     const knownnessSha256 = cell?.knownnessSha256;
     if (typeof worldId !== 'string' || !r824StringTrim(worldId)
         || typeof worldStateSha256 !== 'string'
-        || !/^[a-f0-9]{64}$/i.test(worldStateSha256)
+        || !r824RegexTest(/^[a-f0-9]{64}$/i, worldStateSha256)
         || !(knownnessSha256 === null
-          || (typeof knownnessSha256 === 'string' && /^[a-f0-9]{64}$/i.test(knownnessSha256)))) {
+          || (typeof knownnessSha256 === 'string' && r824RegexTest(/^[a-f0-9]{64}$/i, knownnessSha256)))) {
       fail('STRATEGIC_R824_WORLD_IDENTITY_INVALID',
         'each R824 cell must retain a valid world-state digest and explicit knownness digest/null');
     }
     const stateIdentityKey = R824_INTRINSICS.jsonStringify([
-      worldStateSha256.toLowerCase(),
-      knownnessSha256 === null ? null : knownnessSha256.toLowerCase()
+      r824StringLower(worldStateSha256),
+      knownnessSha256 === null ? null : r824StringLower(knownnessSha256)
     ]);
     const priorWorldIdentity = r824MapGet(worldIdentityById, worldId);
     if (priorWorldIdentity && priorWorldIdentity.key !== stateIdentityKey) {
@@ -1087,8 +1098,8 @@ function normalizeWorldInventoryCoverage(value) {
     if (!priorWorldIdentity) {
       const identity = {
         key: stateIdentityKey,
-        worldStateSha256: worldStateSha256.toLowerCase(),
-        knownnessSha256: knownnessSha256 === null ? null : knownnessSha256.toLowerCase()
+        worldStateSha256: r824StringLower(worldStateSha256),
+        knownnessSha256: knownnessSha256 === null ? null : r824StringLower(knownnessSha256)
       };
       r824MapSet(worldIdentityById, worldId, identity);
       r824ArrayAppend(worldIdentityRows, { worldId, identity });
@@ -1099,12 +1110,12 @@ function normalizeWorldInventoryCoverage(value) {
     if (!policy || typeof policy.id !== 'string' || !r824StringTrim(policy.id)
         || typeof policy.version !== 'string' || !r824StringTrim(policy.version)
         || typeof policy.configSha256 !== 'string'
-        || !/^[a-f0-9]{64}$/i.test(policy.configSha256)) {
+        || !r824RegexTest(/^[a-f0-9]{64}$/i, policy.configSha256)) {
       fail('STRATEGIC_R824_OPPONENT_POLICY_IDENTITY_INVALID',
         'each R824 cell must retain its complete opponent-policy identity');
     }
     r824SetAdd(opponentPolicyIdentityKeys, R824_INTRINSICS.jsonStringify([
-      policy.id, policy.version, policy.configSha256.toLowerCase()
+      policy.id, policy.version, r824StringLower(policy.configSha256)
     ]));
   }
 
