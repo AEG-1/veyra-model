@@ -574,12 +574,12 @@ function runHorizonBoundaryProbe() {
     notScheduledReceiptCount: result.evaluation.continuationReceiptCoverage.notScheduledReceiptCount,
     complete: result.evaluation.continuationReceiptCoverage.complete
   }, {
-    expectedReceiptCount: 12,
+    expectedReceiptCount: 18,
     scheduledReceiptCount: 3,
     completedCellReceiptCount: 0,
     issuedReceiptCount: 0,
     omittedCellReceiptCount: 3,
-    notScheduledReceiptCount: 9,
+    notScheduledReceiptCount: 15,
     complete: false
   }, 'a horizon-truncated cell must not publish outcomes or continuation receipts');
   assert.ok(result.diagnostics.performance.schedule.nextCursor,
