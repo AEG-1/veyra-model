@@ -1800,6 +1800,49 @@ function aegisBoundaryCombatant(overrides = {}) {
     'inherited recipient ledgers are not accepted as source-owned state');
 }
 
+// A caller Proxy must not be able to hide an inherited source value while
+// the Engine constructor upgrades its ledger into a privately branded
+// snapshot. The source metadata is part of the lifecycle receipt: require an
+// own field for external ledgers and allow genuine omission only after the
+// Engine-owned identity boundary has already been crossed.
+{
+  let hasCalls = 0;
+  const inheritedSource = Object.assign(
+    Object.create({ source: AEGIS }),
+    {
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false
+    }
+  );
+  const hiddenSource = new Proxy(inheritedSource, {
+    has(target, key) {
+      if (key === 'source') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  const input = aegisBoundaryCombatant({
+    id: 'aegis-hidden-inherited-source',
+    aegisProtections: [hiddenSource]
+  });
+  assert.throws(() => SourceEffects.makeCombatant(input),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'a Proxy has trap must not hide inherited Aegis source metadata during Engine construction');
+  assert.equal(hasCalls, 0,
+    'Aegis source knownness must be decided without invoking the caller Proxy has trap');
+
+  assert.throws(() => SourceEffects.validateAegisProtectionState({
+    id: 'aegis-hidden-inherited-source-direct',
+    aegisProtections: [hiddenSource]
+  }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+  'direct validation must also reject a caller-owned ledger with untrusted source absence');
+  assert.equal(hasCalls, 0,
+    'direct validation must not consult the caller Proxy has trap either');
+}
+
 for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
   let getterCalls = 0;
   const link = {
