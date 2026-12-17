@@ -2525,6 +2525,10 @@ try {
   assert.equal(bindingEnvelope.receipt.worldInventorySha256,
     runner.hashJson(result.evaluation.worldInventory),
     'the candidate-binding receipt must commit the producer world-inventory completeness envelope');
+  assert.equal(bindingEnvelope.receipt.evaluationCoverageSha256, runner.hashJson({
+    coverage: result.evaluation.coverage,
+    continuationReceiptCoverage: result.evaluation.continuationReceiptCoverage
+  }), 'the candidate-binding receipt must commit both aggregate coverage summaries');
   assert.equal(invocation,
   4);
   assert.equal(policyFactoryCalls,
@@ -2750,6 +2754,45 @@ try {
     }),
     error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
     'the opt-in receipt validator must reject a changed world-inventory completeness claim even when every world-policy cell is unchanged'
+  );
+
+  const changedGridCoverageEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        coverage: { ...result.evaluation.coverage, gridComplete: !result.evaluation.coverage.gridComplete }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedGridCoverageEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the candidate-binding receipt must reject a changed world-policy grid summary when cells are unchanged'
+  );
+
+  const changedReceiptCoverageEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        continuationReceiptCoverage: {
+          ...result.evaluation.continuationReceiptCoverage,
+          complete: !result.evaluation.continuationReceiptCoverage.complete
+        }
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedReceiptCoverageEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the candidate-binding receipt must reject a changed continuation-receipt coverage claim when cells are unchanged'
   );
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
     row.terminalOutcome
