@@ -17,6 +17,16 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
 const UTILITY_SCALE = R173.TERMINAL_UTILITY_SCALE;
+// Capture descriptor operations before caller-owned world-inventory inputs can
+// run Proxy traps that mutate shared object intrinsics.
+const WORLD_INVENTORY_INTRINSICS = Object.freeze({
+  isArray: Array.isArray,
+  getPrototypeOf: Object.getPrototypeOf,
+  getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
+  getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
+  ownKeys: Reflect.ownKeys,
+  objectPrototype: Object.prototype
+});
 function isRecord(value) {
   return value !== null && typeof value === 'object' && ! Array.isArray(value);
 }
@@ -337,23 +347,28 @@ function validateWorldCellCandidateRows(cell, candidateCount) {
 }
 
 function normalizeWorldInventoryContract(value, label = 'worldInventory') {
+  if (!value || typeof value !== 'object') {
+    throw new TypeError(label + ' must be a plain own-data record');
+  }
   let isArray;
   let prototype;
   let descriptors;
   try {
-    isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    isArray = WORLD_INVENTORY_INTRINSICS.isArray(value);
+    prototype = WORLD_INVENTORY_INTRINSICS.getPrototypeOf(value);
+    descriptors = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptors(value);
   } catch (_error) {
     throw new TypeError(label + ' descriptors must be safely readable');
   }
-  if (!value || typeof value !== 'object' || isArray
-      || (prototype !== Object.prototype && prototype !== null)) {
+  if (isArray
+      || (prototype !== WORLD_INVENTORY_INTRINSICS.objectPrototype && prototype !== null)) {
     throw new TypeError(label + ' must be a plain own-data record');
   }
-  const completeDescriptor = descriptors.complete;
+  const completeDescriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+    descriptors, 'complete'
+  );
   if (!completeDescriptor || completeDescriptor.enumerable !== true
-      || !Object.prototype.hasOwnProperty.call(completeDescriptor, 'value')) {
+      || !WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(completeDescriptor, 'value')) {
     throw new TypeError(label + '.complete must be an enumerable own-data property');
   }
   const complete = completeDescriptor.value;
@@ -363,18 +378,26 @@ function normalizeWorldInventoryContract(value, label = 'worldInventory') {
   const expectedKeys = complete
     ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
     : ['complete'];
-  const ownKeys = Reflect.ownKeys(descriptors);
-  if (ownKeys.length !== expectedKeys.length
-      || ownKeys.some(key => typeof key !== 'string' || !expectedKeys.includes(key))) {
+  const ownKeys = WORLD_INVENTORY_INTRINSICS.ownKeys(descriptors);
+  if (ownKeys.length !== expectedKeys.length) {
     throw new TypeError(label + ' must contain exactly: ' + expectedKeys.join(', '));
   }
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = ownKeys[index];
+    if (typeof key !== 'string' || !expectedKeys.includes(key)) {
+      throw new TypeError(label + ' must contain exactly: ' + expectedKeys.join(', '));
+    }
+  }
   const readOwnData = key => {
-    const descriptor = descriptors[key];
-    if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    const descriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptors, key);
+    if (!descriptor || descriptor.enumerable !== true) {
       throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
     }
-    return descriptor.value;
+    const dataValue = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptor, 'value');
+    if (!dataValue) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    return dataValue.value;
   };
   if (!complete) return { complete: false };
   return {
