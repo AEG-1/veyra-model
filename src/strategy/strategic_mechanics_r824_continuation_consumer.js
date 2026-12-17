@@ -1076,17 +1076,19 @@ function candidateDispositionMetadata(preflight) {
       fail('STRATEGIC_R824_NATIVE_EMPTY_SET_METADATA_INVALID',
         'Native candidate metadata must retain the exact root actor, decision binding, runtime inventory and skill disposition report');
     }
-    return {
-      actorId: nativeDecisionMetadata.actorId,
-      decisionKey: nativeDecisionMetadata.decisionKey,
-      decisionBinding: nativeDecisionMetadata.decisionBinding,
-      providerCallbackBindingEchoRequired: nativeDecisionMetadata.providerCallbackBindingEchoRequired,
-      runtimeInventory: nativeDecisionMetadata.runtimeInventory,
-      // Keep the producer-issued report as the proof-bearing field. The
-      // consumer-derived report remains diagnostic and must not replace it.
-      skillDispositionReport: nativeDecisionMetadata.skillDispositionReport,
-      candidateDispositionReport: combinedDispositionReport
-    };
+    if (preflight.legalActionSet.legalActionCount === 0) {
+      return {
+        actorId: nativeDecisionMetadata.actorId,
+        decisionKey: nativeDecisionMetadata.decisionKey,
+        decisionBinding: nativeDecisionMetadata.decisionBinding,
+        providerCallbackBindingEchoRequired: nativeDecisionMetadata.providerCallbackBindingEchoRequired,
+        runtimeInventory: nativeDecisionMetadata.runtimeInventory,
+        // Keep the producer-issued report as the proof-bearing field. The
+        // consumer-derived report remains diagnostic and must not replace it.
+        skillDispositionReport: nativeDecisionMetadata.skillDispositionReport,
+        candidateDispositionReport: combinedDispositionReport
+      };
+    }
   }
   return { skillDispositionReport: combinedDispositionReport };
 }
