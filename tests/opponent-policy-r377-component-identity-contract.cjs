@@ -1106,6 +1106,92 @@ function compose(enginePolicy, gameManagedPolicy) {
       .includes(receipt.opponentPolicyIdentity.id),
     'each receipt must retain the exact policy identity that produced its world-policy cell');
   }
+  // Cache entries and resumable cursors must be tied to the immutable Chaos
+  // owner-start provider identity. A different provider config may not reuse
+  // a cell computed under the prior config, and its resume cursor must fail
+  // closed before another cell/provider callback executes.
+  const alternateChaosProviderId = chaosOwnerStartProviderId + '-cache-identity-variant';
+  const alternateChaosProviderConfigHash = r824Runner.hashJson({
+    ...chaosOwnerStartProviderConfig,
+    identityVariant: 'cache-resume-boundary'
+  });
+  const alternateEruptionInputsProvider = (...args) => chaosEruptionInputsProvider(...args);
+  const alternateRecoveryHealMultiplierProvider = (...args) => chaosRecoveryHealMultiplierProvider(...args);
+  const runCacheIdentityProbe = ({
+    providerId,
+    providerConfigHash,
+    eruptionProvider,
+    recoveryProvider,
+    resumeCursor = null
+  }) => r824Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: [hybridPolicy, gameManagedControl, evidenceInformedPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    chaosEruptionInputsProvider: eruptionProvider,
+    chaosRecoveryHealMultiplierProvider: recoveryProvider,
+    chaosOwnerStartProviderId: providerId,
+    chaosOwnerStartProviderConfigHash: providerConfigHash,
+    horizonPlies: 32,
+    maxCandidates: 2,
+    maxCells: 1,
+    maxTotalBranches: 12,
+    resumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 32,
+    cellResultCacheMaxBytes: 67108864
+  });
+
+  const cacheIdentityA = runCacheIdentityProbe({
+    providerId: chaosOwnerStartProviderId,
+    providerConfigHash: chaosOwnerStartProviderConfigHash,
+    eruptionProvider: chaosEruptionInputsProvider,
+    recoveryProvider: chaosRecoveryHealMultiplierProvider
+  });
+  const cacheIdentityCursorA = cacheIdentityA.diagnostics.performance.schedule.nextCursor;
+  assert.ok(cacheIdentityCursorA,
+    'a one-cell execution of the six-cell grid must produce an authenticated resume cursor');
+  assert.equal(cacheIdentityA.diagnostics.performance.cellResultCache.misses, 1);
+  assert.equal(cacheIdentityA.diagnostics.performance.cellResultCache.stored, 1,
+    'the first provider identity must actually populate a reusable cell-cache entry');
+
+  const cacheIdentityB = runCacheIdentityProbe({
+    providerId: alternateChaosProviderId,
+    providerConfigHash: alternateChaosProviderConfigHash,
+    eruptionProvider: alternateEruptionInputsProvider,
+    recoveryProvider: alternateRecoveryHealMultiplierProvider
+  });
+  assert.notEqual(
+    cacheIdentityB.diagnostics.performance.schedule.scheduleSha256,
+    cacheIdentityA.diagnostics.performance.schedule.scheduleSha256,
+    'the immutable owner-start provider identity must change the schedule digest'
+  );
+  assert.equal(cacheIdentityB.diagnostics.performance.cellResultCache.hits, 0,
+    'a changed provider identity must not reuse cached cells from the prior identity');
+  assert.equal(cacheIdentityB.diagnostics.performance.cellResultCache.misses, 1,
+    'the changed provider identity must compute a new cell instead of reusing the old result');
+
+  const eruptionCallsBeforeRejectedResume = chaosEruptionProviderCalls;
+  const recoveryCallsBeforeRejectedResume = chaosRecoveryProviderCalls;
+  assert.throws(() => runCacheIdentityProbe({
+    providerId: alternateChaosProviderId,
+    providerConfigHash: alternateChaosProviderConfigHash,
+    eruptionProvider: alternateEruptionInputsProvider,
+    recoveryProvider: alternateRecoveryHealMultiplierProvider,
+    resumeCursor: cacheIdentityCursorA
+  }), /resumeCursor belongs to a different world\/policy\/candidate\/simulator schedule/,
+  'a cursor created under a different owner-start provider identity must be rejected');
+  assert.equal(chaosEruptionProviderCalls, eruptionCallsBeforeRejectedResume,
+    'a mismatched resume cursor must fail before any Eruption callback executes');
+  assert.equal(chaosRecoveryProviderCalls, recoveryCallsBeforeRejectedResume,
+    'a mismatched resume cursor must fail before any Recovery callback executes');
+
   process.stdout.write(
     'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells, 12 candidate outcomes (8 branded receipts + 4 explicit unavailable), reason counts '
       + JSON.stringify(reasonCounts) + '; synthetic-only.\n'
