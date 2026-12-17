@@ -11,6 +11,8 @@ const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules
 const Shared = (() => {
 'use strict';
 
+const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
+
 /** Shared, side-effect-free contracts for the current-viewer action adapters. */
 function unresolved(binding, inputs, evidence) {
   return {
@@ -22,7 +24,7 @@ function unresolved(binding, inputs, evidence) {
   };
 }
 
-function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null) {
+function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
   const keys = [
     'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
     'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
@@ -34,8 +36,11 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
   // the canonical book's zero-gain default. A missing/malformed bound raw row
   // cannot prove that the lifecycle fields were absent.
   const rawDescriptor = currentViewerSkillDescriptor?.descriptor?.descriptorMetadata?.rawDescriptor;
-  const boundDescriptorUnknown = currentViewerSkillDescriptor != null
-    && (!rawDescriptor || typeof rawDescriptor !== 'object' || Array.isArray(rawDescriptor));
+  const liveDecisionBinding = context?.runtimeDecisionBinding;
+  const requiresLiveDescriptor = liveDecisionBinding?.providerId === CURRENT_VIEWER_SKILL_PROVIDER_ID;
+  const boundDescriptorUnknown = (requiresLiveDescriptor && currentViewerSkillDescriptor == null)
+    || (currentViewerSkillDescriptor != null
+      && (!rawDescriptor || typeof rawDescriptor !== 'object' || Array.isArray(rawDescriptor)));
   if (boundDescriptorUnknown) return true;
   return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
     || Object.prototype.hasOwnProperty.call(riderRow || {}, key)
@@ -147,7 +152,7 @@ function createReviveOnlyActionEnvelopeProvider() {
     if (canonicalCost !== 10 || skill.cost !== canonicalCost) {
       inputs.push('canonicalReviveTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor)) inputs.push('ReviveTokenGainRule');
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('ReviveTokenGainRule');
     inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
@@ -279,7 +284,7 @@ function createSupportActionEnvelopeProvider() {
     if (canonicalCost !== 3 || skill.cost !== canonicalCost) {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor)) inputs.push('SanctifiedBreachTokenGainRule');
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('SanctifiedBreachTokenGainRule');
     inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
@@ -505,7 +510,7 @@ function buildHealEnvelope(args, binding, canonical) {
   if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
   if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
-    currentViewerSkillDescriptor)) legalityInputs.push('unintegratedSkillTokenGainRule');
+    currentViewerSkillDescriptor, context)) legalityInputs.push('unintegratedSkillTokenGainRule');
 
   // Heal target legality, canonical token cost, and action cadence do not
   // depend on the amount healed. Keep those independently validated inputs
@@ -669,7 +674,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
   const riderRow = canonical.riders || {};
   const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor)) inputs.push('unintegratedSkillTokenGainRule');
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('unintegratedSkillTokenGainRule');
 
   if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) inputs.push(...UNKNOWN_ATTACK_OUTCOMES[skill.name]);
   let riderOutcomes;
