@@ -1017,9 +1017,11 @@ const seenAegisLogIds = new Set();
   // application. The source-death rule remains unmodeled.
   const judgmentSealHypothesisGroups = [];
   for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
+    // A prior status can make only its own recipient's full effects ledger
+    // ambiguous. The same two participants in the opposite direction are a
+    // distinct recipient and must not suppress this candidate sensitivity.
     const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair =>
-      (pair.actorId === sensitivity.applierId && pair.targetId === sensitivity.recipientId)
-      || (pair.actorId === sensitivity.recipientId && pair.targetId === sensitivity.applierId));
+      pair.targetId === sensitivity.recipientId);
     if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
         || hasCompetingStatusIdentity || sensitivity.events.length !== 1
         || !sensitivity.events[0].isFinalResponseEvent) continue;
@@ -1027,7 +1029,7 @@ const seenAegisLogIds = new Set();
     const evidenceRefs = [event.evidenceRef];
     judgmentSealHypothesisGroups.push({
       id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
-      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation on this combatant pair competes with the event/action sequence. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
+      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation identifies this recipient as potentially carrying a prior Judgment Seal effect. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
       evidenceRefs,
       options: [
         {

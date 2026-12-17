@@ -1730,8 +1730,8 @@ const judgmentSealCompetingStatusEvidence = {
   effectObservations: [{
     ...poisonObservation,
     logId: 43,
-    actor: { key: 'ally:2', side: 'ally' },
-    target: { key: 'enemy:1', side: 'enemy' },
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' },
     effect: 'Judgment Seal'
   }]
 };
@@ -1739,7 +1739,7 @@ const competingSealStatus = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: judgmentSealCompetingStatusEvidence
 });
 assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
-  'a same-response Judgment Seal status event makes an attack-only application identity ambiguous');
+  'a prior status on the exact attack recipient makes the missing effects ledger ambiguous');
 assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
 
 // A status observation for a different pair must not suppress the independent
@@ -1770,6 +1770,55 @@ assert.equal(independentSealStatusPair.scenarios[0].initialState.find(unit => un
 assert.deepEqual(independentSealStatusPair.coverage.unmodeledMechanics.map(row => [row.recipientId,row.sourceActorId,row.eventLogIds]), [
   ['rogue-1','paladin-1',[43]],
   ['warrior-2','rogue-1',[44]]
+]);
+
+// The same two participants in the reverse direction describe a different
+// recipient: log 43 targets rogue-1, while the final Seal attack targets
+// paladin-1. The earlier status must not hide the independent recipient world.
+const crossedPairRecipientRoster = structuredClone(roster);
+crossedPairRecipientRoster[0].effects = [];
+crossedPairRecipientRoster[0].effectsFieldPresent = false;
+crossedPairRecipientRoster[0].effectsFieldState = 'missing';
+const judgmentSealCrossedPairEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    effect: 'Judgment Seal'
+  }],
+  attackObservations: [{
+    ...judgmentSealAttackObservation,
+    logId: 44,
+    target: { unitKey: 'ally:1', side: 'ally' }
+  }]
+};
+const crossedPairSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: crossedPairRecipientRoster,
+  eventEvidence: judgmentSealCrossedPairEvidence
+});
+assert.equal(crossedPairSensitivity.coverage.hypothesisGroupCount, 1,
+  'a reverse-direction status on another recipient must not suppress the final attack sensitivity');
+assert.equal(crossedPairSensitivity.coverage.generatedScenarioCount, 2);
+assert.deepEqual(crossedPairSensitivity.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'paladin-1').effects), [
+  [],
+  [{
+    key: 'damage_taken', multiplier: 1.32, turns: 1,
+    source: 'Judgment Seal', applierId: 'rogue-1'
+  }]
+]);
+assert.deepEqual(crossedPairSensitivity.coverage.unmodeledMechanics.map(row =>
+  [row.recipientId, row.sourceActorId, row.eventLogIds]), [
+  ['paladin-1', 'rogue-1', [44]],
+  ['rogue-1', 'paladin-1', [43]]
 ]);
 
 const judgmentSealMultipleRecipientsEvidence = {

@@ -9399,15 +9399,31 @@ async function main() {
       'Judgment Seal', 'game-client:enemy:1', 'application_and_source_owned_clock_unresolved',
       [14], ['live-response:7001:log:14']
     ], 'an attack/skill row remains candidate application evidence, not proof the modifier landed');
-    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
-    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 2);
+    assert.equal(capturedSealHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedSealHypothesisSet.coverage.mechanicCoverageComplete, false);
-    assert.equal(capturedSealHypothesisSet.scenarios[0].hypothesisTrace.length, 0);
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.hypothesisTrace.map(row => row.optionId)), [
+      ['no-active-modifier-at-current-cursor'],
+      ['active-applier-owned-one-action-clock']
+    ], 'the final attack row yields exactly the two unweighted current-cursor alternatives');
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.hypothesisTrace[0].evidenceRefs), [
+      ['live-response:7001:log:14'],
+      ['live-response:7001:log:14']
+    ], 'both sensitivity alternatives stay bound to the final attack event at log 14');
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'game-client:ally:1').effects), [
+      [],
+      [{
+        key: 'damage_taken', multiplier: 1.32, turns: 1,
+        source: 'Judgment Seal', applierId: 'game-client:enemy:1'
+      }]
+    ], 'the active alternative is applied only to the attack recipient and retains the enemy applier');
     assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedSealHypothesisSet.coverage.unmodeledMechanics);
-    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.status, 'shadow_only');
     assert.equal(result.submission.requestSent, false);
     assert.equal(result.submission.status, 'disabled');
     assert.equal(submitCalls, 0);
