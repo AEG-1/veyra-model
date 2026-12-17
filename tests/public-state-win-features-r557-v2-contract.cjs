@@ -559,4 +559,94 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
   assert.notEqual(identity.configSha256, legacyBinding.configSha256);
 }
 
+// A row Proxy may poison property, invocation, numeric and Array intrinsics
+// from its descriptor trap. The detached provider must reject that snapshot
+// before any forged mechanic reaches feature aggregation.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const guarded = [
+    [Object.prototype, 'hasOwnProperty'],
+    [Function.prototype, 'call'],
+    [Number, 'isSafeInteger'],
+    [Array.prototype, 'push']
+  ];
+  const originalDescriptors = guarded.map(([target, key]) =>
+    originalGetOwnPropertyDescriptor(target, key));
+  let getterCalls = 0;
+
+  function poisonIntrinsics() {
+    originalDefineProperty(Object.prototype, 'hasOwnProperty', {
+      ...originalDescriptors[0],
+      value() { return true; }
+    });
+    originalDefineProperty(Function.prototype, 'call', {
+      ...originalDescriptors[1],
+      value() { return true; }
+    });
+    originalDefineProperty(Number, 'isSafeInteger', {
+      ...originalGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
+      value() { return true; }
+    });
+    originalDefineProperty(Array.prototype, 'push', {
+      ...originalDescriptors[3],
+      value() { return this; }
+    });
+  }
+
+  function restoreIntrinsics() {
+    for (let index = 0; index < guarded.length; index += 1) {
+      originalDefineProperty(guarded[index][0], guarded[index][1], originalDescriptors[index]);
+    }
+  }
+
+  const rows = baseRows();
+  const expected = FeatureV2.buildPublicStateWinFeaturesV2(
+    observation(rows.self, rows.opponent)
+  );
+  const target = unit('self', 1, { chaosMarks: 0 });
+  Object.defineProperty(target, 'poisoned', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return false;
+    }
+  });
+  const hostile = new Proxy(target, {
+    getOwnPropertyDescriptor(raw, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(raw, key);
+      if (key === 'chaosMarks') {
+        poisonIntrinsics();
+        return { ...descriptor, value: -1 };
+      }
+      return descriptor;
+    }
+  });
+
+  try {
+    assert.throws(
+      () => FeatureV2.buildPublicStateWinFeaturesV2(
+        observation([hostile, unit('self', 2), unit('self', 3), unit('self', 4), unit('self', 5)],
+          [unit('opponent', 1), unit('opponent', 2), unit('opponent', 3), unit('opponent', 4), unit('opponent', 5)])
+      ),
+      /could not be descriptor-snapshotted/,
+      'mutated property/invocation/numeric/Array intrinsics must not validate forged mechanics'
+    );
+  } finally {
+    restoreIntrinsics();
+  }
+
+  assert.equal(getterCalls, 0, 'the rejected row must not execute caller getters');
+  for (let index = 0; index < guarded.length; index += 1) {
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(guarded[index][0], guarded[index][1]),
+      originalDescriptors[index],
+      'the exact original intrinsic descriptor must be restored: ' + guarded[index][1]
+    );
+  }
+  assert.ok(Number.isFinite(expected.self_chaos_marks_mean),
+    'ordinary feature aggregation remains finite after intrinsic restoration');
+}
+
 process.stdout.write('Public-state WPR R557 v2 feature contract passed: versioned provider, exact source binding, observed Chaos/Burn/Poison/Taunt/Revive signals, explicit knownness, v1 compatibility.\n');
