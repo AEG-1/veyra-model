@@ -467,4 +467,46 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.equal(defender.bleedTurns, 2);
 }
 
+// A caller-owned status Proxy can replace the ambient descriptor reader
+// while its first field is being inspected. The paired Bleed transaction must
+// keep using the captured descriptor/own-data/numeric/write primitives.
+{
+  const target = makeTarget('bleed-post-trap-descriptor-reader', {
+    bleedStacks: 0, bleedTurns: 0
+  });
+  const originalDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const capturedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let poisonedCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'bleedStacks') {
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalDescriptor,
+          value() {
+            poisonedCalls += 1;
+            return {
+              configurable: true, enumerable: true, writable: true, value: 99
+            };
+          }
+        });
+      }
+      return capturedGetOwnPropertyDescriptor(inner, key);
+    }
+  });
+  try {
+    api.effects.addBleed(proxy, 1, 2);
+    assert.equal(target.bleedStacks, 1);
+    assert.equal(target.bleedTurns, 2);
+    assert.equal(poisonedCalls, 0,
+      'the full paired Bleed read/write/rollback path must not use the poisoned ambient descriptor reader');
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
+  }
+  assert.deepEqual(
+    capturedGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    originalDescriptor,
+    'the original descriptor reader is restored exactly'
+  );
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
