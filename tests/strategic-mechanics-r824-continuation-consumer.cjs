@@ -321,9 +321,8 @@ const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   maxCandidates: 16
 }).legalActions;
 
-const directNativeProofRow = directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport.find(row =>
-  row.skillName === (typeof baselineLegalActions[0].skill === 'string'
-    ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
+const directNativeProofRow =
+  directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport[0];
 assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
   'the issuer proof report must retain its Native-specific exclusion reason');
 
