@@ -262,7 +262,7 @@ function poisonArrayIntrinsics() {
   const typedArrayPrototype = Object.getPrototypeOf(nativeUint8Array.prototype);
   const prototypeDescriptors = [
     [nativeTextEncoder.prototype, 'encode'],
-    [nativeUint8Array.prototype, 'set'],
+    [typedArrayPrototype, 'set'],
     [typedArrayPrototype, 'length'],
     [typedArrayPrototype, 'buffer'],
     [nativeDataView.prototype, 'setUint32'],
@@ -299,7 +299,7 @@ function poisonArrayIntrinsics() {
       ...prototypeDescriptors[0].descriptor,
       value: hostile('TextEncoder.prototype.encode')
     });
-    Object.defineProperty(nativeUint8Array.prototype, 'set', {
+    Object.defineProperty(typedArrayPrototype, 'set', {
       ...prototypeDescriptors[1].descriptor,
       value: hostile('Uint8Array.prototype.set')
     });
