@@ -39,13 +39,16 @@ function makeRoster({ tokensMax = 40 } = {}) {
     source: 'Aegis Intervention'
   };
   const sourceLedger = [link];
+  const sparseTimeline = new Array(3);
+  sparseTimeline[1] = 'observed';
   const participant = {
     id: 'clone-recipient',
     side: 'ally',
     hp: 900,
     maxHP: 1000,
     alive: true,
-    aegisProtections: sourceLedger
+    aegisProtections: sourceLedger,
+    sparseTimeline
   };
   const participants = [participant];
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
@@ -79,6 +82,12 @@ function makeRoster({ tokensMax = 40 } = {}) {
   assert.notStrictEqual(cloned[0].aegisProtections[0], link);
   assert.deepEqual(cloned[0].aegisProtections, [link],
     'nested Aegis link fields and source provenance remain unchanged');
+  assert.equal(cloned[0].sparseTimeline.length, 3,
+    'nested sparse-array length is preserved exactly');
+  assert.equal(Object.prototype.hasOwnProperty.call(cloned[0].sparseTimeline, '0'), false);
+  assert.equal(cloned[0].sparseTimeline[1], 'observed');
+  assert.equal(Object.prototype.hasOwnProperty.call(cloned[0].sparseTimeline, '2'), false,
+    'interior and trailing holes remain holes rather than inherited or default values');
   assert.strictEqual(effects.validateAegisProtectionState(cloned[0]), cloned[0].aegisProtections,
     'the cloned ledger is valid and branded for the detached Engine preview');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
