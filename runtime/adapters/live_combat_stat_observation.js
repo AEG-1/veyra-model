@@ -1430,7 +1430,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
       resourceObservations,
       supportObservations,
       rosterSnapshots: state.rosterSnapshots.slice(),
-      unitCombatHistory: entriesFromMap(unitCombatHistory).map(([unitKey, observations]) => ({ unitKey, observations }))
+      unitCombatHistory: entriesFromMap(unitCombatHistory).map(entry => ({ unitKey: entry[0], observations: entry[1] }))
     };
   }
 
