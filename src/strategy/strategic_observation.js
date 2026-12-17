@@ -59,6 +59,22 @@ const ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS = [
   [ACTOR_OBSERVATION_OBJECT, 'create'],
   [ACTOR_OBSERVATION_OBJECT, 'keys'],
   [ACTOR_OBSERVATION_OBJECT, 'entries'],
+  [ACTOR_OBSERVATION_OBJECT, 'hasOwn'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, Symbol.iterator],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'find'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'findIndex'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'map'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'filter'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'some'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'every'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'includes'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'indexOf'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'slice'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'forEach'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'reduce'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'flatMap'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'push'],
+  [ACTOR_OBSERVATION_ARRAY.prototype, 'entries'],
   [ACTOR_OBSERVATION_OBJECT_PROTOTYPE, 'hasOwnProperty'],
   [ACTOR_OBSERVATION_REFLECT, 'ownKeys'],
   [ACTOR_OBSERVATION_REFLECT, 'apply'],
@@ -726,7 +742,7 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     public: {}
   };
   for (const field of publicFields) {
-    if (!Object.hasOwn(unit, field)) continue;
+    if (!actorObservationHasOwn(unit, field)) continue;
     if (field === 'effects') {
       output.public.effects = projectEffects(unit.effects);
       continue;
@@ -908,7 +924,7 @@ function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
   for (const field of PUBLIC_EVENT_FIELDS) {
-    if (!Object.hasOwn(event, field)) continue;
+    if (!actorObservationHasOwn(event, field)) continue;
     const value = safeScalar(event[field]);
     if (value !== undefined) projected[field] = value;
   }
