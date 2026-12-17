@@ -10,6 +10,7 @@ global.__require = id => require(path.resolve(__dirname, '..', id));
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
+const advancedResource = global.__require('src/core/advanced_resource.js');
 
 function battlePayload() {
   return {
@@ -303,6 +304,73 @@ for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] 
   assert.equal(descriptorReads, 1, rawField + ' descriptor must be inspected once');
   assert.equal(getterReads, 0, rawField + ' raw getter must not execute');
 }
+
+// Missing current resource/max state must survive the R244 → Native bridge
+// without either field being synthesized from the client-only UI fallback.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  delete row.advanced_resource;
+  delete row.advanced_resource_max;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resource'), false,
+    'an absent resource source must not become a Native zero');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resourceMax'), false,
+    'an absent maximum source must not become a Native 100');
+  assert.throws(() => advancedResource.readAdvancedResource(actor), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource'),
+    'the Native resource reader must reject the bridged missing current value');
+}
+
+// A present zero current resource remains a real value, but it does not make
+// a missing maximum known or eligible for a default.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_resource = 0;
+  delete row.advanced_resource_max;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'number_zero');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(actor.resource, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resourceMax'), false);
+  assert.throws(() => advancedResource.readAdvancedResource(actor), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceMaxFields.includes('resourceMax'),
+    'the Native resource reader must reject a missing maximum despite an explicit zero current value');
+}
+
+// Explicit null is preserved as a distinct own observation; it is not
+// collapsed into absence or a synthetic numeric default by the bridge.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  row.advanced_resource = null;
+  row.advanced_resource_max = null;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'null');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'null');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resource'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'resourceMax'), true);
+  assert.equal(actor.resource, null);
+  assert.equal(actor.resourceMax, null);
+}
+
 {
   const payload = battlePayload();
   const row = payload.teams.ally.players_by_num['1'];
