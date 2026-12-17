@@ -119,6 +119,32 @@ function noMutationResolver({ state }) {
   assert.equal(roster[1].hp, before[1].hp, 'rejected mechanic state must preserve the target HP');
 }
 
+// Revoked combatant Proxies make even the captured Array.isArray intrinsic
+// throw. Normalize that reflection failure before clone/resolver execution.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const revoked = Proxy.revocable(roster[0], {});
+  revoked.revoke();
+  roster[0] = revoked.proxy;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(() => transitionWith(resolver)(roster, action(), {
+    rng: new RandomStream(757),
+    eventKey: 'native-mechanic-revoked-combatant-proxy'
+  }), error => error?.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+    && error.field === 'roster'
+    && error.reason === 'reflection_failure',
+  'revoked combatant reflection must use the fixed mechanic-state error boundary');
+  assert.equal(resolverCalls, 0, 'revoked combatants must not reach the resolver');
+  assert.equal(before[1].hp, roster[1].hp, 'rejected combatant input must preserve target HP');
+  assert.equal(before[1].tokens, roster[1].tokens, 'rejected combatant input must preserve other token state');
+  assert.equal(revoked.proxy, roster[0]);
+}
+
 // The ordinary resolver path retains the exact fixed-cost/after-action gain
 // semantics while publishing the committed post-settlement token balance.
 {

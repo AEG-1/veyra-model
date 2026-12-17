@@ -1041,9 +1041,16 @@ function validateNativeMechanicState(roster) {
   const uncertainty = [];
   for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
     const unit = roster[unitIndex];
-    if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) {
+    if (!unit || typeof unit !== 'object') {
       nativeMechanicStateFailure('roster', 'unit_not_record');
     }
+    let unitIsArray;
+    try {
+      unitIsArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit);
+    } catch (_reflectionError) {
+      nativeMechanicStateFailure('roster', 'reflection_failure');
+    }
+    if (unitIsArray) nativeMechanicStateFailure('roster', 'unit_not_record');
 
     let ownKeys;
     try {
