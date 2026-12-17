@@ -347,15 +347,15 @@
       "id": "src/core/terminal_state.js",
       "oldId": "src/terminal_state.js",
       "type": "js",
-      "bytes": 15718,
-      "sha256": "e5bbac6303affcec3b18670bbaca1f9530f965028c4c49acd75ce7c1906a2b7f"
+      "bytes": 13380,
+      "sha256": "22d48e710c9ad93ec30baeef5104cfe99f475617407b8820c391ac0248320bf1"
     },
     {
       "id": "src/core/turn_scheduler.js",
       "oldId": "src/turn_scheduler.js",
       "type": "js",
-      "bytes": 41662,
-      "sha256": "6c1c22ed733992a8a64ccba9c53b57708af82c759b0b46d6485d8157f5de4e13"
+      "bytes": 38131,
+      "sha256": "bfc769c851a8197875d1c81cedb16c27234d677104e07817db934f852d5eef35"
     },
     {
       "id": "src/entry/headless_automator_entry.js",

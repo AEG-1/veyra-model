@@ -502,7 +502,7 @@ function terminalResult(match, policyASeat, policyBSeat, initialStateSha256, sce
 }
 function buildRollouts({
   policy, policySeat, match, initialState, scenario, rolloutFeatureProvider,
-  rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256, pairId
+  rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256, pairId, pairGameIndex
 }) {
   if (rolloutFeatureProvider == null) {
     if (rolloutFeatureProviderIdentity != null || rolloutFeatureProviderIdentitySha256 != null) {
@@ -592,12 +592,19 @@ function buildRollouts({
       features,
       outcome: matchOutcomeForPolicy(match.row.winnerSide, policySeat),
       pairId,
+      pairGameIndex,
       scenarioId: String(scenario.scenarioId),
       initialStateSha256,
       initialStateSnapshot: structuredClone(initialState),
       terminalStateSha256: match.row.finalStateHash,
       simulatorVersion: match.row.simulatorVersion,
-      deterministicNoLuck: true
+      deterministicNoLuck: true,
+      // Keep simulator-root provenance explicit on every emitted WPR row;
+      // R557.4 selection consumes synthetic engine-simulator evidence only.
+      syntheticOnly: scenario.syntheticOnly === true,
+      sourceEvidenceSha256: scenario.syntheticOnly === true
+        ? null
+        : String(scenario.sourceEvidenceSha256 || '').toLowerCase()
     };
   });
 }
@@ -756,22 +763,22 @@ function runSeatSwappedSelfPlayPair({
     rollouts.push(...buildRollouts({
       policy: A, policySeat: 'ally', match: first, initialState: scenario.initialState, scenario,
       rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
-      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId, pairGameIndex: 0
     }));
     rollouts.push(...buildRollouts({
       policy: B, policySeat: 'enemy', match: first, initialState: scenario.initialState, scenario,
       rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
-      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId, pairGameIndex: 0
     }));
     rollouts.push(...buildRollouts({
       policy: B, policySeat: 'ally', match: second, initialState: swappedScenario.initialState, scenario,
       rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
-      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId, pairGameIndex: 1
     }));
     rollouts.push(...buildRollouts({
       policy: A, policySeat: 'enemy', match: second, initialState: swappedScenario.initialState, scenario,
       rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
-      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId, pairGameIndex: 1
     }));
   }
   // Mutate ratings only after both terminal games and every requested WPR
