@@ -1431,13 +1431,14 @@ export function createVeyraBrowserShadowHost({
           const sourceMatch = ownDataValue(payload, 'match');
           if (ownDataValue(sourceMatch, 'ended') === true) {
             // Invalidate the poller and engage the submission interlock before
-            // diagnostic projection or callbacks can execute.
-            stopShadow();
-            reportResult({
+            // diagnostic projection or callbacks can execute. Defer the
+            // underlying agent.stop() until after the terminal summary callback
+            // so its in-flight read can publish the terminal result exactly once.
+            stopShadow(() => reportResult({
               status: 'not_ready',
               reasons: ['match_ended'],
               turnNo: lastStateReadTurnNo
-            });
+            }));
           }
           return payload;
         },
@@ -1591,19 +1592,24 @@ export function createVeyraBrowserShadowHost({
     }
   }
 
-  function stopShadow() {
+  function stopShadow(onInvalidated = null) {
     const wasRunning = running;
+    const stoppedAgent = agent;
     // Shadow owns only the foreground observation lifecycle. Keep the action
     // interlock engaged, but do not cancel the independent matchmaking loop.
     engageActiveKillSwitch('browser_shadow_stop');
     running = false;
     sessionGeneration += 1;
-    if (agent) {
-      try { agent.stop(); } catch (error) { reportError(error); }
-    }
     agent = null;
     pinned = null;
     stateReadNextRetryDelayMs = null;
+    try {
+      if (typeof onInvalidated === 'function') onInvalidated();
+    } finally {
+      if (stoppedAgent) {
+        try { stoppedAgent.stop(); } catch (error) { reportError(error); }
+      }
+    }
     return wasRunning;
   }
 
