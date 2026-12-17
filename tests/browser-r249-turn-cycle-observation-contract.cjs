@@ -160,9 +160,10 @@ async function waitForObservation(host) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const value = host.getStatus().turnCycleObservation;
     if (value?.status === 'accepted' || value?.status === 'rejected_observation_only') return value;
-    // Yield through the response Promise chain without scheduling Node's
-    // processImmediate callback while the page Array iterator is poisoned.
-    await Promise.resolve();
+    // Yield through the timer phase so the existing host response and
+    // scheduled poll can settle without Node's processImmediate iterator while
+    // the page Array iterator remains poisoned.
+    await new Promise(resolve => setTimeout(resolve, 0));
   }
   return host.getStatus().turnCycleObservation;
 }
