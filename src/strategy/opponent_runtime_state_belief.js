@@ -3440,14 +3440,14 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           || alternative.kind === 'unknown_current_profile'
           || (Array.isArray(alternative.missingEngineFields) && alternative.missingEngineFields.length > 0))
         ? 'simulator_assumption' : 'observed_context';
-      const worldId = 'opponent-world:' + arraySlice(sha256({
+      const worldId = 'opponent-world:' + sha256({
         worldStateSha256,
         knownnessSha256,
         evidenceRef: worldContext.evidenceRef,
         evidenceSha256: worldContext.sourceEvidenceSha256,
         beliefProviderIdentity: worldContext.provider,
         decisionPointIdentity: worldContext.decisionPointIdentity
-      }), 0, 20);
+      }).slice(0, 20);
       const worldIdentity = {
         worldId,
         worldStateSha256,
