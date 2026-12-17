@@ -1581,7 +1581,8 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   const poison = () => {
     if (poisonInstalled) return;
     poisonInstalled = true;
-    for (const row of originals) {
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
       const original = row.descriptor;
       const poisonedDescriptor = {
         configurable: original.configurable,
@@ -1613,7 +1614,12 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       hostileMetadata, 'actor'
     );
   } finally {
-    for (const row of originals) originalDefineProperty(row.target, row.key, row.descriptor);
+    // The Array iterator is one of the poisoned properties, so restoration
+    // must not use for..of or any Array prototype traversal.
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      originalDefineProperty(row.target, row.key, row.descriptor);
+    }
   }
   assert.equal(poisonInstalled, true,
     'the provider-owned array Proxy trap must poison the same-realm intrinsics');
