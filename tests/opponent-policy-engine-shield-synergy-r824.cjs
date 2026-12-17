@@ -6,7 +6,6 @@ global.nativeRequire = require;
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
-const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const SkillRules = global.__require('src/core/skill_rules.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
