@@ -743,7 +743,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     const recipientIds = recipientRows.map(unit => String(unit.id));
     if (recipientIds.length < 1 || recipientIds.length > 5
         || recipientRows.some(unit => unit.id == null || !String(unit.id).trim())
-        || new Set(recipientIds).size !== recipientIds.length
+        || createActionEnvelopeSetFromArray(recipientIds).size !== recipientIds.length
         || !recipientIds.includes(String(actor?.id))) {
       inputs.push('livingSameSideDivineBarrierRecipientSet');
     } else {
