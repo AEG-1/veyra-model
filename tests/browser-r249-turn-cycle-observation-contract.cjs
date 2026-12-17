@@ -212,10 +212,14 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   let observation = null;
   let failure = null;
   try {
+    // Start synchronously before poisoning: the boundary under test is the
+    // asynchronous state-response/onObservation path, not pinned transport
+    // construction or poller setup. The response callback runs after this
+    // stack unwinds and therefore sees the poisoned page iterator.
+    assert.equal(host.startShadow(), true);
     Array.prototype[Symbol.iterator] = function () {
       throw new Error('page Array iterator remained poisoned during R439 host observation');
     };
-    assert.equal(host.startShadow(), true);
     observation = await waitForObservation(host);
   } catch (error) {
     failure = error;
