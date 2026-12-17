@@ -779,7 +779,8 @@ function snapshotAttackModifiers(modifiers) {
   // unchanged; records and functions retain their own descriptor semantics.
   const source = Object(modifiers);
   const snapshot = Object.create(null);
-  for (const field of ATTACK_MODIFIER_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(source, field);
@@ -876,7 +877,8 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       continue;
     }
     const detached = Object.create(null);
-    for (const name of effectFields) {
+    for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
+      const name = effectFields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(row, name);
@@ -899,7 +901,9 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
-  for (const field of ['advanced_resource', 'advanced_resource_max']) {
+  const sourceStateFields = ['advanced_resource', 'advanced_resource_max'];
+  for (let fieldIndex = 0; fieldIndex < sourceStateFields.length; fieldIndex += 1) {
+    const field = sourceStateFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -923,7 +927,8 @@ function snapshotAttackCombatantFields(unit, fields) {
   }
   const snapshot = Object.create(null);
   let unitId = null;
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
