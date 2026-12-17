@@ -19,7 +19,8 @@ const roster = [
     id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
     resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
-    chaosMarks: 0, attackCore: 17,
+    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+    attackCore: 17,
     username: secretValues[0], futureModelInput: secretValues[1],
     staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
   },
@@ -27,7 +28,8 @@ const roster = [
     id: opponentId, side: 'enemy', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
     resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0,
-    chaosMarks: 0, attackCore: 9999,
+    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+    attackCore: 9999,
     username: secretValues[0], futureModelInput: secretValues[1],
     hiddenSkillInventory: [secretValues[5]], privateProfile: { secret: secretValues[0] }
   }
