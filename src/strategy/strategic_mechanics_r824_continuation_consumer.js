@@ -46,17 +46,17 @@ function r824CaptureOwnDescriptorSet(target, label) {
 const R824_GUARDED_PROTOTYPES = [
   Object.prototype, Array.prototype, String.prototype, RegExp.prototype,
   Function.prototype, Map.prototype, Set.prototype,
-  Date.prototype, WeakMap.prototype, WeakSet.prototype,
+  Date.prototype, Promise.prototype, WeakMap.prototype, WeakSet.prototype,
   Error.prototype, TypeError.prototype, RangeError.prototype
 ];
 const R824_GUARDED_CONSTRUCTORS = [
   Object, Array, String, RegExp, Function, Number, Map, Set,
-  Date, WeakMap, WeakSet, Math, JSON, Reflect, Symbol,
+  Date, Promise, WeakMap, WeakSet, Math, JSON, Reflect, Symbol,
   Error, TypeError, RangeError
 ];
 const R824_GUARDED_GLOBAL_BINDING_NAMES = [
   'Object', 'Array', 'String', 'RegExp', 'Function', 'Number',
-  'Map', 'Set', 'Date', 'WeakMap', 'WeakSet', 'Math', 'JSON', 'Reflect', 'Symbol',
+  'Map', 'Set', 'Date', 'Promise', 'WeakMap', 'WeakSet', 'Math', 'JSON', 'Reflect', 'Symbol',
   'Error', 'TypeError', 'RangeError', 'structuredClone'
 ];
 const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
@@ -605,6 +605,10 @@ function snapshotPolicyInstance(value, label) {
           assertR824CallerIntrinsicsIntact();
           const result = R824_CAPTURED_REFLECT_APPLY(supplied, output, args);
           assertR824CallerIntrinsicsIntact();
+          if (key === 'selectAction' && typeof result !== 'string') {
+            fail('R824_POLICY_SELECTION_RESULT_INVALID',
+              label + '.selectAction must return a primitive candidate-handle string');
+          }
           return key === 'snapshotState' || key === 'describe'
             ? snapshotPlainDataTree(result, label + '.' + key + ' result')
             : result;
