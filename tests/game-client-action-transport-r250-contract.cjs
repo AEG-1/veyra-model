@@ -6752,8 +6752,26 @@ async function main() {
       ['field', 'fieldState', 'fieldStates', 'status']);
     assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
       ['field', 'fieldState', 'fieldStates', 'status']);
-    assert.equal(ambiguousPoisonHypothesisSet, null,
-      'the real R245 callback provider must refuse a partial Poison world set when a second same-response event has ambiguous source aliases');
+    assert.ok(ambiguousPoisonHypothesisSet,
+      'the R245 callback must retain an unclassified same-response status as diagnostic evidence');
+    const ambiguousCoverage = ambiguousPoisonHypothesisSet.coverage;
+    assert.equal(ambiguousCoverage.hypothesisGroupCount, 0,
+      'an ambiguous same-recipient status must suppress the otherwise eligible Poison hypothesis group');
+    assert.equal(ambiguousCoverage.generatedScenarioCount, 1,
+      'without a typed group, retain only the unchanged diagnostic baseline world');
+    assert.equal(ambiguousCoverage.mechanicCoverageComplete, false);
+    assert.equal(ambiguousCoverage.probabilitiesAssigned, false);
+    assert.equal(ambiguousCoverage.unmodeledMechanics.length, 1);
+    const ambiguousDisposition = ambiguousCoverage.unmodeledMechanics[0];
+    assert.equal(ambiguousDisposition.mechanic, 'Unclassified status');
+    assert.equal(ambiguousDisposition.disposition, 'source_status_classification_ambiguous');
+    assert.deepEqual(ambiguousDisposition.eventLogIds, [16]);
+    assert.equal(typeof ambiguousDisposition.recipientId, 'string');
+    assert.ok(ambiguousDisposition.recipientId.length > 0,
+      'the unknown status remains scoped to its mapped recipient');
+    assert.equal(ambiguousPoisonHypothesisSet.scenarios.length, 1);
+    assert.deepEqual(ambiguousPoisonHypothesisSet.scenarios[0].hypothesisTrace, [],
+      'the diagnostic baseline must contain no Poison state patch or typed mechanic alternative');
     const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
     for (const secret of [
       'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
