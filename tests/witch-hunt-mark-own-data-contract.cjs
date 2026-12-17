@@ -675,6 +675,7 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
 {
   const owner = makeZealOwner('witch-native-slot-getter-owner');
   const target = makeTarget('witch-native-slot-getter-target', { witchMarks: 3 });
+  delete target.slotVacant;
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperty(prototype, 'slotVacant', {
