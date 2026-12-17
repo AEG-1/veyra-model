@@ -136,6 +136,24 @@ function readMaterialOwnText(unit, field) {
   return observed.value;
 }
 
+function isMaterialUnitAlive(unit) {
+  const alive = readMaterialOwnBoolean(unit, 'alive', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+  });
+  const hp = readMaterialOwnNumber(unit, 'hp', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+  });
+  return alive === true && hp > 0;
+}
+
+function assertMaterialActorAlive(unit, actorId, label = 'actor') {
+  if (!isMaterialUnitAlive(unit)) {
+    throw new RangeError(String(label) + ' ' + String(actorId) + ' is not alive');
+  }
+}
+
 function readMaterialArraySnapshot(unit, field, { required = false, code } = {}) {
   const observed = inspectMaterialOwnField(unit, field);
   let isArray = false;
@@ -1228,7 +1246,8 @@ function assertDeterministicProcOutcomesResolved(resolved, label) {
 }
 
 function hasTerminalSideOutcome(roster) {
-  const living = new Set(roster.filter(unit => unit.alive && unit.hp > 0).map(unit => String(unit.side)));
+  const living = new Set(roster.filter(unit => isMaterialUnitAlive(unit))
+    .map(unit => String(readMaterialOwnIdentity(unit, 'side'))));
   return living.size <= 1;
 }
 
@@ -1474,7 +1493,7 @@ async function chooseStrategicMoveStochastic({
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
-  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
+  assertMaterialActorAlive(actor, actorId);
   if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
   if (typeof transitionAction !== 'function') throw new TypeError('transitionAction is required for stochastic search');
   if (!Number.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 16) throw new RangeError('maxPlies must be an integer in [1,16]');
@@ -2056,7 +2075,7 @@ function searchScheduledContinuation({
 
     const actorId = idKey(turn.actorId);
     const actor = findUnit(workingRoster, actorId, 'scheduled actor');
-    if (!actor.alive || actor.hp <= 0) throw new RangeError(`turnProvider selected nonliving actor ${actorId}`);
+    assertMaterialActorAlive(actor, actorId, 'turnProvider selected nonliving actor');
     if (!Array.isArray(turn.legalActions) || turn.legalActions.length === 0) {
       const error = new Error(`turnProvider supplied no legal actions for ${actorId}; forced-pass/skip handling belongs in the scheduler`);
       error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
@@ -2146,7 +2165,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
     if (hasTerminalSideOutcome(currentRoster) || ply >= replyActorIds.length) return { score: currentEval.score, line, nodes };
     const actorId = replyActorIds[ply];
     const actor = findUnit(currentRoster, actorId, 'reply actor');
-    if (!actor.alive || actor.hp <= 0) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
+    if (!isMaterialUnitAlive(actor)) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const rawActions = legalActionsProvider(structuredClone(currentRoster), actorId, ply);
     if (!Array.isArray(rawActions)) throw new TypeError('legalActionsProvider must return an array');
     const actions = rawActions.map(action => normalizeAction(action, actorId));
@@ -2226,7 +2245,7 @@ function chooseStrategicMove({
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
-  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
+  assertMaterialActorAlive(actor, actorId);
   if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
   if (!actionResolvers || typeof actionResolvers !== 'object' || Array.isArray(actionResolvers)) throw new TypeError('actionResolvers must be an object');
   if (stateEvaluator != null && outcomeEvaluator != null) {
