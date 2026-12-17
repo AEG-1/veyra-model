@@ -45,15 +45,17 @@ function r824CaptureOwnDescriptorSet(target, label) {
 const R824_GUARDED_PROTOTYPES = [
   Object.prototype, Array.prototype, String.prototype, RegExp.prototype,
   Function.prototype, Map.prototype, Set.prototype,
+  Date.prototype, WeakMap.prototype, WeakSet.prototype,
   Error.prototype, TypeError.prototype, RangeError.prototype
 ];
 const R824_GUARDED_CONSTRUCTORS = [
-  Object, Array, String, RegExp, Function, Number, Map, Set, Math, JSON, Reflect, Symbol,
+  Object, Array, String, RegExp, Function, Number, Map, Set,
+  Date, WeakMap, WeakSet, Math, JSON, Reflect, Symbol,
   Error, TypeError, RangeError
 ];
 const R824_GUARDED_GLOBAL_BINDING_NAMES = [
   'Object', 'Array', 'String', 'RegExp', 'Function', 'Number',
-  'Map', 'Set', 'Math', 'JSON', 'Reflect', 'Symbol',
+  'Map', 'Set', 'Date', 'WeakMap', 'WeakSet', 'Math', 'JSON', 'Reflect', 'Symbol',
   'Error', 'TypeError', 'RangeError'
 ];
 const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
