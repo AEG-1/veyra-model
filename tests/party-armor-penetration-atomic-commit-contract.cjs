@@ -530,6 +530,48 @@ function applyPartyGrant(units, options = {}) {
     'a no-op owner-end clock write must restore the entire Party AP ledger');
 }
 
+// A failed descriptor inspection during rollback must not be mistaken
+// for an absent descriptor already being restored. The Proxy below applies
+// the owner-end skip-latch write, returns failure, and throws on the first
+// rollback inspection; the rollback path must still attempt the delete.
+{
+  const recipient = makeUnit('legacy-owner-end-recipient');
+  assert.equal(Reflect.deleteProperty(recipient, 'partyArmorPenSkipNextOwnerEnd'), true);
+  const before = descriptors(recipient);
+  let writeAttempted = false;
+  let rollbackInspectionThrew = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenSkipNextOwnerEnd' && descriptor.value === false) {
+        writeAttempted = true;
+        Reflect.defineProperty(target, field, descriptor);
+        return false;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (writeAttempted && !rollbackInspectionThrew
+          && field === 'partyArmorPenSkipNextOwnerEnd') {
+        rollbackInspectionThrew = true;
+        throw new Error('one-shot rollback descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'legacy-owner-end-recipient'
+      && error.field === 'partyArmorPenSkipNextOwnerEnd'
+      && error.reason === 'write_threw');
+  assert.equal(rollbackInspectionThrew, true);
+  assert.deepEqual(descriptors(recipient), before,
+    'rollback must delete an originally absent field even when its first descriptor inspection throws');
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    recipient, 'partyArmorPenSkipNextOwnerEnd'
+  ), false);
+}
+
 // Descriptor verification is itself a Proxy boundary. A later recipient
 // field inspection may mutate an earlier field that was already checked;
 // the second batch pass must detect the stale expiry and roll back all fields.

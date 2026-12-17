@@ -6024,13 +6024,17 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       if (writeFailure) {
         let rollbackFailure = null;
         for (const row of transactionSet.slice().reverse()) {
-          let actual;
+          let alreadyRestored = false;
           try {
-            actual = Object.getOwnPropertyDescriptor(unit, row.field);
+            alreadyRestored = samePartyArmorPenDescriptor(
+              Object.getOwnPropertyDescriptor(unit, row.field),
+              row.beforeDescriptor
+            );
           } catch (_reflectionError) {
-            // Attempt the exact original descriptor; the final sweeps decide.
+            // An unavailable descriptor is not evidence of restoration. Still
+            // attempt the original descriptor/delete; the final sweeps decide.
           }
-          if (samePartyArmorPenDescriptor(actual, row.beforeDescriptor)) continue;
+          if (alreadyRestored) continue;
 
           try {
             if (row.beforeDescriptor === null) {
