@@ -1420,6 +1420,24 @@ function writePoisonDataFields(unit, writes) {
         rollbackFailureField = write.field;
       }
     }
+    // Proxy defineProperty traps used by a later rollback can mutate a field
+    // that an earlier rollback already restored and individually verified.
+    // Re-read the complete original descriptor set only after every rollback
+    // operation has finished so the final disposition reflects the state that
+    // will actually escape this transaction.
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(unit, write.field);
+      } catch {
+        if (rollbackFailureField === null) rollbackFailureField = write.field;
+        continue;
+      }
+      if (!samePoisonOwnDataDescriptor(after, write.beforeDescriptor)
+          && rollbackFailureField === null) {
+        rollbackFailureField = write.field;
+      }
+    }
     if (rollbackFailureField !== null) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         `Poison ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`,
