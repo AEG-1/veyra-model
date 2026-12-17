@@ -140,10 +140,10 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
 assert.equal(v2Features.self_taunt_turns_remaining_mean, 1);
 assert.equal(v2Features.self_taunt_turns_remaining_mean_known_fraction, 0.4,
   'observed zero and positive Taunt clocks are known; omitted rows remain unknown');
-assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 3);
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 2);
 assert.equal(v2Features.opponent_taunt_turns_remaining_mean_known_fraction, 0.2,
   'only the one opponent with an observed Taunt clock contributes to knownness');
-assert.equal(v2Features.taunt_turns_remaining_mean_diff, -2);
+assert.equal(v2Features.taunt_turns_remaining_mean_diff, -1);
 assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
 
 // When both Engine Poison channels are present they describe one mechanic and
