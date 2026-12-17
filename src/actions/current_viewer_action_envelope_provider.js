@@ -18,6 +18,27 @@ const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
+const ACTION_ENVELOPE_TYPE_ERROR = TypeError;
+const ACTION_ENVELOPE_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
+  ? globalThis.structuredClone : null;
+
+function cloneActionEnvelopeDecisionBinding(binding) {
+  if (typeof ACTION_ENVELOPE_STRUCTURED_CLONE !== 'function') {
+    const error = new ACTION_ENVELOPE_TYPE_ERROR(
+      'current-viewer action envelopes require a captured native structuredClone implementation'
+    );
+    ACTION_ENVELOPE_DEFINE_PROPERTY(error, 'code', {
+      value: 'ACTION_ENVELOPE_CLONE_UNAVAILABLE',
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    throw error;
+  }
+  return ACTION_ENVELOPE_REFLECT_APPLY(
+    ACTION_ENVELOPE_STRUCTURED_CLONE, globalThis, [binding]
+  );
+}
 const Shared = (() => {
 'use strict';
 
@@ -82,7 +103,7 @@ function sortedUniqueUnresolvedInputs(inputs) {
 
 function unresolved(binding, inputs, evidence) {
   return {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     status: 'unresolved',
     reasonCode: 'action_envelope_input_unknown',
     unresolvedInputs: sortedUniqueUnresolvedInputs(inputs),
@@ -258,7 +279,7 @@ function createReviveOnlyActionEnvelopeProvider() {
       `${REVIVE_SCHEMA}: Revive envelope is emitted only when the canonical kind, class membership, fixed cost evidence, no-token-gain rule and current token ledger validate`);
 
     return {
-      decisionBinding: structuredClone(binding),
+      decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
       turnBonus: 1,
       resourceTransition: null,
       tokenTransition: {
@@ -414,7 +435,7 @@ function createSupportActionEnvelopeProvider() {
       `${BREACH_SCHEMA}: emits only the exact canonical support envelope plus the R187 five-recipient, 5v5 Grace/Zeal 0/100 resource grant`);
 
     return {
-      decisionBinding: structuredClone(binding),
+      decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
       turnBonus: 1,
       resourceTransition: {
         gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
@@ -652,7 +673,7 @@ function buildHealEnvelope(args, binding, canonical) {
     `${SCHEMA}: Heal candidate legality requires the exact actor ledger, canonical skill/class and token cost; no eligibility defaults are used`);
 
   const baseEnvelope = {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, canonical.cost),
@@ -865,7 +886,7 @@ function buildAttackEnvelope(args, binding, canonical) {
 
   const resourceEvidence = resource.evidence;
   const envelope = {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: resource.transition,
     tokenTransition: tokenTransition(actor, canonical.cost),
