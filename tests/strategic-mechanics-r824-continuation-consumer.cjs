@@ -443,6 +443,7 @@ function semanticCandidateBindingReceipt(receipt) {
     evaluationSchema: receipt.evaluationSchema,
     decisionPointSha256: receipt.decisionPointSha256,
     worldInventorySha256: receipt.worldInventorySha256,
+    evaluationCoverageSha256: receipt.evaluationCoverageSha256,
     candidateSetBinding: receipt.candidateSetBinding,
     cells: receipt.cells.map(cell => ({
       worldId: cell.worldId,
