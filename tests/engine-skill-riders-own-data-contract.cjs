@@ -427,9 +427,8 @@ for (const row of [
     });
     attacker.critMultiplier = 2;
     const defender = fighter({ id: id + '-defender', side: 'enemy' });
-    // Keep retaliation at zero so the assertion isolates the rider's own debit.
-    defender.attackCore = 0;
-    defender.attackEquipment = 0;
+    // Keep the normal retaliation path; the HP assertion below separates it
+    // from the earlier Ragnarok rider debit.
     const result = api.engine.resolveAttack({
       attacker,
       defender,
@@ -467,8 +466,9 @@ for (const row of [
     assert.equal(costEvent.hpCost, 10000);
     assert.equal(costEvent.hpBeforeCost, hpBeforeCost,
       'the debit trace records event-time HP before applying the cost');
-    assert.equal(exchange.attacker.hp, hpBeforeCost - 10000,
-      'the event commits the HP debit after calculating damage from pre-cost HP');
+    assert.equal(exchange.attacker.hp,
+      hpBeforeCost - costEvent.hpCost - exchange.result.damage.retaliation.dealt,
+      'final HP reflects the rider debit followed by the separate exchange retaliation');
   }
 }
 
