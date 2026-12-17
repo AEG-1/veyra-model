@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - scripts/run_stage_d_calibration_r557_v4.js
+      - training/pipeline/engine_simulator_root_source.js
       - tests/plan07-stage-d-calibration-runner-r557-v4.cjs
       - .github/workflows/plan07-stage-d-calibration-r557-v4.yml
   workflow_run:
