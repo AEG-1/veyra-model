@@ -380,12 +380,16 @@ function normalizeWorldInventoryContract(value, label = 'worldInventory') {
     : ['complete'];
   const ownKeys = WORLD_INVENTORY_INTRINSICS.ownKeys(descriptors);
   if (ownKeys.length !== expectedKeys.length) {
-    throw new TypeError(label + ' must contain exactly: ' + expectedKeys.join(', '));
+    throw new TypeError(label + ' contains an unsupported own key');
   }
   for (let index = 0; index < ownKeys.length; index += 1) {
     const key = ownKeys[index];
-    if (typeof key !== 'string' || !expectedKeys.includes(key)) {
-      throw new TypeError(label + ' must contain exactly: ' + expectedKeys.join(', '));
+    let expected = false;
+    for (let expectedIndex = 0; expectedIndex < expectedKeys.length; expectedIndex += 1) {
+      if (key === expectedKeys[expectedIndex]) expected = true;
+    }
+    if (typeof key !== 'string' || !expected) {
+      throw new TypeError(label + ' contains an unsupported own key');
     }
   }
   const readOwnData = key => {
