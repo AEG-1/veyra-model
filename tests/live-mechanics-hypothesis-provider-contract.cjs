@@ -1853,6 +1853,55 @@ assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.so
   row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
 'a distinct final Seal attack remains independently visible');
 
+// Frostfire is also a separate mechanic from Judgment Seal. Its unresolved
+// target-owned damage ledger must remain visible without being misread as an
+// already-active damage_taken modifier that suppresses an independent Seal
+// sensitivity for the same recipient.
+const judgmentSealSameRecipientFrostfireEvidence = {
+  ...judgmentSealSameRecipientPoisonEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' },
+    effect: 'Frostfire'
+  }]
+};
+const sameRecipientFrostfireKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: sameRecipientPoisonRoster,
+  eventEvidence: judgmentSealSameRecipientFrostfireEvidence
+});
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
+  'a classified Frostfire event does not suppress an independent same-recipient Seal sensitivity');
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.deepEqual(
+  sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageByGroup[
+    'judgment-seal-recipient-warrior-2-44'
+  ],
+  ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock']
+);
+assert.deepEqual(
+  sameRecipientFrostfireKeepsSealSensitivity.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.eventLogIds
+  ]),
+  [
+    ['Frostfire', 'warrior-2', [43]],
+    ['Judgment Seal', 'warrior-2', [44]]
+  ],
+  'Frostfire and Judgment Seal remain separately attributed; the Frostfire rate/damage ledger is still unresolved'
+);
+assert.deepEqual(
+  sameRecipientFrostfireKeepsSealSensitivity.scenarios.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'warrior-2').effects
+  ),
+  [[], [{
+    key: 'damage_taken', multiplier: 1.32, turns: 1,
+    source: 'Judgment Seal', applierId: 'rogue-1'
+  }]],
+  'the only finite sensitivity patch is the Seal alternative, never a Frostfire patch'
+);
+
 // R246 can emit a detailed status observation even when the source log row
 // is absent or lacks a usable formula. A mechanic label on that observation
 // is not enough to exempt it from the competing-status gate: only a matching
@@ -1880,29 +1929,35 @@ for (const logRows of [
   assert.equal(unjoinedClassifiedStatus.coverage.generatedScenarioCount, 1);
 }
 
-// When the unjoined status also has no usable target, its blocker is global,
-// not dropped or guessed onto a different candidate recipient.
+// An unjoined status whose recipient cannot be safely resolved is a
+// global blocker. Missing targets, unmapped keys and side-mismatched keys must
+// all fail closed rather than guessing another candidate recipient.
 {
-  const unjoinedUnknownTargetEvidence = {
-    ...judgmentSealSameRecipientPoisonEvidence,
-    logRows: [
-      { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
-      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
-    ],
-    effectObservations: [{
-      ...poisonObservation,
-      logId: 43,
-      effect: 'Poison',
-      target: undefined
-    }]
-  };
-  const unjoinedUnknownTarget = buildLiveMechanicsHypothesisSet({
-    ...input,
-    currentRoster: sameRecipientPoisonRoster,
-    eventEvidence: unjoinedUnknownTargetEvidence
-  });
-  assert.equal(unjoinedUnknownTarget, null,
-    'an unjoined status with no usable target must fail the full candidate set closed');
+  const unusableTargets = [
+    { label: 'missing target', target: undefined },
+    { label: 'unmapped target key', target: { key: 'not-in-this-roster', side: 'ally' } },
+    { label: 'side-mismatched mapped target', target: { key: 'ally:2', side: 'enemy' } }
+  ];
+  for (const { label, target } of unusableTargets) {
+    const unjoinedUnknownTargetEvidence = {
+      ...judgmentSealSameRecipientPoisonEvidence,
+      logRows: [
+        { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
+        { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+      ],
+      effectObservations: [{
+        ...poisonObservation,
+        logId: 43,
+        effect: 'Poison',
+        target
+      }]
+    };
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: sameRecipientPoisonRoster,
+      eventEvidence: unjoinedUnknownTargetEvidence
+    }), null, label + ' on a formula-less same-response status fails the full candidate set closed');
+  }
 }
 
 const judgmentSealUnknownSameRecipientStatusEvidence = {
@@ -2042,8 +2097,9 @@ assert.equal(missingActorOtherRecipient.coverage.hypothesisGroupCount, 1,
   'a target-only status blocker for another recipient preserves the independent Seal sensitivity');
 assert.equal(missingActorOtherRecipient.coverage.generatedScenarioCount, 2);
 
-// With no usable target, the response cannot establish which effects ledger
-// may have changed. Do not emit a Seal sensitivity for any recipient.
+// A source-qualified status with no usable recipient cannot be scoped to any
+// participant. Unlike a formula-less/unjoined row, it must fail the full
+// candidate set closed rather than be downgraded to a global diagnostic.
 const unknownTargetStatusEvidence = {
   ...judgmentSealCompetingStatusEvidence,
   effectObservations: [{
@@ -2057,7 +2113,7 @@ const unknownTargetStatus = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: unknownTargetStatusEvidence
 });
 assert.equal(unknownTargetStatus, null,
-  'an unclassified same-response status with no usable target invalidates the full candidate set');
+  'a source-qualified status without a mapped recipient must fail the candidate set closed');
 
 // A status observation for a different pair must not suppress the independent
 // candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
@@ -3216,5 +3272,212 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ['live-response:7001:log:43', 'live-response:7001:log:44']
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
+
+// Frostfire application events are part of the live evidence denominator, but
+// an application event alone cannot reconstruct the target-owned remaining
+// damage ledger. Historical per-unit rates are not current-loadout facts.
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 48,
+    effect: 'Frostfire'
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [{ logId: 48, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const frostfireOnly = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: frostfireEvidence
+  });
+  assert.equal(frostfireOnly.coverage.hypothesisGroupCount, 0);
+  assert.equal(frostfireOnly.coverage.generatedScenarioCount, 1);
+  assert.equal(frostfireOnly.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(frostfireOnly.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.sourceActorId, row.recipientId, row.disposition,
+    row.eventLogIds, row.evidenceRefs
+  ]), [[
+    'Frostfire', 'rogue-1', 'warrior-2',
+    'application_total_damage_and_current_loadout_unresolved',
+    [48], ['live-response:7001:log:48']
+  ]], 'a verified Frostfire row must remain visible as unresolved, not disappear from mechanics coverage');
+
+  // Even a row without a typed event-duration field remains a bound Frostfire
+  // observation. It cannot be used to fabricate the Engine's remaining clock.
+  const missingDuration = {
+    ...frostfireObservation,
+    logId: 49,
+    durationFullTurns: null,
+    durationFullTurnsSource: {
+      status: 'absent', field: null, fieldState: null,
+      fieldStates: { duration_full_turns: 'absent', duration_turns: 'absent' }
+    }
+  };
+  const repeatedEvidence = {
+    ...frostfireEvidence,
+    cursor: { ...frostfireEvidence.cursor, lastLogId: 49 },
+    logRows: [48, 49].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [frostfireObservation, missingDuration]
+  };
+  const repeated = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: repeatedEvidence
+  });
+  assert.equal(repeated.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeated.coverage.generatedScenarioCount, 1);
+  assert.equal(repeated.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(repeated.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.sourceActorId, row.recipientId, row.disposition,
+    row.eventLogIds, row.evidenceRefs
+  ]), [[
+    'Frostfire', 'rogue-1', 'warrior-2',
+    'application_total_damage_and_current_loadout_unresolved',
+    [48, 49], ['live-response:7001:log:48', 'live-response:7001:log:49']
+  ]], 'repeat/refresh rows must coalesce without inventing duration or damage state');
+
+  // A typed effect label is not source evidence by itself. If the matching
+  // status log lacks its formula projection, the provider abstains rather than
+  // attributing the row to Frostfire or emitting a partial mechanics result.
+  const formulaLessEvidence = {
+    // Keep the independent, valid Aegis source event so this malformed
+    // Frostfire row cannot erase otherwise-supported baseline worlds.
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [
+      { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+      { logId: 48, kind: 'status', hasDetails: true, hasFormula: false }
+    ],
+    effectObservations: [frostfireObservation]
+  };
+  const formulaLess = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: formulaLessEvidence
+  });
+  assert.ok(formulaLess,
+    'an unqualified status observation must not discard independent baseline worlds');
+  assert.equal(formulaLess.coverage.hypothesisGroupCount, 2);
+  assert.equal(formulaLess.coverage.generatedScenarioCount, 6);
+  assert.equal(formulaLess.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'), false,
+  'a missing source formula cannot be promoted into Frostfire coverage');
+
+  // A fully joined Frostfire row still requires both source participants to
+  // map into this response's roster. A name/effect match cannot substitute
+  // for the source actor identity needed by the target-owned Engine ledger.
+  const unmappedActorEvidence = {
+    ...frostfireEvidence,
+    effectObservations: [{
+      ...frostfireObservation,
+      actor: { ...frostfireObservation.actor, key: 'not-in-this-roster' }
+    }]
+  };
+  const unmappedActor = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: unmappedActorEvidence
+  });
+  assert.ok(unmappedActor,
+    'an unmapped Frostfire actor must retain independent baseline worlds');
+  assert.equal(unmappedActor.coverage.hypothesisGroupCount, 0);
+  assert.equal(unmappedActor.coverage.generatedScenarioCount, 1);
+  assert.ok(unmappedActor.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(48)),
+  'the target-scoped Frostfire event remains explicitly unresolved without a mapped applier');
+
+  // The recipient binding is independently mandatory. Do not transfer an
+  // unknown target to another roster unit just because the source actor maps.
+  const unmappedTargetEvidence = {
+    ...frostfireEvidence,
+    effectObservations: [{
+      ...frostfireObservation,
+      target: { ...frostfireObservation.target, key: 'not-in-this-roster' }
+    }]
+  };
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: unmappedTargetEvidence
+  }), null,
+  'a source-qualified Frostfire event with no mapped recipient must fail closed rather than guess its target');
+}
+
+// Ambiguous status aliases cannot be classified as a Frostfire event even
+// when the source log, cursor and participant identities otherwise join.
+{
+  const ambiguousFrostfire = {
+    ...poisonObservation,
+    logId: 50,
+    effect: 'Frostfire',
+    effectSource: {
+      status: 'ambiguous_multiple_fields',
+      field: null,
+      fieldState: null,
+      fieldStates: {
+        effect: 'nonempty_string',
+        curse: 'nonempty_string',
+        status: 'absent'
+      }
+    }
+  };
+  const ambiguousEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 50 },
+    logRows: [{ logId: 50, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [ambiguousFrostfire]
+  };
+  const ambiguousResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: ambiguousEvidence
+  });
+  assert.ok(ambiguousResult,
+    'ambiguous Frostfire aliases must retain independent baseline worlds');
+  assert.equal(ambiguousResult.coverage.hypothesisGroupCount, 0);
+  assert.equal(ambiguousResult.coverage.generatedScenarioCount, 1);
+  assert.ok(ambiguousResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(50)),
+  'ambiguous aliases remain unclassified target-scoped evidence, not typed Frostfire');
+}
+
+
+// A fully joined Frostfire status is an independent Engine mechanic. Even
+// though its own total damage/rate is unresolved, it must not suppress a
+// separate final Judgment Seal candidate for the same recipient.
+{
+  const frostfireWithSealEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Frostfire',
+      actor: { key: 'enemy:1', side: 'enemy' },
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const frostfireWithSeal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: frostfireWithSealEvidence
+  });
+  assert.equal(frostfireWithSeal.coverage.hypothesisGroupCount, 1,
+    'a classified Frostfire event remains distinct from the missing Judgment Seal effects projection');
+  assert.equal(frostfireWithSeal.coverage.generatedScenarioCount, 2);
+  assert.ok(frostfireWithSeal.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.recipientId === 'warrior-2'
+      && row.eventLogIds.includes(43)));
+  assert.ok(frostfireWithSeal.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Judgment Seal'
+      && row.recipientId === 'warrior-2'
+      && row.eventLogIds.includes(44)));
+}
+
 
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
