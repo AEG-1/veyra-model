@@ -374,9 +374,26 @@ function withPolicySelector(options = {}) {
   }
   return configured;
 }
+const POLICY_RUNTIME_DEFINE_PROPERTY = Object.defineProperty;
+const POLICY_RUNTIME_STRING = String;
+
+function copyPolicyFeatureNames() {
+  const source = model.featureNames;
+  const copied = [];
+  for (let index = 0; index < source.length; index += 1) {
+    POLICY_RUNTIME_DEFINE_PROPERTY(copied, POLICY_RUNTIME_STRING(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: source[index]
+    });
+  }
+  return copied;
+}
+
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: copyPolicyFeatureNames(), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({

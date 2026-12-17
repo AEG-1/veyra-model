@@ -791,6 +791,66 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.equal(typeof hypothesis.createLiveMechanicsHypothesisSession, 'function');
 }
 
+
+{
+  const policyModule = 'src/strategy/policy_runtime.js';
+  const policySource = fs.readFileSync(path.join(ROOT, policyModule), 'utf8');
+  const policyContext = vm.createContext({});
+  vm.runInContext(
+    "globalThis.__VEYRA_TEST_MODEL__ = { modelSha256: 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9',"
+      + " policyVersion: 'R455-test', featureNames: Array.from({ length: 66 }, (_, index) => 'feature_' + index) };",
+    policyContext,
+    { timeout: 30000 }
+  );
+  const policyFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + policySource + '\\n})',
+    policyContext,
+    { timeout: 30000 }
+  );
+  const policyFactories = Object.create(null);
+  policyFactories[policyModule] = policyFactory;
+  const policyCache = Object.create(null);
+  policyCache['src/strategy/strategic_policy.js'] = { exports: {} };
+  policyCache['training/models/r455/model.json'] = {
+    exports: policyContext.__VEYRA_TEST_MODEL__
+  };
+  policyContext.__VEYRA_TEST_FACTORIES__ = policyFactories;
+  policyContext.__VEYRA_TEST_CACHE__ = policyCache;
+  const policyLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during compact policy projection');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_POLICY_RUNTIME__ = __require('" + policyModule + "');",
+    '  globalThis.__VEYRA_TEST_POLICY_INFO__ = globalThis.__VEYRA_TEST_POLICY_RUNTIME__.getCompactPolicyInfo();',
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(policyLoadSource, policyContext, { timeout: 30000 });
+  assert.equal(policyContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the policy runtime and compact policy info must work while the page iterator is poisoned');
+  assert.equal(policyContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'compact policy feature-name projection must not consume the page Array iterator');
+  const policyInfo = policyContext.__VEYRA_TEST_POLICY_INFO__;
+  assert.ok(policyInfo && typeof policyInfo === 'object');
+  assert.equal(policyInfo.featureCount, 66);
+  assert.equal(policyInfo.featureNames.length, 66);
+  assert.equal(policyInfo.featureNames[0], 'feature_0');
+  assert.equal(policyInfo.featureNames[65], 'feature_65');
+  assert.notStrictEqual(policyInfo.featureNames, policyContext.__VEYRA_TEST_MODEL__.featureNames,
+    'compact policy info must retain its detached feature-name array');
+}
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
