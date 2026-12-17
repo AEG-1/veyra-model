@@ -6013,6 +6013,10 @@ function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
  * advanceOwnerTurn().
  */
 function preparePartyArmorPenOwnerTurnPlan(unit) {
+  // This planner runs on every owner turn, including units with no Party AP
+  // grant. Capture descriptor operations before the first participant read so
+  // its staged destinations use the same hostile-Proxy boundary as grants.
+  const descriptorOps = createPartyArmorPenDescriptorOps();
   if (!unit || typeof unit !== 'object' || PARTY_AP_ARRAY_IS_ARRAY(unit)) {
     throw partyArmorPenStateError('unknown', 'partyArmorPenTurns', 'invalid_recipient');
   }
@@ -6110,7 +6114,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     if (force || !PARTY_AP_OBJECT_IS(current.value, nextValue)) {
       writes[writeCount] = {
         field,
-        destination: preparePartyArmorPenField(unit, unitId, field, fallback),
+        destination: preparePartyArmorPenField(unit, unitId, field, fallback, descriptorOps),
         value: nextValue
       };
       writeCount += 1;
