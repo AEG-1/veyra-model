@@ -1415,4 +1415,13 @@ assert.equal(accessorCalled, false);
   assert.equal(failure.reason, 'invalid_safe_integer');
 }
 
+// Bound the own-data roster-container snapshot before allocating from an
+// untrusted length descriptor. The evaluator and policy roster paths share
+// the same finite combatant-domain ceiling.
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: { combatants: new Array(101) },
+  actorId: 'actor',
+  legalActions: []
+}), /between 2 and 100 combatants/);
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
