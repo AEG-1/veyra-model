@@ -316,6 +316,73 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       'the maintained unresolved path must not invoke any of the poisoned intrinsics');
   }
 
+  // A rawDescriptor Proxy can replace numeric and trim helpers while its
+  // lifecycle descriptor is being inspected. The actual action-envelope
+  // consumer must still return the normal unresolved result without dispatching
+  // either poisoned intrinsic while sorting its unresolved inputs.
+  {
+    const originalSafeInteger = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+    const originalTrim = Object.getOwnPropertyDescriptor(String.prototype, 'trim');
+    const nativeDefineProperty = Object.defineProperty;
+    const poisonedCalls = { safeInteger: 0, trim: 0 };
+    let trapCalls = 0;
+    let unresolved = null;
+    let failure = null;
+    const rawDescriptor = new Proxy({ id: 'proxy-live-skill', name: 'Revive' }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'free_token_proc') {
+          trapCalls += 1;
+          nativeDefineProperty(Number, 'isSafeInteger', {
+            ...originalSafeInteger,
+            value() {
+              poisonedCalls.safeInteger += 1;
+              throw new Error('captured Number.isSafeInteger must be used after the descriptor trap');
+            }
+          });
+          nativeDefineProperty(String.prototype, 'trim', {
+            ...originalTrim,
+            value() {
+              poisonedCalls.trim += 1;
+              throw new Error('captured String.prototype.trim must be used after the descriptor trap');
+            }
+          });
+          return {
+            value: false,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      unresolved = resolveEnvelope('Revive', 'Cleric', null, null, {
+        preboundDescriptor: {
+          descriptor: { descriptorMetadata: { rawDescriptor } }
+        }
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      nativeDefineProperty(Number, 'isSafeInteger', originalSafeInteger);
+      nativeDefineProperty(String.prototype, 'trim', originalTrim);
+    }
+    assert.equal(failure, null,
+      'the maintained current-viewer consumer must survive Number/trim poisoning from the raw descriptor');
+    assert.ok(trapCalls > 0,
+      'the raw current-viewer descriptor must exercise its own-property lifecycle trap');
+    assert.equal(unresolved?.status, 'unresolved');
+    assert.equal(unresolved?.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(unresolved?.unresolvedInputs.includes('ReviveTokenGainRule'));
+    assert.equal(Object.prototype.hasOwnProperty.call(unresolved || {}, 'tokenTransition'), false,
+      'no zero-gain token transition may be emitted for the unmodelled lifecycle field');
+    assert.deepEqual(poisonedCalls, { safeInteger: 0, trim: 0 },
+      'the unresolved consumer must not dispatch the poisoned numeric or trim intrinsics');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
+  }
+
   const lifecycleFields = [
     ['free_token_proc', false],
     ['free_token_chance', 0],
