@@ -175,7 +175,10 @@ assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training, {
 let generationCalls = 0;
 let authorizationCalls = 0;
 let inventoryCalls = 0;
+let calibrationAuthorizationCalls = 0;
+let calibrationInventoryCalls = 0;
 const fixtureSelectionAuthorization = Object.freeze({ fixtureOnly: true });
+const fixtureCalibrationAuthorization = Object.freeze({ fixtureOnly: true, partition: 'calibration' });
 const fixtureSelectionInventory = Object.freeze({
   schema: 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1',
   rootGeneratorVersion: 'r557.4',
@@ -188,6 +191,23 @@ const fixtureSelectionInventory = Object.freeze({
   }))
 });
 const fixtureShortlist = Object.freeze({ fixtureOnly: true });
+const fixtureCalibrationInventory = Object.freeze({
+  schema: 'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1',
+  rootGeneratorVersion: 'r557.4',
+  splitPartitionScope: 'calibration',
+  seedManifestSha256: lock.r557.seedManifestSha256,
+  selectionReceiptSha256: selectionReceipt.receiptSha256,
+  selectionPlanSha256: selectionReceipt.planSha256,
+  selectionWorkflowCommit: 'c'.repeat(40),
+  selectionReceiptAttestationSha256: 'd'.repeat(64),
+  trainingReceiptSha256: training.receiptSha256,
+  seeds: Array.from({ length: 12 }, (_, index) => Object.freeze({
+    seedId: 'fixture-calibration-seed-' + String(index).padStart(2, '0'),
+    seed: 1000 + index,
+    splitPartition: 'calibration'
+  }))
+});
+
 const guardedRootSource = {
   ...Stack.RootSource,
   authorizeR557V4ModelSelection(receivedTraining, receivedLock, gate, shortlist) {
@@ -204,6 +224,20 @@ const guardedRootSource = {
     assert.strictEqual(authorization, fixtureSelectionAuthorization,
       'calibration must pass the opaque model-selection authorization, never plain gate JSON');
     return fixtureSelectionInventory;
+  },
+  authorizeR557V4Calibration(receivedReceipt, receiptPath, trainingAuthorization) {
+    calibrationAuthorizationCalls += 1;
+    assert.strictEqual(receivedReceipt, selectionReceipt);
+    assert.equal(receiptPath, 'fixture-selection-receipt.json');
+    assert.strictEqual(trainingAuthorization, fixtureSelectionAuthorization);
+    return fixtureCalibrationAuthorization;
+  },
+  getCalibrationSeedInventory(version, receivedReceipt, authorization) {
+    calibrationInventoryCalls += 1;
+    assert.equal(version, 'r557.4');
+    assert.strictEqual(receivedReceipt, selectionReceipt);
+    assert.strictEqual(authorization, fixtureCalibrationAuthorization);
+    return fixtureCalibrationInventory;
   },
   generateSourceRoot() { generationCalls += 1; throw new Error('calibration source root must not be generated in preflight'); },
   generatePopulationRoot() { generationCalls += 1; throw new Error('calibration population root must not be generated in preflight'); }
@@ -280,21 +314,37 @@ const selectionPlan = {
   preselectionGate,
   modelSelectionSeeds: selectionSeeds.map(row => ({ seedId: row.seedId, seed: row.seed }))
 };
-const calibrationInventory = RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt);
+const trainingAuthorization = guardedRootSource.authorizeR557V4ModelSelection(
+  training, lock, preselectionGate, fixtureShortlist
+);
+const calibrationAuthorization = guardedRootSource.authorizeR557V4Calibration(
+  selectionReceipt, 'fixture-selection-receipt.json', trainingAuthorization
+);
+const calibrationInventory = guardedRootSource.getCalibrationSeedInventory(
+  'r557.4', selectionReceipt, calibrationAuthorization
+);
 const calibrationSeeds = Runner.validateCalibrationSeedInventory(
-  calibrationInventory, lock, training, selectionPlan, selectionReceipt, guardedStack
+  calibrationInventory, lock, training, selectionPlan, selectionReceipt, guardedStack,
+  trainingAuthorization, calibrationAuthorization
 );
 assert.equal(calibrationSeeds.length, 12);
 assert.ok(calibrationSeeds.every(row => row.splitPartition === 'calibration'));
 assert.deepEqual(calibrationSeeds.map(row => row.seedId),
   calibrationInventory.seeds.map(row => row.seedId).sort());
 assert.equal(authorizationCalls, 1,
-  'calibration read-only validation must rebuild a shortlist and request a source authorization');
+  'calibration validation must use the source-issued training authorization');
 assert.equal(inventoryCalls, 1,
   'calibration may request the model-selection inventory only with the opaque authorization');
+assert.equal(calibrationAuthorizationCalls, 1,
+  'calibration receipt must be attested before calibration authorization is issued');
+assert.equal(calibrationInventoryCalls, 1,
+  'the calibration seed inventory is issued only with the separate receipt-bound capability');
 assert.equal(calibrationInventory.splitPartitionScope, 'calibration');
 assert.equal(calibrationInventory.seeds.length, 12);
 assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibration'));
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt),
+  error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+  'a validly resealed selection receipt alone cannot disclose calibration seed IDs');
 assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
   ...selectionReceipt, receiptSha256: 'f'.repeat(64)
 }), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
@@ -583,7 +633,8 @@ for (const duplicateField of ['clusterId', 'sourceRootIdentitySha256']) {
 }
 
 assert.throws(() => Runner.validateCalibrationSeedInventory(calibrationInventory, lock, training,
-  { ...selectionPlan, modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
+  { ...selectionPlan, modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) },
+  selectionReceipt, guardedStack, trainingAuthorization, calibrationAuthorization),
   error => error.code === 'R495_V4_SELECTION_SEED_MISMATCH');
 assert.equal(generationCalls, 0);
 assert.throws(() => Runner.makeCalibrationRootBundle([], [], training, selectionReceipt, guardedStack),
