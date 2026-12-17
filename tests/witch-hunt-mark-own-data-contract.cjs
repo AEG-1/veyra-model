@@ -44,6 +44,98 @@ function makeTarget(id, overrides = {}) {
   assert.equal(target.hp, 1000);
 }
 
+
+// A Proxy that acknowledges a no-op mark increment must not silently prevent
+// the counter from advancing. The owner turn fails closed with no side effect.
+{
+  const owner = makeOwner('witch-mark-proxy-noop-increment-owner');
+  const target = makeTarget('witch-mark-proxy-noop-increment', { witchMarks: 8 });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 9) return true;
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'write_failure');
+    return true;
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.equal(target.hp, 1000);
+  assert.equal(target.alive, true);
+}
+
+// The tenth-mark damage and mark reset are one transaction. A no-op reset
+// acknowledgement must roll back the already-applied HP/alive mutation.
+{
+  const owner = makeOwner('witch-mark-proxy-noop-reset-owner');
+  const target = makeTarget('witch-mark-proxy-noop-reset', { witchMarks: 9 });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 0) return true;
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'write_failure');
+    return true;
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+  assert.equal(target.hp, 1000,
+    'a rejected tenth-mark reset must not leave its 30% HP damage applied');
+}
+
+// Rollback has its own whole-set postcondition. A later restoration trap that
+// mutates the already-restored mark descriptor must be reported as rollback
+// failure rather than as if the original mark and damage were restored.
+{
+  const owner = makeOwner('witch-mark-proxy-rollback-cross-field-owner');
+  const target = makeTarget('witch-mark-proxy-rollback-cross-field', { witchMarks: 9 });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'alive') {
+        inner.witchMarks = 0;
+        inner.alive = false;
+        return true;
+      }
+      return Reflect.set(inner, field, value, receiver);
+    },
+    defineProperty(inner, field, descriptor) {
+      const restored = Reflect.defineProperty(inner, field, descriptor);
+      if (restored && field === 'hp' && descriptor.value === beforeHp.value) {
+        inner.witchMarks = 8;
+      }
+      return restored;
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'rollback_failure');
+    return true;
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks,
+    'the hostile rollback trap deliberately leaves the mark descriptor corrupted');
+  assert.equal(target.hp, 1000);
+  assert.equal(target.alive, true);
+  assert.equal(target.witchMarks, 8);
+}
+
 // The established tenth mark resets the target counter and resolves the
 // integer-rounded 30% max-HP damage only after all input preflight succeeds.
 {
