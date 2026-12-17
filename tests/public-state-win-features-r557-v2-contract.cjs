@@ -97,6 +97,11 @@ for (let index = 0; index < Legacy.PUBLIC_STATE_WIN_FEATURE_NAMES.length; index 
     'v2 must preserve the established v1 feature value: ' + name);
 }
 assert.deepEqual(Object.keys(v2Features), FeatureV2.PUBLIC_STATE_WIN_FEATURE_NAMES);
+assert.equal(
+  new Set(FeatureV2.PUBLIC_STATE_WIN_FEATURE_CONFIG.optionalNumericFields).size,
+  FeatureV2.PUBLIC_STATE_WIN_FEATURE_CONFIG.optionalNumericFields.length,
+  'each optional numeric input must appear once in the frozen v2 feature config'
+);
 
 assert.equal(v2Features.self_chaos_marks_mean, 2);
 assert.equal(v2Features.self_chaos_marks_mean_known_fraction, 0.4,
