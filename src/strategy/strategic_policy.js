@@ -297,6 +297,60 @@ function idKey(value) {
   return String(value);
 }
 
+function snapshotMaterialArray(value, label, {
+  minimumLength = 0,
+  maximumLength = 100
+} = {}) {
+  let isArray;
+  let lengthDescriptor;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(value);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError(label + ' must be a dense own-data array');
+  }
+  const length = lengthDescriptor && materialHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length)
+      || length < minimumLength || length > maximumLength) {
+    throw new TypeError(label + ' must contain between '
+      + minimumLength + ' and ' + maximumLength + ' entries');
+  }
+
+  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError(label + '[' + index + '] descriptor could not be read');
+    }
+    if (!descriptor || !descriptor.enumerable || !materialHasOwn(descriptor, 'value')) {
+      throw new TypeError(label + '[' + index + '] must be a dense own-data entry');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: descriptor.value
+    });
+  }
+  return snapshot;
+}
+
+function copyMaterialArray(array) {
+  const copy = new MATERIAL_STATE_INTRINSICS.arrayConstructor(array.length);
+  for (let index = 0; index < array.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(copy, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: array[index]
+    });
+  }
+  return copy;
+}
+
 function snapshotRosterReferences(roster) {
   let isArray;
   let lengthDescriptor;
@@ -956,7 +1010,8 @@ function normalizeAction(action, expectedActorId = null) {
     throw new TypeError(`legal action actor ${actorId} does not match requested actor ${expectedActorId}`);
   }
   const targetId = action.targetId == null ? null : idKey(action.targetId);
-  const targetIds = action.targetIds == null ? [] : materialArrayMap(action.targetIds, id => idKey(id));
+  const targetIds = action.targetIds == null ? []
+    : materialArrayMap(snapshotMaterialArray(action.targetIds, 'action.targetIds'), id => idKey(id));
   const skillInput = typeof action.skill === 'string' ? { name: action.skill } : action.skill;
   if (!skillInput || typeof skillInput !== 'object' || typeof skillInput.name !== 'string' || !skillInput.name.trim()) {
     throw new TypeError(`action ${actorId} requires skill.name`);
@@ -973,22 +1028,50 @@ function normalizeAction(action, expectedActorId = null) {
   if (turnBonus < 0) throw new RangeError('action.turnBonus cannot be negative');
   const procConfig = action.procConfig == null ? [] : action.procConfig;
   if (!MATERIAL_STATE_INTRINSICS.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
+
+  let outcomeUnresolvedInputs = action.outcomeUnresolvedInputs;
   if (action.outcomeStatus != null) {
+    let validUnresolvedInputs = false;
+    try {
+      outcomeUnresolvedInputs = snapshotMaterialArray(
+        action.outcomeUnresolvedInputs,
+        'action.outcomeUnresolvedInputs',
+        { minimumLength: 1 }
+      );
+      validUnresolvedInputs = true;
+      for (let index = 0; index < outcomeUnresolvedInputs.length; index += 1) {
+        const value = outcomeUnresolvedInputs[index];
+        if (typeof value !== 'string' || !value.trim()) {
+          validUnresolvedInputs = false;
+          break;
+        }
+        for (let previousIndex = 0; previousIndex < index; previousIndex += 1) {
+          if (outcomeUnresolvedInputs[previousIndex] === value) {
+            validUnresolvedInputs = false;
+            break;
+          }
+        }
+        if (!validUnresolvedInputs) break;
+      }
+    } catch (_snapshotError) {
+      validUnresolvedInputs = false;
+    }
     if (action.outcomeStatus !== 'unresolved'
         || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
-        || !MATERIAL_STATE_INTRINSICS.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
-        || materialArraySome(action.outcomeUnresolvedInputs,
-          value => typeof value !== 'string' || !value.trim())
-        || new Set(action.outcomeUnresolvedInputs).size !== action.outcomeUnresolvedInputs.length
+        || !validUnresolvedInputs
         || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
       throw new TypeError('action outcomeStatus requires a complete unresolved-outcome reason, input list and evidence');
     }
   }
+
   return {
     ...action,
     actorId,
     targetId,
     targetIds,
+    outcomeUnresolvedInputs: action.outcomeStatus != null
+      ? outcomeUnresolvedInputs
+      : action.outcomeUnresolvedInputs,
     skill,
     turnBonusDeclared: materialHasOwn(action, 'turnBonus'),
     turnBonus,
@@ -1156,7 +1239,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
     error.skillName = action.skill.name;
     error.reasonCode = action.outcomeReasonCode;
-    error.unresolvedInputs = action.outcomeUnresolvedInputs.slice();
+    error.unresolvedInputs = copyMaterialArray(action.outcomeUnresolvedInputs);
     throw error;
   }
   const tokenContext = prepareDeterministicTokenTransition(roster, action);
@@ -2721,7 +2804,7 @@ function chooseStrategicMove({
           utilityDelta: null,
           evaluator: initial ? initial.evaluator : evaluatorDescriptor,
           reasonCode: action.outcomeReasonCode,
-          unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+          unresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs)
         },
         luck: {
           inputs: null,
@@ -2731,7 +2814,7 @@ function chooseStrategicMove({
         },
         outcomeStatus: 'unresolved',
         outcomeReasonCode: action.outcomeReasonCode,
-        outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
+        outcomeUnresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs),
         outcomeEvidence: action.outcomeEvidence,
         _afterState: undefined
       };
@@ -3009,7 +3092,7 @@ function chooseStrategicMove({
     selectionBlockers: hasUnresolvedActionOutcomes ? materialArrayMap(unresolvedOutcomeActions, action => ({
       skillName: action.skill.name,
       reasonCode: action.outcomeReasonCode,
-      unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+      unresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs)
     })) : [],
     chosenAction: chosen?.action ?? null,
     chosenScore: chosen?.decisionScore ?? null,
