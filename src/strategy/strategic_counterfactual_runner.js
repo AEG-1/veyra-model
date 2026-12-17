@@ -1509,15 +1509,40 @@ function settleActionTokenTransition(afterState, beforeRoster, action) {
 }
 
 function validateActionSet(roster, actorId, provided, {
-  afterActionScenarioTransition = null
+  afterActionScenarioTransition = null,
+  allowExplicitNativeEmptySet = false
 } = {}) {
+  if (typeof allowExplicitNativeEmptySet !== 'boolean') {
+    throw new TypeError('allowExplicitNativeEmptySet must be Boolean');
+  }
+  const nativeEmptyMetadata = provided?.coverage?.nativeDecisionMetadata ?? null;
+  const nativeEmptyMetadataShapeValid = allowExplicitNativeEmptySet === true
+    && nativeEmptyMetadata != null
+    && typeof nativeEmptyMetadata === 'object'
+    && !Array.isArray(nativeEmptyMetadata)
+    && nativeEmptyMetadata.actorId === actorId
+    && nativeEmptyMetadata.providerCallbackBindingEchoRequired === true
+    && typeof nativeEmptyMetadata.decisionKey === 'string'
+    && nativeEmptyMetadata.decisionKey.length > 0
+    && nativeEmptyMetadata.decisionBinding?.decisionKey === nativeEmptyMetadata.decisionKey
+    && nativeEmptyMetadata.runtimeInventory?.mode === 'decision_bound_runtime_inventory'
+    && nativeEmptyMetadata.runtimeInventory?.evidence?.complete === true
+    && nativeEmptyMetadata.runtimeInventory?.evidence?.actorId === actorId
+    && nativeEmptyMetadata.runtimeInventory?.evidence?.decisionKey === nativeEmptyMetadata.decisionKey
+    && Array.isArray(nativeEmptyMetadata.runtimeInventory?.skillNames)
+    && nativeEmptyMetadata.runtimeInventory.skillNames.length > 0
+    && Array.isArray(nativeEmptyMetadata.skillDispositionReport)
+    && nativeEmptyMetadata.skillDispositionReport.length > 0;
+  const explicitNativeEmptySet = nativeEmptyMetadataShapeValid
+    && Array.isArray(provided?.actions) && provided.actions.length === 0;
   if (afterActionScenarioTransition != null
       && typeof afterActionScenarioTransition !== 'function') {
     throw new TypeError('afterActionScenarioTransition must be a function or null');
   }
   if (!provided || typeof provided !== 'object' || Array.isArray(provided)
       || provided.complete !== true || typeof provided.evidence !== 'string' || !provided.evidence.trim()
-      || !Array.isArray(provided.actions) || provided.actions.length === 0
+      || !Array.isArray(provided.actions)
+      || (provided.actions.length === 0 && !explicitNativeEmptySet)
       || !provided.coverage || typeof provided.coverage !== 'object') {
     const error = new TypeError(`legalActionsProvider must return { complete:true, evidence, coverage, actions } for ${actorId}`);
     error.code = 'COUNTERFACTUAL_LEGAL_ACTION_SET_INCOMPLETE';
@@ -1703,7 +1728,8 @@ function validateActionSet(roster, actorId, provided, {
       && provided.coverage.actionSetCompleteness !== 'complete') {
     throw new TypeError(`actionSetCompleteness for ${actorId} must be complete when no unresolved skills or native actions remain`);
   }
-  if (!skillNames.length && !(provided.coverage.nativeActionNames || []).length) {
+  if (!skillNames.length && !(provided.coverage.nativeActionNames || []).length
+      && !explicitNativeEmptySet) {
     throw new TypeError(`coverage.skillNames/nativeActionNames for ${actorId} has no currently available supported action`);
   }
 
@@ -3373,8 +3399,12 @@ function prepareCounterfactualRootDecision({
   maxCandidates = 128,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
-  branchId = null
+  branchId = null,
+  allowExplicitNativeEmptySet = false
 } = {}) {
+  if (typeof allowExplicitNativeEmptySet !== 'boolean') {
+    throw new TypeError('allowExplicitNativeEmptySet must be Boolean');
+  }
   validateScenario(scenario, 0);
   if (typeof legalActionsProvider !== 'function') {
     throw new TypeError('legalActionsProvider is required for root decision preflight');
@@ -3457,7 +3487,8 @@ function prepareCounterfactualRootDecision({
     })
     : null;
   const legalActions = validateActionSet(rootDecisionState, rootActorId, provided, {
-    afterActionScenarioTransition
+    afterActionScenarioTransition,
+    allowExplicitNativeEmptySet
   });
   if (legalActions.length > maxCandidates) {
     const error = new RangeError(
