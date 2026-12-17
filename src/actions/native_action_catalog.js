@@ -12,6 +12,11 @@ const TOKEN_BOUNDARY_NUMBER = Number;
 const TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const TOKEN_BOUNDARY_STRING = String;
 const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
+const TOKEN_BOUNDARY_ARRAY_CONSTRUCTOR = Array;
+const TOKEN_BOUNDARY_OBJECT_CREATE = Object.create;
+const TOKEN_BOUNDARY_OBJECT_PROTOTYPE = Object.prototype;
+const TOKEN_BOUNDARY_DEFINE_PROPERTY = Object.defineProperty;
+const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_OBJECT_ASSIGN = Object.assign;
 
@@ -292,23 +297,22 @@ function snapshotActionEnvelopeEvidence(envelope) {
 function inspectOptionalReviveShieldTurns(unit) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, 'reviveShieldTurns');
+    descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'reviveShieldTurns');
   } catch (_reflectionError) {
     return { status: 'invalid', reason: 'reflection_failure' };
   }
   if (!descriptor) {
-    const inherited = inspectInheritedDataDescriptor(unit, 'reviveShieldTurns');
+    const inherited = inspectInheritedTokenLedgerField(unit, 'reviveShieldTurns');
     if (inherited.status === 'invalid') return inherited;
     return inherited.status === 'present'
       ? { status: 'invalid', reason: 'inherited_property' }
       : { status: 'absent' };
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!tokenBoundaryHasOwn(descriptor, 'value')) {
     return { status: 'invalid', reason: 'own_accessor' };
   }
   const value = descriptor.value;
-  if (typeof value !== 'number' || !Number.isFinite(value)
-      || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     return { status: 'invalid', reason: 'malformed_value' };
   }
   return { status: 'valid', value };
@@ -424,62 +428,112 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
 }
 
 function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
-  return rosterInput.map((unit, unitIndex) => {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
-    const clock = inspectOptionalReviveShieldTurns(unit);
-    if (clock.status !== 'invalid') return unit;
+  // Always detach the roster from caller Proxy objects before structuredClone.
+  // Preserve enumerable own descriptors exactly except that an invalid or
+  // inherited Revive clock is replaced by the established own-null sentinel.
+  // All reflection and definition operations are module-captured because the
+  // preceding token/identity inspections may have triggered page Proxy traps.
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(rosterInput, 'length');
+  } catch (_reflectionError) {
+    fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+      'native roster length could not be inspected while snapshotting Revive clock state');
+  }
+  const length = lengthDescriptor?.value;
+  if (!lengthDescriptor || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(length) || length < 0 || length > 10000) {
+    fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+      'native roster requires a bounded own-data length while snapshotting Revive clock state');
+  }
 
-    const failSnapshot = () => fail(
-      'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
-      'Revive shield clock state could not be safely inspected before native roster cloning',
-      { unitIndex }
-    );
-    // Enumerate keys without asking the Proxy for property descriptors.
-    // The optional clock descriptor was already inspected and may have failed;
-    // exclude that key before any later descriptor lookup so the failure is
-    // quarantined to Revive rather than retried by Object.keys().
+  const safeRoster = new TOKEN_BOUNDARY_ARRAY_CONSTRUCTOR(length);
+  for (let unitIndex = 0; unitIndex < length; unitIndex += 1) {
+    let unitDescriptor;
+    try {
+      unitDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(
+        rosterInput, TOKEN_BOUNDARY_STRING(unitIndex)
+      );
+    } catch (_reflectionError) {
+      fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+        'native roster unit could not be inspected while snapshotting Revive clock state',
+        { unitIndex });
+    }
+    if (!unitDescriptor || !tokenBoundaryHasOwn(unitDescriptor, 'value')
+        || unitDescriptor.enumerable !== true) {
+      fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+        'native roster unit must remain an own enumerable data element while snapshotting Revive clock state',
+        { unitIndex });
+    }
+    const unit = unitDescriptor.value;
+    if (!unit || typeof unit !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unit)) {
+      fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+        'native roster unit must remain a combatant record while snapshotting Revive clock state',
+        { unitIndex });
+    }
+
+    const clock = inspectOptionalReviveShieldTurns(unit);
+    const safeUnit = TOKEN_BOUNDARY_OBJECT_CREATE(TOKEN_BOUNDARY_OBJECT_PROTOTYPE);
     let ownKeys;
     try {
-      ownKeys = Reflect.ownKeys(unit);
+      ownKeys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(unit);
     } catch (_reflectionError) {
-      failSnapshot();
+      fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+        'native roster unit keys could not be inspected while snapshotting Revive clock state',
+        { unitIndex });
     }
-    const safeUnit = {};
-    for (const key of ownKeys) {
-      if (key === 'reviveShieldTurns' || typeof key !== 'string') continue;
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
+      if (typeof key !== 'string') continue;
+      // An invalid clock may be an accessor or inherited value. Do not retry
+      // its descriptor after the initial inspection; replace it with null.
+      if (clock.status === 'invalid' && key === 'reviveShieldTurns') continue;
       let propertyDescriptor;
       try {
-        propertyDescriptor = Object.getOwnPropertyDescriptor(unit, key);
+        propertyDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(unit, key);
       } catch (_reflectionError) {
-        failSnapshot();
+        fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+          'native roster unit property could not be inspected while snapshotting Revive clock state',
+          { unitIndex, field: key });
       }
       if (!propertyDescriptor || propertyDescriptor.enumerable !== true) continue;
       try {
-        Object.defineProperty(safeUnit, key, propertyDescriptor);
+        TOKEN_BOUNDARY_DEFINE_PROPERTY(safeUnit, key, propertyDescriptor);
       } catch (_reflectionError) {
-        failSnapshot();
+        fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+          'native roster unit property could not be copied while snapshotting Revive clock state',
+          { unitIndex, field: key });
       }
     }
-    Object.defineProperty(safeUnit, 'reviveShieldTurns', {
-      value: null,
+    if (clock.status === 'invalid') {
+      TOKEN_BOUNDARY_DEFINE_PROPERTY(safeUnit, 'reviveShieldTurns', {
+        value: null,
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    }
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(safeRoster, TOKEN_BOUNDARY_STRING(unitIndex), {
+      value: safeUnit,
       enumerable: true,
       configurable: true,
       writable: true
     });
-    return safeUnit;
-  });
+  }
+  return safeRoster;
 }
 
 function unitMap(roster) {
   const map = new Map();
-  for (const [index, unit] of roster.entries()) {
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
       throw new TypeError(`roster unit ${index} requires id and side`);
     }
     const id = normalizeNativeTargetIdentity(
       unit.id, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
     if (map.has(id)) throw new TypeError(`duplicate combatant id ${id}`);
-    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+    if (tokenBoundaryHasOwn(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
       fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `roster unit ${id} slotVacant must be boolean when supplied`, { unitId: id });
     }
     if (unit.slotVacant === true && (unit.alive !== false || unit.hp !== 0)) {
