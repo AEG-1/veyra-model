@@ -415,26 +415,30 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   }, 'the raw Engine-owned counter is initialized with the paired own-data Poison state');
 }
 
-// Creating a missing owner-turn counter requires an explicit extensibility
-// check. A trap failure must be normalized before either paired field changes.
+// A Proxy cannot use an isExtensible trap to initialize a missing
+// Poison counter. The identity boundary rejects it before extensibility
+// inspection, while the exact raw Engine-owned object remains eligible.
 {
   const target = makeTarget('poison-poison-turns-extensibility-trap');
   delete target.poisonTurns;
   const before = descriptorPair(target);
+  let isExtensibleCalls = 0;
   const proxy = new Proxy(target, {
     isExtensible() {
+      isExtensibleCalls += 1;
       throw new Error('opaque Poison extensibility trap detail');
     }
   });
   const error = capturePoisonFailure(
     () => api.effects.addPoison(proxy, 2),
     'poisonTurns',
-    'reflection_failure'
+    'untrusted_missing_own_data'
   );
-  assert.equal(error.message, 'Poison turn counter extensibility inspection failed');
-  assert.equal(error.message.includes('opaque Poison extensibility trap detail'), false);
+  assert.match(error.message, /own data property on a non-Engine-owned target/);
+  assert.equal(isExtensibleCalls, 0,
+    'an untrusted Proxy must be rejected before its extensibility trap is consulted');
   assertPair(target, before,
-    'a failed extensibility check must not add poisonTurns or alter the legacy flag');
+    'an untrusted extensibility Proxy must not add poisonTurns or alter the legacy flag');
 }
 
 // The Poison vacancy preflight itself uses own-descriptor reflection; this
