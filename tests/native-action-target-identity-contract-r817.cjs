@@ -1594,6 +1594,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     unitIndex: nativeGetOwn(NativeError.prototype, 'unitIndex'),
     reason: nativeGetOwn(NativeError.prototype, 'reason')
   };
+  const errorMetadataFields = ['code', 'field', 'unitIndex', 'reason'];
 
   function exercise(poisonOn, inheritedBalance = false) {
     const fixture = baseRoster();
@@ -1673,7 +1674,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
         ...reflectApplyDescriptor,
         value: hostile('Reflect.apply')
       });
-      for (const field of ['code', 'field', 'unitIndex', 'reason']) {
+      for (let fieldIndex = 0; fieldIndex < errorMetadataFields.length; fieldIndex += 1) {
+        const field = errorMetadataFields[fieldIndex];
         nativeDefine(NativeError.prototype, field, {
           configurable: true,
           set() {
@@ -1723,7 +1725,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(globalThis, 'Error', errorDescriptor);
       nativeDefine(Object, 'assign', objectAssignDescriptor);
       nativeDefine(Reflect, 'apply', reflectApplyDescriptor);
-      for (const field of ['code', 'field', 'unitIndex', 'reason']) {
+      for (let fieldIndex = 0; fieldIndex < errorMetadataFields.length; fieldIndex += 1) {
+        const field = errorMetadataFields[fieldIndex];
         const descriptor = errorMetadataDescriptors[field];
         if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
         else Reflect.deleteProperty(NativeError.prototype, field);
