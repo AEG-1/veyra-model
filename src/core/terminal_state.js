@@ -29,25 +29,40 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
       throw terminalInputError(`${context} must not inherit terminal fields`, code);
     }
     const values = Object.create(null);
-    for (const field of fields) {
+    let tracksIdentity = false;
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      if (fields[fieldIndex] === 'id') tracksIdentity = true;
+    }
+    let identityPresent = false;
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       const descriptor = Object.getOwnPropertyDescriptor(record, field);
       if (!descriptor) {
-        if (optional.includes(field)) continue;
+        let isOptional = false;
+        for (let optionalIndex = 0; optionalIndex < optional.length; optionalIndex += 1) {
+          if (optional[optionalIndex] === field) {
+            isOptional = true;
+            break;
+          }
+        }
+        if (field === 'id') identityPresent = false;
+        if (isOptional) continue;
         values[field] = undefined;
         continue;
       }
       if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
         throw terminalInputError(`${context}.${field} must be an enumerable own data property`, code, field);
       }
+      if (field === 'id') identityPresent = true;
       values[field] = descriptor.value;
     }
+    if (tracksIdentity) values._terminalHasId = identityPresent;
     return values;
   } catch (error) {
     if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
     throw terminalInputError(`${context} own-data inspection failed`, code);
   }
 }
-
 function snapshotTerminalCombatants(combatants) {
   let isArray;
   try {
@@ -91,8 +106,10 @@ function snapshotTerminalCombatants(combatants) {
     );
   }
 
-  const snapshots = [];
-  const identitySources = [];
+  // Allocate all internal collections before inspecting caller-owned rows.
+  // Proxy descriptor traps may poison mutable Array/Set prototype methods.
+  const snapshots = new Array(length);
+  const identitySources = new Array(length);
   for (let index = 0; index < length; index += 1) {
     let slot;
     try {
@@ -112,22 +129,36 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
     const unit = slot.value;
-    identitySources.push(unit);
-    snapshots.push(readTerminalOwnData(unit,
+    identitySources[index] = unit;
+    snapshots[index] = readTerminalOwnData(unit,
       ['id', 'side', 'alive', 'hp', 'slotVacant'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
         context: `combatants[${index}]`,
-        optional: ['slotVacant']
-      }));
+        optional: ['id', 'slotVacant']
+      });
   }
 
-  // Terminal attribution depends on counting distinct actors, so every
-  // combatant row (including explicit vacant initiative rows) must carry a
-  // valid own-data identity. Validate directly by index: caller-owned Proxy
-  // descriptor traps above may replace Array prototype methods in this realm.
-  const ids = new Set();
-  for (let index = 0; index < snapshots.length; index += 1) {
-    const id = snapshots[index].id;
+  // Preserve legacy minimal fixtures when every row is anonymous. Once any
+  // actor ID is supplied, however, the entire roster must be identified with
+  // valid, unique IDs under Engine's String-normalized identity convention.
+  // Use bounded numeric scans, not mutable Array/Set methods after Proxy traps.
+  let identityMode = null;
+  const normalizedIds = new Array(length);
+  let identityCount = 0;
+  for (let index = 0; index < length; index += 1) {
+    const row = snapshots[index];
+    const hasId = row._terminalHasId === true;
+    if (identityMode === null) identityMode = hasId;
+    else if (identityMode !== hasId) {
+      throw terminalInputError(
+        'combatants must either all carry actor IDs or all omit actor IDs',
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'id'
+      );
+    }
+    if (!hasId) continue;
+
+    const id = row.id;
     if (!((typeof id === 'string' && id.trim().length > 0)
         || (typeof id === 'number' && Number.isFinite(id)))) {
       throw terminalInputError(
@@ -137,27 +168,30 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
     const identity = String(id);
-    if (ids.has(identity)) {
-      throw terminalInputError(
-        `combatants contains duplicate actor ID ${identity}`,
-        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-        'id'
-      );
+    for (let priorIndex = 0; priorIndex < identityCount; priorIndex += 1) {
+      if (normalizedIds[priorIndex] === identity) {
+        throw terminalInputError(
+          `combatants contains duplicate actor ID ${identity}`,
+          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+          'id'
+        );
+      }
     }
-    ids.add(identity);
+    normalizedIds[identityCount] = identity;
+    identityCount += 1;
   }
 
-  // A later row's own-data descriptor trap may mutate an earlier row after
-  // its ID was first captured. Re-read the complete identity set after the
-  // roster snapshot, then repeat the full sweep so cross-row re-entrancy
-  // cannot publish a stale uniqueness result.
+  // Revalidate both identity presence and its value after the complete roster
+  // has been inspected. Two sweeps catch cross-row Proxy re-entrancy.
   for (let pass = 0; pass < 2; pass += 1) {
     for (let index = 0; index < identitySources.length; index += 1) {
       const current = readTerminalOwnData(identitySources[index], ['id'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-        context: `combatants[${index}]`
+        context: `combatants[${index}]`,
+        optional: ['id']
       });
-      if (!Object.is(snapshots[index].id, current.id)) {
+      if (snapshots[index]._terminalHasId !== current._terminalHasId
+          || !Object.is(snapshots[index].id, current.id)) {
         throw terminalInputError(
           `combatants[${index}].id changed during terminal roster inspection`,
           'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -243,10 +277,11 @@ function evaluateTerminalState(input = {}) {
   const combatants = snapshotTerminalCombatants(captured.combatants);
 
   const aliveBySide = { ally: 0, enemy: 0 };
-  const representedSides = new Set();
+  let representedAlly = false;
+  let representedEnemy = false;
   for (let index = 0; index < combatants.length; index += 1) {
     const unit = combatants[index];
-    if (!['ally', 'enemy'].includes(unit.side)) {
+    if (unit.side !== 'ally' && unit.side !== 'enemy') {
       throw terminalInputError(
         `combatants[${index}] requires side ally|enemy`,
         'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -287,11 +322,12 @@ function evaluateTerminalState(input = {}) {
       }
       continue;
     }
-    representedSides.add(unit.side);
+    if (unit.side === 'ally') representedAlly = true;
+    else representedEnemy = true;
     if (unit.alive) aliveBySide[unit.side] += 1;
   }
 
-  if (!representedSides.has('ally') || !representedSides.has('enemy')) {
+  if (!representedAlly || !representedEnemy) {
     const error = new TypeError('combatants must include at least one ally and one enemy roster row');
     error.code = 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING';
     throw error;

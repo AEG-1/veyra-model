@@ -89,7 +89,7 @@ for (const duplicateRoster of [
 }
 assert.throws(() => evaluateTerminalState({ combatants: [
   { id: 'identified-actor', side: 'ally', alive: true, hp: 75 },
-  { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 1 }
+  { side: 'enemy', alive: true, hp: 1 }
 ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
   && error.field === 'id',
 'partially identified rosters must not mix source-bound and anonymous actor identities');
@@ -146,18 +146,62 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'the regression must exercise the later-row descriptor trap');
 }
 
-// An all-anonymous duplicate roster is not a supported terminal input:
- // no reliable way exists to prove that the two rows represent distinct
- // eliminated/surviving participants without source-bound identities.
+// Preserve the existing minimal predicate contract: when every row is
+// anonymous, terminal inference remains available without fabricated IDs.
 {
-  const anonymousDuplicate = [
-    { id: 'fixture-ally', side: 'ally', alive: true, hp: 75 },
-    { id: 'fixture-enemy', side: 'enemy', alive: false, hp: 0 }
-  ];
-  assert.throws(() => evaluateTerminalState({ combatants: anonymousDuplicate }),
-    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
-      && error.field === 'id',
-    'terminal attribution must fail closed when every actor identity is absent');
+  const anonymousElimination = evaluateTerminalState({ combatants: [
+    { side: 'ally', alive: true, hp: 75 },
+    { side: 'enemy', alive: false, hp: 0 }
+  ] });
+  assert.equal(anonymousElimination.terminal, true);
+  assert.equal(anonymousElimination.winnerSide, 'ally');
+  assert.equal(anonymousElimination.aliveBySide.ally, 1);
+  assert.equal(anonymousElimination.aliveBySide.enemy, 0);
+}
+
+// Caller-owned descriptor traps may poison mutable collection methods in the
+// same realm. Identity capture and duplicate rejection must remain reliable.
+{
+  const originalPush = Array.prototype.push;
+  const originalFilter = Array.prototype.filter;
+  const originalIncludes = Array.prototype.includes;
+  const originalSetHas = Set.prototype.has;
+  const originalSetAdd = Set.prototype.add;
+  let poisonApplied = false;
+  const laterTarget = { id: 'shared-actor', side: 'enemy', alive: false, hp: 0 };
+  const later = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonApplied && field === 'id') {
+        poisonApplied = true;
+        Array.prototype.push = function () { return this.length; };
+        Array.prototype.filter = function () { return []; };
+        Array.prototype.includes = function () { return false; };
+        Set.prototype.has = function () { return false; };
+        Set.prototype.add = function () { return this; };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  let failure = null;
+  try {
+    evaluateTerminalState({ combatants: [
+      { id: 'shared-actor', side: 'ally', alive: true, hp: 75 },
+      later
+    ] });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype.push = originalPush;
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+    Set.prototype.has = originalSetHas;
+    Set.prototype.add = originalSetAdd;
+  }
+  assert.equal(poisonApplied, true,
+    'the later actor must poison shared intrinsics during own-data capture');
+  assert.equal(failure && failure.code, 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+    'duplicate IDs must still fail closed while Array and Set methods are poisoned');
+  assert.equal(failure && failure.field, 'id');
 }
 
 const enemyElimination = evaluateTerminalState({
