@@ -45,7 +45,7 @@ const LIVE_PROVIDER_OBJECT_IS = Object.is;
 
 function captureLiveProviderIntrinsicSnapshot(target, label) {
   const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(target);
-  const entries = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(keys.length);
+  const entries = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(keys.length);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
     entries[index] = {
@@ -83,7 +83,7 @@ const LIVE_PROVIDER_INTRINSIC_TARGETS = [
   [Promise, 'Promise']
 ];
 const LIVE_PROVIDER_INTRINSIC_SNAPSHOTS =
-  new LIVE_EMPTY_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
+  new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
 for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
   const target = LIVE_PROVIDER_INTRINSIC_TARGETS[index];
   LIVE_PROVIDER_INTRINSIC_SNAPSHOTS[index] =
@@ -95,7 +95,7 @@ const LIVE_PROVIDER_GLOBAL_BINDING_NAMES = [
   'Error', 'TypeError', 'Promise'
 ];
 const LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS =
-  new LIVE_EMPTY_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
+  new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
 for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
   LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS[index] = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
     globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]);
@@ -223,7 +223,7 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
           || keys.length !== length + 1 + (hasMetadata ? 1 : 0)) {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be a dense own-data array');
       }
-      const output = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(length);
+      const output = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(length);
       for (let index = 0; index < length; index += 1) {
         const tableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
           descriptors, LIVE_PROVIDER_STRING(index));
@@ -297,7 +297,7 @@ function snapshotLiveCandidateProviderResult(providerResult) {
   // The provider callback has returned. Refuse any realm mutation before
   // allocating or writing the active recursion stack.
   assertLiveProviderIntrinsicsIntact('before candidate provider snapshot');
-  const state = { nodes: 0, active: new LIVE_EMPTY_ARRAY_CONSTRUCTOR(32), activeCount: 0 };
+  const state = { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 };
   // A raw array is the legacy callback contract. Its non-enumerable Native
   // decision metadata is carried on the detached action array.
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(providerResult)) {
