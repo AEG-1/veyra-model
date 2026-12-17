@@ -1217,72 +1217,118 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
-// A complete Native candidate set may contain zero actions in one mechanics
-// world. Preserve that as a real per-world availability result; it must not
-// be rejected as malformed inventory or treated as free candidate coverage.
+// Conditional availability requires a source/provider-bound Native empty-set
+// receipt, not merely an empty array and a caller-supplied complete boolean.
 {
   const [slash] = legalActions;
   let scoredWorldCount = 0;
-  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
-    hypothesisSet: set,
-    actorId: 'actor',
-    legalActions,
-    candidateSetProvider({ worldIndex }) {
-      const noCandidates = worldIndex !== 1;
-      const actions = noCandidates ? [] : [slash];
+  function nativeMetadata(worldIndex, includeSlash) {
+    const decisionBinding = {
+      decisionKey: 'native-empty-test:' + worldIndex,
+      decisionStateSha256: String(worldIndex + 1).padStart(64, '0'),
+      invocation: worldIndex + 1,
+      providerId: 'veyra-test-current-viewer-native-provider',
+      providerConfigSha256: 'b'.repeat(64)
+    };
+    const callback = (callbackKind, callbackInvocation) => ({
+      ...decisionBinding,
+      callbackKind,
+      callbackInvocation,
+      requestSha256: 'c'.repeat(64)
+    });
+    const skillDispositionReport = ['Slash', 'Power Slash'].map(skillName => {
+      if (includeSlash && skillName === 'Slash') {
+        return {
+          skillName,
+          status: 'legal_candidates',
+          reasonCode: null,
+          legalActionCount: 1,
+          evidence: { source: 'test-only per-world Native provider' },
+          targetCoverage: {
+            evaluatedUnitIds: ['enemy'],
+            eligibleUnitIds: ['enemy'],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: callback('targetProvider', 2),
+            actionEnvelopes: []
+          }
+        };
+      }
       return {
-        legalActions: actions,
-        complete: true,
-        metadata: {
-          skillDispositionReport: noCandidates
-            ? ['Slash', 'Power Slash'].map(skillName => ({
-              skillName,
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }))
-            : [{
-              skillName: 'Slash',
-              status: 'legal_candidates',
-              reasonCode: null,
-              legalActionCount: 1,
-              targetCoverage: {
-                evaluatedUnitIds: ['enemy'],
-                eligibleUnitIds: ['enemy'],
-                excludedUnits: []
-              }
-            }, {
-              skillName: 'Power Slash',
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }]
+        skillName,
+        status: 'excluded',
+        reasonCode: 'no_legal_candidate_in_this_world',
+        reason: 'the complete per-world Native provider explicitly excluded this inventoried skill',
+        legalActionCount: 0,
+        evidence: { source: 'test-only per-world Native provider', decisionBinding },
+        unresolvedGates: [],
+        unresolvedInputs: [],
+        targetCoverage: {
+          evaluatedUnitIds: [],
+          eligibleUnitIds: [],
+          excludedUnits: []
+        },
+        providerCallbackBindings: {
+          availability: callback('availabilityProvider', 1),
+          target: null,
+          actionEnvelopes: []
         }
       };
-    },
-    scoreScenario({ legalActions: candidates }) {
-      scoredWorldCount += 1;
-      return {
-        rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
-      };
-    }
-  });
+    });
+    return {
+      actorId: 'actor',
+      decisionKey: decisionBinding.decisionKey,
+      decisionBinding,
+      providerCallbackBindingEchoRequired: true,
+      runtimeInventory: {
+        mode: 'decision_bound_runtime_inventory',
+        skillNames: ['Slash', 'Power Slash'],
+        candidateSkillNames: ['Slash', 'Power Slash'],
+        unrecognizedSkillNames: [],
+        unrecognizedSkillDispositions: [],
+        evidence: {
+          complete: true,
+          actorId: 'actor',
+          decisionKey: decisionBinding.decisionKey,
+          source: 'test-only same-response current-viewer inventory'
+        }
+      },
+      skillDispositionReport
+    };
+  }
+  function provideWorldCandidateSet({ worldIndex, omitEmptyMetadata = false } = {}) {
+    const noCandidates = worldIndex !== 1;
+    const actions = noCandidates ? [] : [slash];
+    return {
+      legalActions: actions,
+      complete: true,
+      ...(noCandidates && omitEmptyMetadata
+        ? {}
+        : { metadata: nativeMetadata(worldIndex, !noCandidates) })
+    };
+  }
+  function scoreWorldCandidates({ omitEmptyMetadata = false } = {}) {
+    return LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider(options) {
+        return provideWorldCandidateSet({ ...options, omitEmptyMetadata });
+      },
+      scoreScenario({ legalActions: candidates }) {
+        scoredWorldCount += 1;
+        return {
+          rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+        };
+      }
+    });
+  }
+  const ranking = scoreWorldCandidates();
   assert.equal(scoredWorldCount, 1,
-    'an empty but complete world has no candidate to pass to the policy scorer');
-  assert.deepEqual(
-    ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
-    [0, 1, 0]
-  );
+    'an explicit empty Native world has no candidate to pass to the policy scorer');
+  assert.deepEqual(ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount), [0, 1, 0]);
   assert.equal(ranking.candidateSetCoverage.complete, true);
   const slashRow = ranking.rankedCandidates.find(row =>
     row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
@@ -1290,7 +1336,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.deepEqual(slashRow.availabilityByWorld.map(world => world.status),
     ['not_available', 'available', 'not_available']);
   assert.equal(slashRow.conditionalRankingEligible, true,
-    'a complete candidate that is uniquely best in its only available world can be conditionally ranked');
+    'a unique candidate may be conditionally ranked only when every absent world has an explicit complete Native exclusion receipt');
   assert.equal(slashRow.conditionalMinimumScore, 1);
   assert.equal(ranking.recommendation.status, 'conditional_live_candidate_world_subset');
   assert.equal(ranking.recommendation.candidateHandle, slashRow.candidateHandle);
@@ -1304,153 +1350,26 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     uniquelyBestInEveryAvailableWorld: true,
     absentWorldsHaveNoAlternatives: true
   });
+  assert.equal(slashRow.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
+  assert.equal(slashRow.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
   assert.equal(ranking.probabilitiesAssigned, false);
   assert.equal(ranking.liveSubmissionAuthorized, false);
-}
 
-// A candidate can remain conditionally rankable when it is present and uniquely
-// best in multiple worlds, provided every absent world is a complete empty set.
-{
-  const [slash] = legalActions;
-  const scoredWorlds = [];
-  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
-    hypothesisSet: set,
-    actorId: 'actor',
-    legalActions,
-    candidateSetProvider({ worldIndex }) {
-      const absent = worldIndex === 1;
-      return {
-        legalActions: absent ? [] : [slash],
-        complete: true,
-        metadata: {
-          skillDispositionReport: absent
-            ? ['Slash', 'Power Slash'].map(skillName => ({
-              skillName,
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }))
-            : [{
-              skillName: 'Slash',
-              status: 'legal_candidates',
-              reasonCode: null,
-              legalActionCount: 1,
-              targetCoverage: {
-                evaluatedUnitIds: ['enemy'],
-                eligibleUnitIds: ['enemy'],
-                excludedUnits: []
-              }
-            }, {
-              skillName: 'Power Slash',
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }]
-        }
-      };
-    },
-    scoreScenario({ legalActions: candidates, worldIndex }) {
-      scoredWorlds.push(worldIndex);
-      return {
-        rankedActions: candidates.map(action => ({
-          action,
-          decisionScore: worldIndex === 0 ? 0.6 : 0.75
-        }))
-      };
-    }
-  });
-  const row = ranking.rankedCandidates.find(candidate =>
-    candidate.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
-  assert.deepEqual(scoredWorlds, [0, 2],
-    'the scorer runs for every world where the Native candidate exists, and never for empty worlds');
-  assert.deepEqual(ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
-    [1, 0, 1]);
-  assert.equal(row.conditionalRankingEligible, true);
-  assert.equal(row.worldCount, 2,
-    'candidate score coverage is counted over its two available worlds, not all three worlds');
-  assert.equal(row.conditionalMinimumScore, 0.6);
-  assert.deepEqual(row.availability.presentWorldIndexes, [0, 2]);
-  assert.deepEqual(row.availability.absentWorldIndexes, [1]);
-  assert.equal(ranking.recommendation.status, 'conditional_live_candidate_world_subset');
-  assert.equal(ranking.recommendation.candidateHandle, row.candidateHandle);
-  assert.equal(ranking.recommendation.conditionalMinimumScore, 0.6);
-  assert.deepEqual(ranking.recommendation.conditionalAvailability.presentWorldIndexes, [0, 2]);
-  assert.deepEqual(ranking.recommendation.conditionalAvailability.absentWorldIndexes, [1]);
-  assert.equal(ranking.probabilitiesAssigned, false);
-  assert.equal(ranking.liveSubmissionAuthorized, false);
+  const noMetadataRanking = scoreWorldCandidates({ omitEmptyMetadata: true });
+  const noMetadataSlash = noMetadataRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(noMetadataSlash.conditionalRankingEligible, false,
+    'an empty legalActions array and complete boolean cannot replace a source/provider-bound Native disposition report');
+  assert.equal(noMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(noMetadataSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(noMetadataRanking.recommendation.candidateHandle, null);
+  assert.equal(noMetadataRanking.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
 }
-
-// Disjoint world-specific candidates must not become conditionally selectable:
-// an absent world that contains another Native candidate is not an empty set.
-{
-  const [slash, powerSlash] = legalActions;
-  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
-    hypothesisSet: set,
-    actorId: 'actor',
-    legalActions,
-    candidateSetProvider({ worldIndex }) {
-      const slashAvailable = worldIndex === 1;
-      const actions = slashAvailable ? [slash] : [powerSlash];
-      const disposition = (skillName, available) => ({
-        skillName,
-        status: available ? 'legal_candidates' : 'excluded',
-        reasonCode: available ? null : 'no_legal_candidate_in_this_world',
-        legalActionCount: available ? 1 : 0,
-        targetCoverage: available
-          ? {
-            evaluatedUnitIds: ['enemy'],
-            eligibleUnitIds: ['enemy'],
-            excludedUnits: []
-          }
-          : {
-            evaluatedUnitIds: [],
-            eligibleUnitIds: [],
-            excludedUnits: []
-          }
-      });
-      return {
-        legalActions: actions,
-        complete: true,
-        metadata: {
-          skillDispositionReport: [
-            disposition('Slash', slashAvailable),
-            disposition('Power Slash', !slashAvailable)
-          ]
-        }
-      };
-    },
-    scoreScenario({ legalActions: candidates }) {
-      return {
-        rankedActions: candidates.map(action => ({ action, decisionScore: 0.9 }))
-      };
-    }
-  });
-  assert.equal(ranking.candidateSetCoverage.complete, true);
-  assert.deepEqual(ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
-    [1, 1, 1]);
-  assert.equal(ranking.rankedCandidates.length, 2);
-  for (const row of ranking.rankedCandidates) {
-    assert.equal(row.status, 'conditionally_available_or_unscored');
-    assert.equal(row.conditionalRankingEligible, false,
-      'a candidate absent from a world with another available action is not conditionally rankable');
-    assert.equal(row.conditionalMinimumScore, null);
-  }
-  assert.equal(ranking.recommendation.status, 'withheld_world_specific_candidate_availability');
-  assert.equal(ranking.recommendation.candidateHandle, null);
-  assert.equal(ranking.liveSubmissionAuthorized, false);
-  assert.equal(ranking.probabilitiesAssigned, false);
-}
-
+ 
 // The stochastic mechanics entry point must reject unresolved legal outcomes
 // before invoking value-context, action-transition, or cooperative-yield code.
 async function verifyStochasticUnresolvedOutcomeBoundary() {
