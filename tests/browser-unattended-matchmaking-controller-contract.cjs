@@ -618,6 +618,7 @@ async function main() {
     objectHasOwn: nativeGetOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
     objectValues: nativeGetOwnPropertyDescriptor(Object, 'values'),
     objectFreeze: nativeGetOwnPropertyDescriptor(Object, 'freeze'),
+    objectCreate: nativeGetOwnPropertyDescriptor(Object, 'create'),
     arrayIsArray: nativeGetOwnPropertyDescriptor(Array, 'isArray'),
     numberSafeInteger: nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
     regexpTest: nativeGetOwnPropertyDescriptor(RegExp.prototype, 'test'),
@@ -632,6 +633,7 @@ async function main() {
     objectHasOwn: 0,
     objectValues: 0,
     objectFreeze: 0,
+    objectCreate: 0,
     arrayIsArray: 0,
     numberSafeInteger: 0,
     regexpTest: 0,
@@ -677,6 +679,10 @@ async function main() {
     restore(Object, 'freeze', {
       ...saved.objectFreeze,
       value(value) { poisonCalls.objectFreeze += 1; return value; }
+    });
+    restore(Object, 'create', {
+      ...saved.objectCreate,
+      value() { poisonCalls.objectCreate += 1; return {}; }
     });
     restore(Array, 'isArray', {
       ...saved.arrayIsArray,
@@ -810,6 +816,7 @@ async function main() {
     restore(Number, 'isSafeInteger', saved.numberSafeInteger);
     restore(Array, 'isArray', saved.arrayIsArray);
     restore(Object, 'freeze', saved.objectFreeze);
+    restore(Object, 'create', saved.objectCreate);
     restore(Object, 'values', saved.objectValues);
     restore(Object.prototype, 'hasOwnProperty', saved.objectHasOwn);
     restore(Object, 'getOwnPropertyDescriptor', saved.objectGetOwn);
@@ -840,6 +847,7 @@ async function main() {
   assert.equal(poisonCalls.objectHasOwn, 0);
   assert.equal(poisonCalls.objectValues, 0);
   assert.equal(poisonCalls.objectFreeze, 0);
+  assert.equal(poisonCalls.objectCreate, 0);
   assert.equal(poisonCalls.arrayIsArray, 0);
   assert.equal(poisonCalls.numberSafeInteger, 0);
   assert.equal(poisonCalls.regexpTest, 0);
@@ -852,6 +860,7 @@ async function main() {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), saved.objectHasOwn);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'values'), saved.objectValues);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), saved.objectFreeze);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'create'), saved.objectCreate);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), saved.arrayIsArray);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), saved.numberSafeInteger);
   assert.deepEqual(Object.getOwnPropertyDescriptor(RegExp.prototype, 'test'), saved.regexpTest);
