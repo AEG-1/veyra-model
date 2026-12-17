@@ -2392,7 +2392,8 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
       horizonPlies: 2,
       maxCandidates: 16,
       maxCells: 4,
-      maxTotalBranches: 128
+      maxTotalBranches: 128,
+      enableCellResultCache: false
     }
   });
   try {
@@ -2419,17 +2420,21 @@ function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes
 // disposition by throwing an Error with the same visible code.
 {
   const base = lowTargetPolicy.createPolicy();
+  // Use a distinct identity from the immediately preceding hostile-policy
+  // case so an Ensemble result cache cannot skip this callback and turn the
+  // assertion into a test of cache reuse rather than error normalization.
+  const lookalikePolicy = {
+    id: base.id + '-caller-error-canary',
+    version: base.version,
+    configSha256: 'e'.repeat(64)
+  };
   let selectionCalls = 0;
   let failure = null;
   const descriptor = {
-    id: base.id,
-    version: base.version,
-    configSha256: base.configSha256,
+    ...lookalikePolicy,
     createPolicy() {
       return {
-        id: base.id,
-        version: base.version,
-        configSha256: base.configSha256,
+        ...lookalikePolicy,
         selectAction() {
           selectionCalls += 1;
           const error = new Error('caller supplied a lookalike policy error');
