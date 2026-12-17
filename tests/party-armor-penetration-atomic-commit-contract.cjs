@@ -76,6 +76,55 @@ function applyPartyGrant(units, options = {}) {
     'the no-op recipient and every other field must retain its exact original descriptors');
 }
 
+// Proxy callbacks execute in the Engine realm and can poison shared Array
+// intrinsics after the first recipient has already been written. The failure
+// path must still restore the complete batch using indexed traversal.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  const originalSlice = Array.prototype.slice;
+  const originalReverse = Array.prototype.reverse;
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let failure = null;
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) {
+        poisoned = true;
+        Array.prototype.slice = function () { throw new Error('poisoned slice'); };
+        Array.prototype.reverse = function () { throw new Error('poisoned reverse'); };
+        Array.prototype[Symbol.iterator] = function () { throw new Error('poisoned iterator'); };
+        return true;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  try {
+    applyPartyGrant([firstRaw, later]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype.slice = originalSlice;
+    Array.prototype.reverse = originalReverse;
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the later recipient must poison shared array intrinsics after the earlier grant writes');
+  assert.equal(failure?.code, 'STRATEGY_PARTY_AP_WRITE_FAILED',
+    'the no-op write is reported after rollback succeeds');
+  assert.equal(failure?.unitId, 'recipient');
+  assert.equal(failure?.field, 'partyArmorPenTurns');
+  assert.equal(failure?.reason, 'postcondition_mismatch');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'the earlier recipient must be fully restored despite poisoned Array helpers');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the no-op recipient must retain its original descriptors');
+}
+
 // A supported legacy recipient may omit optional Party AP ledger fields.
 // If a later Proxy acknowledges a no-op write to one such field, rollback's
 // delete must compare reflected undefined with the captured null absence marker
@@ -657,27 +706,53 @@ function applyPartyGrant(units, options = {}) {
 }
 
 // Recipient-owner-end expiry is a separate real consumer of the Party AP
-// ledger. A no-op clock decrement must reject the turn and restore every
-// coupled field before any unrelated owner-turn state changes.
+// ledger. A descriptor trap can poison shared Array intrinsics while the
+// coupled expiry transaction is committing; the Engine must still finish the
+// Party AP commit and remaining owner-end phase.
 {
   const applier = makeUnit('applier');
   const recipient = makeUnit('recipient');
   applyPartyGrant([applier, recipient]);
-  const before = descriptors(recipient);
+  const originalSlice = Array.prototype.slice;
+  const originalReverse = Array.prototype.reverse;
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let result = null;
+  let failure = null;
   const proxy = new Proxy(recipient, {
     defineProperty(target, field, descriptor) {
-      if (field === 'partyArmorPenTurns' && descriptor.value === 0) return true;
+      if (field === 'partyArmorPenTurns' && descriptor.value === 0 && !poisoned) {
+        poisoned = true;
+        Array.prototype.slice = function () { throw new Error('poisoned slice'); };
+        Array.prototype.reverse = function () { throw new Error('poisoned reverse'); };
+        Array.prototype[Symbol.iterator] = function () { throw new Error('poisoned iterator'); };
+      }
       return Reflect.defineProperty(target, field, descriptor);
     }
   });
 
-  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
-    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
-      && error.unitId === 'recipient'
-      && error.field === 'partyArmorPenTurns'
-      && error.reason === 'postcondition_mismatch');
-  assert.deepEqual(descriptors(recipient), before,
-    'a no-op owner-end clock write must restore the entire Party AP ledger');
+  try {
+    result = effects.advanceOwnerTurn(proxy);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype.slice = originalSlice;
+    Array.prototype.reverse = originalReverse;
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the owner-end recipient trap must poison shared array intrinsics during Party AP expiry');
+  assert.equal(failure, null,
+    'indexed Party AP and owner-end loops must finish after the Proxy poisons Array helpers');
+  assert.equal(result.partyArmorPenTurns, 0);
+  assert.equal(result.partyArmorPenBuff, 0);
+  assert.equal(result.partyArmorPenApplierId, null);
+  assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+  assert.equal(recipient.partyArmorPenBuff, 0);
+  assert.equal(recipient.partyArmorPenApplierId, null);
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
 }
 
 // A failed descriptor inspection during rollback must not be mistaken

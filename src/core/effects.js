@@ -5589,6 +5589,9 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   };
   const ids = new Set();
   const staged = [];
+  let stagedCount = 0;
+  const fieldEntries = Object.entries(fields);
+  const fieldNames = Object.keys(fields);
   for (let index = 0; index < units.length; index += 1) {
     const slot = Object.getOwnPropertyDescriptor(units, String(index));
     if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
@@ -5619,7 +5622,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     ids.add(id);
 
     const prepared = {};
-    for (const [field, fallback] of Object.entries(fields)) {
+    for (let fieldIndex = 0; fieldIndex < fieldEntries.length; fieldIndex += 1) {
+      const [field, fallback] = fieldEntries[fieldIndex];
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
     // Validate the captured own-data values before arithmetic. Do not coerce
@@ -5656,7 +5660,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     if (!Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
-    staged.push({
+    staged[stagedCount] = {
       unit,
       id,
       // Recipient identity is a transaction precondition just like the AP
@@ -5671,7 +5675,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         partyArmorPenApplierId: normalizedApplierId,
         partyArmorPenSkipNextOwnerEnd: normalizedApplierId != null && id === normalizedApplierId
       }
-    });
+    };
+    stagedCount += 1;
   }
 
   if (normalizedApplierId != null && !ids.has(normalizedApplierId)) {
@@ -5680,8 +5685,11 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     throw error;
   }
 
-  for (const row of staged) {
-    for (const field of Object.keys(fields)) row.prepared[field].validate();
+  for (let rowIndex = 0; rowIndex < stagedCount; rowIndex += 1) {
+    const row = staged[rowIndex];
+    for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
+      row.prepared[fieldNames[fieldIndex]].validate();
+    }
   }
 
   // A party grant is one multi-recipient ledger transaction. A Proxy on a
@@ -5689,10 +5697,12 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   // written on an earlier recipient, so do not publish success until the
   // complete descriptor set has reached its intended state.
   const writeSet = [];
-  for (const row of staged) {
+  let writeCount = 0;
+  for (let rowIndex = 0; rowIndex < stagedCount; rowIndex += 1) {
+    const row = staged[rowIndex];
     // Identity is not a mutation target, but it is a no-change member of the
     // same transaction: verify and, if a trap changed it, restore it exactly.
-    writeSet.push({
+    writeSet[writeCount] = {
       unit: row.unit,
       unitId: row.id,
       field: 'id',
@@ -5701,10 +5711,12 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       beforeDescriptor: row.idDescriptor,
       afterDescriptor: row.idDescriptor,
       preconditionOnly: true
-    });
-    for (const field of Object.keys(fields)) {
+    };
+    writeCount += 1;
+    for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
+      const field = fieldNames[fieldIndex];
       const prepared = row.prepared[field];
-      writeSet.push({
+      writeSet[writeCount] = {
         unit: row.unit,
         unitId: row.id,
         field,
@@ -5712,12 +5724,14 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         value: row.next[field],
         beforeDescriptor: prepared.descriptor,
         afterDescriptor: expectedPartyArmorPenDescriptor(prepared, row.next[field])
-      });
+      };
+      writeCount += 1;
     }
   }
 
   let writeFailure = null;
-  for (const write of writeSet) {
+  for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+    const write = writeSet[writeIndex];
     if (write.preconditionOnly) continue;
     try {
       write.prepared.write(write.value);
@@ -5727,7 +5741,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     }
   }
   if (!writeFailure) {
-    for (const write of writeSet) {
+    for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+    const write = writeSet[writeIndex];
       let actual;
       try {
         actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
@@ -5746,7 +5761,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // later recipient can mutate an earlier recipient after its row passed
     // the first verification loop, so verify the entire batch once more after
     // every first-pass inspection trap has completed.
-    for (const write of writeSet) {
+    for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+    const write = writeSet[writeIndex];
       let actual;
       try {
         actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
@@ -5766,7 +5782,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // Restore every descriptor in the original recipient batch, not only
     // fields reached before the failed write. Proxy traps may mutate another
     // recipient or a field that the application path did not need to change.
-    for (const write of writeSet.slice().reverse()) {
+    for (let writeIndex = writeCount - 1; writeIndex >= 0; writeIndex -= 1) {
+      const write = writeSet[writeIndex];
       let alreadyRestored = false;
       try {
         alreadyRestored = samePartyArmorPenDescriptor(
@@ -5800,7 +5817,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // Repeat the complete sweep so those one-shot re-entrant mutations are
     // reported as residual rollback failures on the second pass.
     for (let pass = 0; pass < 2; pass += 1) {
-      for (const write of writeSet) {
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+    const write = writeSet[writeIndex];
         let actual;
         try {
           actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
@@ -5833,7 +5851,11 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     );
   }
 
-  return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
+  const targetIds = new Array(stagedCount);
+  for (let targetIndex = 0; targetIndex < stagedCount; targetIndex += 1) {
+    targetIds[targetIndex] = staged[targetIndex].id;
+  }
+  return { targets: targetIds, buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
 function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
@@ -5894,7 +5916,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     ['armorPenBuff', armorPenBuff, 0]
   ];
   const validateSourceSnapshots = () => {
-    for (const [field, snapshot, fallback] of sourceSnapshots) {
+    for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
+      const [field, snapshot, fallback] = sourceSnapshots[snapshotIndex];
       const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
       const expected = snapshot.descriptor;
       const actual = current.descriptor;
@@ -5949,6 +5972,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   let nextSkip = skipNextOwnerEnd.value;
   let nextArmorPenBuff = armorPenBuff.value;
   const writes = [];
+  let writeCount = 0;
   const stage = (field, fallback, nextValue, force = false) => {
     const current = field === 'partyArmorPenTurns' ? turns
       : field === 'partyArmorPenBuff' ? partyBuff
@@ -5956,11 +5980,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           : field === 'partyArmorPenSkipNextOwnerEnd' ? skipNextOwnerEnd
             : armorPenBuff;
     if (force || !Object.is(current.value, nextValue)) {
-      writes.push({
+      writes[writeCount] = {
         field,
         destination: preparePartyArmorPenField(unit, unitId, field, fallback),
         value: nextValue
-      });
+      };
+      writeCount += 1;
     }
   };
 
@@ -5997,7 +6022,9 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       // Other owner-turn preflights run before this transition point. Preserve
       // the original read snapshot across that interval as well.
       validateSourceSnapshots();
-      for (const write of writes) write.destination.validate();
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+        writes[writeIndex].destination.validate();
+      }
       // Destination reflection can re-enter the unit through a Proxy trap.
       // Revalidate the original source snapshot after the complete destination
       // pass, immediately before the separate write pass.
@@ -6008,11 +6035,21 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       // and aggregate contribution. A Proxy may acknowledge a no-op write or
       // mutate an already-written field from a later setter, so snapshot and
       // verify every source field, including fields not scheduled for change.
-      const transactionSet = sourceSnapshots.map(([field, snapshot]) => {
-        const write = writes.find(candidate => candidate.field === field);
+      const transactionSet = [];
+      let transactionCount = 0;
+      for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
+        const [field, snapshot] = sourceSnapshots[snapshotIndex];
+        let write = null;
+        for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+          const candidate = writes[writeIndex];
+          if (candidate.field === field) {
+            write = candidate;
+            break;
+          }
+        }
         const beforeDescriptor = snapshot.descriptor
           ? { ...snapshot.descriptor } : null;
-        return {
+        transactionSet[transactionCount] = {
           unit,
           unitId,
           field,
@@ -6021,10 +6058,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
             ? expectedPartyArmorPenDescriptor(write.destination, write.value)
             : beforeDescriptor
         };
-      });
+        transactionCount += 1;
+      }
 
       let writeFailure = null;
-      for (const write of writes) {
+      for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
+        const write = writes[writeIndex];
         try {
           write.destination.write(write.value);
         } catch (error) {
@@ -6034,7 +6073,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       }
 
       const inspectTransaction = () => {
-        for (const row of transactionSet) {
+        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+          const row = transactionSet[transactionIndex];
           let actual;
           try {
             actual = Object.getOwnPropertyDescriptor(unit, row.field);
@@ -6058,7 +6098,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
 
       if (writeFailure) {
         let rollbackFailure = null;
-        for (const row of transactionSet.slice().reverse()) {
+        for (let transactionIndex = transactionCount - 1; transactionIndex >= 0; transactionIndex -= 1) {
+          const row = transactionSet[transactionIndex];
           let alreadyRestored = false;
           try {
             alreadyRestored = samePartyArmorPenDescriptor(
@@ -6086,7 +6127,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
         // trap has completed. A second pass catches cross-field mutations
         // triggered by a descriptor trap in the first verification pass.
         for (let pass = 0; pass < 2; pass += 1) {
-          for (const row of transactionSet) {
+          for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+            const row = transactionSet[transactionIndex];
             let actual;
             try {
               actual = Object.getOwnPropertyDescriptor(unit, row.field);
@@ -6391,7 +6433,9 @@ function advanceOwnerTurn(unit) {
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
     // rows remain live until their own action advances them.
-    for (const update of recipientTimedEffectPlan.counterUpdates) {
+    const counterUpdates = recipientTimedEffectPlan.counterUpdates;
+    for (let updateIndex = 0; updateIndex < counterUpdates.length; updateIndex += 1) {
+      const update = counterUpdates[updateIndex];
       update.effect.turns = update.nextTurns;
     }
     unit.effects = recipientTimedEffectPlan.nextEffects;
