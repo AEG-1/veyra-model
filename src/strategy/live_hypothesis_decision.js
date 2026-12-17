@@ -1205,10 +1205,28 @@ function scoreLiveCandidatesAcrossHypotheses({
       .filter(index => !row.presentWorldIndexes.includes(index));
     const contractStable = row.contractKeys.size === 1;
     const scoreComplete = row.scores.length === worldCount && presentWorldCount === worldCount;
+    const scoredEveryAvailableWorld = presentWorldCount > 0
+      && row.scores.length === presentWorldCount
+      && row.unresolvedWorlds.length === 0;
     const scoreMin = row.scores.length ? Math.min(...row.scores) : null;
     const scoreMax = row.scores.length ? Math.max(...row.scores) : null;
     const rankMin = row.ranks.length ? Math.min(...row.ranks) : null;
     const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
+    const uniquelyBestInEveryAvailableWorld = presentWorldCount > 0
+      && row.presentWorldIndexes.every(index => worldBestHandles[index] === row.handle);
+    // A conditional candidate can be recommended only when its own complete
+    // availability subset has a unique winner in every applicable world, and
+    // every world where it is absent has no competing action at all. We do not
+    // compare scores across disjoint availability subsets or invent a prior.
+    const absentWorldsHaveNoAlternatives = absentWorldIndexes.every(index =>
+      worldCandidateSets[index].candidateCount === 0);
+    const conditionalRankingEligible = presentWorldCount > 0
+      && presentWorldCount < worldCount
+      && scoredEveryAvailableWorld
+      && contractStable
+      && uniquelyBestInEveryAvailableWorld
+      && absentWorldsHaveNoAlternatives
+      && candidateSetsComplete;
     const availabilityByWorld = worldCandidateSets.map(world => {
       const action = world.actionByExecution.get(row.executionKey) || row.firstAction;
       const unresolved = row.unresolvedWorlds.find(value => value.worldIndex === world.worldIndex) || null;
@@ -1239,6 +1257,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       evaluatedMinimumScore: scoreMin,
       worstCaseScore: robustCoverageComplete && candidateSetsComplete && scoreComplete
         && contractStable && row.unresolvedWorlds.length === 0 ? scoreMin : null,
+      conditionalMinimumScore: conditionalRankingEligible ? scoreMin : null,
+      conditionalRankingEligible,
+      uniquelyBestInEveryAvailableWorld: conditionalRankingEligible,
+      absentWorldsHaveNoAlternatives: conditionalRankingEligible,
       bestCaseScore: scoreMax,
       rankRange: rankMin == null ? null : { best: rankMin, worst: rankMax },
       worstRank: rankMax,
@@ -1280,9 +1302,24 @@ function scoreLiveCandidatesAcrossHypotheses({
   const best = robustCandidates[0] || null;
   const second = robustCandidates[1] || null;
   const uniqueMaximin = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const conditionalCandidates = rankedCandidates.filter(row => row.conditionalRankingEligible);
+  // A conditional recommendation is safe to expose only when there is exactly
+  // one candidate that wins every world where it exists and all other worlds
+  // contain no candidate alternatives. This is an availability-conditioned
+  // ranking, never a robust all-world score or a probability.
+  const conditionalBest = conditionalCandidates.length === 1 ? conditionalCandidates[0] : null;
   const bestAcrossWorlds = worldBestHandles.length === worldCount
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
   const completeWorldPolicyGrid = scenarioCoverageComplete && candidateSetsComplete;
+  const conditionalAvailability = row => ({
+    scope: 'only_worlds_where_native_provider_returned_candidate',
+    presentWorldCount: row.availability.presentWorldCount,
+    totalWorldCount: row.availability.totalWorldCount,
+    presentWorldIndexes: row.availability.presentWorldIndexes.slice(),
+    absentWorldIndexes: row.availability.absentWorldIndexes.slice(),
+    uniquelyBestInEveryAvailableWorld: true,
+    absentWorldsHaveNoAlternatives: true
+  });
   const recommendation = !completeWorldPolicyGrid ? {
     status: 'withheld_incomplete_world_candidate_coverage',
     candidateHandle: null,
@@ -1297,11 +1334,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     status: 'withheld_unresolved_action_outcomes',
     candidateHandle: null,
     liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete ? (!uniqueModeledMaximin ? {
-    status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
-    candidateHandle: null,
-    liveSubmissionAuthorized: false
-  } : {
+  } : !mechanicCoverageComplete ? (uniqueModeledMaximin ? {
     status: 'conditional_candidate_with_unmodeled_mechanics',
     candidateHandle: modeledBest.candidateHandle,
     conditionalModeledScore: modeledBest.evaluatedMinimumScore,
@@ -1311,13 +1344,21 @@ function scoreLiveCandidatesAcrossHypotheses({
     unmodeledMechanics: coverage.unmodeledMechanics || [],
     qualification: 'conditional_on_enumerated_mechanics_unmodeled_states_remain',
     liveSubmissionAuthorized: false
-  }) : !uniqueMaximin ? {
-    status: candidateSetsVary && !best
-      ? 'withheld_world_specific_candidate_availability'
-      : 'withheld_maximin_tie',
-    candidateHandle: null,
+  } : conditionalBest ? {
+    status: 'conditional_candidate_with_unmodeled_mechanics',
+    candidateHandle: conditionalBest.candidateHandle,
+    conditionalModeledScore: conditionalBest.conditionalMinimumScore,
+    conditionalAvailability: conditionalAvailability(conditionalBest),
+    mechanicCoverageComplete: false,
+    modeledWorldCount: worldCount,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    qualification: 'conditional_on_available_worlds_and_enumerated_mechanics_unmodeled_states_remain',
     liveSubmissionAuthorized: false
   } : {
+    status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  }) : uniqueMaximin ? {
     status: 'conditional_live_candidate_in_incomplete_hypothesis_set',
     candidateHandle: best.candidateHandle,
     worstCaseScore: best.worstCaseScore,
@@ -1325,6 +1366,22 @@ function scoreLiveCandidatesAcrossHypotheses({
     hypothesisSetComplete: false,
     modeledWorldCount: worldCount,
     qualification: 'not_qualified_source_and_legality_authorization_still_required',
+    liveSubmissionAuthorized: false
+  } : conditionalBest ? {
+    status: 'conditional_live_candidate_world_subset',
+    candidateHandle: conditionalBest.candidateHandle,
+    conditionalMinimumScore: conditionalBest.conditionalMinimumScore,
+    conditionalAvailability: conditionalAvailability(conditionalBest),
+    hypothesisSetComplete: false,
+    probabilitiesAssigned: false,
+    modeledWorldCount: worldCount,
+    qualification: 'conditional_on_available_hypothesis_worlds_source_and_legality_authorization_still_required',
+    liveSubmissionAuthorized: false
+  } : {
+    status: candidateSetsVary && !best
+      ? 'withheld_world_specific_candidate_availability'
+      : 'withheld_maximin_tie',
+    candidateHandle: null,
     liveSubmissionAuthorized: false
   };
 
