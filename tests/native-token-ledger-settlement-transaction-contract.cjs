@@ -1264,6 +1264,69 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the captured WeakSet constructor must preserve the unchanged token/resource roster boundary');
 }
 
+// A top-level action ownKeys reflection failure can happen after the caller
+// has replaced globalThis.TypeError. Normalize it with the module-captured
+// constructor, preserve the reflection cause, and reject before resolver or
+// roster mutation.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  const originalTypeError = TypeError;
+  const originalTypeErrorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  let ownKeysCalls = 0;
+  let poisonedTypeErrorCalls = 0;
+  const hostileAction = new Proxy(supplied, {
+    ownKeys() {
+      ownKeysCalls += 1;
+      Object.defineProperty(globalThis, 'TypeError', {
+        value: function PoisonedTypeError(message) {
+          poisonedTypeErrorCalls += 1;
+          return new originalTypeError(message);
+        },
+        writable: originalTypeErrorDescriptor.writable,
+        enumerable: originalTypeErrorDescriptor.enumerable,
+        configurable: originalTypeErrorDescriptor.configurable
+      });
+      throw new Error('Native action ownKeys reflection failure');
+    }
+  });
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, hostileAction, {
+      rng: new RandomStream(759),
+      eventKey: 'native-token-poisoned-type-error-reflection-failure'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalTypeErrorDescriptor);
+  }
+
+  assert.equal(ownKeysCalls, 1,
+    'the failing caller ownKeys trap is observed once');
+  assert.ok(failure instanceof originalTypeError,
+    'reflection normalization uses the module-captured built-in TypeError');
+  assert.equal(failure.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure.field, 'action');
+  assert.equal(failure.reason, 'own_keys_reflection_failed');
+  assert.equal(failure.cause?.message, 'Native action ownKeys reflection failure');
+  assert.equal(poisonedTypeErrorCalls, 0,
+    'the page-installed TypeError constructor is never invoked during catch normalization');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'),
+    originalTypeErrorDescriptor,
+    'the exact global TypeError descriptor is restored after reflection failure');
+  assert.equal(resolverCalls, 0,
+    'a poisoned ownKeys reflection failure must stop before the Native action resolver');
+  assert.deepEqual(roster, before,
+    'a poisoned ownKeys reflection failure must leave token/resource/HP/roster state unchanged');
+}
+
 // A nested action Proxy can replace the ambient WeakSet constructor after the
 // recursive snapshot context is allocated but before the Native non-attack
 // transition creates its eligible source-row set. Both the Native and Engine
