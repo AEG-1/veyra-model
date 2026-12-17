@@ -202,9 +202,16 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       if (prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be an ordinary array');
       }
-      const lengthDescriptor = descriptors.length;
+      const lengthTableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(descriptors, 'length');
+      const lengthDescriptor = lengthTableEntry
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthTableEntry, ['value'])
+        ? lengthTableEntry.value : null;
       const length = lengthDescriptor?.value;
-      const metadataDescriptor = descriptors._nativeDecisionMetadata;
+      const metadataTableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        descriptors, '_nativeDecisionMetadata');
+      const metadataDescriptor = metadataTableEntry
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataTableEntry, ['value'])
+        ? metadataTableEntry.value : undefined;
       const hasMetadata = metadataDescriptor !== undefined;
       if (!lengthDescriptor
           || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
@@ -216,7 +223,11 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       }
       const output = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(length);
       for (let index = 0; index < length; index += 1) {
-        const descriptor = descriptors[LIVE_PROVIDER_STRING(index)];
+        const tableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+          descriptors, LIVE_PROVIDER_STRING(index));
+        const descriptor = tableEntry
+          && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, tableEntry, ['value'])
+          ? tableEntry.value : null;
         if (!descriptor || descriptor.enumerable !== true
             || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
           throw new LIVE_PROVIDER_TYPE_ERROR(label + '[' + index + '] must be an enumerable own-data element');
@@ -255,7 +266,10 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       if (typeof key !== 'string') {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a symbol member');
       }
-      const descriptor = descriptors[key];
+      const tableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(descriptors, key);
+      const descriptor = tableEntry
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, tableEntry, ['value'])
+        ? tableEntry.value : null;
       if (!descriptor
           || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + key + ' must be an own-data property');
@@ -299,26 +313,41 @@ function snapshotLiveCandidateProviderResult(providerResult) {
   const snapshot = snapshotLiveProviderData(
     providerResult, 'candidateSetProvider result', state);
   assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
-  if (!snapshot || typeof snapshot !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot)
-      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, snapshot, ['legalActions'])
-      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, snapshot, ['complete'])
-      || !LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot.legalActions)
-      || typeof snapshot.complete !== 'boolean') {
+  if (!snapshot || typeof snapshot !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot)) {
     throw new LIVE_PROVIDER_TYPE_ERROR(
       'candidateSetProvider must return an action array or an own-data {legalActions, complete} record');
   }
+  const legalActionsDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, 'legalActions');
+  const completeDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, 'complete');
+  if (!legalActionsDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, legalActionsDescriptor, ['value'])
+      || !completeDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, completeDescriptor, ['value'])
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(legalActionsDescriptor.value)
+      || typeof completeDescriptor.value !== 'boolean') {
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'candidateSetProvider must return an action array or an own-data {legalActions, complete} record');
+  }
+  const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, 'metadata');
+  const reasonCodeDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, 'reasonCode');
+  const metadata = metadataDescriptor
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
+    ? metadataDescriptor.value : null;
+  const reasonCode = reasonCodeDescriptor
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, reasonCodeDescriptor, ['value'])
+      ? reasonCodeDescriptor.value : null;
   const wrapped = LIVE_PROVIDER_OBJECT_CREATE(null);
   LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'legalActions', {
-    value: snapshot.legalActions, enumerable: true, configurable: true, writable: true
+    value: legalActionsDescriptor.value, enumerable: true, configurable: true, writable: true
   });
   LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'complete', {
-    value: snapshot.complete, enumerable: true, configurable: true, writable: true
+    value: completeDescriptor.value, enumerable: true, configurable: true, writable: true
   });
   LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'metadata', {
-    value: snapshot.metadata ?? null, enumerable: true, configurable: true, writable: true
+    value: metadata, enumerable: true, configurable: true, writable: true
   });
   LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'reasonCode', {
-    value: typeof snapshot.reasonCode === 'string' ? snapshot.reasonCode : null,
+    value: typeof reasonCode === 'string' ? reasonCode : null,
     enumerable: true, configurable: true, writable: true
   });
   return wrapped;
