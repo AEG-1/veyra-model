@@ -377,22 +377,28 @@ function buildLiveMechanicsHypothesisSet({
   const statusSensitivityByMechanicRecipient = new Map();
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
-  const hasSameResponseJudgmentSealStatusObservation = (eventEvidence.effectObservations || []).some(row => {
+  const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
     const effect = readOwnDataValue(row, 'effect');
     const source = readOwnDataValue(row, 'source');
     const kind = readOwnDataValue(row, 'kind');
     const rowMatchId = readOwnDataValue(row, 'matchId');
     const logId = readOwnDataValue(row, 'logId');
     const temporalScope = readOwnDataValue(row, 'temporalScope');
-    return effect.valid && effect.value === 'Judgment Seal'
-      && source.valid && source.value === 'pvp_battle_state.php'
-      && kind.valid && kind.value === 'status'
-      && rowMatchId.valid && rowMatchId.value === Number(matchId)
-      && logId.valid && Number.isSafeInteger(logId.value)
-      && logId.value > eventEvidence.cursor.sinceLogId
-      && logId.value <= eventEvidence.cursor.lastLogId
-      && temporalScope.valid
-      && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer';
+    if (!(effect.valid && effect.value === 'Judgment Seal'
+        && source.valid && source.value === 'pvp_battle_state.php'
+        && kind.valid && kind.value === 'status'
+        && rowMatchId.valid && rowMatchId.value === Number(matchId)
+        && logId.valid && Number.isSafeInteger(logId.value)
+        && logId.value > eventEvidence.cursor.sinceLogId
+        && logId.value <= eventEvidence.cursor.lastLogId
+        && temporalScope.valid
+        && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer')) return [];
+    const actor = readOwnDataValue(row, 'actor');
+    const target = readOwnDataValue(row, 'target');
+    if (!actor.valid || !target.valid) return [];
+    const actorKey = readObservationUnitKey(actor.value);
+    const targetKey = readObservationUnitKey(target.value);
+    return actorKey && targetKey ? [{ actorKey, targetKey }] : [];
   });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
@@ -986,6 +992,8 @@ const seenAegisLogIds = new Set();
       sensitivity = {
         recipientId,
         applierId: actorId,
+        applierBattleKey: row.actor.unitKey,
+        recipientBattleKey: row.target.unitKey,
         events: [],
         patchEligible: true
       };
@@ -1002,16 +1010,22 @@ const seenAegisLogIds = new Set();
       && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
   // Exactly one same-response Judgment Seal attack row can support an
-  // application sensitivity only when no competing status observation exists,
-  // the client effects projection is explicitly missing, both participants
-  // remain alive, and the event is the final source cursor.
+  // application sensitivity only when no status observation for the same
+  // combatant pair competes for application/refresh identity, the client
+  // effects projection is missing, both participants remain alive, and the
+  // event is the final source cursor.
   // The active world uses the Engine's exact one-action applier-owned record;
   // it is still a simulator assumption because the attack row does not prove
   // application. The source-death rule remains unmodeled.
   const judgmentSealHypothesisGroups = [];
   for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
+    const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair =>
+      (pair.actorKey === sensitivity.applierBattleKey
+        && pair.targetKey === sensitivity.recipientBattleKey)
+      || (pair.actorKey === sensitivity.recipientBattleKey
+        && pair.targetKey === sensitivity.applierBattleKey));
     if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
-        || hasSameResponseJudgmentSealStatusObservation || sensitivity.events.length !== 1
+        || hasCompetingStatusIdentity || sensitivity.events.length !== 1
         || !sensitivity.events[0].isFinalResponseEvent) continue;
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
