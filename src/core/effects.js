@@ -5659,6 +5659,10 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     staged.push({
       unit,
       id,
+      // Recipient identity is a transaction precondition just like the AP
+      // ledger. Retain its complete own-data descriptor so later recipient
+      // Proxy traps cannot change the caster/recipient relationship unseen.
+      idDescriptor: { ...idDescriptor },
       prepared,
       next: {
         armorPenBuff: nextArmorPenBuff,
@@ -5686,6 +5690,18 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   // complete descriptor set has reached its intended state.
   const writeSet = [];
   for (const row of staged) {
+    // Identity is not a mutation target, but it is a no-change member of the
+    // same transaction: verify and, if a trap changed it, restore it exactly.
+    writeSet.push({
+      unit: row.unit,
+      unitId: row.id,
+      field: 'id',
+      prepared: null,
+      value: undefined,
+      beforeDescriptor: row.idDescriptor,
+      afterDescriptor: row.idDescriptor,
+      preconditionOnly: true
+    });
     for (const field of Object.keys(fields)) {
       const prepared = row.prepared[field];
       writeSet.push({
@@ -5702,6 +5718,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
 
   let writeFailure = null;
   for (const write of writeSet) {
+    if (write.preconditionOnly) continue;
     try {
       write.prepared.write(write.value);
     } catch (error) {

@@ -447,6 +447,47 @@ function applyPartyGrant(units, options = {}) {
     'the re-entrant later-recipient trap must leave its own recipient fully restored');
 }
 
+// The recipient ID is part of the grant's caster/skip-latch identity contract.
+// A later recipient's descriptor trap can run after the earlier ID snapshot and
+// after the first verification row has passed. The second sweep must detect it,
+// and rollback must restore the exact original identity before returning failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let laterIdDescriptorReads = 0;
+  let injected = false;
+  const later = new Proxy(laterRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id') {
+        laterIdDescriptorReads += 1;
+        // Read one is the initial recipient snapshot. Read two occurs in the
+        // first post-write verification after firstRaw.id has already passed.
+        if (laterIdDescriptorReads === 2 && !injected) {
+          injected = true;
+          Reflect.defineProperty(firstRaw, 'id', {
+            ...beforeFirst.id,
+            value: 'tampered-applier'
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([firstRaw, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'id');
+  assert.equal(injected, true,
+    'the later recipient trap must mutate the earlier ID after its first verification');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'rollback restores the earlier recipient identity and every AP field exactly');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the later recipient remains unchanged');
+}
+
 // Descriptor values are state, not coercion inputs. Reject malformed numeric
 // strings, booleans and objects without invoking user-defined conversion hooks.
 {
