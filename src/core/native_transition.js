@@ -40,6 +40,7 @@ const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const NATIVE_SNAPSHOT_ARRAY = Array;
 const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
@@ -1052,10 +1053,8 @@ function nativeLedgerStateFailure(field, reason, cause = null) {
   throw error;
 }
 
-// Validate the original fields consumed by token and Advanced Resource readers
-// before cloning. structuredClone performs ordinary [[Get]] operations; without
-// this descriptor gate, a caller getter can execute and be converted into an
-// apparently trusted data property before the later ledger validators run.
+// Validate the detached row values consumed by token and Advanced Resource readers.
+// This check runs only after the caller-owned row descriptors have been captured.
 function validateNativeLedgerState(roster) {
   for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
     const unit = roster[unitIndex];
@@ -1734,7 +1733,12 @@ function snapshotNativeCombatantRoster(roster) {
     nativeMechanicStateFailure('roster', 'too_many_members');
   }
 
-  const rowInfos = new Array(rosterLength);
+  const rowInfos = new NATIVE_SNAPSHOT_ARRAY(rosterLength);
+  for (let slot = 0; slot < rosterLength; slot += 1) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(rowInfos, String(slot), {
+      value: null, writable: true, enumerable: true, configurable: true
+    });
+  }
   for (let keyIndex = 0; keyIndex < rootKeys.length; keyIndex += 1) {
     const key = rootKeys[keyIndex];
     if (key === 'length') continue;
@@ -1757,7 +1761,10 @@ function snapshotNativeCombatantRoster(roster) {
     if (!nativeSnapshotHasOwn(descriptor, 'value')) {
       nativeMechanicStateFailure('roster[' + index + ']', 'accessor');
     }
-    rowInfos[index] = { unit: descriptor.value, ownKeys: null, prototype: null, descriptors: null };
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(rowInfos, String(index), {
+      value: { unit: descriptor.value, ownKeys: null, prototype: null, descriptors: null },
+      writable: true, enumerable: true, configurable: true
+    });
   }
 
   // Run every row's ownKeys trap before collecting any row descriptor. A
@@ -1847,7 +1854,7 @@ function snapshotNativeCombatantRoster(roster) {
     let current = prototype;
     for (let depth = 0; current !== null; depth += 1) {
       if (depth >= 64) {
-        if (NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS.some(name => name === field)) {
+        if (isLedgerField(field)) {
           nativeLedgerStateFailure(field, 'prototype_chain_invalid');
         }
         nativeMechanicStateFailure(field, 'prototype_chain_invalid');
@@ -1883,7 +1890,12 @@ function snapshotNativeCombatantRoster(roster) {
     return false;
   }
 
-  const sourceRows = new Array(rosterLength);
+  const sourceRows = new NATIVE_SNAPSHOT_ARRAY(rosterLength);
+  for (let slot = 0; slot < rosterLength; slot += 1) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(sourceRows, String(slot), {
+      value: null, writable: true, enumerable: true, configurable: true
+    });
+  }
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     const info = rowInfos[unitIndex];
     if (!info) continue;
@@ -1945,7 +1957,12 @@ function snapshotNativeCombatantRoster(roster) {
     nodes: 1,
     stringUnits: 0
   };
-  const detachedRoster = new Array(rosterLength);
+  const detachedRoster = new NATIVE_SNAPSHOT_ARRAY(rosterLength);
+  for (let slot = 0; slot < rosterLength; slot += 1) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(detachedRoster, String(slot), {
+      value: undefined, writable: true, enumerable: true, configurable: true
+    });
+  }
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     if (!sourceRows[unitIndex]) continue;
     detachedRoster[unitIndex] = snapshotNativeActionValue(
