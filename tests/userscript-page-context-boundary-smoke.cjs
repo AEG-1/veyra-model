@@ -57,6 +57,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   const advancedResource = global.__require('src/core/advanced_resource.js');
   const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
   const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
+  const kaelanTarget = makeIteratorPoisonCombatant('iterator-kaelan-retaliation-target', 'enemy');
   attacker.effects = [
     { key: 'outgoing_damage', turns: 2, multiplier: 0.95 },
     { key: 'outgoing_damage', turns: 2, multiplier: 0.85 },
@@ -109,6 +110,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let shieldedResult = null;
   let aegisResult = null;
   let aegisGrantResult = null;
+  let kaelanRetaliationResult = null;
   let failure = null;
   let unknownResourceError = null;
   let resourceAliasConflictError = null;
@@ -139,6 +141,12 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     } catch (error) {
       resourceMaxAliasConflictError = error;
     }
+    kaelanRetaliationResult = effects.kaelanHealRetaliation(kaelanTarget, {
+      retaliationBase: 1000,
+      retaliationRate: 0.5,
+      globalDamageMultiplier: 0.5,
+      targetDamageTakenMultiplier: 1
+    });
 
     // Non-Array array-like rosters may inherit Array.prototype from the page
     // realm. The timer boundary must inspect an own data length and traverse
@@ -231,6 +239,8 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     'resource-maximum alias disagreement keeps its typed error under a poisoned Array iterator');
   assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
     { resourceMax: 100, advanced_resource_max: 99 });
+  assert.equal(kaelanRetaliationResult?.dealt, 250,
+    'Kaelan Last Dawn operand projection remains available without Object.fromEntries under a poisoned iterator');
 
   assert.ok(result && result.damage?.target?.dealt > 0,
     'Engine attack resolution commits the ordinary primary damage event');

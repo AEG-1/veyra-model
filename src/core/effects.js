@@ -3572,9 +3572,10 @@ function kaelanHealRetaliation(target, options = {}) {
   const inputs = Object.values(operands);
   if (inputs.some(input => !input.valid)) return unknown();
 
-  const {
-    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
-  } = Object.fromEntries(Object.entries(operands).map(([key, input]) => [key, input.value]));
+  const retaliationBase = operands.retaliationBase.value;
+  const retaliationRate = operands.retaliationRate.value;
+  const globalDamageMultiplier = operands.globalDamageMultiplier.value;
+  const targetDamageTakenMultiplier = operands.targetDamageTakenMultiplier.value;
   const numericInputs = [
     retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
   ];
