@@ -611,6 +611,37 @@ function normalizeContext(value, label) {
     // A lazy Proxy may defer its ownKeys/descriptor traps until downstream;
     // materializing here ensures those traps run inside this guarded boundary.
     const detached = snapshotPlainDataTree(result, label + '.legalActionsProvider result');
+    if (R824_CAPTURED_ARRAY_IS_ARRAY(detached?.actions)) {
+      const actionsMetadataDescriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        detached.actions, '_nativeDecisionMetadata'
+      );
+      const coverage = detached.coverage;
+      const coverageMetadataDescriptor = coverage && typeof coverage === 'object'
+        ? R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(coverage, 'nativeDecisionMetadata')
+        : null;
+      if (coverageMetadataDescriptor) {
+        throw new R824_CAPTURED_TYPE_ERROR(
+          label + '.coverage.nativeDecisionMetadata is not accepted as caller-supplied proof; NativeActionCatalog must issue the hidden array sidecar'
+        );
+      }
+      if (actionsMetadataDescriptor) {
+        if (actionsMetadataDescriptor.enumerable !== false
+            || !R824_CAPTURED_REFLECT_APPLY(
+              R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, actionsMetadataDescriptor, ['value']
+            )
+            || !coverage || typeof coverage !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(coverage)) {
+          throw new R824_CAPTURED_TYPE_ERROR(
+            label + '.actions._nativeDecisionMetadata must be an own non-enumerable NativeActionCatalog data sidecar'
+          );
+        }
+        R824_CAPTURED_OBJECT_DEFINE_PROPERTY(coverage, 'nativeDecisionMetadata', {
+          value: actionsMetadataDescriptor.value,
+          enumerable: true,
+          configurable: true,
+          writable: false
+        });
+      }
+    }
     assertR824CallerIntrinsicsIntact();
     return detached;
   };
@@ -661,16 +692,28 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
     const lengthDescriptor = descriptors.length;
     const length = lengthDescriptor?.value;
     const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
+    const nativeMetadataDescriptor = descriptors._nativeDecisionMetadata;
+    const hasNativeMetadata = nativeMetadataDescriptor !== undefined;
+    const nativeMetadataIsOwnData = hasNativeMetadata
+      && R824_CAPTURED_REFLECT_APPLY(
+        R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, nativeMetadataDescriptor, ['value']
+      );
+    // NativeActionCatalog's explicit-empty proof is a single, deliberately
+    // non-enumerable sidecar on its candidate array. Preserve only that exact
+    // own-data extension; arbitrary extra array properties remain unsupported.
     if (prototype !== Array.prototype || !lengthDescriptor
         || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
         || !Number.isSafeInteger(length) || length < 0 || length > 10000
-        || keys.length !== length + 1) {
-      throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense ordinary array');
+        || (hasNativeMetadata && (!nativeMetadataIsOwnData
+          || nativeMetadataDescriptor.enumerable !== false))
+        || keys.length !== length + 1 + (hasNativeMetadata ? 1 : 0)) {
+      throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense ordinary array with at most the Native decision metadata sidecar');
     }
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
-      if (typeof key !== 'string' || (key !== 'length'
-          && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
+      if (key === 'length' || (hasNativeMetadata && key === '_nativeDecisionMetadata')) continue;
+      if (typeof key !== 'string'
+          || !/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length) {
         throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense ordinary array');
       }
     }
@@ -685,6 +728,15 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
         value: snapshotPlainDataTree(descriptor.value,
           label + '[' + index + ']', state, depth + 1),
         enumerable: true, configurable: true, writable: true
+      });
+    }
+    if (hasNativeMetadata) {
+      R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, '_nativeDecisionMetadata', {
+        value: snapshotPlainDataTree(nativeMetadataDescriptor.value,
+          label + '._nativeDecisionMetadata', state, depth + 1),
+        enumerable: false,
+        configurable: true,
+        writable: true
       });
     }
     return output;
@@ -1011,6 +1063,30 @@ function candidateDispositionMetadata(preflight) {
   for (let index = 0; index < nativeActionDispositionReport.length; index += 1) {
     r824ArrayWrite(combinedDispositionReport, skillDispositionReport.length + index,
       nativeActionDispositionReport[index]);
+  }
+  const nativeDecisionMetadata = coverage.nativeDecisionMetadata;
+  if (nativeDecisionMetadata != null) {
+    if (typeof nativeDecisionMetadata !== 'object'
+        || R824_CAPTURED_ARRAY_IS_ARRAY(nativeDecisionMetadata)
+        || nativeDecisionMetadata.actorId !== preflight.actorId
+        || nativeDecisionMetadata.providerCallbackBindingEchoRequired !== true
+        || nativeDecisionMetadata.decisionKey !== nativeDecisionMetadata.decisionBinding?.decisionKey
+        || !R824_CAPTURED_ARRAY_IS_ARRAY(nativeDecisionMetadata.runtimeInventory?.skillNames)
+        || !R824_CAPTURED_ARRAY_IS_ARRAY(nativeDecisionMetadata.skillDispositionReport)) {
+      fail('STRATEGIC_R824_NATIVE_EMPTY_SET_METADATA_INVALID',
+        'Native candidate metadata must retain the exact root actor, decision binding, runtime inventory and skill disposition report');
+    }
+    return {
+      actorId: nativeDecisionMetadata.actorId,
+      decisionKey: nativeDecisionMetadata.decisionKey,
+      decisionBinding: nativeDecisionMetadata.decisionBinding,
+      providerCallbackBindingEchoRequired: nativeDecisionMetadata.providerCallbackBindingEchoRequired,
+      runtimeInventory: nativeDecisionMetadata.runtimeInventory,
+      // Keep the producer-issued report as the proof-bearing field. The
+      // consumer-derived report remains diagnostic and must not replace it.
+      skillDispositionReport: nativeDecisionMetadata.skillDispositionReport,
+      candidateDispositionReport: combinedDispositionReport
+    };
   }
   return { skillDispositionReport: combinedDispositionReport };
 }
@@ -1448,6 +1524,7 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         perspectiveSide: side,
         continuationPolicy: context.rolloutOptions.continuationPolicy,
         maxCandidates: context.rolloutOptions.maxCandidates,
+        allowExplicitNativeEmptySet: true,
         chaosEruptionInputsProvider: context.chaosEruptionInputsProvider,
         chaosRecoveryHealMultiplierProvider: context.chaosRecoveryHealMultiplierProvider
       });
