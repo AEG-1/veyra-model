@@ -14,7 +14,17 @@ const skillFeatures = model.featureNames.filter(name => name.startsWith('skill_'
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
-const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
+const POLICY_RUNTIME_SET = Set;
+const POLICY_RUNTIME_SET_ADD = POLICY_RUNTIME_SET.prototype.add;
+const POLICY_RUNTIME_REFLECT_APPLY = Reflect.apply;
+function policyRuntimeSetFromArray(values) {
+  const result = new POLICY_RUNTIME_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    POLICY_RUNTIME_REFLECT_APPLY(POLICY_RUNTIME_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+const POSITIVE_ACTOR_FEATURE_MAXIMA = policyRuntimeSetFromArray(['maxHP', 'resourceMax', 'tokensMax']);
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
@@ -364,9 +374,26 @@ function withPolicySelector(options = {}) {
   }
   return configured;
 }
+const POLICY_RUNTIME_DEFINE_PROPERTY = Object.defineProperty;
+const POLICY_RUNTIME_STRING = String;
+
+function copyPolicyFeatureNames() {
+  const source = model.featureNames;
+  const copied = [];
+  for (let index = 0; index < source.length; index += 1) {
+    POLICY_RUNTIME_DEFINE_PROPERTY(copied, POLICY_RUNTIME_STRING(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: source[index]
+    });
+  }
+  return copied;
+}
+
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: copyPolicyFeatureNames(), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({

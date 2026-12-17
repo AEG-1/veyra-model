@@ -7,7 +7,19 @@ function liveRef(matchId, logId) {
 }
 
 
-const PROJECTED_SOURCE_FIELD_STATES = new Set([
+const LIVE_HYPOTHESIS_SET = Set;
+const LIVE_HYPOTHESIS_SET_ADD = LIVE_HYPOTHESIS_SET.prototype.add;
+const LIVE_HYPOTHESIS_REFLECT_APPLY = Reflect.apply;
+
+function liveHypothesisSetFromArray(values) {
+  const result = new LIVE_HYPOTHESIS_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    LIVE_HYPOTHESIS_REFLECT_APPLY(LIVE_HYPOTHESIS_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
+const PROJECTED_SOURCE_FIELD_STATES = liveHypothesisSetFromArray([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',

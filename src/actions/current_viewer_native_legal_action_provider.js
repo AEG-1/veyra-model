@@ -31,7 +31,18 @@ function fail(code, message, details = {}) {
  * owns the skill reader identity and strict decision-binding settings.
  */
 const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS = Object.freeze(['rulesetId', 'maxActions']);
-const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = new Set(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
+const CURRENT_VIEWER_PROVIDER_SET = Set;
+const CURRENT_VIEWER_PROVIDER_SET_ADD = CURRENT_VIEWER_PROVIDER_SET.prototype.add;
+const CURRENT_VIEWER_PROVIDER_REFLECT_APPLY = Reflect.apply;
+function currentViewerProviderSetFromArray(values) {
+  const result = new CURRENT_VIEWER_PROVIDER_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    CURRENT_VIEWER_PROVIDER_REFLECT_APPLY(CURRENT_VIEWER_PROVIDER_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET =
+  currentViewerProviderSetFromArray(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
 
 function readCurrentViewerProviderConfiguration(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
