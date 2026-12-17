@@ -6256,7 +6256,19 @@ async function main() {
                 ...row,
                 status: 'excluded',
                 reasonCode: 'conditional_hypothesis_world_excludes_skill',
-                legalActionCount: 0
+                reason: 'the complete test Native provider explicitly excludes this inventoried skill in this mechanics world',
+                evidence: {
+                  source: 'test-only per-world Native disposition',
+                  decisionBinding: metadata.decisionBinding
+                },
+                legalActionCount: 0,
+                unresolvedGates: [],
+                unresolvedInputs: [],
+                providerCallbackBindings: {
+                  availability: row.providerCallbackBindings?.availability ?? null,
+                  target: row.providerCallbackBindings?.target ?? null,
+                  actionEnvelopes: []
+                }
               };
             }
             const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
