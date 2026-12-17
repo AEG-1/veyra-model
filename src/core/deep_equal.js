@@ -15,6 +15,26 @@ const DEEP_EQUAL_MAP = Map;
 const DEEP_EQUAL_MAP_FOR_EACH = DEEP_EQUAL_MAP.prototype.forEach;
 const DEEP_EQUAL_SET = Set;
 const DEEP_EQUAL_SET_FOR_EACH = DEEP_EQUAL_SET.prototype.forEach;
+const DEEP_EQUAL_MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_MAP.prototype, 'size').get;
+const DEEP_EQUAL_SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_SET.prototype, 'size').get;
+
+function isDeepEqualMap(value) {
+  try {
+    DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_SIZE_GETTER, value, []);
+    return true;
+  } catch (_brandError) {
+    return false;
+  }
+}
+
+function isDeepEqualSet(value) {
+  try {
+    DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_SIZE_GETTER, value, []);
+    return true;
+  } catch (_brandError) {
+    return false;
+  }
+}
 
 /**
  * Browser-safe strict deep equality for the JSON-like native transition state.
@@ -67,8 +87,12 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     return true;
   }
 
-  if (left instanceof DEEP_EQUAL_MAP) {
-    if (left.size !== right.size) return false;
+  // Use captured intrinsic size accessors as internal-slot brand checks.
+  // `instanceof` would consult page-replaceable Map/Set @@hasInstance
+  // after a hostile roster Proxy trap and could misclassify the collection as
+  // an empty ordinary record.
+  if (isDeepEqualMap(left)) {
+    if (!isDeepEqualMap(right) || left.size !== right.size) return false;
     const leftEntries = [];
     const rightEntries = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, left, [
@@ -98,8 +122,8 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     return true;
   }
 
-  if (left instanceof DEEP_EQUAL_SET) {
-    if (left.size !== right.size) return false;
+  if (isDeepEqualSet(left)) {
+    if (!isDeepEqualSet(right) || left.size !== right.size) return false;
     const leftValues = [];
     const rightValues = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, left, [
