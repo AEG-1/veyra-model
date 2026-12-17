@@ -398,7 +398,29 @@ function buildLiveMechanicsHypothesisSet({
     const targetKey = readObservationUnitKey(target.value);
     const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
     const targetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
-    return actorId && targetId ? [{ actorId, targetId }] : [];
+
+    // Preserve the event's own classification and field provenance. A
+    // positively identified Poison/Bleed/Burn/Taunt event has a separate
+    // Engine state path and is not evidence that this recipient already has
+    // a Judgment Seal damage_taken modifier. Missing, ambiguous or unknown
+    // classifications stay in the conservative competing-status index.
+    const effectName = readOwnDataValue(row, 'effect');
+    const effectSource = readOwnDataValue(row, 'effectSource');
+    const effectSourceStatus = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'status') : { valid: false };
+    const effectSourceField = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'field') : { valid: false };
+    const effectSourceFieldState = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'fieldState') : { valid: false };
+    return actorId && targetId ? [{
+      actorId,
+      targetId,
+      effectName: effectName.valid && typeof effectName.value === 'string'
+        && effectName.value.trim() ? effectName.value : null,
+      effectSourceStatus: effectSourceStatus.valid ? effectSourceStatus.value : null,
+      effectSourceField: effectSourceField.valid ? effectSourceField.value : null,
+      effectSourceFieldState: effectSourceFieldState.valid ? effectSourceFieldState.value : null
+    }] : [];
   });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
@@ -1020,8 +1042,14 @@ const seenAegisLogIds = new Set();
     // A prior status can make only its own recipient's full effects ledger
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
-    const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair =>
-      pair.targetId === sensitivity.recipientId);
+    const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
+      if (pair.targetId !== sensitivity.recipientId) return false;
+      const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt'].includes(pair.effectName)
+        && pair.effectSourceStatus === 'single_field'
+        && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+        && pair.effectSourceFieldState === 'nonempty_string';
+      return !isClassifiedOtherMechanic;
+    });
     if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
         || hasCompetingStatusIdentity || sensitivity.events.length !== 1
         || !sensitivity.events[0].isFinalResponseEvent) continue;
