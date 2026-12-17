@@ -626,6 +626,7 @@ async function main() {
     arrayIsArray: nativeGetOwnPropertyDescriptor(Array, 'isArray'),
     numberSafeInteger: nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
     regexpTest: nativeGetOwnPropertyDescriptor(RegExp.prototype, 'test'),
+    regexpExec: nativeGetOwnPropertyDescriptor(RegExp.prototype, 'exec'),
     globalSet: nativeGetOwnPropertyDescriptor(globalThis, 'Set'),
     setHas: nativeGetOwnPropertyDescriptor(setPrototype, 'has'),
     setAdd: nativeGetOwnPropertyDescriptor(setPrototype, 'add'),
@@ -644,6 +645,7 @@ async function main() {
     arrayIsArray: 0,
     numberSafeInteger: 0,
     regexpTest: 0,
+    regexpExec: 0,
     setConstructor: 0,
     setHas: 0,
     setAdd: 0,
@@ -706,6 +708,10 @@ async function main() {
     restore(RegExp.prototype, 'test', {
       ...saved.regexpTest,
       value() { poisonCalls.regexpTest += 1; return false; }
+    });
+    restore(RegExp.prototype, 'exec', {
+      ...saved.regexpExec,
+      value() { poisonCalls.regexpExec += 1; return null; }
     });
     restore(globalThis, 'Set', {
       ...saved.globalSet,
@@ -844,6 +850,7 @@ async function main() {
     restore(setPrototype, 'add', saved.setAdd);
     restore(setPrototype, 'has', saved.setHas);
     restore(globalThis, 'Set', saved.globalSet);
+    restore(RegExp.prototype, 'exec', saved.regexpExec);
     restore(RegExp.prototype, 'test', saved.regexpTest);
     restore(Number, 'isSafeInteger', saved.numberSafeInteger);
     restore(Array, 'isArray', saved.arrayIsArray);
@@ -889,6 +896,8 @@ async function main() {
   assert.equal(poisonCalls.arrayIsArray, 0);
   assert.equal(poisonCalls.numberSafeInteger, 0);
   assert.equal(poisonCalls.regexpTest, 0);
+  assert.equal(poisonCalls.regexpExec, 0,
+    'manual ID validation must not dispatch through RegExpExec or a poisoned prototype exec');
   assert.equal(poisonCalls.setConstructor, 0);
   assert.equal(poisonCalls.setHas, 0);
   assert.equal(poisonCalls.setAdd, 0);
@@ -905,6 +914,7 @@ async function main() {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), saved.arrayIsArray);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), saved.numberSafeInteger);
   assert.deepEqual(Object.getOwnPropertyDescriptor(RegExp.prototype, 'test'), saved.regexpTest);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(RegExp.prototype, 'exec'), saved.regexpExec);
   assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Set'), saved.globalSet);
   assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'has'), saved.setHas);
   assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'add'), saved.setAdd);
@@ -912,6 +922,127 @@ async function main() {
   assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Promise'), saved.promiseConstructor);
   assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise, 'resolve'), saved.promiseResolve);
   assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise.prototype, 'then'), saved.promiseThen);
+}
+
+
+// Request/match identifiers use an exact ASCII allowlist. Characters outside
+// [A-Za-z0-9_-] and empty/overlong IDs must never be admitted as state targets.
+{
+  const calls = [];
+  const h = harness({
+    readStatus() { calls.push('readStatus'); return { status: 'matched', matchId: 'match-7' }; },
+    joinQueue() { calls.push('joinQueue'); return { status: 'queued' }; },
+    startMatch() { calls.push('startMatch'); return { status: 'started' }; },
+    reconcile() { calls.push('reconcile'); return { status: 'in_match' }; }
+  }, ['invalid/request-id']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.deepEqual(calls, ['readStatus'],
+    'an invalid request identifier must be rejected before the state-changing adapter call');
+  assert.equal(h.controller.getStatus().status, 'adapter_error');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_REQUEST_ID_UNAVAILABLE');
+  assert.equal(h.controller.getStatus().enabled, false);
+  h.controller.stop();
+}
+
+{
+  const calls = [];
+  const h = harness({
+    readStatus() { calls.push('readStatus'); return { status: 'matched', matchId: 'match/7' }; },
+    joinQueue() { calls.push('joinQueue'); return { status: 'queued' }; },
+    startMatch() { calls.push('startMatch'); return { status: 'started' }; },
+    reconcile() { calls.push('reconcile'); return { status: 'in_match' }; }
+  });
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.deepEqual(calls, ['readStatus'],
+    'a malformed matched-state ID must never reach the start adapter');
+  assert.equal(h.controller.getStatus().status, 'adapter_error');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_ADAPTER_RESULT_INVALID');
+  assert.equal(h.controller.getStatus().enabled, true,
+    'an invalid read result remains recoverable on a later fresh poll');
+  h.controller.stop();
+}
+
+// Promise.prototype.then performs species construction through the promise
+// object's constructor and Promise[Symbol.species]. A descriptor trap that
+// mutates either descriptor must therefore invalidate adapter admission before
+// readStatus or any matchmaking request can run.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const NativePromise = Promise;
+  const speciesKey = Symbol.species;
+  const originalPromiseConstructor = nativeGetOwnPropertyDescriptor(
+    NativePromise.prototype, 'constructor'
+  );
+  const originalPromiseSpecies = nativeGetOwnPropertyDescriptor(NativePromise, speciesKey);
+  let poisonInstalled = false;
+  let poisonedSpeciesGetterCalls = 0;
+  let adapterCalls = 0;
+  let startResult = null;
+  let controller = null;
+
+  const adapterTarget = {
+    readStatus() { adapterCalls += 1; return { status: 'idle' }; },
+    joinQueue() { adapterCalls += 1; return { status: 'queued' }; },
+    startMatch() { adapterCalls += 1; return { status: 'started' }; },
+    reconcile() { adapterCalls += 1; return { status: 'in_match' }; }
+  };
+  const adapter = new Proxy(adapterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        nativeDefineProperty(NativePromise.prototype, 'constructor', {
+          ...originalPromiseConstructor,
+          value: function PoisonedPromiseConstructor() {
+            throw new Error('the page Promise prototype constructor must not be used');
+          }
+        });
+        nativeDefineProperty(NativePromise, speciesKey, {
+          ...originalPromiseSpecies,
+          get() {
+            poisonedSpeciesGetterCalls += 1;
+            throw new Error('the page Promise species getter must not be used');
+          }
+        });
+      }
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  try {
+    controller = createUnattendedMatchmakingController({
+      adapter,
+      AbortControllerImpl: AbortController,
+      reflectApplyImpl: Reflect.apply,
+      createRequestId: () => 'species-boundary-request',
+      pollIntervalMs: 2000,
+      requestTimeoutMs: 15000,
+      setTimeoutImpl() { return { cancelled: false }; },
+      clearTimeoutImpl() {}
+    });
+    startResult = controller.start();
+  } finally {
+    nativeDefineProperty(NativePromise.prototype, 'constructor', originalPromiseConstructor);
+    nativeDefineProperty(NativePromise, speciesKey, originalPromiseSpecies);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the adapter descriptor trap must install both hostile Promise descriptors');
+  assert.equal(startResult, false,
+    'the Promise species/constructor mismatch must make the adapter unavailable');
+  assert.equal(controller.getStatus().adapterAvailable, false);
+  assert.equal(controller.getStatus().status, 'adapter_unavailable');
+  assert.equal(controller.getStatus().enabled, false);
+  assert.equal(adapterCalls, 0,
+    'no adapter method, especially no matchmaking write, may run under changed Promise species');
+  assert.equal(poisonedSpeciesGetterCalls, 0,
+    'the guard compares the Promise species descriptor without executing its getter');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise.prototype, 'constructor'),
+    originalPromiseConstructor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise, speciesKey),
+    originalPromiseSpecies);
 }
 
 console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
