@@ -170,7 +170,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
   // row-array input; only v4 carries the unforgeable split capability through
   // the builder to both source-root and population-root generation.
   const wprSelectionRootBundleUsesScopedInventory =
-    /buildModelSelectionRootBundle\\(\\s*IS_R557_V4\\s*\\?\\s*selectionInventory\\s*:\\s*selectionSeeds\\s*,\\s*activeCells\\s*,\\s*runtime\\s*\\)/.test(selectionExecution)
+    /buildModelSelectionRootBundle\(\s*IS_R557_V4\s*\?\s*selectionInventory\s*:\s*selectionSeeds\s*,\s*activeCells\s*,\s*runtime\s*\)/.test(selectionExecution)
     && modelSelectionRunner.includes(
       'function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack)'
     )
