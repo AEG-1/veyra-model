@@ -43,6 +43,8 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   defineProperty: Object.defineProperty,
   arrayConstructor: Array,
   hasOwnProperty: Object.prototype.hasOwnProperty,
+  reflectApply: Reflect.apply,
+  objectHasOwn: Object.hasOwn,
   isArray: Array.isArray,
   isFinite: Number.isFinite,
   isSafeInteger: Number.isSafeInteger,
@@ -51,6 +53,14 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   min: Math.min,
   round: Math.round
 });
+
+function materialHasOwn(record, field) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.hasOwnProperty,
+    record,
+    [field]
+  );
+}
 
 function inspectMaterialOwnField(record, field) {
   if (record == null || (typeof record !== 'object' && typeof record !== 'function')) {
@@ -63,7 +73,7 @@ function inspectMaterialOwnField(record, field) {
     return { state: 'reflection_failure' };
   }
   if (!descriptor) return { state: 'missing' };
-  if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+  if (!materialHasOwn(descriptor, 'value')) {
     return { state: 'accessor' };
   }
   return { state: 'value', value: descriptor.value };
@@ -202,7 +212,7 @@ function readMaterialArraySnapshot(unit, field, { required = false, code } = {})
     return null;
   }
   const length = lengthDescriptor
-    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    && materialHasOwn(lengthDescriptor, 'value')
     ? lengthDescriptor.value : null;
   if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(length) || length < 0 || length > 10000) {
     if (required) failMaterialInput(field, 'invalid_array_length', code);
@@ -238,7 +248,7 @@ function snapshotRosterReferences(roster) {
     throw new TypeError('state.combatants must contain a dense own-data roster array');
   }
   const length = lengthDescriptor
-    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    && materialHasOwn(lengthDescriptor, 'value')
     ? lengthDescriptor.value : null;
   if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length)
       || length < 2 || length > 100) {
@@ -257,7 +267,7 @@ function snapshotRosterReferences(roster) {
       throw new TypeError('state.combatants[' + index + '] descriptor could not be read');
     }
     if (!descriptor
-        || !MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+        || !materialHasOwn(descriptor, 'value')) {
       throw new TypeError('each combatant must be an own-data roster entry');
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
@@ -536,7 +546,7 @@ function validateMaterialWeights(weightOverrides = {}) {
   for (let index = 0; index < keys.length; index += 1) {
     const field = keys[index];
     if (typeof field !== 'string') invalidMaterialWeight('weightOverrides', 'symbol_key');
-    if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(DEFAULT_WEIGHTS, field)) {
+    if (!materialHasOwn(DEFAULT_WEIGHTS, field)) {
       invalidMaterialWeight(field, 'unknown_weight');
     }
     let descriptor;
@@ -547,7 +557,7 @@ function validateMaterialWeights(weightOverrides = {}) {
     }
     if (!descriptor) invalidMaterialWeight(field, 'missing_own_data');
     if (!descriptor.enumerable) invalidMaterialWeight(field, 'non_enumerable');
-    if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+    if (!materialHasOwn(descriptor, 'value')) {
       invalidMaterialWeight(field, 'accessor');
     }
     const value = descriptor.value;
@@ -621,7 +631,7 @@ function snapshotMaterialRoster(roster, weights) {
     throw new TypeError('material evaluator roster must be a dense own-data array');
   }
   const length = lengthDescriptor
-    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    && materialHasOwn(lengthDescriptor, 'value')
     ? lengthDescriptor.value : null;
   // Do not require this realm's Array.prototype: genuine cross-realm Arrays
   // are valid inputs. All indexed entries are still read from own descriptors,
@@ -638,7 +648,7 @@ function snapshotMaterialRoster(roster, weights) {
       throw new TypeError('material evaluator roster[' + index + '] descriptor could not be read');
     }
     if (!descriptor || !descriptor.enumerable
-        || !MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+        || !materialHasOwn(descriptor, 'value')) {
       throw new TypeError('material evaluator roster[' + index + '] must be a dense own-data entry');
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshots, String(index), {
@@ -763,9 +773,9 @@ function scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEv
       };
     }
     const combinedContext = publicTurnContext && typeof publicTurnContext === 'object'
-      && (Object.hasOwn(publicTurnContext, 'turnContext')
-        || Object.hasOwn(publicTurnContext, 'decisionContext')
-        || Object.hasOwn(publicTurnContext, 'publicHistoryContext'));
+      && (MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'turnContext')
+        || MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'decisionContext')
+        || MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'publicHistoryContext'));
     const turnContext = combinedContext ? (publicTurnContext.turnContext ?? null) : publicTurnContext;
     const decisionContext = combinedContext ? (publicTurnContext.decisionContext ?? null) : null;
     const publicHistoryContext = combinedContext ? (publicTurnContext.publicHistoryContext ?? null) : null;
@@ -895,13 +905,13 @@ function normalizeAction(action, expectedActorId = null) {
     targetId,
     targetIds,
     skill,
-    turnBonusDeclared: Object.prototype.hasOwnProperty.call(action, 'turnBonus'),
+    turnBonusDeclared: materialHasOwn(action, 'turnBonus'),
     turnBonus,
     modifiers: action.modifiers || {},
     procConfig,
     // A resource transition is explicit: not every action is assumed to emit +25.
-    resourceTransitionDeclared: Object.prototype.hasOwnProperty.call(action, 'resourceTransition'),
-    resourceTransition: Object.prototype.hasOwnProperty.call(action, 'resourceTransition') ? action.resourceTransition : null,
+    resourceTransitionDeclared: materialHasOwn(action, 'resourceTransition'),
+    resourceTransition: materialHasOwn(action, 'resourceTransition') ? action.resourceTransition : null,
     eventKey: action.eventKey || `strategic-policy:${actorId}:${skill.name}:${targetId ?? 'self'}`
   };
 }
@@ -961,7 +971,7 @@ function prepareDeterministicTokenTransition(roster, action) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
   const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
-  const missing = required.filter(key => !Object.hasOwn(transition, key));
+  const missing = required.filter(key => !MATERIAL_STATE_INTRINSICS.objectHasOwn(transition, key));
   if (missing.length) throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missing.join(', ')}`);
   for (const key of ['cost', 'gain', 'max']) {
     if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(transition[key]) || transition[key] < 0) {
