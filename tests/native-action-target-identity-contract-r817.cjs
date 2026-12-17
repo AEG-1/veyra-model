@@ -2403,4 +2403,59 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(actions[0].tokenTransition.max, 100);
 }
 
+
+// A Native catalog loaded in a page realm without structuredClone must remain
+// importable, but it must fail closed when its provider needs the captured
+// clone. The catalog is snapshotted at provider construction, so the missing
+// API is rejected before a provider can expose or invoke any callbacks.
+{
+  const nativeModulePath = require.resolve('../src/actions/native_action_catalog.js');
+  const originalStructuredCloneDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis, 'structuredClone'
+  );
+  assert.ok(originalStructuredCloneDescriptor
+    && typeof originalStructuredCloneDescriptor.value === 'function',
+  'the Node test host must expose native structuredClone before the isolated import');
+
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const catalog = skillBook();
+  try {
+    Object.defineProperty(globalThis, 'structuredClone', {
+      ...originalStructuredCloneDescriptor,
+      value: undefined
+    });
+    delete require.cache[nativeModulePath];
+
+    let missingCloneCatalog;
+    assert.doesNotThrow(() => {
+      missingCloneCatalog = require(nativeModulePath);
+    }, 'Native catalogue import must not require structuredClone at module initialization');
+    assert.equal(typeof missingCloneCatalog.createNativeLegalActionProvider, 'function',
+      'the Native provider factory remains available after import without structuredClone');
+
+    assertCode(() => missingCloneCatalog.createNativeLegalActionProvider({
+      catalog,
+      availabilityProvider() {
+        callbackCounts.availability += 1;
+        return validAvailabilityResult();
+      },
+      targetProvider() {
+        callbackCounts.target += 1;
+        return { complete: true, evidence: 'synthetic missing-clone fixture', targets: [] };
+      },
+      actionEnvelopeProvider() {
+        callbackCounts.envelope += 1;
+        return {};
+      }
+    }), 'STRATEGY_NATIVE_ROSTER_CLONE_UNAVAILABLE',
+    'Native provider setup must fail closed when its captured clone is unavailable');
+    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+      'missing captured structuredClone must fail before any Native provider callback');
+  } finally {
+    delete require.cache[nativeModulePath];
+    Object.defineProperty(globalThis, 'structuredClone', originalStructuredCloneDescriptor);
+    require(nativeModulePath);
+  }
+}
+
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
