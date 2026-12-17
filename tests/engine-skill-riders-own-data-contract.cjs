@@ -417,4 +417,83 @@ for (const row of [
 }
 
 
+// Ragnarok Cleave scales its outgoing skill lane from pre-cost HP, forces
+// the primary critical hit, then charges 10% max HP. The HP debit must not
+// feed back into the damage ramp for the same exchange.
+{
+  function resolveRagnarok(hp, id) {
+    const attacker = fighter({
+      id: id + '-attacker', side: 'ally', className: 'Assassin', hp
+    });
+    attacker.critMultiplier = 2;
+    const defender = fighter({ id: id + '-defender', side: 'enemy' });
+    // Keep retaliation at zero so the assertion isolates the rider's own debit.
+    defender.attackCore = 0;
+    defender.attackEquipment = 0;
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Ragnarok Cleave' },
+      eventKey: 'ragnarok-pre-cost-hp-ramp-' + id,
+      rng: new api.triggers.RandomStream(55821),
+      combatants: [attacker, defender],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+    return { attacker, result };
+  }
+
+  const fullHealth = resolveRagnarok(100000, 'full');
+  const halfHealth = resolveRagnarok(50000, 'half');
+  assert.equal(fullHealth.result.damage.targetCrit.triggered, true,
+    'Ragnarok Cleave must force its primary critical hit even when critChance is zero');
+  assert.equal(halfHealth.result.damage.targetCrit.triggered, true);
+  assert.ok(fullHealth.result.damage.targetPreCrit > 0);
+  assert.ok(halfHealth.result.damage.targetPreCrit > fullHealth.result.damage.targetPreCrit,
+    'the half-health pre-cost ramp must increase primary pre-critical damage');
+  const rampRatio = halfHealth.result.damage.targetPreCrit / fullHealth.result.damage.targetPreCrit;
+  assert.ok(Math.abs(rampRatio - 1.5) < 0.001,
+    '50% current HP applies the captured 1.5x pre-cost ramp relative to full HP');
+  for (const [hpBeforeCost, exchange] of [
+    [100000, fullHealth],
+    [50000, halfHealth]
+  ]) {
+    assert.equal(exchange.result.ragnarokHpCost, 10000,
+      'Ragnarok Cleave charges 10% of max HP independent of current HP');
+    const costEvent = exchange.result.riderEvents.find(row =>
+      row.effect === 'ragnarok_hp_cost');
+    assert.ok(costEvent, 'the HP debit must remain visible in the rider event trace');
+    assert.equal(costEvent.hpCost, 10000);
+    assert.equal(costEvent.hpBeforeCost, hpBeforeCost,
+      'the debit trace records event-time HP before applying the cost');
+    assert.equal(exchange.attacker.hp, hpBeforeCost - 10000,
+      'the event commits the HP debit after calculating damage from pre-cost HP');
+  }
+}
+
+// A dead actor must not enter any attack path. In particular, Ragnarok's
+// non-lethal HP-cost floor must never turn a dead actor into a 1-HP attacker.
+{
+  const deadAttacker = fighter({
+    id: 'dead-ragnarok-attacker', side: 'ally', className: 'Assassin', hp: 0
+  });
+  const defender = fighter({ id: 'dead-ragnarok-defender', side: 'enemy' });
+  assert.equal(deadAttacker.alive, false);
+  const before = structuredClone([deadAttacker, defender]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker: deadAttacker,
+    defender,
+    skill: { name: 'Ragnarok Cleave' },
+    eventKey: 'ragnarok-dead-actor-rejection',
+    rng: new api.triggers.RandomStream(55822),
+    combatants: [deadAttacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error && error.code === 'ACTION_ACTOR_NOT_ALIVE');
+  assert.deepEqual([deadAttacker, defender], before,
+    'rejecting a dead actor must preserve its HP/alive state and the target before any mutation');
+}
+
 console.log('Engine skill-rider own-data snapshot contract passed: late own/inherited accessors, coercion objects and Proxy reflection exceptions reject before mutation; Fireball diagnostics, valid catalog marks and ignored extension keys remain compatible');

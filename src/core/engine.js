@@ -1128,8 +1128,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   if (!(rng instanceof RandomStream)) throw new TypeError('rng must be RandomStream');
-  if (resourceTransition != null && attackerProbe.alive === false) {
-    const error = new Error('Cannot resolve a resource-bearing action for an actor who was already dead');
+  if (attackerProbe.alive === false) {
+    const error = new Error('Cannot resolve an action for an actor who was already dead');
     error.code = 'ACTION_ACTOR_NOT_ALIVE';
     throw error;
   }
