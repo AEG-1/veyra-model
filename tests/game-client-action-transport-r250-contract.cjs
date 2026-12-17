@@ -6761,8 +6761,16 @@ async function main() {
       'without a typed group, retain only the unchanged diagnostic baseline world');
     assert.equal(ambiguousCoverage.mechanicCoverageComplete, false);
     assert.equal(ambiguousCoverage.probabilitiesAssigned, false);
-    assert.equal(ambiguousCoverage.unmodeledMechanics.length, 1);
-    const ambiguousDisposition = ambiguousCoverage.unmodeledMechanics[0];
+    assert.equal(ambiguousCoverage.unmodeledMechanics.length, 2,
+      'retain both the valid Poison refresh uncertainty and the ambiguous same-recipient status');
+    const poisonDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
+      row.eventLogIds.includes(15));
+    assert.ok(poisonDisposition);
+    assert.equal(poisonDisposition.mechanic, 'Poison');
+    assert.deepEqual(poisonDisposition.eventLogIds, [15]);
+    const ambiguousDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
+      row.eventLogIds.includes(16));
+    assert.ok(ambiguousDisposition);
     assert.equal(ambiguousDisposition.mechanic, 'Unclassified status');
     assert.equal(ambiguousDisposition.disposition, 'source_status_classification_ambiguous');
     assert.deepEqual(ambiguousDisposition.eventLogIds, [16]);
