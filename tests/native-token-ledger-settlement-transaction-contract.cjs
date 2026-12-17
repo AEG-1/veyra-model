@@ -1050,6 +1050,40 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 
 
  
+// A revoked top-level action Proxy throws from Array.isArray before ownKeys
+// or property descriptors can be inspected. The Native boundary must normalize
+// that reflection failure and leave the resolver and transaction state untouched.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const revoked = Proxy.revocable(action(), {});
+  revoked.revoke();
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, revoked.proxy, {
+      rng: new RandomStream(760),
+      eventKey: 'native-token-revoked-action-proxy'
+    });
+  } catch (error) {
+    failure = error;
+  }
+
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure?.field, 'action');
+  assert.equal(failure?.reason, 'array_type_reflection_failed');
+  assert.ok(failure?.cause instanceof TypeError,
+    'the caught revoked-Proxy reflection failure remains available as a cause');
+  assert.equal(resolverCalls, 0,
+    'a revoked action Proxy must never reach the action resolver');
+  assert.deepEqual(roster, before,
+    'a revoked action Proxy must not mutate tokens, resources, HP or roster state');
+}
+
 // snapshotNativeActionData() reflects the caller's top-level action before it
 // allocates the recursive snapshot context. Poison the ambient constructor in
 // that ownKeys trap: the already-captured constructor must still allocate the
