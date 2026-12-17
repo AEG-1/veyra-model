@@ -884,6 +884,16 @@ function compose(enginePolicy, gameManagedPolicy) {
     };
   };
 
+  assert.throws(() => r824Ensemble.runOpponentPolicyEnsemble({
+    chaosEruptionInputsProvider
+  }), /Chaos Eruption and Recovery owner-start providers must be supplied together/,
+  'the R824 rollout must reject an incomplete Chaos owner-start provider pair before cell execution');
+  assert.throws(() => r824Ensemble.runOpponentPolicyEnsemble({
+    chaosOwnerStartProviderId,
+    chaosOwnerStartProviderConfigHash
+  }), /Chaos owner-start provider identity requires at least one supplied provider/,
+  'provider identity cannot be supplied without both owner-start capabilities');
+
   const capturedComparisons = [];
   const originalRunCounterfactualActionComparison = r824Runner.runCounterfactualActionComparison;
   let evaluation;
@@ -929,11 +939,6 @@ function compose(enginePolicy, gameManagedPolicy) {
     'the R824 consumer must forward the explicit Chaos Eruption provider to natural Engine turns');
   assert.ok(chaosRecoveryProviderCalls > 0,
     'the R824 consumer must forward the explicit Chaos Recovery provider to natural Engine turns');
-  assert.deepEqual(evaluation.evaluation.rolloutConfiguration.chaosOwnerStartProviderIdentity, {
-    id: chaosOwnerStartProviderId,
-    configSha256: chaosOwnerStartProviderConfigHash
-  }, 'the immutable Chaos owner-start provider identity must be bound into rollout and schedule configuration');
-
   assert.deepEqual(evaluation.evaluation.coverage, {
     expectedCellCount: 6,
     completedCellCount: 6,
@@ -949,10 +954,15 @@ function compose(enginePolicy, gameManagedPolicy) {
       && row.chaosOwnerStartProviderId === chaosOwnerStartProviderId
       && row.chaosOwnerStartProviderConfigHash === chaosOwnerStartProviderConfigHash),
   'each world-policy cell must receive the exact same provider capabilities and immutable provider identity');
-  assert.deepEqual(evaluation.evaluation.rolloutConfiguration.chaosOwnerStartProviderIdentity, {
+  assert.deepEqual(evaluation.diagnostics.rolloutConfiguration.chaosOwnerStartProviderIdentity, {
     id: chaosOwnerStartProviderId,
     configSha256: chaosOwnerStartProviderConfigHash
-  }, 'the owner-start provider identity must be included in the cross-cell rollout configuration');
+  }, 'the immutable Chaos provider identity must be included in the cross-cell rollout configuration');
+  assert.equal(
+    evaluation.diagnostics.rolloutConfigurationSha256,
+    r824Runner.hashJson(evaluation.diagnostics.rolloutConfiguration),
+    'the ensemble rollout digest must hash the exact provider identity and workload settings'
+  );
   const receiptCoverage = evaluation.evaluation.continuationReceiptCoverage;
   const candidateOutcomes = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => ({
@@ -963,6 +973,14 @@ function compose(enginePolicy, gameManagedPolicy) {
   );
   const issuedOutcomes = candidateOutcomes.filter(row => row.continuationReceipt);
   const unavailableOutcomes = candidateOutcomes.filter(row => !row.continuationReceipt);
+  for (const row of issuedOutcomes) {
+    assert.equal(row.continuationReceipt.rolloutConfigurationSha256,
+      evaluation.diagnostics.rolloutConfigurationSha256,
+      'every authentic receipt binds the exact ensemble rollout digest');
+    assert.deepEqual(row.continuationReceipt.rolloutConfiguration,
+      evaluation.diagnostics.rolloutConfiguration,
+      'every authentic receipt carries the exact owner-start provider identity used by its Engine rollout');
+  }
   const reasonCounts = Object.fromEntries(
     [...unavailableOutcomes.reduce((counts, row) => {
       const reason = row.continuationReceiptUnavailableReason;
