@@ -538,8 +538,8 @@ function runWorkload({
   return metrics;
 }
 
-// A one-ply cap cannot terminalize the fixture after a single root attack.
-// The producer must omit that incomplete cell, preserve its exact error code,
+// The supported two-ply cap cannot terminalize this fixture after only two
+// actions. The producer must omit that incomplete cell, preserve its exact error code,
 // and issue no partial/fabricated continuation receipt.
 function runHorizonBoundaryProbe() {
   const result = Ensemble.runOpponentPolicyEnsemble({
@@ -586,7 +586,7 @@ function runHorizonBoundaryProbe() {
     'the omitted horizon-bound cell must remain represented in the resumable schedule');
 
   const metrics = {
-    label: 'one-ply-incomplete-boundary',
+    label: 'two-ply-incomplete-boundary',
     configuredHorizonPlies: 2,
     omittedCellCount: 1,
     errorCode: result.diagnostics.cells[0].errorCode,
