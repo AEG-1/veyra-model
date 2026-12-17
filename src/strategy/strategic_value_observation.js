@@ -6,7 +6,10 @@
 // function can inspect public state for both teams, but it must never receive
 // hidden opponent stats/skills, identities, or private formula inputs.
 
-const { projectVeyraDecisionObservation } = __require("src/strategy/strategic_observation.js");
+const {
+  projectVeyraDecisionObservation,
+  snapshotActorObservablePublicRoster
+} = __require("src/strategy/strategic_observation.js");
 
 const MAX_PUBLIC_HISTORY_INPUT_EVENTS = 2048;
 const MAX_PUBLIC_HISTORY_WINDOW_EVENTS = 128;
@@ -438,17 +441,15 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
 }
 
 function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnContext = null, publicDecisionContext = null, publicHistoryContext = null) {
-  if (!Array.isArray(roster) || roster.length < 2) {
-    throw new TypeError('roster must contain at least two combatants');
-  }
+  const safeRoster = snapshotActorObservablePublicRoster(roster);
   if (perspectiveSide == null || String(perspectiveSide).trim() === '') {
     throw new TypeError('perspectiveSide is required');
   }
-  const anchor = roster.find(unit => String(unit.side) === String(perspectiveSide)) || roster[0];
+  const anchor = safeRoster.find(unit => String(unit.side) === String(perspectiveSide)) || safeRoster[0];
   if (!anchor || anchor.id == null) throw new TypeError('a structural roster anchor is required');
 
   const projected = projectVeyraDecisionObservation({
-    roster,
+    roster: safeRoster,
     actorId: anchor.id,
     legalActions: [],
     publicHistory: [],
@@ -469,8 +470,8 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
     });
   });
   const rawToPublicRef = new Map(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
-  const turn = buildPublicTurnContext(roster, perspectiveSide, publicTurnContext);
-  let history = buildPublicHistoryContext(roster, perspectiveSide, publicHistoryContext, rawToPublicRef);
+  const turn = buildPublicTurnContext(safeRoster, perspectiveSide, publicTurnContext);
+  let history = buildPublicHistoryContext(safeRoster, perspectiveSide, publicHistoryContext, rawToPublicRef);
   if (history.available) {
     const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
     const hasCompleteDecisionCursor = turn.available === true
@@ -493,7 +494,7 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
     schema: 'veyra_public_state_value_observation_v3',
     perspectiveSide: 'self',
     turn,
-    decision: buildPublicDecisionContext(roster, perspectiveSide, publicDecisionContext, rawToPublicRef),
+    decision: buildPublicDecisionContext(safeRoster, perspectiveSide, publicDecisionContext, rawToPublicRef),
     history,
     units
   });

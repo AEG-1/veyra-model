@@ -18,6 +18,12 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
     exportName: 'buildPublicStateWinFeatures',
     version: '1.0.0',
     sourceSha256: '6058f1f59a87499f3a390a638781befb90a689743b6f703e367cd26b1e67323b'
+  }),
+  'veyra-public-state-win-features-v2': Object.freeze({
+    moduleId: 'training/wpr/policy_win_features_r557_v2.js',
+    exportName: 'buildPublicStateWinFeaturesV2',
+    version: '2.0.0',
+    sourceSha256: '345effec6b0b7661f9c548b4f90efc27f4aba389188ba36d41d22e7cc5a8f8e9'
   })
 });
 
