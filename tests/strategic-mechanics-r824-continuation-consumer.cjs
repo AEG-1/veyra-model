@@ -1412,9 +1412,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   });
   try {
     MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
-      hypothesisSet: clericHypothesisSet,
+      hypothesisSet,
       actorId,
-      baselineLegalActions: clericBaselineLegalActions,
+      baselineLegalActions,
       rolloutContextProvider() {
         contextProviderCalls += 1;
         return hostileContext;
