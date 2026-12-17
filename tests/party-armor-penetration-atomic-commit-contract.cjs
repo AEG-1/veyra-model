@@ -573,6 +573,31 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.armorPenBuff, 0.13);
 }
 
+// The recipient's own owner-turn expiry clears the temporary contribution
+// exactly once while preserving the recipient's pre-existing armor penetration.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  assert.equal(recipient.armorPenBuff, 0.13);
+  assert.equal(recipient.partyArmorPenTurns, 1);
+
+  const result = effects.advanceOwnerTurn(recipient);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+  assert.equal(recipient.partyArmorPenBuff, 0);
+  assert.equal(recipient.partyArmorPenApplierId, null);
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.armorPenBuff, 0.03,
+    'expiry subtracts only the Party AP contribution and preserves the original armor buff');
+  assert.equal(result.partyArmorPenTurns, 0);
+  assert.equal(result.partyArmorPenApplierId, null);
+
+  // A subsequent owner-end must not subtract the expired contribution again.
+  effects.advanceOwnerTurn(recipient);
+  assert.equal(recipient.armorPenBuff, 0.03);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+}
+
 // The first owner-end after application belongs to the caster and consumes
 // only its skip latch; it must not decrement or clear the timed grant.
 {
