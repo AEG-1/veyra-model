@@ -154,7 +154,8 @@ for (const file of [
   'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs',
   'tests/aegis-recipient-sets-iterator-independent-contract.cjs',
   'src/core/sha256.js',
-  'tests/sha256-stable-iterator-contract.cjs'
+  'tests/sha256-stable-iterator-contract.cjs',
+  'tests/offline-scheduler-bound-root-r511.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
