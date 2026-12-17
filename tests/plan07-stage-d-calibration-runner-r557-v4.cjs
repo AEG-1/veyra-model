@@ -332,14 +332,29 @@ assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibr
 assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt),
   error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
   'a validly resealed selection receipt alone cannot disclose calibration seed IDs');
-assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
-  ...selectionReceipt, receiptSha256: 'f'.repeat(64)
-}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
-assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
+const badSelectionDigest = {
   ...selectionReceipt,
-  calibrationPartitionAccessed: true,
-  receiptSha256: Stack.Learning.digest((({ receiptSha256, ...core }) => core)(selectionReceipt))
-}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
+  receiptSha256: 'f'.repeat(64)
+};
+assert.throws(() => RootSource.validateR557V4SelectionReceipt(badSelectionDigest),
+  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
+  'selection receipt integrity is independently validated before it can be authorized');
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', badSelectionDigest),
+  error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+  'a tampered receipt still cannot enter the calibration inventory API without attested authorization');
+const crossPartitionSelection = {
+  ...selectionReceipt,
+  calibrationPartitionAccessed: true
+};
+crossPartitionSelection.receiptSha256 = Stack.Learning.digest(
+  (({ receiptSha256, ...core }) => core)(crossPartitionSelection)
+);
+assert.throws(() => RootSource.validateR557V4SelectionReceipt(crossPartitionSelection),
+  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
+  'a resealed selection receipt cannot claim calibration partition access');
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', crossPartitionSelection),
+  error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+  'a resealed cross-partition receipt cannot bypass calibration attestation');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', selectionReceipt, selectionReceipt),
   error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', null, selectionReceipt),
