@@ -115,6 +115,10 @@ function stableValue(x) {
 
 function stable(x) { return JSON_STRINGIFY(stableValue(x)); }
 
+function rotateRight32(value, bits) {
+  return ((value >>> bits) | (value << (32 - bits))) >>> 0;
+}
+
 function digest(value) {
   // Browser-safe SHA-256. Every encoding/typed-array/DataView operation is
   // captured before value canonicalization can invoke caller Proxy traps.
@@ -143,12 +147,12 @@ function digest(value) {
       w[i] = REFLECT_APPLY(DATA_VIEW_GET_UINT32, view, [off + i * 4]);
     }
     for(let i=16;i<64;i++){
-      const a=w[i-15],b=w[i-2],s0=rotr(a,7)^rotr(a,18)^(a>>>3),s1=rotr(b,17)^rotr(b,19)^(b>>>10);
+      const a=w[i-15],b=w[i-2],s0=rotateRight32(a,7)^rotateRight32(a,18)^(a>>>3),s1=rotateRight32(b,17)^rotateRight32(b,19)^(b>>>10);
       w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;
     }
     let a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
     for(let i=0;i<64;i++){
-      const S1=rotr(e,6)^rotr(e,11)^rotr(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K[i]+w[i])>>>0,S0=rotr(a,2)^rotr(a,13)^rotr(a,22),maj=(a&b)^(a&c)^(b&c),t2=(S0+maj)>>>0;
+      const S1=rotateRight32(e,6)^rotateRight32(e,11)^rotateRight32(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K[i]+w[i])>>>0,S0=rotateRight32(a,2)^rotateRight32(a,13)^rotateRight32(a,22),maj=(a&b)^(a&c)^(b&c),t2=(S0+maj)>>>0;
       h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;
     }
     H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;
