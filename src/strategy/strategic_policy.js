@@ -32,8 +32,354 @@ const DEFAULT_WEIGHTS = Object.freeze({
 });
 
 function finite(value, label) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`${label} must be finite`);
+  if (typeof value !== 'number' || !MATERIAL_STATE_INTRINSICS.isFinite(value)) throw new TypeError(label + ' must be finite');
   return value;
+}
+
+const MATERIAL_STATE_INTRINSICS = Object.freeze({
+  getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  getPrototypeOf: Object.getPrototypeOf,
+  ownKeys: Reflect.ownKeys,
+  defineProperty: Object.defineProperty,
+  objectCreate: Object.create,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapSet: WeakMap.prototype.set,
+  arrayConstructor: Array,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
+  reflectApply: Reflect.apply,
+  objectHasOwn: Object.hasOwn,
+  isArray: Array.isArray,
+  isFinite: Number.isFinite,
+  isSafeInteger: Number.isSafeInteger,
+  isInteger: Number.isInteger,
+  arrayMap: Array.prototype.map,
+  arrayFilter: Array.prototype.filter,
+  arraySort: Array.prototype.sort,
+  arraySome: Array.prototype.some,
+  arrayFind: Array.prototype.find,
+  arrayEvery: Array.prototype.every,
+  max: Math.max,
+  min: Math.min,
+  round: Math.round
+});
+
+// If hostile ownKeys reflection prevents enumerating a combatant, read only this
+// bounded set of fields that the maintained policy/Engine may consume. Each
+// value is still obtained via its own property descriptor; accessors are never
+// invoked. Fields outside this set remain explicitly unknown on the snapshot.
+const MATERIAL_STATE_RECORD_ENUMERATION_FAILURE = Symbol('material_state_record_enumeration_failure');
+const MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS = Object.freeze([
+  'id', 'side', 'position', 'slot', 'slotVacant', 'class', 'role',
+  'advanced_class_name', 'advancedClassName', 'advanced_resource',
+  'advanced_resource_max', 'advanced_resource_name', 'advancedResource',
+  'advancedResourceMax', 'resource_max', 'maxHP', 'hp', 'alive', 'shield',
+  'resource', 'resourceMax', 'tokens', 'tokensMax', 'tokens_max',
+  'attack', 'attackCore', 'attackEquipment', 'petAttackContribution', 'petAttackRaw',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
+  'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier',
+  'evadeChance', 'accuracy', 'damageDealt', 'damage_dealt', 'dealt',
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns',
+  'dotOwnerStartTicksApplied', 'burnDamagePenaltyActive', 'burnActionPending',
+  'stunTurns', 'frostfireEffects', 'tauntTurnsRemaining',
+  'tauntSkipNextOwnerEnd', 'tauntSource', 'witchMarks', 'witchHuntEnabled',
+  'chaosMarks', 'chaosRecoveryTurns', 'chaosRecoveryRate', 'chaosRecoveryChains',
+  'reviveShieldAmount', 'reviveShieldTurns', 'targetMarks', 'debuffCount',
+  'debuffs', 'effects', 'buffs', 'hasBuff', 'cooldowns', 'skills', 'equippedSkills',
+  'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle',
+  'aegisProtections', 'oathShieldCooldown', 'miracleThreadUsed',
+  'miracleThreadHealCut', 'partyArmorPenBuff', 'partyArmorPenTurns',
+  'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
+  // Keep the bounded roster snapshot aligned with Engine's attacker probes
+  // and formula projection. Omitting any of these on an ownKeys failure would
+  // silently turn a captured formula operand into an Engine default.
+  'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
+  'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait',
+  'exchangeDamageMultiplier', 'damageTakenMultiplier', 'combatOutgoingMultiplier',
+  'blackSkyRainQueue', 'meteorQueue'
+]);
+
+const MATERIAL_STATE_FIELD_FAILURES = new MATERIAL_STATE_INTRINSICS.weakMapConstructor();
+
+function recordMaterialSnapshotFieldFailure(record, field, state) {
+  let failures = MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.weakMapGet, MATERIAL_STATE_FIELD_FAILURES, [record]
+  );
+  if (!failures) {
+    failures = MATERIAL_STATE_INTRINSICS.objectCreate(null);
+    MATERIAL_STATE_INTRINSICS.reflectApply(
+      MATERIAL_STATE_INTRINSICS.weakMapSet, MATERIAL_STATE_FIELD_FAILURES, [record, failures]
+    );
+  }
+  MATERIAL_STATE_INTRINSICS.defineProperty(failures, field, {
+    configurable: true, enumerable: true, writable: false, value: state
+  });
+}
+
+function readMaterialSnapshotFieldFailure(record, field) {
+  const failures = MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.weakMapGet, MATERIAL_STATE_FIELD_FAILURES, [record]
+  );
+  if (!failures) return null;
+
+  // A field-specific failure is authoritative. In particular, do not allow
+  // a successful row-level ownKeys fallback to erase an accessor or a
+  // descriptor trap for the exact material field being consumed.
+  const fieldFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
+  if (fieldFailure && materialHasOwn(fieldFailure, 'value')) {
+    // A bounded descriptor read that confirms an optional field is absent is
+    // different from an uninspectable field or an accessor-backed value.
+    return fieldFailure.value === 'absent' ? null : fieldFailure.value;
+  }
+
+  // Conversely, a successfully copied allowlisted own-data property must
+  // remain usable even when enumeration of the source Proxy failed. Only
+  // fields that the bounded fallback could not snapshot inherit the row-level
+  // enumeration uncertainty.
+  const captured = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
+  if (captured && materialHasOwn(captured, 'value')) return null;
+
+  const enumerationFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(
+    failures, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE
+  );
+  return enumerationFailure && materialHasOwn(enumerationFailure, 'value')
+    ? enumerationFailure.value : null;
+}
+
+function materialHasOwn(record, field) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.hasOwnProperty,
+    record,
+    [field]
+  );
+}
+
+function materialArrayMap(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayMap,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayFilter(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayFilter,
+    array,
+    [callback]
+  );
+}
+
+function materialArraySort(array, compare) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arraySort,
+    array,
+    [compare]
+  );
+}
+
+function materialArraySome(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arraySome,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayFind(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayFind,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayEvery(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayEvery,
+    array,
+    [callback]
+  );
+}
+
+function inspectMaterialOwnField(record, field) {
+  if (record == null || (typeof record !== 'object' && typeof record !== 'function')) {
+    return { state: 'invalid_record' };
+  }
+  const snapshotFailure = readMaterialSnapshotFieldFailure(record, field);
+  if (snapshotFailure) return { state: snapshotFailure };
+  let descriptor;
+  try {
+    descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    return { state: 'reflection_failure' };
+  }
+  if (!descriptor) return { state: 'missing' };
+  if (!materialHasOwn(descriptor, 'value')) {
+    return { state: 'accessor' };
+  }
+  return { state: 'value', value: descriptor.value };
+}
+
+function failMaterialInput(field, reason, code, message = null) {
+  const error = new TypeError(message
+    || ('material evaluator requires ' + field + ' to be an explicit own-data value'));
+  error.code = code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+    ? 'STRATEGY_STUN_STATUS_STATE_INVALID' : 'STRATEGY_MECHANIC_STATE_INVALID';
+  error.materialInputCode = code;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function materialFieldReason(observed) {
+  if (observed.state === 'missing') return 'missing_own_data';
+  if (observed.state === 'accessor') return 'accessor';
+  if (observed.state === 'reflection_failure') return 'reflection_failure';
+  if (observed.state === 'invalid_record') return 'invalid_record';
+  if (observed.state === 'value' && observed.value === null) return 'null';
+  if (observed.state === 'value' && observed.value === undefined) return 'undefined';
+  return 'invalid_value';
+}
+
+function readMaterialOwnNumber(unit, field, {
+  required = false,
+  positive = false,
+  safeInteger = false,
+  code
+} = {}) {
+  const observed = inspectMaterialOwnField(unit, field);
+  const value = observed.value;
+  const valid = observed.state === 'value'
+    && typeof value === 'number'
+    && MATERIAL_STATE_INTRINSICS.isFinite(value)
+    && value >= 0
+    && (!positive || value > 0)
+    && (!safeInteger || MATERIAL_STATE_INTRINSICS.isSafeInteger(value));
+  if (!valid) {
+    if (required) {
+      const reason = observed.state === 'value'
+        ? (observed.value === null ? 'null'
+          : observed.value === undefined ? 'undefined'
+            : positive && typeof observed.value === 'number' && observed.value <= 0
+              ? 'must_be_positive'
+              : safeInteger && typeof observed.value === 'number' && !MATERIAL_STATE_INTRINSICS.isSafeInteger(observed.value)
+                ? 'invalid_safe_integer' : 'invalid_numeric_value')
+        : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
+    return null;
+  }
+  return value;
+}
+
+function readMaterialOwnBoolean(unit, field, { required = false, code } = {}) {
+  const observed = inspectMaterialOwnField(unit, field);
+  if (observed.state !== 'value' || typeof observed.value !== 'boolean') {
+    if (required) {
+      const reason = observed.state === 'value'
+        ? (observed.value === null ? 'null' : observed.value === undefined ? 'undefined' : 'invalid_boolean_value')
+        : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
+    return null;
+  }
+  return observed.value;
+}
+
+function readMaterialOwnIdentity(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  const value = observed.value;
+  const valid = observed.state === 'value'
+    && ((typeof value === 'string' && value.trim() !== '')
+      || (typeof value === 'number' && MATERIAL_STATE_INTRINSICS.isFinite(value)));
+  if (!valid) {
+    const reason = observed.state === 'value' ? 'invalid_identity_value' : materialFieldReason(observed);
+    failMaterialInput(field, reason, 'STRATEGY_MATERIAL_IDENTITY_STATE_INVALID');
+  }
+  return value;
+}
+
+function readMaterialOwnValue(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  return observed.state === 'value' ? observed.value : undefined;
+}
+
+function readMaterialOwnText(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.value.trim()) {
+    return null;
+  }
+  return observed.value;
+}
+
+function isMaterialUnitAlive(unit) {
+  const alive = readMaterialOwnBoolean(unit, 'alive', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+  });
+  const hp = readMaterialOwnNumber(unit, 'hp', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+  });
+  return alive === true && hp > 0;
+}
+
+function assertMaterialActorAlive(unit, actorId, label = 'actor') {
+  if (!isMaterialUnitAlive(unit)) {
+    throw new RangeError(String(label) + ' ' + String(actorId) + ' is not alive');
+  }
+}
+
+function readMaterialArraySnapshot(unit, field, { required = false, code } = {}) {
+  const observed = inspectMaterialOwnField(unit, field);
+  let isArray = false;
+  if (observed.state === 'value') {
+    try {
+      isArray = MATERIAL_STATE_INTRINSICS.isArray(observed.value);
+    } catch (_reflectionError) {
+      if (required) failMaterialInput(field, 'reflection_failure', code);
+      return null;
+    }
+  }
+  if (!isArray) {
+    if (required) {
+      const reason = observed.state === 'value' ? 'invalid_array_value' : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
+    return null;
+  }
+
+  const sourceArray = observed.value;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(sourceArray, 'length');
+  } catch (_reflectionError) {
+    if (required) failMaterialInput(field, 'reflection_failure', code);
+    return null;
+  }
+  const length = lengthDescriptor
+    && materialHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(length) || length < 0 || length > 10000) {
+    if (required) failMaterialInput(field, 'invalid_array_length', code);
+    return null;
+  }
+
+  const values = [];
+  for (let index = 0; index < length; index += 1) {
+    const item = inspectMaterialOwnField(sourceArray, String(index));
+    if (item.state !== 'value') {
+      if (required) failMaterialInput(field + '[' + index + ']', materialFieldReason(item), code);
+      return null;
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(values, String(index), {
+      configurable: true, enumerable: true, writable: true, value: item.value
+    });
+  }
+  return values;
 }
 
 function idKey(value) {
@@ -41,250 +387,722 @@ function idKey(value) {
   return String(value);
 }
 
-function normalizeRoster(roster) {
-  if (!Array.isArray(roster) || roster.length < 2) throw new TypeError('state.combatants must contain at least two combatants');
-  const ids = new Set();
-  const sides = new Set();
-  for (const unit of roster) {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('each combatant must be an object');
-    const key = idKey(unit.id);
-    if (ids.has(key)) throw new TypeError(`duplicate combatant id: ${key}`);
-    ids.add(key);
-    if (unit.side == null || String(unit.side).trim() === '') throw new TypeError(`combatant ${key} is missing side`);
-    sides.add(String(unit.side));
-    if (typeof unit.alive !== 'boolean') throw new TypeError(`combatant ${key} needs explicit alive state`);
+function snapshotMaterialArray(value, label, {
+  minimumLength = 0,
+  maximumLength = 100
+} = {}) {
+  let isArray;
+  let lengthDescriptor;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(value);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError(label + ' must be a dense own-data array');
   }
-  if (sides.size !== 2) throw new TypeError(`strategic move policy requires exactly two sides; received ${sides.size}`);
-  return roster;
+  const length = lengthDescriptor && materialHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length)
+      || length < minimumLength || length > maximumLength) {
+    throw new TypeError(label + ' must contain between '
+      + minimumLength + ' and ' + maximumLength + ' entries');
+  }
+
+  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError(label + '[' + index + '] descriptor could not be read');
+    }
+    if (!descriptor || !descriptor.enumerable || !materialHasOwn(descriptor, 'value')) {
+      throw new TypeError(label + '[' + index + '] must be a dense own-data entry');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: descriptor.value
+    });
+  }
+  return snapshot;
+}
+
+function copyMaterialArray(array) {
+  const copy = new MATERIAL_STATE_INTRINSICS.arrayConstructor(array.length);
+  for (let index = 0; index < array.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(copy, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: array[index]
+    });
+  }
+  return copy;
+}
+
+function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIndex) {
+  if (value == null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return { valid: true, value };
+  }
+
+  // The deterministic Engine consumes five R246 mechanic tags plus the two
+  // Advanced Resource aliases. Copy exactly those nested source-state members
+  // by own descriptor so no caller Proxy/accessor crosses into Engine cloning.
+  const snapshot = MATERIAL_STATE_INTRINSICS.objectCreate(null);
+  const fields = [
+    'chaosMarks', 'stunTurns', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending',
+    'advanced_resource', 'advanced_resource_max'
+  ];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'reflection_failure');
+      return { valid: false, value: undefined };
+    }
+    if (!descriptor) continue;
+    if (!materialHasOwn(descriptor, 'value')) {
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'accessor');
+      return { valid: false, value: undefined };
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, field, {
+      configurable: true,
+      enumerable: true,
+      writable: false,
+      value: descriptor.value
+    });
+  }
+  return { valid: true, value: snapshot };
+}
+
+function snapshotMaterialCombatant(unit, index) {
+  if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
+    throw new TypeError('state.combatants[' + index + '] must be a combatant record');
+  }
+
+  // Engine resolvers and structuredClone must never receive a caller Proxy.
+  // If enumeration is hostile, switch to bounded descriptor reads and record
+  // that the resulting detached row is only a partial view.
+  const snapshot = {};
+  let keys;
+  let enumerationFailed = false;
+  try {
+    keys = MATERIAL_STATE_INTRINSICS.ownKeys(unit);
+  } catch (_reflectionError) {
+    enumerationFailed = true;
+    keys = MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS;
+    recordMaterialSnapshotFieldFailure(
+      snapshot, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE, 'reflection_failure'
+    );
+  }
+
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, key);
+    } catch (_reflectionError) {
+      if (key === 'sourceFieldStates') {
+        failMaterialInput('combatants[' + index + '].sourceFieldStates',
+          'reflection_failure', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+      }
+      // Preserve field-level evidence; downstream typed readers abstain only
+      // when the affected material input is required by a candidate.
+      recordMaterialSnapshotFieldFailure(snapshot, key, 'reflection_failure');
+      continue;
+    }
+    if (!descriptor) {
+      // In the bounded fallback, the direct descriptor read confirms absence
+      // of this optional source-provenance record. Do not inherit the row-level
+      // ownKeys failure for a field whose absence was individually observed.
+      if (key === 'sourceFieldStates' && enumerationFailed) {
+        recordMaterialSnapshotFieldFailure(snapshot, key, 'absent');
+      } else {
+        recordMaterialSnapshotFieldFailure(snapshot, key, 'missing');
+      }
+      continue;
+    }
+    if (!materialHasOwn(descriptor, 'value')) {
+      recordMaterialSnapshotFieldFailure(snapshot, key, 'accessor');
+      continue;
+    }
+    let value = descriptor.value;
+    if (key === 'sourceFieldStates') {
+      const nested = snapshotMaterialResourceSourceStates(value, snapshot, index);
+      if (!nested.valid) continue;
+      value = nested.value;
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
+      configurable: true,
+      enumerable: descriptor.enumerable,
+      writable: true,
+      value
+    });
+  }
+  return snapshot;
+}
+function snapshotRosterReferences(roster) {
+  let isArray;
+  let lengthDescriptor;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(roster);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
+  } catch (_reflectionError) {
+    failMaterialInput('combatants', 'reflection_failure', 'STRATEGY_MATERIAL_STATE_INVALID',
+      'state.combatants must contain a dense own-data roster array');
+  }
+  const length = lengthDescriptor
+    && materialHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length)
+      || length < 2 || length > 100) {
+    throw new TypeError('state.combatants must contain between 2 and 100 combatants');
+  }
+
+  // Copy the roster container and each combatant into plain own-data
+  // records. This prevents later Engine structuredClone/resolver paths from
+  // receiving a Proxy after the source descriptor trap has already run.
+  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, String(index));
+    } catch (_reflectionError) {
+      failMaterialInput('combatants[' + index + ']', 'reflection_failure',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'state.combatants[' + index + '] descriptor could not be read');
+    }
+    if (!descriptor) {
+      failMaterialInput('combatants[' + index + ']', 'missing_own_data',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'each combatant must be an own-data roster entry');
+    }
+    if (!materialHasOwn(descriptor, 'value')) {
+      failMaterialInput('combatants[' + index + ']', 'accessor',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'each combatant must be an own-data roster entry');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: snapshotMaterialCombatant(descriptor.value, index)
+    });
+  }
+  return snapshot;
+}
+
+function appendMaterialArrayValue(array, value) {
+  const index = array.length;
+  MATERIAL_STATE_INTRINSICS.defineProperty(array, String(index), {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value
+  });
+}
+
+function appendUniqueMaterialArrayValue(array, value) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (array[index] === value) return;
+  }
+  appendMaterialArrayValue(array, value);
+}
+
+function normalizeRoster(roster) {
+  const snapshot = snapshotRosterReferences(roster);
+  const ids = [];
+  const sides = [];
+  for (let index = 0; index < snapshot.length; index += 1) {
+    const unit = snapshot[index];
+    if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
+      throw new TypeError('each combatant must be an object');
+    }
+    const key = idKey(readMaterialOwnIdentity(unit, 'id'));
+    for (let seenIndex = 0; seenIndex < ids.length; seenIndex += 1) {
+      if (ids[seenIndex] === key) {
+        throw new TypeError('duplicate combatant id: ' + key);
+      }
+    }
+    appendMaterialArrayValue(ids, key);
+
+    const side = String(readMaterialOwnIdentity(unit, 'side'));
+    let sideSeen = false;
+    for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+      if (sides[sideIndex] === side) {
+        sideSeen = true;
+        break;
+      }
+    }
+    if (!sideSeen) appendMaterialArrayValue(sides, side);
+
+    readMaterialOwnBoolean(unit, 'alive', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    });
+  }
+  if (sides.length !== 2) {
+    throw new TypeError('strategic move policy requires exactly two sides; received ' + sides.length);
+  }
+  return snapshot;
 }
 
 function findUnit(roster, id, label) {
   const key = idKey(id);
-  const unit = roster.find(row => String(row.id) === key);
-  if (!unit) throw new RangeError(`${label} ${key} is not in the supplied roster`);
-  return unit;
+  // Do not call Array.prototype.find here. Roster combatant descriptor traps
+  // run during normalizeRoster and may replace page-owned Array methods.
+  for (let index = 0; index < roster.length; index += 1) {
+    const row = roster[index];
+    if (idKey(readMaterialOwnIdentity(row, 'id')) === key) return row;
+  }
+  throw new RangeError(String(label) + ' ' + key + ' is not in the supplied roster');
 }
 
-function unitStatusLoad(unit) {
-  const num = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-  const dotOwnerStartTicksApplied = unit.dotOwnerStartTicksApplied === true;
-  const ownerStartConsumed = dotOwnerStartTicksApplied ? 1 : 0;
-  return {
-    poisonTurns: num(unit.poisonTurns),
-    poisonTicksRemaining: Math.max(0, num(unit.poisonTurns) - ownerStartConsumed),
-    bleedStackTurns: num(unit.bleedStacks) * num(unit.bleedTurns),
-    bleedTicksRemaining: Math.max(0, num(unit.bleedTurns) - ownerStartConsumed),
-    burnTurns: num(unit.burnTurns),
-    burnTicksRemaining: Math.max(0, num(unit.burnTurns) - ownerStartConsumed),
-    dotOwnerStartTicksApplied,
-    stunTurns: (() => {
-      let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
-      } catch (_reflectionError) {
-        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
+function summarizeEffectRows(effectRows, {
+  requiredForDebuffs = false,
+  code = 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+} = {}) {
+  if (!effectRows) return null;
+  let debuffCount = 0;
+  let debuffCountKnown = true;
+  let timedModifierCount = 0;
+  let timedModifierCountKnown = true;
+  for (let index = 0; index < effectRows.length; index += 1) {
+    const effect = effectRows[index];
+    if (!effect || typeof effect !== 'object') {
+      if (requiredForDebuffs) failMaterialInput('effects[' + index + ']', 'invalid_effect_row', code);
+      return null;
+    }
+    const debuff = inspectMaterialOwnField(effect, 'debuff');
+    const kind = inspectMaterialOwnField(effect, 'kind');
+    if (debuff.state === 'accessor' || debuff.state === 'reflection_failure'
+        || kind.state === 'accessor' || kind.state === 'reflection_failure') {
+      if (requiredForDebuffs) {
+        failMaterialInput('effects[' + index + '].debuff/kind', 'accessor_or_reflection_failure', code);
       }
-      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0
-        ? descriptor.value : null;
-    })(),
-    debuffCount: Number.isFinite(unit.debuffCount)
-      ? Math.max(0, unit.debuffCount)
-      : (Array.isArray(unit.debuffs) ? unit.debuffs.length : 0)
-      + (Array.isArray(unit.effects) ? unit.effects.filter(effect => effect && (effect.debuff === true || effect.kind === 'debuff')).length : 0),
-    frostfireDamageRemaining: Array.isArray(unit.frostfireEffects)
-      ? unit.frostfireEffects.reduce((sum, effect) => sum + (Number.isFinite(effect?.remainingDamage) ? Math.max(0, effect.remainingDamage) : 0), 0)
-      : 0,
-    timedModifierCount: Array.isArray(unit.effects) ? unit.effects.filter(effect => effect && Number(effect.turns) > 0).length : 0,
-    targetMarkCount: Array.isArray(unit.targetMarks) ? unit.targetMarks.filter(mark => mark && Number(mark.turns) > 0).length : 0
+      debuffCountKnown = false;
+    } else if ((debuff.state === 'value' && debuff.value === true)
+        || (kind.state === 'value' && kind.value === 'debuff')) {
+      debuffCount += 1;
+    }
+
+    const turns = inspectMaterialOwnField(effect, 'turns');
+    if (turns.state === 'accessor' || turns.state === 'reflection_failure') {
+      timedModifierCountKnown = false;
+    } else if (turns.state === 'value') {
+      const rawTurns = turns.value;
+      const numericTurns = (typeof rawTurns === 'number' || typeof rawTurns === 'string'
+        || typeof rawTurns === 'boolean') ? Number(rawTurns) : NaN;
+      if (!MATERIAL_STATE_INTRINSICS.isFinite(numericTurns)) timedModifierCountKnown = false;
+      else if (numericTurns > 0) timedModifierCount += 1;
+    }
+  }
+  return {
+    debuffCount: debuffCountKnown ? debuffCount : null,
+    timedModifierCount: timedModifierCountKnown ? timedModifierCount : null
   };
 }
 
+function readMaterialDebuffCount(unit, weights, effectsSummary, explicit) {
+  const required = weights.debuffCountPenalty > 0;
+  if (explicit.state === 'value') {
+    if (typeof explicit.value === 'number' && MATERIAL_STATE_INTRINSICS.isFinite(explicit.value) && explicit.value >= 0) {
+      return explicit.value;
+    }
+    if (required) failMaterialInput('debuffCount', 'invalid_numeric_value',
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+  if (explicit.state !== 'missing') {
+    if (required) failMaterialInput('debuffCount', materialFieldReason(explicit),
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+
+  const debuffs = readMaterialArraySnapshot(unit, 'debuffs', {
+    required,
+    code: 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+  });
+  if (!debuffs) return null;
+  for (let index = 0; index < debuffs.length; index += 1) {
+    const row = debuffs[index];
+    if (!row || typeof row !== 'object') {
+      if (required) failMaterialInput('debuffs[' + index + ']', 'invalid_debuff_row',
+        'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+      return null;
+    }
+  }
+  if (!effectsSummary || effectsSummary.debuffCount == null) {
+    if (required) failMaterialInput('effects', 'missing_or_invalid_debuff_rows',
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+  return debuffs.length + effectsSummary.debuffCount;
+}
+
+function readFrostfireDamageRemaining(unit, required) {
+  const effects = readMaterialArraySnapshot(unit, 'frostfireEffects', {
+    required,
+    code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+  });
+  if (!effects) return null;
+  let total = 0;
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
+    if (!effect || typeof effect !== 'object') {
+      if (required) failMaterialInput('frostfireEffects[' + index + ']', 'invalid_effect_row',
+        'STRATEGY_MATERIAL_DOT_STATE_INVALID');
+      return null;
+    }
+    const remainingDamage = readMaterialOwnNumber(effect, 'remainingDamage', {
+      required,
+      code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+    });
+    if (remainingDamage == null) return null;
+    total += remainingDamage;
+  }
+  return total;
+}
+
+function readTargetMarkCount(unit) {
+  const marks = readMaterialArraySnapshot(unit, 'targetMarks', {
+    required: false,
+    code: 'STRATEGY_MATERIAL_TARGET_MARK_STATE_INVALID'
+  });
+  if (!marks) return null;
+  let count = 0;
+  for (let index = 0; index < marks.length; index += 1) {
+    const mark = marks[index];
+    if (!mark || typeof mark !== 'object') return null;
+    const turns = inspectMaterialOwnField(mark, 'turns');
+    if (turns.state !== 'value' || typeof turns.value !== 'number'
+        || !MATERIAL_STATE_INTRINSICS.isFinite(turns.value) || turns.value < 0) return null;
+    if (turns.value > 0) count += 1;
+  }
+  return count;
+}
+
+function snapshotMaterialStatus(unit, weights) {
+  const poisonTurns = readMaterialOwnNumber(unit, 'poisonTurns', {
+    required: weights.poisonTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const bleedStacks = readMaterialOwnNumber(unit, 'bleedStacks', {
+    required: weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const bleedTurns = readMaterialOwnNumber(unit, 'bleedTurns', {
+    required: weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const burnTurns = readMaterialOwnNumber(unit, 'burnTurns', {
+    required: weights.burnTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const stunTurns = readMaterialOwnNumber(unit, 'stunTurns', {
+    required: weights.stunTurnPenalty > 0,
+    safeInteger: weights.stunTurnPenalty > 0,
+    code: 'STRATEGY_STUN_STATUS_STATE_INVALID'
+  });
+  const dotOwnerStartTicksApplied = readMaterialOwnBoolean(unit, 'dotOwnerStartTicksApplied', {
+    required: weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+  });
+  const frostfireDamageRemaining = readFrostfireDamageRemaining(unit, weights.dotDamageFraction > 0);
+
+  const explicitDebuff = inspectMaterialOwnField(unit, 'debuffCount');
+  const effectsArray = readMaterialArraySnapshot(unit, 'effects', {
+    required: weights.debuffCountPenalty > 0 && explicitDebuff.state === 'missing',
+    code: 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+  });
+  const effectsSummary = summarizeEffectRows(effectsArray, {
+    requiredForDebuffs: weights.debuffCountPenalty > 0 && explicitDebuff.state === 'missing'
+  });
+  const debuffCount = readMaterialDebuffCount(unit, weights, effectsSummary, explicitDebuff);
+
+  return {
+    poisonTurns,
+    poisonTicksRemaining: poisonTurns == null || dotOwnerStartTicksApplied == null
+      ? null : MATERIAL_STATE_INTRINSICS.max(0, poisonTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
+    bleedStackTurns: bleedStacks == null || bleedTurns == null
+      ? null : bleedStacks * bleedTurns,
+    bleedTicksRemaining: bleedTurns == null || dotOwnerStartTicksApplied == null
+      ? null : MATERIAL_STATE_INTRINSICS.max(0, bleedTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
+    burnTurns,
+    burnTicksRemaining: burnTurns == null || dotOwnerStartTicksApplied == null
+      ? null : MATERIAL_STATE_INTRINSICS.max(0, burnTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
+    dotOwnerStartTicksApplied,
+    stunTurns,
+    debuffCount,
+    frostfireDamageRemaining,
+    timedModifierCount: effectsSummary?.timedModifierCount ?? null,
+    targetMarkCount: readTargetMarkCount(unit),
+    dotDamagePotential: null,
+    bleedStacks
+  };
+}
+
+function unitStatusLoad(snapshot) {
+  return {
+    poisonTurns: snapshot.poisonTurns,
+    poisonTicksRemaining: snapshot.poisonTicksRemaining,
+    bleedStackTurns: snapshot.bleedStackTurns,
+    bleedTicksRemaining: snapshot.bleedTicksRemaining,
+    burnTurns: snapshot.burnTurns,
+    burnTicksRemaining: snapshot.burnTicksRemaining,
+    dotOwnerStartTicksApplied: snapshot.dotOwnerStartTicksApplied,
+    stunTurns: snapshot.stunTurns,
+    debuffCount: snapshot.debuffCount,
+    frostfireDamageRemaining: snapshot.frostfireDamageRemaining,
+    timedModifierCount: snapshot.timedModifierCount,
+    targetMarkCount: snapshot.targetMarkCount,
+    dotDamagePotential: snapshot.dotDamagePotential
+  };
+}
+
+function invalidMaterialWeight(field, reason) {
+  const error = new TypeError('material evaluator weight must be an own finite nonnegative data value');
+  error.code = 'STRATEGY_MATERIAL_WEIGHTS_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
 function validateMaterialWeights(weightOverrides = {}) {
-  if (weightOverrides == null || typeof weightOverrides !== 'object' || Array.isArray(weightOverrides)) {
-    const error = new TypeError('weightOverrides must be an object');
-    error.code = 'STRATEGY_MATERIAL_WEIGHTS_INVALID';
-    throw error;
+  if (weightOverrides == null || typeof weightOverrides !== 'object') {
+    invalidMaterialWeight('weightOverrides', 'invalid_record');
   }
-  const unknownWeights = Object.keys(weightOverrides).filter(key => !Object.hasOwn(DEFAULT_WEIGHTS, key));
-  if (unknownWeights.length) {
-    const error = new TypeError(`unknown material evaluator weights: ${unknownWeights.sort().join(', ')}`);
-    error.code = 'STRATEGY_MATERIAL_WEIGHT_UNKNOWN';
-    error.unknownWeights = unknownWeights.sort();
-    throw error;
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(weightOverrides);
+    prototype = MATERIAL_STATE_INTRINSICS.getPrototypeOf(weightOverrides);
+    keys = MATERIAL_STATE_INTRINSICS.ownKeys(weightOverrides);
+  } catch (_reflectionError) {
+    invalidMaterialWeight('weightOverrides', 'reflection_failure');
   }
-  const weights = { ...DEFAULT_WEIGHTS, ...weightOverrides };
-  for (const [name, value] of Object.entries(weights)) {
-    finite(value, `weights.${name}`);
-    if (value < 0) throw new RangeError(`weights.${name} cannot be negative`);
+  if (isArray || (prototype !== Object.prototype && prototype !== null)) {
+    invalidMaterialWeight('weightOverrides', 'invalid_record');
+  }
+
+  const weights = { ...DEFAULT_WEIGHTS };
+  for (let index = 0; index < keys.length; index += 1) {
+    const field = keys[index];
+    if (typeof field !== 'string') invalidMaterialWeight('weightOverrides', 'symbol_key');
+    if (!materialHasOwn(DEFAULT_WEIGHTS, field)) {
+      invalidMaterialWeight(field, 'unknown_weight');
+    }
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(weightOverrides, field);
+    } catch (_reflectionError) {
+      invalidMaterialWeight(field, 'reflection_failure');
+    }
+    if (!descriptor) invalidMaterialWeight(field, 'missing_own_data');
+    if (!descriptor.enumerable) invalidMaterialWeight(field, 'non_enumerable');
+    if (!materialHasOwn(descriptor, 'value')) {
+      invalidMaterialWeight(field, 'accessor');
+    }
+    const value = descriptor.value;
+    if (typeof value !== 'number' || !MATERIAL_STATE_INTRINSICS.isFinite(value)) {
+      invalidMaterialWeight(field, 'invalid_numeric_value');
+    }
+    if (value < 0) invalidMaterialWeight(field, 'negative');
+    weights[field] = value;
   }
   return weights;
 }
 
-function validateWeightedStatusInputs(unit, weights) {
-  const required = new Set();
-  if (weights.poisonTurnPenalty > 0 || weights.dotDamageFraction > 0) required.add('poisonTurns');
-  if (weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0) {
-    required.add('bleedStacks');
-    required.add('bleedTurns');
-  }
-  if (weights.burnTurnPenalty > 0 || weights.dotDamageFraction > 0) required.add('burnTurns');
-  if (weights.stunTurnPenalty > 0) required.add('stunTurns');
-  if (weights.dotDamageFraction > 0) {
-    required.add('frostfireEffects');
-    required.add('dotOwnerStartTicksApplied');
+function snapshotMaterialUnit(unit, weights) {
+  const id = readMaterialOwnIdentity(unit, 'id');
+  const side = readMaterialOwnIdentity(unit, 'side');
+  const maxHP = readMaterialOwnNumber(unit, 'maxHP', {
+    required: true,
+    positive: true,
+    code: 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+  });
+  const hp = readMaterialOwnNumber(unit, 'hp', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+  });
+  const alive = readMaterialOwnBoolean(unit, 'alive', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+  });
+  const shield = readMaterialOwnNumber(unit, 'shield', {
+    required: weights.shieldFraction > 0,
+    code: 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+  });
+  const rawResource = readMaterialOwnNumber(unit, 'resource', {
+    required: weights.resourceFraction > 0,
+    code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  });
+  const resourceMax = readMaterialOwnNumber(unit, 'resourceMax', {
+    required: weights.resourceFraction > 0,
+    positive: weights.resourceFraction > 0,
+    code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  });
+
+  if (hp > maxHP) failMaterialInput('hp', 'exceeds_max_hp',
+    'STRATEGY_MATERIAL_HP_STATE_INVALID');
+  if (alive !== (hp > 0)) failMaterialInput('alive', 'inconsistent_with_hp',
+    'STRATEGY_MATERIAL_ALIVE_STATE_INVALID');
+  if (rawResource != null && resourceMax != null && rawResource > resourceMax) {
+    failMaterialInput('resource', 'exceeds_maximum',
+      'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
   }
 
-  const missingFields = [];
-  const invalidFields = [];
-  for (const field of required) {
+  const status = snapshotMaterialStatus(unit, weights);
+  const className = resolveCombatClass({
+    advanced_class_name: readMaterialOwnText(unit, 'advanced_class_name'),
+    advancedClassName: readMaterialOwnText(unit, 'advancedClassName'),
+    class: readMaterialOwnText(unit, 'class'),
+    role: readMaterialOwnText(unit, 'role')
+  });
+  return {
+    id, side, hp, maxHP, alive, shield, rawResource, resourceMax, className, status
+  };
+}
+
+function snapshotMaterialRoster(roster, weights) {
+  let array;
+  let lengthDescriptor;
+  try {
+    array = MATERIAL_STATE_INTRINSICS.isArray(roster);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('material evaluator roster must be a dense own-data array');
+  }
+  const length = lengthDescriptor
+    && materialHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  // Do not require this realm's Array.prototype: genuine cross-realm Arrays
+  // are valid inputs. All indexed entries are still read from own descriptors,
+  // so no foreign or caller-provided iterator/prototype methods are trusted.
+  if (!array || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length) || length < 2 || length > 100) {
+    throw new TypeError('material evaluator roster must be a dense array of combatants');
+  }
+  const snapshots = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, String(index));
     } catch (_reflectionError) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
-      }
-      invalidFields.push(field + '.reflection_failure');
-      continue;
+      throw new TypeError('material evaluator roster[' + index + '] descriptor could not be read');
     }
-    if (!descriptor) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state requires an own data counter');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'missing_own_data';
-        throw error;
-      }
-      missingFields.push(field);
-      continue;
+    if (!descriptor || !descriptor.enumerable
+        || !materialHasOwn(descriptor, 'value')) {
+      throw new TypeError('material evaluator roster[' + index + '] must be a dense own-data entry');
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state requires an own data counter');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'accessor';
-        throw error;
-      }
-      invalidFields.push(field);
-      continue;
-    }
-    const value = descriptor.value;
-    if (field === 'stunTurns' && (!Number.isSafeInteger(value) || value < 0)) {
-      const error = new TypeError('Stun status state requires a nonnegative safe-integer counter');
-      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-      error.field = 'stunTurns';
-      error.reason = 'invalid_value';
-      throw error;
-    }
-    if (field === 'frostfireEffects') {
-      if (!Array.isArray(value)) invalidFields.push(field);
-      else value.forEach((effect, index) => {
-        if (!effect || typeof effect !== 'object' || !Number.isFinite(effect.remainingDamage)
-            || effect.remainingDamage < 0) invalidFields.push(field + '[' + index + '].remainingDamage');
-      });
-    } else if (field === 'dotOwnerStartTicksApplied') {
-      if (typeof value !== 'boolean') invalidFields.push(field);
-    } else if (!Number.isFinite(value) || value < 0) {
-      invalidFields.push(field);
-    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshots, String(index), {
+      configurable: true, enumerable: true, writable: true,
+      value: snapshotMaterialUnit(descriptor.value, weights)
+    });
   }
-
-  if (weights.debuffCountPenalty > 0) {
-    const explicitCount = Object.hasOwn(unit, 'debuffCount');
-    const arraysComplete = Array.isArray(unit.debuffs) && Array.isArray(unit.effects);
-    if (!explicitCount && !arraysComplete) missingFields.push('debuffCount (or both debuffs and effects arrays)');
-    else if (explicitCount && (!Number.isFinite(unit.debuffCount) || unit.debuffCount < 0)) invalidFields.push('debuffCount');
-    else if (!explicitCount && (!unit.debuffs.every(row => row && typeof row === 'object')
-        || !unit.effects.every(row => row && typeof row === 'object'))) invalidFields.push('debuffs/effects');
-  }
-
-  if (missingFields.length || invalidFields.length) {
-    const error = new TypeError(`material evaluator has incomplete weighted status inputs for ${unit.id}`);
-    error.code = 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE';
-    error.unitId = String(unit.id);
-    error.missingFields = missingFields;
-    error.invalidFields = invalidFields;
-    throw error;
-  }
+  return snapshots;
 }
 
 function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
   const weights = validateMaterialWeights(weightOverrides);
-  const rows = roster.map(unit => {
-    if (weights.poisonTurnPenalty > 0 || weights.bleedStackTurnPenalty > 0
-        || weights.burnTurnPenalty > 0 || weights.stunTurnPenalty > 0
-        || weights.debuffCountPenalty > 0 || weights.dotDamageFraction > 0) {
-      validateWeightedStatusInputs(unit, weights);
+
+  // Snapshot the roster itself by own descriptors as well as each unit.
+  // Do not read Proxy-backed array length/index properties after validation.
+  const snapshots = snapshotMaterialRoster(roster, weights);
+
+  const rows = [];
+  for (let index = 0; index < snapshots.length; index += 1) {
+    const snapshot = snapshots[index];
+    const shieldFraction = snapshot.shield == null ? null : snapshot.shield / snapshot.maxHP;
+    const resourceFraction = snapshot.rawResource == null || snapshot.resourceMax == null
+      ? null : snapshot.rawResource / snapshot.resourceMax;
+    const statusInputs = snapshot.status;
+    const status = unitStatusLoad(statusInputs);
+    if (weights.dotDamageFraction > 0) {
+      status.dotDamagePotential = snapshot.alive
+        ? MATERIAL_STATE_INTRINSICS.round(snapshot.maxHP * 0.01) * (status.poisonTicksRemaining + status.burnTicksRemaining)
+          + MATERIAL_STATE_INTRINSICS.round(snapshot.maxHP * 0.01 * MATERIAL_STATE_INTRINSICS.max(0, statusInputs.bleedStacks ?? 0)) * status.bleedTicksRemaining
+          + status.frostfireDamageRemaining
+        : 0;
     }
-    const maxHP = finite(unit.maxHP, `unit ${unit.id}.maxHP`);
-    const hp = finite(unit.hp, `unit ${unit.id}.hp`);
-    const shield = finite(unit.shield ?? 0, `unit ${unit.id}.shield`);
-    if (maxHP <= 0 || hp < 0 || hp > maxHP || shield < 0 || unit.alive !== (hp > 0)) {
-      throw new RangeError(`invalid material state for unit ${unit.id}`);
-    }
-    const resourceMax = Number.isFinite(unit.resourceMax) && unit.resourceMax > 0 ? unit.resourceMax : 100;
-    const rawResource = unit.resource == null ? 0 : finite(unit.resource, `unit ${unit.id}.resource`);
-    if (rawResource < 0 || rawResource > resourceMax) throw new RangeError(`invalid resource state for unit ${unit.id}`);
-    const status = unitStatusLoad(unit);
-    // Potential amount only: this is not a guarantee that every future tick occurs.
-    // It uses the established 1%-maxHP Poison/Burn/Bleed amount formulas and
-    // exact remaining Frostfire ledger, but not an unvalidated global scheduler.
-    status.dotDamagePotential = unit.alive
-      ? Math.round(maxHP * 0.01) * (status.poisonTicksRemaining + status.burnTicksRemaining)
-        + Math.round(maxHP * 0.01 * Math.max(0, Number(unit.bleedStacks) || 0)) * status.bleedTicksRemaining
-        + status.frostfireDamageRemaining
-      : 0;
     const components = {
-      hp: (hp / maxHP) * weights.hpFraction,
-      shield: (shield / maxHP) * weights.shieldFraction,
-      alive: unit.alive ? weights.aliveBonus : 0,
-      resource: (rawResource / resourceMax) * weights.resourceFraction,
-      statusPenalty: status.poisonTurns * weights.poisonTurnPenalty
-        + status.bleedStackTurns * weights.bleedStackTurnPenalty
-        + status.burnTurns * weights.burnTurnPenalty
-        + status.stunTurns * weights.stunTurnPenalty
-        + status.debuffCount * weights.debuffCountPenalty
-        + (status.dotDamagePotential / maxHP) * weights.dotDamageFraction
+      hp: (snapshot.hp / snapshot.maxHP) * weights.hpFraction,
+      shield: (shieldFraction ?? 0) * weights.shieldFraction,
+      alive: snapshot.alive ? weights.aliveBonus : 0,
+      resource: (resourceFraction ?? 0) * weights.resourceFraction,
+      statusPenalty: (status.poisonTurns ?? 0) * weights.poisonTurnPenalty
+        + (status.bleedStackTurns ?? 0) * weights.bleedStackTurnPenalty
+        + (status.burnTurns ?? 0) * weights.burnTurnPenalty
+        + (status.stunTurns ?? 0) * weights.stunTurnPenalty
+        + (status.debuffCount ?? 0) * weights.debuffCountPenalty
+        + (weights.dotDamageFraction > 0
+          ? (status.dotDamagePotential / snapshot.maxHP) * weights.dotDamageFraction : 0)
     };
     const value = components.hp + components.shield + components.alive + components.resource - components.statusPenalty;
-    const sign = String(unit.side) === String(perspectiveSide) ? 1 : -1;
-    return {
-      id: unit.id,
-      side: unit.side,
-      class: resolveCombatClass(unit) || unit.class || null,
-      alive: unit.alive,
-      hpFraction: hp / maxHP,
-      shieldFraction: shield / maxHP,
-      resourceFraction: rawResource / resourceMax,
-      status,
-      components,
-      signedValue: sign * value
-    };
-  });
-  const livingSides = new Set(roster.filter(unit => unit.alive && unit.hp > 0).map(unit => String(unit.side)));
+    const sign = String(snapshot.side) === String(perspectiveSide) ? 1 : -1;
+    MATERIAL_STATE_INTRINSICS.defineProperty(rows, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        id: snapshot.id,
+        side: snapshot.side,
+        class: snapshot.className,
+        alive: snapshot.alive,
+        hpFraction: snapshot.hp / snapshot.maxHP,
+        shieldFraction,
+        resourceFraction,
+        status,
+        components,
+        signedValue: sign * value
+      }
+    });
+  }
+
+  // Preserve Set's string-identity de-duplication without consulting the
+  // mutable Array iterator or built-in methods after caller reflection traps.
+  const livingSides = [];
+  for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex += 1) {
+    const snapshot = snapshots[snapshotIndex];
+    if (!snapshot.alive || snapshot.hp <= 0) continue;
+    const side = String(snapshot.side);
+    let alreadyPresent = false;
+    for (let sideIndex = 0; sideIndex < livingSides.length; sideIndex += 1) {
+      if (livingSides[sideIndex] === side) {
+        alreadyPresent = true;
+        break;
+      }
+    }
+    if (!alreadyPresent) {
+      MATERIAL_STATE_INTRINSICS.defineProperty(livingSides, String(livingSides.length), {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: side
+      });
+    }
+  }
+
   let terminal = null;
   let terminalValue = 0;
-  if (livingSides.size === 1) {
-    const winningSide = [...livingSides][0];
+  if (livingSides.length === 1) {
+    const winningSide = livingSides[0];
     terminal = { status: 'side_eliminated', winningSide };
     terminalValue = winningSide === String(perspectiveSide) ? weights.terminalWinBonus : -weights.terminalWinBonus;
-  } else if (livingSides.size === 0) {
+  } else if (livingSides.length === 0) {
     terminal = { status: 'simultaneous_elimination', winner: null };
   }
-  const materialValue = rows.reduce((sum, row) => sum + row.signedValue, 0);
+
+  let materialValue = 0;
+  for (let index = 0; index < rows.length; index += 1) {
+    materialValue += rows[index].signedValue;
+  }
   return { score: materialValue + terminalValue, materialValue, terminalValue, terminal, weights, units: rows };
 }
-
 function scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext = null) {
   if (outcomeEvaluator != null) {
     const evaluator = validateObservableOutcomeEvaluator(outcomeEvaluator);
@@ -303,9 +1121,9 @@ function scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEv
       };
     }
     const combinedContext = publicTurnContext && typeof publicTurnContext === 'object'
-      && (Object.hasOwn(publicTurnContext, 'turnContext')
-        || Object.hasOwn(publicTurnContext, 'decisionContext')
-        || Object.hasOwn(publicTurnContext, 'publicHistoryContext'));
+      && (MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'turnContext')
+        || MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'decisionContext')
+        || MATERIAL_STATE_INTRINSICS.objectHasOwn(publicTurnContext, 'publicHistoryContext'));
     const turnContext = combinedContext ? (publicTurnContext.turnContext ?? null) : publicTurnContext;
     const decisionContext = combinedContext ? (publicTurnContext.decisionContext ?? null) : null;
     const publicHistoryContext = combinedContext ? (publicTurnContext.publicHistoryContext ?? null) : null;
@@ -389,20 +1207,21 @@ function resolvePublicValueContext(provider, roster, metadata = {}) {
   if (typeof provider !== 'function') throw new TypeError('valueContextProvider must be a function');
   const supplied = provider(structuredClone(roster), structuredClone(metadata));
   if (supplied == null) return null;
-  if (typeof supplied !== 'object' || Array.isArray(supplied)) {
+  if (typeof supplied !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(supplied)) {
     throw new TypeError('valueContextProvider must return a public turn/decision/history context object or null');
   }
   return supplied;
 }
 
 function normalizeAction(action, expectedActorId = null) {
-  if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('each legal action must be an object');
+  if (!action || typeof action !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(action)) throw new TypeError('each legal action must be an object');
   const actorId = idKey(action.actorId ?? expectedActorId);
   if (expectedActorId != null && actorId !== idKey(expectedActorId)) {
     throw new TypeError(`legal action actor ${actorId} does not match requested actor ${expectedActorId}`);
   }
   const targetId = action.targetId == null ? null : idKey(action.targetId);
-  const targetIds = action.targetIds == null ? [] : action.targetIds.map(id => idKey(id));
+  const targetIds = action.targetIds == null ? []
+    : materialArrayMap(snapshotMaterialArray(action.targetIds, 'action.targetIds'), id => idKey(id));
   const skillInput = typeof action.skill === 'string' ? { name: action.skill } : action.skill;
   if (!skillInput || typeof skillInput !== 'object' || typeof skillInput.name !== 'string' || !skillInput.name.trim()) {
     throw new TypeError(`action ${actorId} requires skill.name`);
@@ -418,66 +1237,142 @@ function normalizeAction(action, expectedActorId = null) {
   const turnBonus = action.turnBonus == null ? 1 : finite(action.turnBonus, 'action.turnBonus');
   if (turnBonus < 0) throw new RangeError('action.turnBonus cannot be negative');
   const procConfig = action.procConfig == null ? [] : action.procConfig;
-  if (!Array.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
+
+  let outcomeUnresolvedInputs = action.outcomeUnresolvedInputs;
   if (action.outcomeStatus != null) {
+    let validUnresolvedInputs = false;
+    try {
+      outcomeUnresolvedInputs = snapshotMaterialArray(
+        action.outcomeUnresolvedInputs,
+        'action.outcomeUnresolvedInputs',
+        { minimumLength: 1 }
+      );
+      validUnresolvedInputs = true;
+      for (let index = 0; index < outcomeUnresolvedInputs.length; index += 1) {
+        const value = outcomeUnresolvedInputs[index];
+        if (typeof value !== 'string' || !value.trim()) {
+          validUnresolvedInputs = false;
+          break;
+        }
+        for (let previousIndex = 0; previousIndex < index; previousIndex += 1) {
+          if (outcomeUnresolvedInputs[previousIndex] === value) {
+            validUnresolvedInputs = false;
+            break;
+          }
+        }
+        if (!validUnresolvedInputs) break;
+      }
+    } catch (_snapshotError) {
+      validUnresolvedInputs = false;
+    }
     if (action.outcomeStatus !== 'unresolved'
         || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
-        || !Array.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
-        || action.outcomeUnresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
-        || new Set(action.outcomeUnresolvedInputs).size !== action.outcomeUnresolvedInputs.length
+        || !validUnresolvedInputs
         || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
       throw new TypeError('action outcomeStatus requires a complete unresolved-outcome reason, input list and evidence');
     }
   }
+
   return {
     ...action,
     actorId,
     targetId,
     targetIds,
+    outcomeUnresolvedInputs: action.outcomeStatus != null
+      ? outcomeUnresolvedInputs
+      : action.outcomeUnresolvedInputs,
     skill,
-    turnBonusDeclared: Object.prototype.hasOwnProperty.call(action, 'turnBonus'),
+    turnBonusDeclared: materialHasOwn(action, 'turnBonus'),
     turnBonus,
     modifiers: action.modifiers || {},
     procConfig,
     // A resource transition is explicit: not every action is assumed to emit +25.
-    resourceTransitionDeclared: Object.prototype.hasOwnProperty.call(action, 'resourceTransition'),
-    resourceTransition: Object.prototype.hasOwnProperty.call(action, 'resourceTransition') ? action.resourceTransition : null,
+    resourceTransitionDeclared: materialHasOwn(action, 'resourceTransition'),
+    resourceTransition: materialHasOwn(action, 'resourceTransition') ? action.resourceTransition : null,
     eventKey: action.eventKey || `strategic-policy:${actorId}:${skill.name}:${targetId ?? 'self'}`
   };
 }
 
 function validateResolverState(beforeRoster, afterRoster, action) {
-  normalizeRoster(afterRoster);
-  if (afterRoster.length !== beforeRoster.length) throw new TypeError(`resolver for ${action.skill.name} changed roster size`);
-  const beforeById = new Map(beforeRoster.map(unit => [String(unit.id), unit]));
-  for (const after of afterRoster) {
-    const before = beforeById.get(String(after.id));
-    if (!before) throw new TypeError(`resolver for ${action.skill.name} introduced combatant ${after.id}`);
-    if (String(before.side) !== String(after.side)) throw new TypeError(`resolver for ${action.skill.name} changed side ownership for ${after.id}`);
-    if (!Number.isFinite(after.hp) || !Number.isFinite(after.maxHP) || after.maxHP <= 0
-        || after.hp < 0 || after.hp > after.maxHP || after.alive !== (after.hp > 0)) {
-      throw new TypeError(`resolver for ${action.skill.name} returned invalid HP/alive state for ${after.id}`);
+  const safeBeforeRoster = snapshotRosterReferences(beforeRoster);
+  const safeAfterRoster = normalizeRoster(afterRoster);
+  if (safeAfterRoster.length !== safeBeforeRoster.length) {
+    throw new TypeError(`resolver for ${action.skill.name} changed roster size`);
+  }
+
+  const beforeIds = [];
+  const beforeUnits = [];
+  for (let index = 0; index < safeBeforeRoster.length; index += 1) {
+    const before = safeBeforeRoster[index];
+    const beforeId = idKey(readMaterialOwnIdentity(before, 'id'));
+    appendMaterialArrayValue(beforeIds, beforeId);
+    appendMaterialArrayValue(beforeUnits, before);
+  }
+
+  for (let index = 0; index < safeAfterRoster.length; index += 1) {
+    const after = safeAfterRoster[index];
+    const afterId = idKey(readMaterialOwnIdentity(after, 'id'));
+    let before = null;
+    for (let beforeIndex = 0; beforeIndex < beforeIds.length; beforeIndex += 1) {
+      if (beforeIds[beforeIndex] === afterId) {
+        before = beforeUnits[beforeIndex];
+        break;
+      }
+    }
+    if (!before) throw new TypeError(`resolver for ${action.skill.name} introduced combatant ${afterId}`);
+    const beforeSide = readMaterialOwnIdentity(before, 'side');
+    const afterSide = readMaterialOwnIdentity(after, 'side');
+    if (String(beforeSide) !== String(afterSide)) {
+      throw new TypeError(`resolver for ${action.skill.name} changed side ownership for ${afterId}`);
+    }
+
+    const hp = readMaterialOwnNumber(after, 'hp', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+    });
+    const maxHP = readMaterialOwnNumber(after, 'maxHP', {
+      required: true,
+      positive: true,
+      code: 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    });
+    const alive = readMaterialOwnBoolean(after, 'alive', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    });
+    if (hp > maxHP || alive !== (hp > 0)) {
+      throw new TypeError(`resolver for ${action.skill.name} returned invalid HP/alive state for ${afterId}`);
     }
   }
-  if (beforeById.size !== afterRoster.length) throw new TypeError(`resolver for ${action.skill.name} omitted a combatant`);
-  return afterRoster;
+  if (beforeIds.length !== safeAfterRoster.length) {
+    throw new TypeError(`resolver for ${action.skill.name} omitted a combatant`);
+  }
+  return safeAfterRoster;
 }
 
 function prepareDeterministicTokenTransition(roster, action) {
   const transition = action.tokenTransition;
   if (transition == null) return null;
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
+  if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
   const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
-  const missing = required.filter(key => !Object.hasOwn(transition, key));
-  if (missing.length) throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missing.join(', ')}`);
+  const missing = materialArrayFilter(required,
+    key => !MATERIAL_STATE_INTRINSICS.objectHasOwn(transition, key));
+  if (missing.length) {
+    let missingFields = '';
+    for (let index = 0; index < missing.length; index += 1) {
+      missingFields += (index === 0 ? '' : ', ') + missing[index];
+    }
+    throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missingFields}`);
+  }
   for (const key of ['cost', 'gain', 'max']) {
-    if (!Number.isSafeInteger(transition[key]) || transition[key] < 0) {
+    if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(transition[key]) || transition[key] < 0) {
       throw new TypeError(`action ${action.skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
-  if (transition.max <= 0 || !['before_action', 'after_action'].includes(transition.costPhase)
+  if (transition.max <= 0
+      || (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action')
       || transition.gainPhase !== 'after_action' || typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError(`action ${action.skill.name} tokenTransition phases, cap or survival policy are invalid`);
   }
@@ -485,7 +1380,7 @@ function prepareDeterministicTokenTransition(roster, action) {
     throw new TypeError(`action ${action.skill.name} tokenTransition cost does not match its canonical skill cost`);
   }
   const beforeActor = findUnit(roster, action.actorId, 'token-ledger actor');
-  if (!Number.isSafeInteger(beforeActor.tokens) || !Number.isSafeInteger(beforeActor.tokensMax)
+  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokens) || !MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokensMax)
       || beforeActor.tokensMax !== transition.max || beforeActor.tokens < transition.cost
       || beforeActor.tokens > transition.max) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
@@ -526,7 +1421,7 @@ function settleDeterministicTokenTransition(afterState, ledger) {
   const gainAllowed = !ledger.gainOnlyIfActorAlive || afterActor.alive === true;
   const requestedGain = gainAllowed ? ledger.gain : 0;
   const unclamped = ledger.afterCost + requestedGain;
-  const finalTokens = Math.min(ledger.max, unclamped);
+  const finalTokens = MATERIAL_STATE_INTRINSICS.min(ledger.max, unclamped);
   afterActor.tokens = finalTokens;
   return {
     settled: true,
@@ -540,7 +1435,7 @@ function settleDeterministicTokenTransition(afterState, ledger) {
     requestedGain: ledger.gain,
     gainAllowed,
     appliedGain: finalTokens - ledger.afterCost,
-    overflow: Math.max(0, unclamped - ledger.max),
+    overflow: MATERIAL_STATE_INTRINSICS.max(0, unclamped - ledger.max),
     after: finalTokens,
     max: ledger.max,
     evidence: ledger.evidence
@@ -554,9 +1449,33 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
     error.skillName = action.skill.name;
     error.reasonCode = action.outcomeReasonCode;
-    error.unresolvedInputs = action.outcomeUnresolvedInputs.slice();
+    error.unresolvedInputs = copyMaterialArray(action.outcomeUnresolvedInputs);
     throw error;
   }
+  // Check private snapshot metadata on the row before a declared token
+  // transition clones the roster; WeakMap field-failure evidence is tied to the
+  // detached source row and must not be lost at that clone boundary.
+  const sourceAttacker = findUnit(roster, action.actorId, 'actor');
+  if (action.skill.kind === 'atk') {
+    const sourceStateFailure = readMaterialSnapshotFieldFailure(sourceAttacker, 'sourceFieldStates');
+    if (sourceStateFailure === 'accessor' || sourceStateFailure === 'reflection_failure'
+        || sourceStateFailure === 'missing') {
+      const unavailable = new Error(
+        'deterministic attack forecast is unavailable because sourceFieldStates is not inspectable'
+      );
+      unavailable.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      unavailable.reasonCode = 'resource_source_state_unknown';
+      unavailable.unresolvedInputs = ['attacker.sourceFieldStates'];
+      unavailable.inputValidation = {
+        status: 'unavailable',
+        code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID',
+        field: 'sourceFieldStates',
+        reason: sourceStateFailure
+      };
+      throw unavailable;
+    }
+  }
+
   const tokenContext = prepareDeterministicTokenTransition(roster, action);
   const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
   const attacker = findUnit(executionRoster, action.actorId, 'actor');
@@ -607,7 +1526,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       const error = new Error('deterministic attack forecast is unavailable because current Stun state is not inspectable');
       error.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
       error.reasonCode = preview.reasonCode;
-      error.unresolvedInputs = preview.unresolvedInputs.slice();
+      error.unresolvedInputs = snapshotMaterialArray(preview.unresolvedInputs, 'preview.unresolvedInputs');
       error.inputValidation = preview.inputValidation;
       throw error;
     }
@@ -631,16 +1550,16 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     action: structuredClone(action),
     actor: findUnit(inputState, action.actorId, 'resolver actor'),
     target: action.targetId == null ? null : findUnit(inputState, action.targetId, 'resolver target'),
-    targetIds: action.targetIds == null ? [] : action.targetIds.map(id => idKey(id)),
+    targetIds: action.targetIds == null ? [] : materialArrayMap(action.targetIds, id => idKey(id)),
     ply
   });
-  if (!output || typeof output !== 'object' || !Array.isArray(output.afterState)) {
+  if (!output || typeof output !== 'object' || !MATERIAL_STATE_INTRINSICS.isArray(output.afterState)) {
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
   }
   const afterState = validateResolverState(executionRoster, output.afterState, action);
   const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
   const resolverOutput = { events: output.events ?? null, uncertainty: output.uncertainty ?? [] };
-  if (!Array.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
   return {
     action,
     preview: { result: null, luckInputs: null },
@@ -660,19 +1579,20 @@ function knownLuckContract(action, roster) {
   const retaliationCritKnown = defender.retaliationCritChance != null;
   const resolvedClass = resolveCombatClass(defender);
   const evadeKnown = resolvedClass === 'Assassin'
-    ? (defender.evadeChance != null || Number.isFinite(defender.resource))
+    ? (defender.evadeChance != null || MATERIAL_STATE_INTRINSICS.isFinite(defender.resource))
     : (resolvedClass != null || defender.evadeChance != null);
   const procKnown = action.procCatalogComplete === true
-    && action.procConfig.every(proc => proc && typeof proc === 'object' && proc.chance != null && Number.isFinite(Number(proc.chance)));
+    && materialArrayEvery(action.procConfig, proc => proc && typeof proc === 'object'
+    && proc.chance != null && MATERIAL_STATE_INTRINSICS.isFinite(Number(proc.chance)));
+  const reason = [];
+  if (!critKnown) appendMaterialArrayValue(reason, 'attacker critical probability missing');
+  if (!retaliationCritKnown) appendMaterialArrayValue(reason, 'retaliation-critical probability missing');
+  if (!evadeKnown) appendMaterialArrayValue(reason, 'evasion probability missing');
+  if (!procKnown) appendMaterialArrayValue(reason, 'complete eligible-proc inventory/probabilities not supplied');
   return {
     complete: critKnown && retaliationCritKnown && evadeKnown && procKnown,
     channels: { critical: critKnown, retaliationCritical: retaliationCritKnown, evasion: evadeKnown, procInventory: procKnown },
-    reason: [
-      ...(!critKnown ? ['attacker critical probability missing'] : []),
-      ...(!retaliationCritKnown ? ['retaliation-critical probability missing'] : []),
-      ...(!evadeKnown ? ['evasion probability missing'] : []),
-      ...(!procKnown ? ['complete eligible-proc inventory/probabilities not supplied'] : [])
-    ]
+    reason
   };
 }
 
@@ -682,7 +1602,7 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
   const values = [];
   let targetKills = 0;
   let actorDeaths = 0;
-  const unknown = new Set();
+  const unknown = [];
   for (let i = 0; i < samples; i += 1) {
     // Sampled attack branches must use the same token timing as the
     // deterministic branch and full-match runner. Otherwise an after_action
@@ -708,8 +1628,21 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
       aegisOverkillPolicy
     });
     settleDeterministicTokenTransition(scenario, tokenContext?.ledger);
-    for (const label of result.uncertainty || []) unknown.add(label);
-    for (const label of collectProcResolutionUncertainty(result.procs)) unknown.add(label);
+    let resultUncertainty = [];
+    if (result.uncertainty != null) {
+      try {
+        resultUncertainty = snapshotMaterialArray(result.uncertainty, 'sampled attack uncertainty');
+      } catch (_invalidResultUncertainty) {
+        appendUniqueMaterialArrayValue(unknown, 'uninspectable_sampled_attack_uncertainty');
+      }
+    }
+    for (let index = 0; index < resultUncertainty.length; index += 1) {
+      appendUniqueMaterialArrayValue(unknown, resultUncertainty[index]);
+    }
+    const procUncertainty = collectProcResolutionUncertainty(result.procs);
+    for (let index = 0; index < procUncertainty.length; index += 1) {
+      appendUniqueMaterialArrayValue(unknown, procUncertainty[index]);
+    }
     const branchHistoryState = advanceBranchPublicHistoryState(createBranchPublicHistoryState(rootValueContext),
       publicHistoryBranchProjector, branchHistoryTransition({
         stage: 'sampled_action_outcome', beforeState: roster, afterState: scenario,
@@ -719,14 +1652,21 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     const publicTurnContext = resolveBranchValueContext(valueContextProvider, scenario, {
       stage: 'sampled_action_outcome', action: actionLineItem(action), scenarioIndex: i, perspectiveSide
     }, branchHistoryState);
-    values.push(scoreRoster(scenario, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext).score);
+    appendMaterialArrayValue(
+      values,
+      scoreRoster(scenario, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext).score
+    );
     if (defender.alive === false || defender.hp <= 0) targetKills += 1;
     if (attacker.alive === false || attacker.hp <= 0) actorDeaths += 1;
   }
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance = values.length > 1
-    ? values.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / (values.length - 1)
-    : 0;
+  let valueTotal = 0;
+  for (let index = 0; index < values.length; index += 1) valueTotal += values[index];
+  const mean = valueTotal / values.length;
+  let squaredDeviationTotal = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    squaredDeviationTotal += (values[index] - mean) ** 2;
+  }
+  const variance = values.length > 1 ? squaredDeviationTotal / (values.length - 1) : 0;
   const sd = Math.sqrt(variance);
   const se = sd / Math.sqrt(values.length);
   return {
@@ -734,56 +1674,96 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     samples,
     channels: contract.channels,
     missing: contract.reason,
-    unknownObservedAtRuntime: [...unknown],
-    expectedUtility: contract.complete && unknown.size === 0 ? mean : null,
-    conditionalMeanAssumingUnknownChannelsInactive: !contract.complete || unknown.size > 0 ? mean : null,
+    unknownObservedAtRuntime: copyMaterialArray(unknown),
+    expectedUtility: contract.complete && unknown.length === 0 ? mean : null,
+    conditionalMeanAssumingUnknownChannelsInactive: !contract.complete || unknown.length > 0 ? mean : null,
     standardDeviation: sd,
     standardError: se,
     normal95Interval: [mean - 1.96 * se, mean + 1.96 * se],
     targetKillRate: targetKills / samples,
     actorDeathRate: actorDeaths / samples,
-    rankingEligible: contract.complete && unknown.size === 0,
+    rankingEligible: contract.complete && unknown.length === 0,
     randomization: 'common_random_numbers_by_sample_index'
   };
 }
 
 function buildUnitDeltas(beforeRoster, afterRoster) {
-  const afterById = new Map(afterRoster.map(unit => [String(unit.id), unit]));
-  return beforeRoster.map(before => {
-    const after = afterById.get(String(before.id));
+  const beforeSnapshot = snapshotRosterReferences(beforeRoster);
+  const afterSnapshot = snapshotRosterReferences(afterRoster);
+  const deltas = new MATERIAL_STATE_INTRINSICS.arrayConstructor(beforeSnapshot.length);
+
+  const statusSnapshot = unit => {
+    const targetMarks = readMaterialArraySnapshot(unit, 'targetMarks') || [];
+    const effects = readMaterialArraySnapshot(unit, 'effects') || [];
+    const frostfireEffects = readMaterialArraySnapshot(unit, 'frostfireEffects') || [];
+    let frostfireDamageRemaining = 0;
+    for (let index = 0; index < frostfireEffects.length; index += 1) {
+      const remainingDamage = readMaterialOwnNumber(frostfireEffects[index], 'remainingDamage');
+      if (remainingDamage != null) frostfireDamageRemaining += remainingDamage;
+    }
     return {
-      id: before.id,
-      side: before.side,
-      class: resolveCombatClass(before) || before.class || null,
-      hpDelta: after.hp - before.hp,
-      shieldDelta: (after.shield || 0) - (before.shield || 0),
-      resourceDelta: (after.resource || 0) - (before.resource || 0),
-      aliveBefore: before.alive,
-      aliveAfter: after.alive,
-      killed: before.alive && !after.alive,
-      revived: !before.alive && after.alive,
-      statusBefore: {
-        poisonTurns: before.poisonTurns || 0,
-        burnTurns: before.burnTurns || 0,
-        bleedStacks: before.bleedStacks || 0,
-        bleedTurns: before.bleedTurns || 0,
-        stunTurns: before.stunTurns || 0,
-        targetMarks: Array.isArray(before.targetMarks) ? before.targetMarks.length : 0,
-        timedEffects: Array.isArray(before.effects) ? before.effects.length : 0,
-        frostfireDamageRemaining: Array.isArray(before.frostfireEffects) ? before.frostfireEffects.reduce((sum, effect) => sum + (Number(effect.remainingDamage) || 0), 0) : 0
-      },
-      statusAfter: {
-        poisonTurns: after.poisonTurns || 0,
-        burnTurns: after.burnTurns || 0,
-        bleedStacks: after.bleedStacks || 0,
-        bleedTurns: after.bleedTurns || 0,
-        stunTurns: after.stunTurns || 0,
-        targetMarks: Array.isArray(after.targetMarks) ? after.targetMarks.length : 0,
-        timedEffects: Array.isArray(after.effects) ? after.effects.length : 0,
-        frostfireDamageRemaining: Array.isArray(after.frostfireEffects) ? after.frostfireEffects.reduce((sum, effect) => sum + (Number(effect.remainingDamage) || 0), 0) : 0
-      }
+      poisonTurns: readMaterialOwnValue(unit, 'poisonTurns') || 0,
+      burnTurns: readMaterialOwnValue(unit, 'burnTurns') || 0,
+      bleedStacks: readMaterialOwnValue(unit, 'bleedStacks') || 0,
+      bleedTurns: readMaterialOwnValue(unit, 'bleedTurns') || 0,
+      stunTurns: readMaterialOwnValue(unit, 'stunTurns') || 0,
+      targetMarks: targetMarks.length,
+      timedEffects: effects.length,
+      frostfireDamageRemaining
     };
-  });
+  };
+
+  for (let index = 0; index < beforeSnapshot.length; index += 1) {
+    const before = beforeSnapshot[index];
+    const beforeId = readMaterialOwnIdentity(before, 'id');
+    const beforeKey = idKey(beforeId);
+    let after = null;
+    for (let afterIndex = 0; afterIndex < afterSnapshot.length; afterIndex += 1) {
+      const candidate = afterSnapshot[afterIndex];
+      if (idKey(readMaterialOwnIdentity(candidate, 'id')) === beforeKey) {
+        after = candidate;
+        break;
+      }
+    }
+    if (!after) throw new TypeError('post-action state omitted combatant ' + beforeKey);
+
+    const beforeSide = readMaterialOwnIdentity(before, 'side');
+    const beforeHp = readMaterialOwnNumber(before, 'hp', { required: true, code: 'STRATEGY_MATERIAL_HP_STATE_INVALID' });
+    const afterHp = readMaterialOwnNumber(after, 'hp', { required: true, code: 'STRATEGY_MATERIAL_HP_STATE_INVALID' });
+    const beforeShield = readMaterialOwnNumber(before, 'shield') || 0;
+    const afterShield = readMaterialOwnNumber(after, 'shield') || 0;
+    const beforeResource = readMaterialOwnNumber(before, 'resource') || 0;
+    const afterResource = readMaterialOwnNumber(after, 'resource') || 0;
+    const aliveBefore = readMaterialOwnBoolean(before, 'alive', { required: true, code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID' });
+    const aliveAfter = readMaterialOwnBoolean(after, 'alive', { required: true, code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID' });
+    const className = resolveCombatClass({
+      advanced_class_name: readMaterialOwnText(before, 'advanced_class_name'),
+      advancedClassName: readMaterialOwnText(before, 'advancedClassName'),
+      class: readMaterialOwnText(before, 'class'),
+      role: readMaterialOwnText(before, 'role')
+    }) || readMaterialOwnText(before, 'class') || null;
+
+    MATERIAL_STATE_INTRINSICS.defineProperty(deltas, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        id: beforeId,
+        side: beforeSide,
+        class: className,
+        hpDelta: afterHp - beforeHp,
+        shieldDelta: afterShield - beforeShield,
+        resourceDelta: afterResource - beforeResource,
+        aliveBefore,
+        aliveAfter,
+        killed: aliveBefore && !aliveAfter,
+        revived: !aliveBefore && aliveAfter,
+        statusBefore: statusSnapshot(before),
+        statusAfter: statusSnapshot(after)
+      }
+    });
+  }
+  return deltas;
 }
 
 function branchHistoryTransition({ stage, beforeState, afterState, action, resolved, schedulerEvents = [], scenarioIndex = null, ply = 0 }) {
@@ -870,9 +1850,9 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
       comparison: 'Offensive critical opportunity is distinct from target evasion and retaliation critical risk.'
     };
     const stateDelta = {
-      targetHpLost: Math.max(0, targetBefore.hp - targetAfter.hp),
+      targetHpLost: MATERIAL_STATE_INTRINSICS.max(0, targetBefore.hp - targetAfter.hp),
       targetShieldDelta: (targetAfter.shield || 0) - (targetBefore.shield || 0),
-      actorHpLost: Math.max(0, actorBefore.hp - actorAfter.hp),
+      actorHpLost: MATERIAL_STATE_INTRINSICS.max(0, actorBefore.hp - actorAfter.hp),
       actorShieldDelta: (actorAfter.shield || 0) - (actorBefore.shield || 0),
       targetKilled: targetBefore.alive && !targetAfter.alive,
       actorDied: actorBefore.alive && !actorAfter.alive,
@@ -935,8 +1915,13 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
       evaluator: after.evaluator,
       classMatchup: {
         actorClass: resolveCombatClass(actorBefore) || actorBefore.class || null,
-        targetClasses: (action.targetIds.length ? action.targetIds : (action.targetId == null ? [] : [action.targetId]))
-          .map(id => findUnit(roster, id, 'target')).map(unit => resolveCombatClass(unit) || unit.class || null),
+        targetClasses: materialArrayMap(
+          materialArrayMap(
+            action.targetIds.length ? action.targetIds : (action.targetId == null ? [] : [action.targetId]),
+            id => findUnit(roster, id, 'target')
+          ),
+          unit => resolveCombatClass(unit) || unit.class || null
+        ),
         actionKind: action.skill.kind,
         interpretation: 'Resolved by the caller-supplied action resolver; no attack-class formula is assumed.'
       },
@@ -960,35 +1945,52 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
 }
 
 function assertDeterministicProcOutcomesResolved(resolved, label) {
-  const uncertainty = Array.isArray(resolved?.procResolutionUncertainty)
+  const uncertainty = MATERIAL_STATE_INTRINSICS.isArray(resolved?.procResolutionUncertainty)
     ? resolved.procResolutionUncertainty : [];
   if (!uncertainty.length) return;
   const error = new Error(label + ' contains unresolved proc outcomes: ' + uncertainty.join(', '));
   error.code = 'STRATEGY_UNRESOLVED_MECHANICS';
-  error.uncertainty = uncertainty.slice();
+  error.uncertainty = copyMaterialArray(uncertainty);
   throw error;
 }
 
 function hasTerminalSideOutcome(roster) {
-  const living = new Set(roster.filter(unit => unit.alive && unit.hp > 0).map(unit => String(unit.side)));
-  return living.size <= 1;
+  const livingSides = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (!isMaterialUnitAlive(unit)) continue;
+    const side = String(readMaterialOwnIdentity(unit, 'side'));
+    let sideSeen = false;
+    for (let sideIndex = 0; sideIndex < livingSides.length; sideIndex += 1) {
+      if (livingSides[sideIndex] === side) {
+        sideSeen = true;
+        break;
+      }
+    }
+    if (!sideSeen) {
+      appendMaterialArrayValue(livingSides, side);
+      if (livingSides.length > 1) return false;
+    }
+  }
+  return true;
 }
 
 function validateScheduledState(beforeRoster, afterRoster, action) {
   const checked = validateResolverState(beforeRoster, afterRoster, action);
-  for (const unit of checked) {
-    if (unit.shield != null && (!Number.isFinite(unit.shield) || unit.shield < 0)) {
+  for (let index = 0; index < checked.length; index += 1) {
+    const unit = checked[index];
+    if (unit.shield != null && (!MATERIAL_STATE_INTRINSICS.isFinite(unit.shield) || unit.shield < 0)) {
       throw new TypeError(`scheduler returned invalid shield for ${unit.id}`);
     }
     if (unit.resource != null) {
-      const max = Number.isFinite(unit.resourceMax) && unit.resourceMax > 0 ? unit.resourceMax : 100;
-      if (!Number.isFinite(unit.resource) || unit.resource < 0 || unit.resource > max) {
+      const max = MATERIAL_STATE_INTRINSICS.isFinite(unit.resourceMax) && unit.resourceMax > 0 ? unit.resourceMax : 100;
+      if (!MATERIAL_STATE_INTRINSICS.isFinite(unit.resource) || unit.resource < 0 || unit.resource > max) {
         throw new TypeError(`scheduler returned invalid resource for ${unit.id}`);
       }
     }
     if (unit.tokens != null) {
-      const max = Number.isFinite(unit.tokensMax) && unit.tokensMax > 0 ? unit.tokensMax : null;
-      if (typeof unit.tokens !== 'number' || !Number.isFinite(unit.tokens) || unit.tokens < 0
+      const max = MATERIAL_STATE_INTRINSICS.isFinite(unit.tokensMax) && unit.tokensMax > 0 ? unit.tokensMax : null;
+      if (typeof unit.tokens !== 'number' || !MATERIAL_STATE_INTRINSICS.isFinite(unit.tokens) || unit.tokens < 0
           || (max != null && unit.tokens > max)) {
         throw new TypeError(`scheduler returned invalid tokens for ${unit.id}`);
       }
@@ -1014,15 +2016,15 @@ function structuralUnitRef(roster, id) {
   const index = roster.findIndex(unit => String(unit.id) === String(id));
   if (index < 0) return null;
   const unit = roster[index];
-  const position = Number.isInteger(unit.position) ? unit.position
-    : Number.isInteger(unit.slot) ? unit.slot : index + 1;
+  const position = MATERIAL_STATE_INTRINSICS.isInteger(unit.position) ? unit.position
+    : MATERIAL_STATE_INTRINSICS.isInteger(unit.slot) ? unit.slot : index + 1;
   return `${String(unit.side)}:${position}`;
 }
 
 // In partial-observation mode, event history and action handles must not leak
 // hidden formula fields, sampled RNG, or persistent participant identifiers.
 function projectPartialEvent(event, roster) {
-  if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
+  if (!event || typeof event !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(event)) return null;
   const publicFields = [
     'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
     'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -1032,7 +2034,7 @@ function projectPartialEvent(event, roster) {
   for (const field of publicFields) {
     const value = event[field];
     if (typeof value === 'string' || typeof value === 'boolean'
-        || (typeof value === 'number' && Number.isFinite(value))) projected[field] = value;
+        || (typeof value === 'number' && MATERIAL_STATE_INTRINSICS.isFinite(value))) projected[field] = value;
   }
   const actorRef = structuralUnitRef(roster, event.actorId);
   const targetRef = structuralUnitRef(roster, event.targetId);
@@ -1045,14 +2047,14 @@ function projectPartialEvent(event, roster) {
 }
 
 function projectPartialEvents(events, roster) {
-  return Array.isArray(events) ? events.map(event => projectPartialEvent(event, roster)).filter(Boolean) : [];
+  return MATERIAL_STATE_INTRINSICS.isArray(events) ? events.map(event => projectPartialEvent(event, roster)).filter(Boolean) : [];
 }
 
 function projectPartialTurnObservation(turnObservation, roster) {
   const turn = turnObservation && typeof turnObservation === 'object' ? turnObservation : {};
   return {
     events: projectPartialEvents(turn.events, roster),
-    skippedActorRefs: Array.isArray(turn.skippedActorIds)
+    skippedActorRefs: MATERIAL_STATE_INTRINSICS.isArray(turn.skippedActorIds)
       ? turn.skippedActorIds.map(id => structuralUnitRef(roster, id)).filter(Boolean)
       : []
   };
@@ -1084,7 +2086,7 @@ function assertSafePartialObservation(value, label = 'observation', seen = new W
   if (!value || typeof value !== 'object') return;
   if (seen.has(value)) throw new TypeError(`${label} must not contain circular references`);
   seen.add(value);
-  if (Array.isArray(value)) {
+  if (MATERIAL_STATE_INTRINSICS.isArray(value)) {
     value.forEach((item, index) => assertSafePartialObservation(item, `${label}[${index}]`, seen));
   } else {
     for (const [key, item] of Object.entries(value)) {
@@ -1107,14 +2109,14 @@ function projectPartialAction(action, index, roster) {
     skill: typeof skillName === 'string' ? skillName : null,
     kind: action.kind ?? action.skill?.kind ?? 'attack',
     targetRef: structuralUnitRef(roster, action.targetId),
-    targetRefs: Array.isArray(action.targetIds)
+    targetRefs: MATERIAL_STATE_INTRINSICS.isArray(action.targetIds)
       ? action.targetIds.map(id => structuralUnitRef(roster, id)).filter(Boolean)
       : []
   };
   for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
     const value = action[field] ?? action.skill?.[field];
     if (typeof value === 'string' || typeof value === 'boolean'
-        || (typeof value === 'number' && Number.isFinite(value))) projected[field] = value;
+        || (typeof value === 'number' && MATERIAL_STATE_INTRINSICS.isFinite(value))) projected[field] = value;
   }
   return projected;
 }
@@ -1131,7 +2133,7 @@ function scenarioSeed(baseSeed, scenarioIndex) {
 
 function stableSerialize(value) {
   if (value === null) return 'null';
-  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
+  if (MATERIAL_STATE_INTRINSICS.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
   if (value && typeof value === 'object') {
     return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableSerialize(value[key])}`).join(',')}}`;
   }
@@ -1141,23 +2143,27 @@ function stableSerialize(value) {
 }
 
 function normalizeTransitionOutput(output, label) {
-  const afterState = Array.isArray(output) ? output : output?.afterState;
-  if (!Array.isArray(afterState)) throw new TypeError(`${label} must return a combatant roster or { afterState: roster }`);
-  const uncertainty = Array.isArray(output) ? [] : (output?.uncertainty ?? []);
-  if (!Array.isArray(uncertainty)) throw new TypeError(`${label}.uncertainty must be an array`);
-  return { afterState, events: Array.isArray(output) ? null : (output?.events ?? null), uncertainty };
+  const afterState = MATERIAL_STATE_INTRINSICS.isArray(output) ? output : output?.afterState;
+  if (!MATERIAL_STATE_INTRINSICS.isArray(afterState)) throw new TypeError(`${label} must return a combatant roster or { afterState: roster }`);
+  const uncertainty = MATERIAL_STATE_INTRINSICS.isArray(output) ? [] : (output?.uncertainty ?? []);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(uncertainty)) throw new TypeError(`${label}.uncertainty must be an array`);
+  return {
+    afterState,
+    events: MATERIAL_STATE_INTRINSICS.isArray(output) ? null : (output?.events ?? null),
+    uncertainty: snapshotMaterialArray(uncertainty, label + '.uncertainty')
+  };
 }
 
 function rejectUnresolvedMechanics(uncertainty, label) {
   if (!uncertainty.length) return;
   const error = new Error(`${label} contains unresolved mechanics: ${uncertainty.join(', ')}`);
   error.code = 'STRATEGY_UNRESOLVED_MECHANICS';
-  error.uncertainty = uncertainty.slice();
+  error.uncertainty = copyMaterialArray(uncertainty);
   throw error;
 }
 
 function pairedDifference(candidateValues, leaderValues) {
-  const count = Math.min(candidateValues.length, leaderValues.length);
+  const count = MATERIAL_STATE_INTRINSICS.min(candidateValues.length, leaderValues.length);
   if (count === 0) return { count: 0, mean: null, standardError: null, upper95: null };
   const differences = [];
   for (let index = 0; index < count; index += 1) differences.push(candidateValues[index] - leaderValues[index]);
@@ -1216,15 +2222,15 @@ async function chooseStrategicMoveStochastic({
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
-  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
-  if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
+  assertMaterialActorAlive(actor, actorId);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
   if (typeof transitionAction !== 'function') throw new TypeError('transitionAction is required for stochastic search');
-  if (!Number.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 16) throw new RangeError('maxPlies must be an integer in [1,16]');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 16) throw new RangeError('maxPlies must be an integer in [1,16]');
   if (maxPlies > 1 && (typeof turnProvider !== 'function' || typeof advanceState !== 'function')) {
     throw new TypeError('multi-ply stochastic search requires turnProvider and advanceState callbacks');
   }
-  if (!Number.isInteger(maxScenarios) || maxScenarios < 2 || maxScenarios > 100000) throw new RangeError('maxScenarios must be in [2,100000]');
-  if (!Number.isInteger(minimumInfoSetScenarios) || minimumInfoSetScenarios < 2 || minimumInfoSetScenarios > maxScenarios) {
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(maxScenarios) || maxScenarios < 2 || maxScenarios > 100000) throw new RangeError('maxScenarios must be in [2,100000]');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(minimumInfoSetScenarios) || minimumInfoSetScenarios < 2 || minimumInfoSetScenarios > maxScenarios) {
     throw new RangeError('minimumInfoSetScenarios must be in [2,maxScenarios]');
   }
   if (!['full_information', 'partial_observation'].includes(informationMode)) {
@@ -1245,9 +2251,9 @@ async function chooseStrategicMoveStochastic({
   }
   if (decisionModeProvider != null && typeof decisionModeProvider !== 'function') throw new TypeError('decisionModeProvider must be a function');
   if (policyActionProvider != null && typeof policyActionProvider !== 'function') throw new TypeError('policyActionProvider must be a function');
-  if (!Number.isInteger(nodeBudget) || nodeBudget < 1) throw new RangeError('nodeBudget must be a positive integer');
-  if (!Number.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
-  if (!Number.isInteger(yieldEvery) || yieldEvery < 1) throw new RangeError('yieldEvery must be a positive integer');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(nodeBudget) || nodeBudget < 1) throw new RangeError('nodeBudget must be a positive integer');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(yieldEvery) || yieldEvery < 1) throw new RangeError('yieldEvery must be a positive integer');
   if (typeof yieldControl !== 'function') throw new TypeError('yieldControl must be a function');
 
   const actions = legalActions.map(action => normalizeAction(action, actorId));
@@ -1354,7 +2360,7 @@ async function chooseStrategicMoveStochastic({
       const workingSchedulerState = turn.schedulerState == null
         ? entry.schedulerState : structuredClone(turn.schedulerState);
       if (turn.preparedState != null) {
-        if (!Array.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
+        if (!MATERIAL_STATE_INTRINSICS.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
         workingRoster = validateScheduledState(entry.roster, turn.preparedState, { skill: { name: 'turn preparation' } });
       }
       if (turn.done === true) {
@@ -1365,7 +2371,7 @@ async function chooseStrategicMoveStochastic({
       const nextActorId = idKey(turn.actorId);
       const nextActor = findUnit(workingRoster, nextActorId, 'scheduled actor');
       if (!nextActor.alive || nextActor.hp <= 0) throw new RangeError(`turnProvider selected nonliving actor ${nextActorId}`);
-      if (!Array.isArray(turn.legalActions) || turn.legalActions.length === 0) {
+      if (!MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) || turn.legalActions.length === 0) {
         const error = new Error(`turnProvider supplied no legal actions for ${nextActorId}; forced-pass/skip handling belongs in the scheduler`);
         error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
         throw error;
@@ -1452,7 +2458,7 @@ async function chooseStrategicMoveStochastic({
     for (const [informationKey, group] of groups) {
       const sampleCount = group.entries.length;
       informationSets += 1;
-      minimumObservedInfoSet = Math.min(minimumObservedInfoSet, sampleCount);
+      minimumObservedInfoSet = MATERIAL_STATE_INTRINSICS.min(minimumObservedInfoSet, sampleCount);
       if (sampleCount < minimumInfoSetScenarios) {
         const error = new Error(`information set at ply ${ply} has ${sampleCount} paired scenarios; requires ${minimumInfoSetScenarios} to avoid future-luck clairvoyance`);
         error.code = 'STRATEGY_INFOSET_SAMPLE_SHORTAGE';
@@ -1496,7 +2502,7 @@ async function chooseStrategicMoveStochastic({
               === stableSerialize(actionLineItem(normalizeAction(selected, group.actorId))));
           selectedIndex = group.actions.indexOf(selectedAction);
         }
-        if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= group.actions.length) {
+        if (!MATERIAL_STATE_INTRINSICS.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= group.actions.length) {
           throw new RangeError(`policyActionProvider selected an action not present in legalActions for ${group.actorRef ?? group.actorId}`);
         }
         candidateIndices = [selectedIndex];
@@ -1660,7 +2666,7 @@ async function chooseStrategicMoveStochastic({
 
   const mean = candidate => candidate.samples.reduce((sum, value) => sum + value, 0) / candidate.samples.length;
   const chosen = candidates.reduce((best, item) => mean(item) > mean(best) ? item : best, candidates[0]);
-  const ranked = candidates.slice().sort((a, b) => mean(b) - mean(a));
+  const ranked = materialArraySort(copyMaterialArray(candidates), (a, b) => mean(b) - mean(a));
   const reports = ranked.map(candidate => {
     const values = candidate.samples;
     const average = mean(candidate);
@@ -1688,7 +2694,7 @@ async function chooseStrategicMoveStochastic({
     search: {
       status: 'completed', mode: 'information_set_sampled_expectiminimax_with_common_random_numbers',
       maxPlies, scenariosBudget: maxScenarios, scenariosCompleted: maxScenarios,
-      minimumInfoSetScenarios, minimumObservedInfoSetScenarios: Number.isFinite(minimumObservedInfoSet) ? minimumObservedInfoSet : null,
+      minimumInfoSetScenarios, minimumObservedInfoSetScenarios: MATERIAL_STATE_INTRINSICS.isFinite(minimumObservedInfoSet) ? minimumObservedInfoSet : null,
       informationSets, nodesUsed, nodeBudget, yieldCount,
       adaptiveAllocation: 'fixed paired scenario suite; adaptive continuation fitting deferred until independent policy/evaluation samples are implemented',
       randomization: 'common random numbers by scenario, ply and actor; future decisions share one action per observable state/history information set',
@@ -1757,13 +2763,13 @@ function searchScheduledContinuation({
       ply,
       nextPly: ply + 1
     });
-    const after = Array.isArray(schedulerOutput) ? schedulerOutput : schedulerOutput?.afterState;
-    if (!Array.isArray(after)) {
+    const after = MATERIAL_STATE_INTRINSICS.isArray(schedulerOutput) ? schedulerOutput : schedulerOutput?.afterState;
+    if (!MATERIAL_STATE_INTRINSICS.isArray(after)) {
       throw new TypeError('advanceState must return a combatant roster or { afterState: roster }');
     }
     return {
       afterState: validateScheduledState(roster, after, action),
-      events: Array.isArray(schedulerOutput) ? [] : structuredClone(schedulerOutput?.events ?? [])
+      events: MATERIAL_STATE_INTRINSICS.isArray(schedulerOutput) ? [] : structuredClone(schedulerOutput?.events ?? [])
     };
   }
 
@@ -1785,34 +2791,51 @@ function searchScheduledContinuation({
       schedulerState: schedulerState == null ? null : structuredClone(schedulerState)
     });
     if (!turn || typeof turn !== 'object') throw new TypeError('turnProvider must return { actorId, legalActions }, optionally preparedState, or { done: true }');
+    const done = readMaterialOwnValue(turn, 'done') === true;
+    const turnActorId = readMaterialOwnValue(turn, 'actorId');
+    const suppliedSchedulerState = readMaterialOwnValue(turn, 'schedulerState');
+    const suppliedPreparedState = readMaterialOwnValue(turn, 'preparedState');
+    const suppliedLegalActions = readMaterialOwnValue(turn, 'legalActions');
+    const turnActions = suppliedLegalActions == null ? null
+      : snapshotMaterialArray(suppliedLegalActions, 'turnProvider.legalActions', {
+        maximumLength: 10000
+      });
     let workingRoster = currentRoster;
-    const workingSchedulerState = turn.schedulerState == null
-      ? schedulerState : structuredClone(turn.schedulerState);
-    if (turn.preparedState != null) {
-      if (!Array.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
-      workingRoster = validateScheduledState(currentRoster, turn.preparedState, { skill: { name: 'turn preparation' } });
+    const workingSchedulerState = suppliedSchedulerState == null
+      ? schedulerState : structuredClone(suppliedSchedulerState);
+    if (suppliedPreparedState != null) {
+      if (!MATERIAL_STATE_INTRINSICS.isArray(suppliedPreparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
+      workingRoster = validateScheduledState(currentRoster, suppliedPreparedState, { skill: { name: 'turn preparation' } });
     }
     const currentEval = scoreRoster(workingRoster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator,
-      branchValueContext(workingRoster, { stage: 'scheduled_decision', ply, remainingPlies, lastAction, schedulerState: workingSchedulerState, activeActorId: turn.actorId ?? null, legalActionCount: Array.isArray(turn.legalActions) ? turn.legalActions.length : null, legalActions: Array.isArray(turn.legalActions) ? turn.legalActions : null, perspectiveSide }, branchHistoryState));
-    if (turn.done === true) return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
+      branchValueContext(workingRoster, {
+        stage: 'scheduled_decision', ply, remainingPlies, lastAction,
+        schedulerState: workingSchedulerState,
+        activeActorId: turnActorId ?? null,
+        legalActionCount: turnActions == null ? null : turnActions.length,
+        legalActions: turnActions,
+        perspectiveSide
+      }, branchHistoryState));
+    if (done) return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
 
-    const actorId = idKey(turn.actorId);
+    const actorId = idKey(turnActorId);
     const actor = findUnit(workingRoster, actorId, 'scheduled actor');
-    if (!actor.alive || actor.hp <= 0) throw new RangeError(`turnProvider selected nonliving actor ${actorId}`);
-    if (!Array.isArray(turn.legalActions) || turn.legalActions.length === 0) {
+    assertMaterialActorAlive(actor, actorId, 'turnProvider selected nonliving actor');
+    if (turnActions == null || turnActions.length === 0) {
       const error = new Error(`turnProvider supplied no legal actions for ${actorId}; forced-pass/skip handling belongs in the scheduler`);
       error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
       throw error;
     }
 
-    const actions = turn.legalActions.map(action => normalizeAction(action, actorId));
+    const actions = materialArrayMap(turnActions, action => normalizeAction(action, actorId));
     const maximize = String(actor.side) === String(perspectiveSide);
     let bestScore = maximize ? -Infinity : Infinity;
     let bestLine = line;
     let leaves = 0;
     let cutoffs = 0;
 
-    for (const action of actions) {
+    for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+      const action = actions[actionIndex];
       budget.nodes += 1;
       if (budget.nodes > budget.limit) {
         const error = new Error(`scheduled strategic search exceeded node budget ${budget.limit}`);
@@ -1827,7 +2850,8 @@ function searchScheduledContinuation({
           stage: 'scheduled_branch_transition', beforeState: workingRoster,
           afterState: advanced.afterState, action, resolved, schedulerEvents: advanced.events, ply
         }));
-      const nextLine = [...line, actionLineItem(action)];
+      const nextLine = copyMaterialArray(line);
+      appendMaterialArrayValue(nextLine, actionLineItem(action));
       const child = recurse(advanced.afterState, remainingPlies - 1, ply + 1, alpha, beta,
         nextLine, actionLineItem(action), workingSchedulerState, nextHistoryState);
       leaves += child.leaves;
@@ -1837,8 +2861,8 @@ function searchScheduledContinuation({
         bestScore = child.score;
         bestLine = child.line;
       }
-      if (maximize) alpha = Math.max(alpha, bestScore);
-      else beta = Math.min(beta, bestScore);
+      if (maximize) alpha = MATERIAL_STATE_INTRINSICS.max(alpha, bestScore);
+      else beta = MATERIAL_STATE_INTRINSICS.min(beta, bestScore);
       if (beta <= alpha) {
         cutoffs += 1;
         break;
@@ -1888,15 +2912,18 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
     if (hasTerminalSideOutcome(currentRoster) || ply >= replyActorIds.length) return { score: currentEval.score, line, nodes };
     const actorId = replyActorIds[ply];
     const actor = findUnit(currentRoster, actorId, 'reply actor');
-    if (!actor.alive || actor.hp <= 0) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
+    if (!isMaterialUnitAlive(actor)) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const rawActions = legalActionsProvider(structuredClone(currentRoster), actorId, ply);
-    if (!Array.isArray(rawActions)) throw new TypeError('legalActionsProvider must return an array');
-    const actions = rawActions.map(action => normalizeAction(action, actorId));
+    const actionSnapshot = snapshotMaterialArray(rawActions, 'legalActionsProvider result', {
+      maximumLength: 10000
+    });
+    const actions = materialArrayMap(actionSnapshot, action => normalizeAction(action, actorId));
     if (!actions.length) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const maximize = String(actor.side) === String(perspectiveSide);
     let bestScore = maximize ? -Infinity : Infinity;
     let bestLine = line;
-    for (const reply of actions) {
+    for (let replyIndex = 0; replyIndex < actions.length; replyIndex += 1) {
+      const reply = actions[replyIndex];
       nodes += 1;
       if (nodes > nodeBudget) {
         const error = new Error(`strategic search exceeded node budget ${nodeBudget}`);
@@ -1910,19 +2937,20 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
           stage: 'reply_branch_transition', beforeState: currentRoster,
           afterState: resolved.afterState, action: reply, resolved, schedulerEvents: [], ply
         }));
-      const nextLine = [...line, {
+      const nextLine = copyMaterialArray(line);
+      appendMaterialArrayValue(nextLine, {
         actorId: reply.actorId,
         targetId: reply.targetId,
         skill: reply.skill.name,
         kind: reply.skill.kind
-      }];
+      });
       const child = recurse(resolved.afterState, ply + 1, alpha, beta, nextLine, nextHistoryState);
       if ((maximize && child.score > bestScore) || (!maximize && child.score < bestScore)) {
         bestScore = child.score;
         bestLine = child.line;
       }
-      if (maximize) alpha = Math.max(alpha, bestScore);
-      else beta = Math.min(beta, bestScore);
+      if (maximize) alpha = MATERIAL_STATE_INTRINSICS.max(alpha, bestScore);
+      else beta = MATERIAL_STATE_INTRINSICS.min(beta, bestScore);
       if (beta <= alpha) break;
     }
     return { score: bestScore, line: bestLine, nodes };
@@ -1968,44 +2996,58 @@ function chooseStrategicMove({
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
-  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
-  if (!Array.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
-  if (!actionResolvers || typeof actionResolvers !== 'object' || Array.isArray(actionResolvers)) throw new TypeError('actionResolvers must be an object');
+  assertMaterialActorAlive(actor, actorId);
+  if (!MATERIAL_STATE_INTRINSICS.isArray(legalActions) || legalActions.length === 0) throw new TypeError('legalActions must be a nonempty array');
+  if (!actionResolvers || typeof actionResolvers !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(actionResolvers)) throw new TypeError('actionResolvers must be an object');
   if (stateEvaluator != null && outcomeEvaluator != null) {
     throw new TypeError('use either legacy stateEvaluator or public outcomeEvaluator, not both');
   }
   if (valueContextProvider != null && typeof valueContextProvider !== 'function') throw new TypeError('valueContextProvider must be a function');
   if (publicHistoryBranchProjector != null && typeof publicHistoryBranchProjector !== 'function') throw new TypeError('publicHistoryBranchProjector must be a function');
   const evaluatorDescriptor = describeEvaluator(stateEvaluator, outcomeEvaluator);
-  if (!Array.isArray(replyActorIds)) throw new TypeError('replyActorIds must be an array');
+  if (!MATERIAL_STATE_INTRINSICS.isArray(replyActorIds)) throw new TypeError('replyActorIds must be an array');
   if (replyActorIds.length && typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required for reply search');
   const scheduledSearchRequested = turnProvider != null || advanceState != null;
   if (scheduledSearchRequested && (typeof turnProvider !== 'function' || typeof advanceState !== 'function')) {
     throw new TypeError('scheduled search requires both turnProvider and advanceState callbacks');
   }
   if (scheduledSearchRequested && replyActorIds.length) throw new TypeError('use either replyActorIds or scheduled search, not both');
-  if (scheduledSearchRequested && (!Number.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 32)) {
+  if (scheduledSearchRequested && (!MATERIAL_STATE_INTRINSICS.isInteger(maxPlies) || maxPlies < 1 || maxPlies > 32)) {
     throw new RangeError('maxPlies must be an integer in [1,32]');
   }
-  if (!Number.isInteger(luckSamples) || luckSamples < 0 || luckSamples > 10000) throw new RangeError('luckSamples must be an integer in [0,10000]');
-  if (!Number.isInteger(nodeBudget) || nodeBudget < 1) throw new RangeError('nodeBudget must be a positive integer');
-  if (!Number.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(luckSamples) || luckSamples < 0 || luckSamples > 10000) throw new RangeError('luckSamples must be an integer in [0,10000]');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(nodeBudget) || nodeBudget < 1) throw new RangeError('nodeBudget must be a positive integer');
+  if (!MATERIAL_STATE_INTRINSICS.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
-  const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
+  const normalizedActions = materialArrayMap(legalActions,
+    action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
-  const unresolvedOutcomeActions = normalizedActions
-    .filter(action => action.outcomeStatus === 'unresolved');
+  const unresolvedOutcomeActions = materialArrayFilter(normalizedActions,
+    action => action.outcomeStatus === 'unresolved');
   const scoreableCandidateIndices = [];
-  const scoreableActions = normalizedActions.filter((action, index) => {
+  const scoreableActions = materialArrayFilter(normalizedActions, (action, index) => {
     if (action.outcomeStatus === 'unresolved') return false;
-    scoreableCandidateIndices.push(index);
+    appendMaterialArrayValue(scoreableCandidateIndices, index);
     return true;
   });
-  const scoreableIndexByCandidateIndex = new Map(
-    scoreableCandidateIndices.map((candidateIndex, scoreIndex) => [candidateIndex, scoreIndex])
-  );
+  // A dense candidate-index table avoids constructing a Map from an Array
+  // iterable after caller-owned roster descriptor traps have run.
+  const scoreableIndexByCandidateIndex = new MATERIAL_STATE_INTRINSICS.arrayConstructor(
+    normalizedActions.length);
+  for (let index = 0; index < normalizedActions.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(scoreableIndexByCandidateIndex, String(index), {
+      configurable: true, enumerable: true, writable: true, value: -1
+    });
+  }
+  for (let index = 0; index < scoreableCandidateIndices.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(
+      scoreableIndexByCandidateIndex,
+      String(scoreableCandidateIndices[index]),
+      { configurable: true, enumerable: true, writable: true, value: index }
+    );
+  }
   const hasScoreableActions = scoreableActions.length > 0;
   const actorObservableInput = actionValueModel && hasScoreableActions
     ? buildActorObservableSelectorInput({
@@ -2028,7 +3070,7 @@ function chooseStrategicMove({
     }
   }
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
-  const reports = normalizedActions.map((action, candidateIndex) => {
+  const reports = materialArrayMap(normalizedActions, (action, candidateIndex) => {
     const unresolvedOutcome = action.outcomeStatus === 'unresolved';
     let resolved = null;
     let report;
@@ -2043,7 +3085,7 @@ function chooseStrategicMove({
           utilityDelta: null,
           evaluator: initial ? initial.evaluator : evaluatorDescriptor,
           reasonCode: action.outcomeReasonCode,
-          unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+          unresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs)
         },
         luck: {
           inputs: null,
@@ -2053,7 +3095,7 @@ function chooseStrategicMove({
         },
         outcomeStatus: 'unresolved',
         outcomeReasonCode: action.outcomeReasonCode,
-        outcomeUnresolvedInputs: action.outcomeUnresolvedInputs.slice(),
+        outcomeUnresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs),
         outcomeEvidence: action.outcomeEvidence,
         _afterState: undefined
       };
@@ -2064,8 +3106,15 @@ function chooseStrategicMove({
         if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
           const reasonCode = typeof error.reasonCode === 'string'
             ? error.reasonCode : 'deterministic_mechanics_input_unavailable';
-          const unresolvedInputs = Array.isArray(error.unresolvedInputs)
-            ? error.unresolvedInputs.slice() : ['unknown_current_mechanics_input'];
+          let unresolvedInputs = ['unknown_current_mechanics_input'];
+          if (MATERIAL_STATE_INTRINSICS.isArray(error.unresolvedInputs)) {
+            try {
+              unresolvedInputs = snapshotMaterialArray(error.unresolvedInputs, 'error.unresolvedInputs');
+            } catch (_invalidUnresolvedInputs) {
+              // The action stays unresolved even when a resolver cannot provide
+              // a safe own-data list of the missing mechanics inputs.
+            }
+          }
           unresolvedOutcomeActions.push({
             ...action,
             outcomeStatus: 'unresolved',
@@ -2166,8 +3215,8 @@ function chooseStrategicMove({
     }
     let search = null;
     let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
-    let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
-      ? report.deterministic.procResolutionUncertainty.slice() : [];
+    let procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(report.deterministic.procResolutionUncertainty)
+      ? copyMaterialArray(report.deterministic.procResolutionUncertainty) : [];
     let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
     let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
       : (rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention');
@@ -2179,7 +3228,7 @@ function chooseStrategicMove({
       // opponent-private fields are never passed to the feature callback.
       const features = actionFeatureProvider({
         observation: actorObservableInput.observation,
-        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex.get(candidateIndex)]
+        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex[candidateIndex]]
       });
       learnedActionValue = predictActionValue(actionValueModel, features);
       decisionScore = learnedActionValue;
@@ -2210,8 +3259,8 @@ function chooseStrategicMove({
       } catch (error) {
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
-        procResolutionUncertainty = Array.isArray(error.uncertainty)
-          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+        procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
+          ? snapshotMaterialArray(error.uncertainty, 'error.uncertainty') : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && replyActorIds.length) {
       try {
@@ -2237,8 +3286,8 @@ function chooseStrategicMove({
       } catch (error) {
         if (error?.code !== 'STRATEGY_UNRESOLVED_MECHANICS') throw error;
         rankingEligible = false;
-        procResolutionUncertainty = Array.isArray(error.uncertainty)
-          ? error.uncertainty.slice() : [String(error.message || 'unresolved proc outcome')];
+        procResolutionUncertainty = MATERIAL_STATE_INTRINSICS.isArray(error.uncertainty)
+          ? snapshotMaterialArray(error.uncertainty, 'error.uncertainty') : [String(error.message || 'unresolved proc outcome')];
       }
     } else if (rankingEligible && !actionValueModel && report.luck.sampling.rankingEligible) {
       decisionScore = report.luck.sampling.expectedUtility;
@@ -2251,11 +3300,26 @@ function chooseStrategicMove({
         ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention';
       report.deterministic.rankingEligible = false;
       if (!unresolvedOutcome) {
-        report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
-        report.deterministic.unpricedFutureEffects = [
-          ...(report.deterministic.unpricedFutureEffects || []),
-          ...procResolutionUncertainty
-        ];
+        report.deterministic.procResolutionUncertainty = copyMaterialArray(procResolutionUncertainty);
+        const unpricedFutureEffects = [];
+        if (MATERIAL_STATE_INTRINSICS.isArray(report.deterministic.unpricedFutureEffects)) {
+          let existingEffects = [];
+          try {
+            existingEffects = snapshotMaterialArray(
+              report.deterministic.unpricedFutureEffects,
+              'deterministic.unpricedFutureEffects'
+            );
+          } catch (_invalidUnpricedEffects) {
+            appendMaterialArrayValue(unpricedFutureEffects, 'uninspectable_unpriced_future_effects');
+          }
+          for (let index = 0; index < existingEffects.length; index += 1) {
+            appendMaterialArrayValue(unpricedFutureEffects, existingEffects[index]);
+          }
+        }
+        for (let index = 0; index < procResolutionUncertainty.length; index += 1) {
+          appendMaterialArrayValue(unpricedFutureEffects, procResolutionUncertainty[index]);
+        }
+        report.deterministic.unpricedFutureEffects = unpricedFutureEffects;
       }
     }
     const ranked = {
@@ -2280,14 +3344,30 @@ function chooseStrategicMove({
     });
     return ranked;
   });
-  reports.sort((a, b) => {
+  materialArraySort(reports, (a, b) => {
     if (a.rankingEligible !== b.rankingEligible) return a.rankingEligible ? -1 : 1;
     if (!a.rankingEligible) return a._sourceCandidateIndex - b._sourceCandidateIndex;
     return b.decisionScore - a.decisionScore;
   });
-  const hasExcluded = reports.some(report => !report.rankingEligible);
+  const hasExcluded = materialArraySome(reports, report => !report.rankingEligible);
   const hasUnresolvedActionOutcomes = unresolvedOutcomeActions.length > 0;
-  const chosen = hasExcluded ? null : (reports.find(report => report.rankingEligible) || null);
+  const chosen = hasExcluded ? null : (materialArrayFind(reports, report => report.rankingEligible) || null);
+  const assumptions = [
+    'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
+    'Attack actions use the shared deterministic combat kernel. Non-attack actions require an explicit resolver keyed by skill name or action kind.',
+    'Resource transitions are applied only when explicitly present on a legal-action record; no action is presumed to grant +25.',
+    'The default material evaluator is a transparent reference heuristic, not a win-probability model and not a qualified strategic objective.',
+    'The outcomeEvaluator object receives only a side-normalized public state observation plus unweighted descriptive features; optional complete own-side legal actions and bounded public event history are included only with explicit completeness evidence and an exclusive decision cursor. Opponent private action inventories and current/future history events are excluded. Its probability output remains an unvalidated candidate until independent chronological and competitive evaluation.',
+    'The legacy function-form stateEvaluator remains backward compatible but receives full simulator state and is not actor-safe.',
+    'Public history is unavailable unless a caller supplies a complete, chronologically ordered event window strictly before its exclusive as-of cursor; no log-ID deduplication is performed by the value observation projector.',
+    'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
+    'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
+    'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.'
+  ];
+  if (scheduledSearchRequested) {
+    appendMaterialArrayValue(assumptions,
+      'Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.');
+  }
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
@@ -2304,19 +3384,7 @@ function chooseStrategicMove({
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
     valueContext: valueContextProvider ? 'caller_supplied_public_turn_context' : 'not_supplied',
-    assumptions: [
-      'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
-      'Attack actions use the shared deterministic combat kernel. Non-attack actions require an explicit resolver keyed by skill name or action kind.',
-      'Resource transitions are applied only when explicitly present on a legal-action record; no action is presumed to grant +25.',
-      'The default material evaluator is a transparent reference heuristic, not a win-probability model and not a qualified strategic objective.',
-      'The outcomeEvaluator object receives only a side-normalized public state observation plus unweighted descriptive features; optional complete own-side legal actions and bounded public event history are included only with explicit completeness evidence and an exclusive decision cursor. Opponent private action inventories and current/future history events are excluded. Its probability output remains an unvalidated candidate until independent chronological and competitive evaluation.',
-      'The legacy function-form stateEvaluator remains backward compatible but receives full simulator state and is not actor-safe.',
-      'Public history is unavailable unless a caller supplies a complete, chronologically ordered event window strictly before its exclusive as-of cursor; no log-ID deduplication is performed by the value observation projector.',
-      'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
-      'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
-      'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.',
-      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : [])
-    ],
+    assumptions,
     search: scheduledSearchRequested ? {
       status: 'enabled', mode: 'deterministic_minimax_with_caller_scheduler', maxPlies, nodeBudget,
       nodesUsed: scheduledBudget.nodes,
@@ -2328,10 +3396,10 @@ function chooseStrategicMove({
     rankedActions: reports,
     selectionStatus: hasUnresolvedActionOutcomes ? 'abstain_unresolved_action_outcomes'
       : (hasExcluded || !chosen ? 'abstained_unresolved_proc_outcomes' : 'ranked'),
-    selectionBlockers: hasUnresolvedActionOutcomes ? unresolvedOutcomeActions.map(action => ({
+    selectionBlockers: hasUnresolvedActionOutcomes ? materialArrayMap(unresolvedOutcomeActions, action => ({
       skillName: action.skill.name,
       reasonCode: action.outcomeReasonCode,
-      unresolvedInputs: action.outcomeUnresolvedInputs.slice()
+      unresolvedInputs: copyMaterialArray(action.outcomeUnresolvedInputs)
     })) : [],
     chosenAction: chosen?.action ?? null,
     chosenScore: chosen?.decisionScore ?? null,
