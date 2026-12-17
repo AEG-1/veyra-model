@@ -148,6 +148,33 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'the regression must exercise the later-row descriptor trap');
 }
 
+// The all-anonymous compatibility path must also be stable: a later
+// descriptor trap cannot inject an actor ID after an earlier row was read.
+{
+  const first = { side: 'ally', alive: true, hp: 75 };
+  const secondTarget = { side: 'enemy', alive: true, hp: 1 };
+  let identitySweepStarted = false;
+  let identityInserted = false;
+  const second = new Proxy(secondTarget, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'side') identitySweepStarted = true;
+      if (field === 'id' && identitySweepStarted && !identityInserted) {
+        identityInserted = true;
+        Object.defineProperty(first, 'id', {
+          value: 'late-actor-id', enumerable: true, configurable: true, writable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [first, second] }),
+    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      && error.field === 'id',
+    'an anonymous roster that gains an identity during descriptor inspection must fail closed');
+  assert.equal(identityInserted, true,
+    'the regression must inject an ID from the later-row identity descriptor trap');
+}
+
 const enemyElimination = evaluateTerminalState({
   combatants: [
     { side: 'ally', alive: true, hp: 10 },
