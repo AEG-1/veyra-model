@@ -2153,6 +2153,15 @@ assert.equal(baseline.initialState[0].side, 'ally',
       'each explicit recipient completion must satisfy the maintained Engine scenario contract');
   }
 
+  // The scenario schema carries the same paired own-data Poison projection
+  // emitted by makeCombatant(); accepting the new field must not admit a
+  // counter/legacy-boolean mismatch.
+  const inconsistentPoisonWorld = structuredClone(modeledWorlds[0]);
+  inconsistentPoisonWorld.initialState[0].poisoned =
+    !inconsistentPoisonWorld.initialState[0].poisoned;
+  assert.throws(() => runner.validateScenario(inconsistentPoisonWorld, 0),
+    /inconsistent poisonTurns\/poisoned state/);
+
   const scenarioBindings = {};
   for (const world of modeledWorlds) {
     const identity = {
