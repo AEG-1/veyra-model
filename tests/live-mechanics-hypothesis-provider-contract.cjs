@@ -68,6 +68,45 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
 
+// The actual mechanics builder and retained Aegis session are part of the page
+// runtime. Exercise both under a poisoned Array iterator and compare the pure
+// builder with its ordinary-path baseline; no Array iterator may be repaired
+// or consumed as a side effect of source projection or hypothesis generation.
+{
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let iteratorCalls = 0;
+  let poisonedBuild = null;
+  let poisonedSessionResult = null;
+  let failure = null;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      iteratorCalls += 1;
+      throw new Error('live mechanics provider consumed the poisoned page Array iterator');
+    };
+    poisonedBuild = buildLiveMechanicsHypothesisSet(input);
+    const poisonedSession = createLiveMechanicsHypothesisSession({
+      decisionModule: LiveHypothesisDecision
+    });
+    poisonedSessionResult = poisonedSession(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+  assert.equal(failure, null,
+    'live mechanics builder and retained session complete under a poisoned page iterator: '
+      + (failure?.message || ''));
+  assert.equal(iteratorCalls, 0,
+    'live mechanics builder and retained session never invoke the page Array iterator');
+  assert.deepEqual(poisonedBuild, set,
+    'live mechanics hypothesis graph and per-world scenarios match the ordinary path');
+  assert.equal(poisonedSessionResult.coverage.generatedScenarioCount, 6,
+    'the retained Aegis session still emits all bounded duration/allocation alternatives');
+  assert.equal(poisonedSessionResult.scenarios.every(row =>
+    row.syntheticOnly === false && row.hypothesisOnly), true,
+  'poisoned runtime alternatives remain explicitly hypothesis-only');
+}
+
 // observedProtectorActions is derived only by the stateful session across
 // contiguous cursors; it is not an R246 source field. A caller-supplied value
 // on an ordinary recognized row must not collapse the duration alternatives.
