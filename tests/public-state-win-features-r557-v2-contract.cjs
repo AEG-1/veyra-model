@@ -649,4 +649,52 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     'ordinary feature aggregation remains finite after intrinsic restoration');
 }
 
+// Direct provider callers can pass a Proxy whose descriptor trap poisons
+// Array iteration after the initial type check. The provider must reject the
+// changed intrinsic before the frozen v1 aggregator consumes any row.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalIterator = originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let getterCalls = 0;
+  const target = unit('self', 1, { chaosMarks: 0 });
+  Object.defineProperty(target, 'poisoned', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  const hostile = new Proxy(target, {
+    getOwnPropertyDescriptor(raw, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(raw, key);
+      if (key === 'chaosMarks') {
+        originalDefineProperty(Array.prototype, Symbol.iterator, {
+          ...originalIterator,
+          value() { throw new Error('poisoned provider iterator must not run'); }
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    FeatureV2.buildPublicStateWinFeaturesV2(observation(
+      [hostile, unit('self', 2), unit('self', 3), unit('self', 4), unit('self', 5)],
+      [unit('opponent', 1), unit('opponent', 2), unit('opponent', 3), unit('opponent', 4), unit('opponent', 5)]
+    ));
+  } catch (error) {
+    failure = error;
+  } finally {
+    originalDefineProperty(Array.prototype, Symbol.iterator, originalIterator);
+  }
+  assert.ok(
+    failure instanceof TypeError && /could not be descriptor-snapshotted/.test(failure.message),
+    'the direct v2 provider must reject poisoned iteration before Legacy aggregation'
+  );
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(
+    originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIterator,
+    'the exact original provider Array iterator descriptor is restored'
+  );
+}
+
 process.stdout.write('Public-state WPR R557 v2 feature contract passed: versioned provider, exact source binding, observed Chaos/Burn/Poison/Taunt/Revive signals, explicit knownness, v1 compatibility.\n');
