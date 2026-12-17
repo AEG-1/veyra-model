@@ -158,8 +158,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 88082,
-      "sha256": "7b96005e4c123012ed898197e914abda7c594b03decd54fa079f5834cfa00687"
+      "bytes": 93153,
+      "sha256": "e94732bf0976e93791b612b8a93e09e1ab955e81caf9648fca278a80d4433c31"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
@@ -221,8 +221,8 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 36136,
-      "sha256": "14bcb4d67fcd1aa0f75dfbd4b8f5f1a0032d5b5d6b25ac2cb2c5be94636cfa9d"
+      "bytes": 37081,
+      "sha256": "a2c995af3f83fe69349f43bd6f3dddc1b1577e7b17d68db3ae7f7b6606f6099e"
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
@@ -326,8 +326,8 @@
       "id": "src/core/sha256.js",
       "oldId": null,
       "type": "js",
-      "bytes": 4671,
-      "sha256": "4bde66ed98ce8d23c56a388e4743297b2cbf8bb1b4649292c8e7d26eec76bae3"
+      "bytes": 8471,
+      "sha256": "a96c534741c41a889122a3a49787b6992c3a800e9e57e746e3c6026915b298aa"
     },
     {
       "id": "src/core/shield_ledger.js",
@@ -403,8 +403,8 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 96388,
-      "sha256": "a3c2a69bce7019725c341c83629a1d575af748b3837af933267ca6037376658d"
+      "bytes": 97825,
+      "sha256": "65306abd2ed9d7b9e560906e99326feb5c5dcc7833941d4e602987ed473e5a20"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
@@ -424,8 +424,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 173333,
-      "sha256": "f10d2839f27b81903b1d97b60aa871ea9e70180d40b49038c763a6ca75b4aa48"
+      "bytes": 173765,
+      "sha256": "a700025ec26a054b6c5d60c13578428d868608ed109e9cc7ed7e73c1ce1a7815"
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
@@ -445,8 +445,8 @@
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 229332,
-      "sha256": "f79102aa43689f8202701a3727e4be2f0ba51472b7601bac4aafe1b85d32b441"
+      "bytes": 232458,
+      "sha256": "1443b645d25b78f3cb5fbb170428630bba80180164941f0e2d832ef717ac5616"
     },
     {
       "id": "src/strategy/strategic_hypothesis_policy_consumer.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_mechanics_r824_continuation_consumer.js",
       "oldId": null,
       "type": "js",
-      "bytes": 47998,
-      "sha256": "1f5a25aaba92e5b9639c0514fb9fabffd0a6d4df8c1a948e5bbb5f94686dfbd7"
+      "bytes": 81916,
+      "sha256": "ebd5e259d02a657de4abefb60b10006e0933540b28700d3e1e95fafbb92eb21e"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
