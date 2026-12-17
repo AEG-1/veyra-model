@@ -570,6 +570,211 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
 }
 exerciseUrlConstructorsPinnedAtBootstrap();
 
+// History traversal and fragment changes do not necessarily unload a page.
+// They still invalidate the current battle-page context, so both running
+// controllers must stop before the next state poll observes the changed URL.
+function exerciseHistoryNavigationStopsControllers() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  const locationRef = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
+  let running = false;
+  let matchmakingRunning = false;
+  let stopCalls = 0;
+  let matchmakingStartCalls = 0;
+  let panelRefreshCalls = 0;
+  let panelDestroyCalls = 0;
+  let client = null;
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { running = true; return true; },
+        startUnattendedMatchmaking() {
+          matchmakingRunning = true;
+          matchmakingStartCalls += 1;
+          return true;
+        },
+        stop() {
+          stopCalls += 1;
+          const wasRunning = running || matchmakingRunning;
+          running = false;
+          matchmakingRunning = false;
+          return wasRunning;
+        },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return {
+        refresh() { panelRefreshCalls += 1; return true; },
+        destroy() { panelDestroyCalls += 1; }
+      };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: locationRef,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('history lifecycle fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the userscript installs with history lifecycle events available');
+  const popstate = listeners.get('popstate');
+  const hashchange = listeners.get('hashchange');
+  assert.equal(typeof popstate?.callback, 'function',
+    'the userscript observes back/forward history traversal');
+  assert.equal(typeof hashchange?.callback, 'function',
+    'the userscript observes fragment navigation');
+  assert.equal(popstate.once, false, 'history guards persist until explicit teardown');
+  assert.equal(hashchange.once, false, 'fragment guards persist until explicit teardown');
+
+  assert.equal(client.startShadow({ pageUserId: 'history-test-user', myBattleSide: 'ally' }), true);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  assert.equal(running, true);
+  assert.equal(matchmakingRunning, true);
+  assert.equal(matchmakingStartCalls, 1);
+
+  locationRef.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
+  let eventPropertyReads = 0;
+  const hostileEvent = new Proxy(Object.create(null), {
+    get() { eventPropertyReads += 1; throw new Error('history event payload must not be inspected'); },
+    ownKeys() { eventPropertyReads += 1; throw new Error('history event keys must not be inspected'); },
+    getOwnPropertyDescriptor() {
+      eventPropertyReads += 1;
+      throw new Error('history event descriptors must not be inspected');
+    }
+  });
+  popstate.callback(hostileEvent);
+  assert.equal(eventPropertyReads, 0,
+    'the history listener never inspects page-supplied event data');
+  assert.equal(stopCalls, 1,
+    'back/forward navigation stops the host immediately rather than waiting for the next poll');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false,
+    'a page-context navigation also cancels unattended work bound to the old page');
+  assert.equal(panelRefreshCalls, 1,
+    'the embedded status panel is refreshed after navigation cancellation');
+  assert.strictEqual(listeners.get('popstate'), popstate,
+    'history cancellation does not remove the guard needed after a later restart');
+
+  assert.equal(client.startShadow({ pageUserId: 'history-test-user', myBattleSide: 'ally' }), true);
+  assert.equal(client.startUnattendedMatchmaking(), true);
+  locationRef.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002#details';
+  hashchange.callback(Object.freeze({ type: 'hashchange' }));
+  assert.equal(stopCalls, 2,
+    'fragment navigation also cancels active controllers immediately');
+  assert.equal(running, false);
+  assert.equal(matchmakingRunning, false);
+  assert.equal(panelRefreshCalls, 2);
+
+  assert.equal(installed.destroy(), true, 'explicit userscript teardown succeeds');
+  assert.equal(listeners.has('popstate'), false,
+    'teardown removes the history listener');
+  assert.equal(listeners.has('hashchange'), false,
+    'teardown removes the fragment listener');
+  assert.equal(listeners.has('pagehide'), false,
+    'teardown also removes the existing pagehide guard');
+  assert.equal(stopCalls, 3, 'teardown still performs its final full Stop');
+  assert.equal(panelDestroyCalls, 1, 'teardown destroys the status panel exactly once');
+}
+exerciseHistoryNavigationStopsControllers();
+
+// If the page rejects the second history-listener registration, roll back the
+// first listener so a partial lifecycle hook is never left installed.
+function exerciseHistoryListenerRegistrationFailureRollsBack() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  const removals = [];
+  let stopCalls = 0;
+  let panelDestroyCalls = 0;
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('registration rollback fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        return {
+          stop() { stopCalls += 1; return false; },
+          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+          tickNow() { return false; }
+        };
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() {
+        return { refresh() { return true; }, destroy() { panelDestroyCalls += 1; } };
+      }
+    },
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE,
+    addEventListener(name, callback, options) {
+      if (name === 'hashchange') throw new Error('simulated page listener registration failure');
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      removals.push(name);
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed,
+    'a failed optional history hook does not prevent the read-only userscript from installing');
+  assert.ok(listeners.has('pagehide'),
+    'the existing pagehide safety listener remains installed');
+  assert.equal(listeners.has('popstate'), false,
+    'the first history listener is removed after the second registration fails');
+  assert.equal(listeners.has('hashchange'), false,
+    'the failed history listener is not retained');
+  assert.deepEqual(removals, ['popstate'],
+    'partial registration rollback removes exactly the listener that was installed');
+
+  assert.equal(installed.destroy(), true);
+  assert.equal(listeners.size, 0,
+    'explicit teardown removes the remaining lifecycle listeners');
+  assert.equal(stopCalls, 1,
+    'userscript teardown still stops the host after optional history-listener failure');
+  assert.equal(panelDestroyCalls, 1);
+}
+exerciseHistoryListenerRegistrationFailureRollsBack();
+
 // Navigating away (including entering the back-forward cache) stops the
 // running shadow session immediately. Returning to the page never auto-starts.
 function exercisePagehideStopsShadowSession() {
