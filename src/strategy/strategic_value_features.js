@@ -71,6 +71,53 @@ function readOptionalOwnRuntimeState(unit, field, acceptsValue, errorCode = 'STR
   return { known: true, value: descriptor.value };
 }
 
+function readRequiredOwnRuntimeState(unit, field, acceptsValue) {
+  const state = readOptionalOwnRuntimeState(unit, field, acceptsValue);
+  if (!state.known) runtimeStateFailure(field, 'absent');
+  return state.value;
+}
+
+function snapshotPublicEffectRows(unit, unitIndex) {
+  const effectsState = readOptionalOwnRuntimeState(unit, 'effects',
+    value => value == null || Array.isArray(value));
+  if (!effectsState.known || effectsState.value == null) return [];
+  const source = effectsState.value;
+  const output = [];
+  for (let index = 0; index < source.length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, String(index));
+    } catch (_reflectionError) {
+      runtimeStateFailure('effects', 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (descriptor.enumerable !== true) runtimeStateFailure('effects', 'non_enumerable_item');
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      runtimeStateFailure('effects', 'accessor_item');
+    }
+    const row = descriptor.value;
+    if (typeof row === 'string') {
+      output.push({ kind: row, stacks: 0, turns: 0 });
+      continue;
+    }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const kindState = readOptionalOwnRuntimeState(row, 'kind',
+      value => value == null || typeof value === 'string');
+    const stacksState = readOptionalOwnRuntimeState(row, 'stacks',
+      value => value == null || (typeof value === 'number' && Number.isFinite(value)));
+    const turnsState = readOptionalOwnRuntimeState(row, 'turns',
+      value => value == null || (typeof value === 'number' && Number.isFinite(value)));
+    output.push({
+      kind: kindState.known ? kindState.value : undefined,
+      stacks: stacksState.known && typeof stacksState.value === 'number'
+        ? stacksState.value : 0,
+      turns: turnsState.known && typeof turnsState.value === 'number'
+        ? turnsState.value : 0
+    });
+  }
+  return output;
+}
+
 function slug(value) {
   return String(value || 'unknown')
     .normalize('NFKD')
@@ -357,22 +404,52 @@ function summarizeSide(units, prefix) {
 }
 
 function normalizeUnit(unit, index) {
-  if (!unit || typeof unit !== 'object' || typeof unit.side !== 'string' || typeof unit.alive !== 'boolean') {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`observation.units[${index}] is malformed`);
   }
-  const hp = finiteNonnegative(unit.hp, `observation.units[${index}].hp`);
-  const maxHP = finiteNonnegative(unit.maxHP, `observation.units[${index}].maxHP`);
-  const shield = finiteNonnegative(unit.shield ?? 0, `observation.units[${index}].shield`);
-  if (maxHP <= 0 || hp > maxHP || unit.alive !== (hp > 0)) {
+  const side = readRequiredOwnRuntimeState(unit, 'side',
+    value => typeof value === 'string' && Boolean(value.trim()));
+  const alive = readRequiredOwnRuntimeState(unit, 'alive',
+    value => typeof value === 'boolean');
+  const hp = readRequiredOwnRuntimeState(unit, 'hp',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const maxHP = readRequiredOwnRuntimeState(unit, 'maxHP',
+    value => typeof value === 'number' && Number.isFinite(value) && value > 0);
+  const shieldState = readOptionalOwnRuntimeState(unit, 'shield',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const shield = shieldState.known && typeof shieldState.value === 'number'
+    ? shieldState.value : 0;
+  if (hp > maxHP || alive !== (hp > 0)) {
     throw new RangeError(`observation.units[${index}] has inconsistent HP/alive state`);
   }
-  const resource = finiteNonnegative(unit.resource, `observation.units[${index}].resource`, { optional: true });
-  const resourceMax = finiteNonnegative(unit.resourceMax, `observation.units[${index}].resourceMax`, { optional: true });
+  const resourceState = readOptionalOwnRuntimeState(unit, 'resource',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const resourceMaxState = readOptionalOwnRuntimeState(unit, 'resourceMax',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const resource = resourceState.known && typeof resourceState.value === 'number'
+    ? resourceState.value : null;
+  const resourceMax = resourceMaxState.known && typeof resourceMaxState.value === 'number'
+    ? resourceMaxState.value : null;
   if (resource != null && (resourceMax == null || resourceMax <= 0 || resource > resourceMax)) {
     throw new RangeError(`observation.units[${index}] has invalid resource state`);
   }
-  const tokens = finiteNonnegative(unit.tokens, `observation.units[${index}].tokens`, { optional: true });
-  const damageDealt = finiteNonnegative(unit.damageDealt, `observation.units[${index}].damageDealt`, { optional: true });
+  const tokensState = readOptionalOwnRuntimeState(unit, 'tokens',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const damageDealtState = readOptionalOwnRuntimeState(unit, 'damageDealt',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const tokens = tokensState.known && typeof tokensState.value === 'number'
+    ? tokensState.value : null;
+  const damageDealt = damageDealtState.known && typeof damageDealtState.value === 'number'
+    ? damageDealtState.value : null;
+  const classState = readOptionalOwnRuntimeState(unit, 'class',
+    value => value == null || typeof value === 'string');
+  const roleState = readOptionalOwnRuntimeState(unit, 'role',
+    value => value == null || typeof value === 'string');
+  const unitClass = classState.known && typeof classState.value === 'string'
+    ? classState.value : 'unknown';
+  const unitRole = roleState.known && typeof roleState.value === 'string'
+    ? roleState.value : 'unknown';
+  const effects = snapshotPublicEffectRows(unit, index);
   const poisonTurnsState = readOptionalOwnRuntimeState(unit, 'poisonTurns',
     value => Number.isSafeInteger(value) && value >= 0, 'STRATEGIC_VALUE_POISON_STATE_INVALID');
   const poisonedState = readOptionalOwnRuntimeState(unit, 'poisoned',
@@ -444,13 +521,11 @@ function normalizeUnit(unit, index) {
       runtimeStateFailure('tauntSource', 'inconsistent_taunt_lifecycle_tuple');
     }
   }
-  const effects = unit.effects == null ? [] : unit.effects;
-  if (!Array.isArray(effects)) throw new TypeError(`observation.units[${index}].effects must be an array`);
   return {
-    side: unit.side,
-    class: typeof unit.class === 'string' ? unit.class : 'unknown',
-    role: typeof unit.role === 'string' ? unit.role : 'unknown',
-    alive: unit.alive,
+    side,
+    class: unitClass,
+    role: unitRole,
+    alive,
     hpFraction: hp / maxHP,
     shieldFraction: shield / maxHP,
     resourceFraction: resource == null ? null : resource / resourceMax,
