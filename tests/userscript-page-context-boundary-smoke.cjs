@@ -67,6 +67,7 @@ function makeIteratorPoisonCombatant(id, side) {
   const originalArrayIterator = Array.prototype[Symbol.iterator];
   let result = null;
   let shieldedResult = null;
+  let aegisResult = null;
   let failure = null;
   try {
     Array.prototype[Symbol.iterator] = function () {
@@ -129,6 +130,30 @@ function makeIteratorPoisonCombatant(id, side) {
       resourceTransition: null,
       riderOutcomes: {}
     });
+
+    // Active Aegis exercises the Engine-owned preview clone and the two-party
+    // redirect transaction, both of which must remain independent of the
+    // page-realm Array iterator on a real protected attack.
+    const aegisAttacker = makeIteratorPoisonCombatant('iterator-aegis-attacker', 'ally');
+    const aegisDefender = makeIteratorPoisonCombatant('iterator-aegis-defender', 'enemy');
+    const aegisProtector = makeIteratorPoisonCombatant('iterator-aegis-protector', 'enemy');
+    aegisDefender.aegisProtections = [{
+      protectorId: aegisProtector.id,
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: 'Aegis Intervention'
+    }];
+    aegisResult = Engine.resolveAttack({
+      attacker: aegisAttacker,
+      defender: aegisDefender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-aegis-attack',
+      rng: new RandomStream(81121),
+      procConfig: [],
+      combatants: [aegisAttacker, aegisDefender, aegisProtector],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
   } catch (error) {
     failure = error;
   } finally {
@@ -140,6 +165,8 @@ function makeIteratorPoisonCombatant(id, side) {
     'Engine attack resolution commits the ordinary primary damage event');
   assert.ok(shieldedResult && shieldedResult.damage?.target?.blocked > 0,
     'Engine resolves generic-shield preflight/absorption without Array iteration');
+  assert.ok(aegisResult && aegisResult.damage?.aegisRedirect?.dealtTotal > 0,
+    'Engine resolves active Aegis preview cloning and recipient/protector redirect without Array iteration');
   assert.ok(Array.isArray(result.uncertainty),
     'Engine preserves its uncertainty result shape without iterating caller arrays');
 }
