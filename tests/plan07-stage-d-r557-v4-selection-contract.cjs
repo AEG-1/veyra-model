@@ -262,4 +262,19 @@ assert.equal(populationRootGeneratorCalls.count, 0,
 assert.equal(indirectRootGeneratorCalls, 0,
   'PR validation must make zero indirect root-generation calls');
 
+// The trusted workflow consumes the signed training artifact as-is. It
+// must not invoke the synthetic companion that regenerates the 20 training
+// roots and 120 population roots inside the selection stage.
+const selectionWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github/workflows/plan07-stage-d-model-selection.yml'), 'utf8'
+);
+assert.doesNotMatch(selectionWorkflow, /selection-trusted-root-integration/,
+  'selection must not regenerate upstream training roots through a synthetic test fixture');
+assert.doesNotMatch(selectionWorkflow, /Exercise root-backed training lineage/,
+  'the selection stage must not rerun the training-root producer as a test');
+assert.match(selectionWorkflow, /gh run download/,
+  'the trusted selection job must consume the immutable upstream training artifact');
+assert.match(selectionWorkflow, /--prepare-plan[\\s\\S]*--execute/,
+  'the actual selection runner continues to freeze, reserve and execute the selection partition');
+
 process.stdout.write('R557 v4 read-only model-selection/OIDC contracts passed\\n');
