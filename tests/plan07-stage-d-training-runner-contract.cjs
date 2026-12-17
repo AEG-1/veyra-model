@@ -25,7 +25,10 @@ assert.ok(pullRequestTrigger.includes('types: [opened, synchronize, reopened, re
 assert.ok(stageDValidationJob.includes(expectedValidationCondition),
   'the full Stage-D matrix must run on main and review-ready PRs, not every intermediate Draft push');
 const trainingExecutionJob = stageDWorkflow.split('  training-root-development:\n')[1] || '';
-const expectedExecutionCondition = 'if: 
+const expectedExecutionCondition = "if: $" + "{{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}";
+assert.ok(trainingExecutionJob.includes(expectedExecutionCondition),
+  'the 20-root producer must execute only on protected-main pushes');
+const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
 
 const api = require(apiPath);
