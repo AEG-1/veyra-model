@@ -37,9 +37,9 @@ const bundle = fs.readFileSync(OUTPUT, 'utf8');
 // page bootstrap/refresh/teardown; this direct contract covers the later
 // attack-resolution path that can be reached by the reinstalled controller.
 require('../scripts/test-support/register-source-loader.cjs');
-function makeIteratorPoisonCombatant(id, side) {
+function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   return global.__require('src/core/effects.js').makeCombatant({
-    id, side, class: 'Warrior',
+    id, side, class: className,
     hp: 100000, maxHP: 100000, shield: 0,
     resource: 0, resourceMax: 100, tokens: 100, tokensMax: 100,
     attackCore: 1000, attackEquipment: 0, petAttackContribution: 0,
@@ -53,6 +53,7 @@ function makeIteratorPoisonCombatant(id, side) {
   const effects = global.__require('src/core/effects.js');
   const Engine = global.__require('src/core/engine.js');
   const { RandomStream } = global.__require('src/core/random_triggers.js');
+  const { getSkill } = global.__require('src/core/skill_rules.js');
   const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
   const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
   attacker.effects = [
@@ -94,10 +95,18 @@ function makeIteratorPoisonCombatant(id, side) {
     sacredOathExtended: false,
     source: 'Aegis Intervention'
   }];
+
+  const aegisGrantAttacker = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-attacker', 'ally', 'Paladin');
+  const aegisGrantRecipient = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-recipient', 'ally');
+  const aegisGrantDefender = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-defender', 'enemy');
   const originalArrayIterator = Array.prototype[Symbol.iterator];
   let result = null;
   let shieldedResult = null;
   let aegisResult = null;
+  let aegisGrantResult = null;
   let failure = null;
   try {
     Array.prototype[Symbol.iterator] = function () {
@@ -160,6 +169,26 @@ function makeIteratorPoisonCombatant(id, side) {
       resourceTransition: null,
       riderOutcomes: {}
     });
+
+    // The explicit Aegis skill grant goes through prepareAegisProtectionBatch:
+    // reprepare() validates the original destinations, then commit() preflights
+    // every row before its first write. Keep all three passes under the
+    // poisoned page iterator and verify the recipient ledger is installed.
+    aegisGrantResult = Engine.resolveAttack({
+      attacker: aegisGrantAttacker,
+      defender: aegisGrantDefender,
+      skill: getSkill('Aegis Intervention'),
+      eventKey: 'userscript-page-iterator-engine-aegis-grant',
+      rng: new RandomStream(81122),
+      procConfig: [],
+      combatants: [aegisGrantAttacker, aegisGrantRecipient, aegisGrantDefender],
+      resourceTransition: {
+        gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+      },
+      riderOutcomes: {
+        aegisProtection: { recipientIds: [aegisGrantRecipient.id] }
+      }
+    });
   } catch (error) {
     failure = error;
   } finally {
@@ -173,6 +202,14 @@ function makeIteratorPoisonCombatant(id, side) {
     'Engine resolves generic-shield preflight/absorption without Array iteration');
   assert.ok(aegisResult && aegisResult.damage?.aegisRedirect?.dealtTotal > 0,
     'Engine resolves active Aegis preview cloning and recipient/protector redirect without Array iteration');
+  assert.ok(aegisGrantResult,
+    'Engine resolves the Aegis skill and explicit recipient grant without Array iteration');
+  assert.deepEqual(aegisGrantRecipient.aegisProtections, [{
+    protectorId: aegisGrantAttacker.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }], 'Aegis protection batch reprepare and commit install the complete recipient ledger');
   assert.ok(Array.isArray(result.uncertainty),
     'Engine preserves its uncertainty result shape without iterating caller arrays');
 }
