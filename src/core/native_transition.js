@@ -1808,6 +1808,7 @@ function snapshotNativeCombatantRoster(roster) {
     } catch (error) {
       nativeMechanicStateFailure('roster', 'prototype_reflection_failure');
     }
+    let unsupportedPrototype = false;
     if (prototype !== null) {
       let parent;
       try {
@@ -1815,9 +1816,10 @@ function snapshotNativeCombatantRoster(roster) {
       } catch (error) {
         nativeMechanicStateFailure('roster', 'prototype_reflection_failure');
       }
-      if (parent !== null) nativeActionInputFailure('roster[' + unitIndex + ']', 'unsupported_record_type');
+      unsupportedPrototype = parent !== null;
     }
     info.prototype = prototype;
+    info.unsupportedPrototype = unsupportedPrototype;
   }
 
   // Collect every top-level descriptor for every row before recursively
@@ -1948,6 +1950,12 @@ function snapshotNativeCombatantRoster(roster) {
       if (!nativeSnapshotHasOwn(sourceRow, field) && hasInheritedField(info.prototype, field)) {
         nativeMechanicStateFailure(field, 'inherited');
       }
+    }
+    // Classify protected inherited aliases before applying the generic custom
+    // prototype rule. Token/resource and mechanic fields have stable typed
+    // failures that must not be hidden by a broader prototype disposition.
+    if (info.unsupportedPrototype) {
+      nativeActionInputFailure('roster[' + unitIndex + ']', 'unsupported_record_type');
     }
     sourceRows[unitIndex] = sourceRow;
   }
