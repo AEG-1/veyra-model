@@ -574,19 +574,23 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
     applyResourceTransitionToResolverState: true
   });
 
-  assert.equal(result.afterState, state);
+  assert.notStrictEqual(result.afterState, state,
+    'the captured Native resolver stages changes on a detached roster');
+  assert.deepEqual(state, baseline,
+    'a failed or successful policy application never partially mutates the caller roster');
   assert.equal(result.supportEffect.reapplicationPolicy, policy);
   assert.equal(result.supportEffect.applied, policy !== 'reject_reapplication');
   assert.equal(result.supportEffect.recipientIds.length, 5);
   assert.deepEqual(result.uncertainty.map(row => row.code),
     policy === 'reject_reapplication' ? ['STRATEGY_PARTY_AP_REAPPLICATION_REJECTED'] : []);
-  assert.equal(actor.resource, 25,
+  const afterActor = result.afterState.find(unit => unit.id === 'ally-2');
+  assert.equal(afterActor.resource, 25,
     'the staged Native resolver applies Sanctified Breach advanced-resource gain exactly once');
   assert.equal(result.resourceEvent.appliedGain, 25);
-  assert.equal(actor.tokens, 3,
+  assert.equal(afterActor.tokens, 3,
     'the resolver does not spend action tokens; the maintained strategy token ledger owns that transition');
 
-  const activeRecipient = state.find(unit => unit.id === 'ally-1');
+  const activeRecipient = result.afterState.find(unit => unit.id === 'ally-1');
   assert.equal(activeRecipient.partyArmorPenBuff, expected.partyBuff);
   assert.equal(activeRecipient.armorPenBuff, expected.armorBuff);
   assert.equal(activeRecipient.partyArmorPenTurns, 1);
@@ -594,7 +598,7 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
   assert.equal(activeRecipient.partyArmorPenSkipNextOwnerEnd, expected.skip);
 
   for (const id of ['ally-2', 'ally-3', 'ally-4', 'ally-5']) {
-    const recipient = state.find(unit => unit.id === id);
+    const recipient = result.afterState.find(unit => unit.id === id);
     if (policy === 'reject_reapplication') {
       assert.equal(recipient.partyArmorPenBuff, 0);
       assert.equal(recipient.armorPenBuff, 0.15);
