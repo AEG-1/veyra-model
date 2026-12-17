@@ -53,6 +53,32 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function inspectJudgmentSealEffectProjection(unit) {
+  try {
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
+    const presentDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldPresent');
+    const stateDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldState');
+    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
+        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
+        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
+        || !Array.isArray(effectsDescriptor.value)) {
+      return { valid: false, sourceMissing: false };
+    }
+    const descriptors = Object.getOwnPropertyDescriptors(effectsDescriptor.value);
+    const keys = Reflect.ownKeys(descriptors);
+    const length = descriptors.length;
+    if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
+        || length.enumerable !== false || length.value !== 0
+        || keys.length !== 1 || !keys.includes('length')) {
+      return { valid: false, sourceMissing: false };
+    }
+    return { valid: true, sourceMissing: true };
+  } catch (_reflectionError) {
+    return { valid: false, sourceMissing: false };
+  }
+}
+
 function readObservationUnitKey(participant) {
   if (!participant || typeof participant !== 'object' || Array.isArray(participant)) return null;
   try {
@@ -349,6 +375,86 @@ function buildLiveMechanicsHypothesisSet({
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
+  const incompleteStatusRecipients = new Set();
+  let hasUnscopedIncompleteStatusObservation = false;
+  const judgmentSealSensitivityByRecipient = new Map();
+  let judgmentSealAttackCandidateCount = 0;
+  const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
+    const source = readOwnDataValue(row, 'source');
+    const kind = readOwnDataValue(row, 'kind');
+    const rowMatchId = readOwnDataValue(row, 'matchId');
+    const logId = readOwnDataValue(row, 'logId');
+    const temporalScope = readOwnDataValue(row, 'temporalScope');
+    if (!(source.valid && source.value === 'pvp_battle_state.php'
+        && kind.valid && kind.value === 'status'
+        && rowMatchId.valid && rowMatchId.value === Number(matchId)
+        && logId.valid && Number.isSafeInteger(logId.value)
+        && logId.value > eventEvidence.cursor.sinceLogId
+        && logId.value <= eventEvidence.cursor.lastLogId
+        && temporalScope.valid
+        && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer')) return [];
+    // A missing actor does not make the recipient unknowable. Retain a
+    // target-only blocker when that target maps to a same-response roster
+    // participant; if no target can be established, retain a global blocker
+    // rather than allowing an unrelated actor/recipient guess to hide it.
+    const actor = readOwnDataValue(row, 'actor');
+    const target = readOwnDataValue(row, 'target');
+    const actorKey = actor.valid ? readObservationUnitKey(actor.value) : null;
+    const targetKey = target.valid ? readObservationUnitKey(target.value) : null;
+    const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
+    const mappedTargetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
+    const recipient = mappedTargetId ? unitsById.get(mappedTargetId) : null;
+    const targetSide = target.valid ? readOwnDataValue(target.value, 'side') : { valid: false };
+    const targetId = recipient && targetSide.valid && targetSide.value === recipient.side
+      ? mappedTargetId : null;
+
+    // R246 may emit a status observation without a qualifying source log
+    // detail/formula row. It is still same-response evidence that some status
+    // may have been applied or refreshed, but cannot support a mechanic
+    // classification. Preserve it as a target-scoped blocker (or a global
+    // blocker when the target is unknown) instead of silently dropping it.
+    const sourceLog = sourceLogById.get(logId.value);
+    const sourceLogQualifies = !!sourceLog
+      && sourceLog.kind === 'status'
+      && sourceLog.hasDetails === true
+      && sourceLog.hasFormula === true;
+    if (!sourceLogQualifies) {
+      return [{
+        logId: logId.value,
+        actorId,
+        targetId,
+        effectName: null,
+        effectSourceStatus: null,
+        effectSourceField: null,
+        effectSourceFieldState: null
+      }];
+    }
+
+    // Preserve the event's own classification and field provenance only
+    // after the matching source log has passed its status/detail/formula
+    // contract. A positively identified Poison/Bleed/Burn/Taunt event has a
+    // separate Engine state path and is not evidence that this recipient
+    // already has a Judgment Seal damage_taken modifier. Missing, ambiguous
+    // or unknown classifications stay in the conservative status index.
+    const effectName = readOwnDataValue(row, 'effect');
+    const effectSource = readOwnDataValue(row, 'effectSource');
+    const effectSourceStatus = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'status') : { valid: false };
+    const effectSourceField = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'field') : { valid: false };
+    const effectSourceFieldState = effectSource.valid
+      ? readOwnDataValue(effectSource.value, 'fieldState') : { valid: false };
+    return [{
+      logId: logId.value,
+      actorId,
+      targetId,
+      effectName: effectName.valid && typeof effectName.value === 'string'
+        && effectName.value.trim() ? effectName.value : null,
+      effectSourceStatus: effectSourceStatus.valid ? effectSourceStatus.value : null,
+      effectSourceField: effectSourceField.valid ? effectSourceField.value : null,
+      effectSourceFieldState: effectSourceFieldState.valid ? effectSourceFieldState.value : null
+    }];
+  });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -514,11 +620,80 @@ const seenAegisLogIds = new Set();
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
     return true;
   }
+
+  function recordIncompleteStatusObservation(row, disposition, rationale, forceUnclassified = false) {
+    const pair = judgmentSealStatusObservationPairs.find(candidate => candidate.logId === row.logId);
+    if (!pair) return false;
+    if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
+    else incompleteStatusRecipients.add(pair.targetId);
+    const knownMechanic = !forceUnclassified && [
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
+    ].includes(pair.effectName)
+      && pair.effectSourceStatus === 'single_field'
+      && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+      && pair.effectSourceFieldState === 'nonempty_string';
+    recordUnmodeledMechanic(
+      knownMechanic ? pair.effectName : 'Unclassified status',
+      pair.targetId,
+      pair.logId,
+      rationale,
+      pair.actorId,
+      disposition
+    );
+    return true;
+  }
+
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
     const sourceLog = row && Number.isSafeInteger(row.logId)
       ? sourceLogById.get(row.logId) : null;
+
+    // Unjoined same-response status observations are already retained by the
+    // Seal competing-status index above as a target-only/global blocker. Do
+    // not let this older typed-effect validator discard that disposition or
+    // convert the incomplete join into an unconditional full-set failure.
+    const unjoinedStatusObservation = row
+      && row.source === 'pvp_battle_state.php'
+      && row.kind === 'status'
+      && Number.isSafeInteger(row.matchId) && row.matchId === Number(matchId)
+      && Number.isSafeInteger(row.logId)
+      && row.logId > eventEvidence.cursor.sinceLogId
+      && row.logId <= eventEvidence.cursor.lastLogId
+      && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
+      && (!sourceLog || sourceLog.kind !== 'status'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true);
+    if (unjoinedStatusObservation) {
+      if (!recordIncompleteStatusObservation(
+        row,
+        'source_status_join_unresolved',
+        'A same-response status observation has no qualifying source status/detail/formula join. It remains unclassified coverage and a target-scoped/global blocker; no typed state patch is emitted.'
+      )) return null;
+      continue;
+    }
+
+    // The status index already preserves a target-only or global blocker when
+    // a source-qualified status row lacks a complete actor/recipient identity.
+    // Keep that row in unmodeled coverage rather than turning the incomplete
+    // identity into a full-response failure in the older typed-effect path.
+    if (row && row.kind === 'status'
+        && Number.isSafeInteger(row.logId)
+        && judgmentSealStatusObservationPairs.some(pair => pair.logId === row.logId)) {
+      const statusPair = judgmentSealStatusObservationPairs.find(pair => pair.logId === row.logId);
+      const actor = readOwnDataValue(row, 'actor');
+      const actorSide = actor.valid ? readOwnDataValue(actor.value, 'side') : { valid: false };
+      const sourceActor = statusPair.actorId ? unitsById.get(statusPair.actorId) : null;
+      const actorBound = !!sourceActor && actorSide.valid && actorSide.value === sourceActor.side;
+      if (!actorBound || statusPair.targetId == null) {
+        if (!recordIncompleteStatusObservation(
+          row,
+          'participant_identity_incomplete',
+          'A source-qualified status event cannot bind both its source actor and recipient to the same-response roster. Preserve its known target or global blocker and do not synthesize typed state.'
+        )) return null;
+        continue;
+      }
+    }
+
     const potentialStatusEffectRow = row
       && row.source === 'pvp_battle_state.php'
       && ['passive', 'status'].includes(row.kind)
@@ -558,10 +733,29 @@ const seenAegisLogIds = new Set();
         || typeof row.target?.key !== 'string' || !row.target.key.trim()
         || !['ally', 'enemy'].includes(row.target.side)) continue;
 
-    // The source projection intentionally omits ambiguous raw aliases. If a
-    // row could be either Poison or Bleed, fail closed rather than classifying
-    // it as an unrelated status and scoring a partial response.
-    if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    // An ambiguous classification alias cannot be promoted into any typed
+    // mechanic. Preserve it as an unclassified blocker for its known recipient;
+    // an unmappable recipient invalidates the whole candidate set.
+    if (effectSource?.status === 'ambiguous_multiple_fields') {
+      if (!recordIncompleteStatusObservation(
+        row,
+        'source_status_classification_ambiguous',
+        'The same-response status row has multiple populated effect/curse/status aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose an alias or duration.',
+        true
+      )) return null;
+      continue;
+    }
+    // Duration aliases are equally unsafe: even a classified Poison/Bleed/Burn
+    // event cannot supply a partial one-row clock sensitivity for this recipient.
+    if (durationSource?.status === 'ambiguous_multiple_fields') {
+      if (!recordIncompleteStatusObservation(
+        row,
+        'source_status_duration_ambiguous',
+        'The same-response status row has multiple populated duration aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose a duration.',
+        true
+      )) return null;
+      continue;
+    }
     if (row.effect === 'Judgment Seal') {
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)
@@ -717,9 +911,14 @@ const seenAegisLogIds = new Set();
   // state. Keep them in unmodeled coverage rather than choosing an arbitrary
   // max/min row. These are unweighted simulator sensitivities, never observed
   // counters or claims of accepted candidate legality.
+  // Any incomplete same-response status for a recipient blocks all one-row
+  // Poison/Bleed/Burn sensitivities on that recipient. Other recipients remain
+  // independently eligible; an unscoped status blocker fails the full set.
+  if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
-    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    if (incompleteStatusRecipients.has(sensitivity.recipientId)
+        || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
     let options;
@@ -926,12 +1125,106 @@ const seenAegisLogIds = new Set();
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient
         || row.actor.side !== actor.side
-        || row.target.side !== recipient.side) return null;
+        || row.target.side !== recipient.side
+        || actor.side === recipient.side) return null;
 
+    judgmentSealAttackCandidateCount += 1;
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
-      'The current-client attack/skill row is only a candidate Judgment Seal application event. It does not prove that the modifier was applied, expose a recipient/source-owned remaining clock, or establish expiry when the applier is defeated before acting; no finite recipient-state patch or death-cleanup rule is inferred.',
+      'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The client effects projection may be missing, and expiry when the applier is defeated before acting remains unresolved; a bounded sensitivity never upgrades either assumption to observed state.',
       actorId, 'application_and_source_owned_clock_unresolved');
+
+    const effectsState = inspectJudgmentSealEffectProjection(recipient);
+    const sensitivityKey = JSON.stringify([recipientId, actorId]);
+    let sensitivity = judgmentSealSensitivityByRecipient.get(sensitivityKey);
+    if (!sensitivity) {
+      sensitivity = {
+        recipientId,
+        applierId: actorId,
+        events: [],
+        patchEligible: true
+      };
+      judgmentSealSensitivityByRecipient.set(sensitivityKey, sensitivity);
+    }
+    sensitivity.events.push({
+      logId: row.logId,
+      evidenceRef: liveRef(matchId, row.logId),
+      isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
+    });
+    sensitivity.patchEligible = sensitivity.patchEligible
+      && effectsState.valid && effectsState.sourceMissing
+      && actor.alive === true && Number.isFinite(actor.hp) && actor.hp > 0
+      && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
+  // Exactly one same-response Judgment Seal attack row can support an
+  // application sensitivity only when no same-response status observation
+  // for the same combatant pair competes with the action/event sequence, the
+  // client effects projection is missing, both participants remain alive,
+  // and the event is the final source cursor.
+  // The active world uses the Engine's exact one-action applier-owned record;
+  // it is still a simulator assumption because the attack row does not prove
+  // application. The source-death rule remains unmodeled.
+  const judgmentSealHypothesisGroups = [];
+  for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
+    // A prior status can make only its own recipient's full effects ledger
+    // ambiguous. The same two participants in the opposite direction are a
+    // distinct recipient and must not suppress this candidate sensitivity.
+    const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
+      const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt'].includes(pair.effectName)
+        && pair.effectSourceStatus === 'single_field'
+        && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+        && pair.effectSourceFieldState === 'nonempty_string';
+      if (isClassifiedOtherMechanic) return false;
+      // A source status with no verified target can affect any candidate
+      // recipient in this response. A verified target scopes the blocker to
+      // that recipient even when the event actor is absent or unmapped.
+      return pair.targetId == null || pair.targetId === sensitivity.recipientId;
+    });
+    if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
+        || hasCompetingStatusIdentity || sensitivity.events.length !== 1
+        || !sensitivity.events[0].isFinalResponseEvent) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef];
+    judgmentSealHypothesisGroups.push({
+      id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
+      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation identifies this recipient as potentially carrying a prior Judgment Seal effect. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
+      evidenceRefs,
+      options: [
+        {
+          id: 'no-active-modifier-at-current-cursor',
+          assumption: 'Simulator alternative: the candidate Judgment Seal did not land or is no longer active at the current decision cursor.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: []
+          }]
+        },
+        {
+          id: 'active-applier-owned-one-action-clock',
+          assumption: 'Simulator alternative: Judgment Seal landed on the recipient and remains active with its Engine-shaped 1.32 damage-taken modifier until the applier next acts. This assumes no intervening applier action; expiry on applier death remains unresolved.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: [{
+              key: 'damage_taken',
+              multiplier: 1.32,
+              turns: 1,
+              source: 'Judgment Seal',
+              applierId: sensitivity.applierId
+            }]
+          }]
+        }
+      ]
+    });
+  }
+
   const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({
       ...row,
@@ -942,7 +1235,8 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups, ...statusHypothesisGroups];
+  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,
+    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
