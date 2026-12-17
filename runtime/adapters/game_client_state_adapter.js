@@ -4,6 +4,21 @@
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
+// This adapter is lazily loaded from the page realm. Do not pass page arrays to
+// the Set constructor: its iterable protocol consumes Array.prototype[Symbol.iterator],
+// which may already be poisoned by page scripts when the Native kernel starts.
+const GAME_CLIENT_SET_CONSTRUCTOR = Set;
+const GAME_CLIENT_SET_ADD = Set.prototype.add;
+const GAME_CLIENT_REFLECT_APPLY = Reflect.apply;
+
+function createGameClientSet(values) {
+  const result = new GAME_CLIENT_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
  * Solo PvP Match client. This maps client-visible state, not server-authenticated
@@ -11,8 +26,8 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
  * charges, seven-gate outcomes, or opponent-private skill inventories.
  */
 
-const SIDES = new Set(['ally', 'enemy']);
-const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const SIDES = createGameClientSet(['ally', 'enemy']);
+const TARGET_KINDS = createGameClientSet(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
@@ -25,7 +40,7 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
-const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const NATIVE_TAUNT_SOURCES = createGameClientSet(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
@@ -193,7 +208,7 @@ function inspectInheritedClientStateField(record, field) {
   } catch (_) {
     return { state: 'invalid', reason: 'reflection_error' };
   }
-  const seen = new Set([record]);
+  const seen = createGameClientSet([record]);
   let depth = 0;
   while (prototype !== null) {
     if (seen.has(prototype)) return { state: 'invalid', reason: 'prototype_cycle' };
@@ -292,7 +307,7 @@ function observeEffectMemberFields(effect, sourceValues = effect) {
   const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
     field, classifySourceFieldState(sourceValues, field)
   ]));
-  const known = new Set(EFFECT_SOURCE_FIELDS);
+  const known = createGameClientSet(EFFECT_SOURCE_FIELDS);
   const unmodeledMemberCount = safeEnumerableObjectKeys(
     effect, 'roster effect member'
   ).filter(field => !known.has(field)).length;
@@ -686,7 +701,15 @@ function resolveGameClientMatchIdentity(payload, {
       supportedFields: ['season_match.id', 'match_id', 'match.match_id']
     });
   }
-  const distinct = [...new Set(identities.map(identity => identity.value))];
+  const distinctSet = createGameClientSet(identities.map(identity => identity.value));
+  const distinct = [];
+  for (let index = 0; index < identities.length; index += 1) {
+    const value = identities[index].value;
+    if (!distinctSet.has(value)) {
+      distinctSet.add(value);
+      distinct.push(value);
+    }
+  }
   if (distinct.length !== 1) {
     fail('GAME_CLIENT_MATCH_IDENTITY_CONFLICT', context + ' contains conflicting populated match identity fields', {
       identities
@@ -1039,7 +1062,7 @@ function normalizeFormationLayout(rawLayout, side) {
     const n = finiteNumber(slot, `${side}Layout[${index}]`, { integer: true, min: 1 });
     return String(n);
   });
-  if (new Set(slots).size !== slots.length) {
+  if (createGameClientSet(slots).size !== slots.length) {
     fail('GAME_CLIENT_FORMATION_LAYOUT_DUPLICATE_SLOT', `${side} layout contains duplicate visible slots`, { side, slots });
   }
   return slots;
@@ -1139,7 +1162,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     ? readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill) : [];
   if (includeSkillInventory) {
     const ids = skillInventory.map(skill => skill.id);
-    if (new Set(ids).size !== ids.length) {
+    if (createGameClientSet(ids).size !== ids.length) {
       fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
     }
   }
@@ -1178,8 +1201,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
   const unitsBySide = { ally, enemy };
   const visibleSlotSets = {
-    ally: new Set(visibleSlots.ally),
-    enemy: new Set(visibleSlots.enemy)
+    ally: createGameClientSet(visibleSlots.ally),
+    enemy: createGameClientSet(visibleSlots.enemy)
   };
   // The frontend renders only layout slots. Roster entries outside the page's
   // layout constants are not clickable and therefore cannot be target choices.
@@ -1558,7 +1581,7 @@ function createGameClientRuntimeSkillInventoryProvider({
     const skillRows = inventoryObservation ? inventoryObservation.skills : normalized.me.skills;
     const skillNames = skillRows.map(skill => skill && typeof skill.name === 'string' ? skill.name : null);
     if (skillNames.some(name => !name || !name.trim())
-        || new Set(skillNames).size !== skillNames.length) {
+        || createGameClientSet(skillNames).size !== skillNames.length) {
       fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS',
         'duplicate or malformed display names cannot be projected into the native name-only inventory contract',
         { skillNames });
