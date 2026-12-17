@@ -1411,6 +1411,106 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(unresolvedMetadataRanking.recommendation.candidateHandle, null);
   assert.equal(unresolvedMetadataRanking.recommendation.status,
     'withheld_incomplete_world_candidate_coverage');
+
+  // A class-kit report may cover more skills than the actor's equipped
+  // runtime inventory. A skill explicitly excluded as not equipped is still
+  // part of the complete report and does not need provider callback echoes.
+  const classKitSubsetMetadata = nativeMetadata(19, false);
+  classKitSubsetMetadata.runtimeInventory.skillNames = ['Slash'];
+  classKitSubsetMetadata.runtimeInventory.candidateSkillNames = ['Slash'];
+  const omittedSkill = classKitSubsetMetadata.skillDispositionReport[1];
+  classKitSubsetMetadata.skillDispositionReport[1] = {
+    skillName: omittedSkill.skillName,
+    status: 'excluded',
+    reasonCode: 'not_in_runtime_skill_inventory',
+    reason: 'skill is absent from the complete decision-bound runtime inventory',
+    evidence: {
+      source: 'runtime_skill_inventory',
+      inventoryMode: 'decision_bound_runtime_inventory',
+      inventoryEvidence: classKitSubsetMetadata.runtimeInventory.evidence
+    }
+  };
+  const subsetReceipt = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+    classKitSubsetMetadata, 'actor'
+  );
+  assert.equal(subsetReceipt.status, 'explicit_complete_native_empty_set');
+  assert.equal(subsetReceipt.runtimeSkillCount, 1);
+  assert.equal(subsetReceipt.dispositionCount, 2);
+  assert.deepEqual(subsetReceipt.excludedSkillNames, ['Slash', 'Power Slash']);
+
+  // A hostile provider descriptor trap poisons Array collection methods,
+  // iteration, Set, RegExp and Number after the scorer has loaded. The proof
+  // must still withhold when a skill row is available rather than excluded.
+  const hostileMetadata = nativeMetadata(20, true);
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originals = [
+    [Array.prototype, 'some'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'slice'],
+    [Array.prototype, Symbol.iterator],
+    [RegExp.prototype, 'test'],
+    [Number, 'isSafeInteger'],
+    [globalThis, 'Set']
+  ].map(([target, key]) => ({
+    target,
+    key,
+    descriptor: originalGetOwnPropertyDescriptor(target, key)
+  }));
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poison = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    for (const row of originals) {
+      const original = row.descriptor;
+      originalDefineProperty(row.target, row.key, {
+        configurable: original.configurable,
+        enumerable: original.enumerable,
+        writable: Object.prototype.hasOwnProperty.call(original, 'writable')
+          ? original.writable : undefined,
+        get: Object.prototype.hasOwnProperty.call(original, 'get') ? original.get : undefined,
+        set: Object.prototype.hasOwnProperty.call(original, 'set') ? original.set : undefined,
+        value: Object.prototype.hasOwnProperty.call(original, 'value')
+          ? function PoisonedIntrinsic(..._args) {
+            poisonedCalls += 1;
+            if (row.key === 'Set') return function PoisonedSet() {
+              poisonedCalls += 1;
+              return {};
+            };
+            if (row.key === Symbol.iterator) return function* poisonedIterator() {
+              poisonedCalls += 1;
+            };
+            return false;
+          } : undefined
+      });
+    }
+  };
+  const hostileSkillNames = new Proxy(hostileMetadata.runtimeInventory.skillNames, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') poison();
+      return originalGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  hostileMetadata.runtimeInventory.skillNames = hostileSkillNames;
+  let hostileReceipt;
+  try {
+    hostileReceipt = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+      hostileMetadata, 'actor'
+    );
+  } finally {
+    for (const row of originals) originalDefineProperty(row.target, row.key, row.descriptor);
+  }
+  assert.equal(poisonInstalled, true,
+    'the provider-owned array Proxy trap must poison the same-realm intrinsics');
+  assert.equal(poisonedCalls, 0,
+    'the Native empty-set summarizer must not invoke poisoned Array/Set/RegExp/Number operations');
+  assert.equal(hostileReceipt.status, 'incomplete_native_empty_set');
+  assert.equal(hostileReceipt.reasonCode, 'native_skill_disposition_not_explicitly_excluded');
+  for (const row of originals) {
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact original page intrinsic descriptor is restored');
+  }
 }
  
 // The stochastic mechanics entry point must reject unresolved legal outcomes
