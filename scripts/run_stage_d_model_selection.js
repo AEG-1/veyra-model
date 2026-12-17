@@ -1630,7 +1630,7 @@ function validateCurrentMainSourceAgainstTrainingLock(lock, currentMainRoot = pa
     }
   }
 }
-function buildSelectionPlan(training, lock, runtime = loadModules()) {
+function buildSelectionPlan(training, lock, runtime = loadModules(), trainingReceiptPath = null) {
   validatePrerequisites(training, lock, runtime);
   const sourceFiles = currentSourceIdentity(lock);
   validateSourceAgainstTrainingLock(lock, sourceFiles);
@@ -1641,7 +1641,8 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     : null;
   const selectionInventory = IS_R557_V4
     ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
-      runtime.RootSource.authorizeR557V4ModelSelection(training, lock, preselectionGate, shortlist))
+      runtime.RootSource.authorizeR557V4ModelSelection(
+        training, lock, preselectionGate, shortlist, trainingReceiptPath))
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
@@ -1653,6 +1654,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     status: 'frozen_pre_read',
     sourceCommit: training.sourceCommit,
     selectionRunnerCommit: process.env.GITHUB_SHA || null,
+    selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     trainingReceiptSha256: training.receiptSha256,
     trainingSourceCommit: training.sourceCommit,
     trainingLockSha256: lock.lockSha256,
@@ -1729,7 +1731,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     planSha256: runtime.Learning.digest(planCore)
   }));
 }
-function validateSelectionPlan(plan, training, lock, runtime = loadModules()) {
+function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
   if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read') {
     fail('one-shot selection requires the exact frozen pre-read model-selection plan',
       'R494_MODEL_SELECTION_PLAN_INVALID');
@@ -1740,7 +1742,7 @@ function validateSelectionPlan(plan, training, lock, runtime = loadModules()) {
     fail('selection plan digest does not reproduce',
       'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
   }
-  const rebuilt = buildSelectionPlan(training, lock, runtime);
+  const rebuilt = buildSelectionPlan(training, lock, runtime, trainingReceiptPath);
   if (rebuilt.planSha256 !== plan.planSha256
       || !same(rebuilt.candidateGroups, plan.candidateGroups)
       || !same(rebuilt.cells, plan.cells)) {
@@ -2077,8 +2079,8 @@ function validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters
   return true;
 }
 function executeSelection(training, lock, plan, marker, outputPath, api,
-  runtime = loadModules()) {
-  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime);
+  runtime = loadModules(), trainingReceiptPath = null) {
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, trainingReceiptPath);
   validateAttemptMarker(marker, frozenPlan, runtime);
   const output = path.resolve(outputPath);
   if (fs.existsSync(output)) {
@@ -2093,7 +2095,8 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
   );
   const selectionInventory = IS_R557_V4
     ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
-      runtime.RootSource.authorizeR557V4ModelSelection(training, lock, frozenPlan.preselectionGate, shortlist))
+      runtime.RootSource.authorizeR557V4ModelSelection(
+        training, lock, frozenPlan.preselectionGate, shortlist, trainingReceiptPath))
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (selectionSeeds.length !== 12
@@ -2260,6 +2263,7 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
     trainingLockIdentitySha256: frozenPlan.trainingLockIdentitySha256,
     trainingSourceCommit: frozenPlan.trainingSourceCommit,
     selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
+    selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     evidenceClassification: 'engine_self_play_model_selection_development',
     qualificationEligible: false,
     actionSelectionQualified: false,
@@ -2304,7 +2308,7 @@ function prepareAndWritePlan(args) {
   const runtime = loadModules();
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
-  const plan = buildSelectionPlan(training, lock, runtime);
+  const plan = buildSelectionPlan(training, lock, runtime, args.training);
   writeJsonExclusive(args.planOutput, plan, 'R494_MODEL_SELECTION_PLAN_ALREADY_EXISTS');
   return plan;
 }
@@ -2313,7 +2317,7 @@ function reserveAndWriteMarker(args) {
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
-  validateSelectionPlan(plan, training, lock, runtime);
+  validateSelectionPlan(plan, training, lock, runtime, args.training);
   return reserveSelectionAttempt(plan, args.attemptMarker, runtime);
 }
 function reserveAndExecute(args) {
@@ -2322,10 +2326,10 @@ function reserveAndExecute(args) {
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
   const marker = readJson(args.attemptMarker, 'model-selection attempt marker');
-  validateSelectionPlan(plan, training, lock, runtime);
+  validateSelectionPlan(plan, training, lock, runtime, args.training);
   validateAttemptMarker(marker, plan, runtime);
   const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
-  return executeSelection(training, lock, plan, marker, args.output, api, runtime);
+  return executeSelection(training, lock, plan, marker, args.output, api, runtime, args.training);
 }
 function parseArgs(argv) {
   const options = { preparePlan: false, reserve: false, execute: false };
