@@ -406,6 +406,50 @@ function expectPoisonReflectionFailure(target, field) {
     'the mirror remains unchanged when its write and the counter rollback both fail');
 }
 
+// A Proxy defineProperty trap can also return true without restoring the
+// descriptor. Verify the post-rollback descriptor and preserve rollback_failure.
+{
+  const target = makeCombatant({
+    id: 'poison-legacy-mirror-rollback-noop-define', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  Object.defineProperties(target, {
+    poisonTurns: {
+      configurable: true, enumerable: true, writable: true, value: 0
+    },
+    poisoned: {
+      configurable: true, enumerable: true, writable: true, value: false
+    }
+  });
+  const beforeLegacy = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'poisoned') return false;
+      return Reflect.set(inner, key, value, receiver);
+    },
+    defineProperty(inner, key, descriptor) {
+      if (key === 'poisonTurns') return true;
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a no-op rollback acknowledgement must not hide partial Poison state');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisonTurns');
+  assert.equal(error.reason, 'rollback_failure');
+  assert.equal(error.message, 'Poison poisoned write failed and rollback of poisonTurns failed');
+  assert.equal(target.poisonTurns, 2,
+    'the fixture deliberately retains the counter when its defineProperty trap lies about rollback');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), beforeLegacy,
+    'the independent legacy mirror rollback should still be verified');
+}
+
 // A true-returning no-op counter trap must not be accepted even when the
 // compatibility mirror is also present and writable.
 {
