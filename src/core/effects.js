@@ -1746,7 +1746,124 @@ function inspectBleedStatus(target) {
   if (turnsDescriptor.writable !== true) {
     bleedStatusFailure('not_writable', 'bleedTurns');
   }
-  return { stacks, turns };
+  return {
+    stacks, turns,
+    stacksDescriptor, turnsDescriptor
+  };
+}
+
+function sameBleedOwnDataDescriptor(actual, expected) {
+  return !!actual && !!expected
+    && Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function restoreBleedWrite(target, write) {
+  let restored = false;
+  try {
+    restored = Reflect.defineProperty(target, write.field, write.beforeDescriptor);
+  } catch (_rollbackError) {
+    return false;
+  }
+  if (!restored) return false;
+  let after;
+  try {
+    after = Object.getOwnPropertyDescriptor(target, write.field);
+  } catch (_reflectionError) {
+    return false;
+  }
+  return sameBleedOwnDataDescriptor(after, write.beforeDescriptor);
+}
+
+function writeBleedDataFields(target, writes) {
+  const attemptedWrites = [];
+  let failedWrite = null;
+  let failureReason = 'write_failure';
+
+  function postconditionFailure(write) {
+    let after;
+    try {
+      after = Object.getOwnPropertyDescriptor(target, write.field);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    const expected = {
+      value: write.value,
+      writable: write.beforeDescriptor.writable,
+      enumerable: write.beforeDescriptor.enumerable,
+      configurable: write.beforeDescriptor.configurable
+    };
+    return sameBleedOwnDataDescriptor(after, expected) ? null : 'write_failure';
+  }
+
+  for (const write of writes) {
+    attemptedWrites.push(write);
+    let committed = false;
+    try {
+      committed = Reflect.set(target, write.field, write.value);
+    } catch (_writeError) {
+      failedWrite = write;
+      break;
+    }
+    if (!committed) {
+      failedWrite = write;
+      break;
+    }
+    const postcondition = postconditionFailure(write);
+    if (postcondition !== null) {
+      failedWrite = write;
+      failureReason = postcondition;
+      break;
+    }
+  }
+
+  // A later Proxy setter can alter an earlier counter after its local check.
+  // Validate the entire paired write set once every setter has completed.
+  if (!failedWrite) {
+    for (const write of writes) {
+      const postcondition = postconditionFailure(write);
+      if (postcondition !== null) {
+        failedWrite = write;
+        failureReason = postcondition;
+        break;
+      }
+    }
+  }
+
+  if (failedWrite) {
+    for (const write of attemptedWrites.reverse()) {
+      restoreBleedWrite(target, write);
+    }
+
+    // A later rollback trap can mutate a field that an earlier rollback
+    // already verified. Only the complete original pair at the end of the
+    // rollback sequence proves that the transaction was restored.
+    let rollbackFailureField = null;
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(target, write.field);
+      } catch (_reflectionError) {
+        rollbackFailureField = write.field;
+        break;
+      }
+      if (!sameBleedOwnDataDescriptor(after, write.beforeDescriptor)) {
+        rollbackFailureField = write.field;
+        break;
+      }
+    }
+
+    if (rollbackFailureField !== null) {
+      bleedStatusFailure('rollback_failure', rollbackFailureField,
+        `Bleed ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`);
+    }
+    bleedStatusFailure(failureReason, failedWrite.field,
+      `Bleed ${failedWrite.field} write failed`);
+  }
 }
 
 function addBleed(target, stacks = 1, turns = 2) {
@@ -1759,11 +1876,13 @@ function addBleed(target, stacks = 1, turns = 2) {
   const nextStacks = clamp(current.stacks + stacks, 0, 3);
   const nextTurns = Math.max(current.turns, turns);
 
-  // Validate both counter descriptors and compute the complete next pair
-  // before writing either property; an invalid duration cannot leave stacks
-  // partially incremented.
-  target.bleedStacks = nextStacks;
-  target.bleedTurns = nextTurns;
+  // Commit the paired counters as one verified transition. A successful
+  // Proxy set trap is not proof that the requested state was stored, and a
+  // later setter must not be allowed to invalidate the earlier counter.
+  writeBleedDataFields(target, [
+    { field: 'bleedStacks', value: nextStacks, beforeDescriptor: current.stacksDescriptor },
+    { field: 'bleedTurns', value: nextTurns, beforeDescriptor: current.turnsDescriptor }
+  ]);
 }
 function burnStatusFailure(reason, field) {
   const error = new TypeError('Burn state requires own writable data fields and a safe-integer owner-turn clock');
