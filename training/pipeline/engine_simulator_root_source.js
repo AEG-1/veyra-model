@@ -16,6 +16,12 @@ const CELL_RUN_RECEIPT_SCHEMA = 'veyra.plan07.wpr_cell_run_receipt.r557.v1';
 const SCENARIO_BRANCH_SCHEMA = 'veyra.plan07.simulator_no_luck_scenario_branch.r557.v1';
 const SCENARIO_BRANCH_PROTOCOL = 'deterministic_no_luck_branch_identity_only_v1';
 const MAX_SCENARIO_BRANCHES = 99;
+
+const R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1';
+const R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.final_test.v1';
+const R557_V4_SELECTION_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1';
+const R557_V4_CALIBRATION_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1';
+const R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA = 'veyra.plan07.stage_d.calibration_root_manifest.r495_v4.v1';
 const POPULATIONS = Object.freeze(['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine']);
 const MATCH_MODES = Object.freeze(['1v1','5v5']);
 const SPLITS = Object.freeze(['training','model_selection','calibration','final_test']);
@@ -414,6 +420,240 @@ function getModelSelectionSeedInventory(
     seeds: selection
   });
 }
+
+function validateR557V4SplitManifest(split, expectedCounts, label, code) {
+  if (!isRecord(split)) fail(label + ' split manifest is missing', code);
+  const core = { ...split };
+  delete core.sha256;
+  const keys = ['calibrationClusters', 'finalTestClusters', 'modelSelectionClusters', 'trainingClusters'];
+  if (Object.keys(core).sort().join('|') !== keys.join('|')
+      || sha(split.sha256, label + '.splitManifest.sha256') !== digest(core)) {
+    fail(label + ' split manifest digest or shape is invalid', code);
+  }
+  const seen = new Set();
+  for (const key of keys) {
+    const rows = core[key];
+    if (!Array.isArray(rows) || rows.length !== expectedCounts[key]
+        || rows.some(row => typeof row !== 'string' || !row.trim())
+        || new Set(rows).size !== rows.length) {
+      fail(label + ' split cardinality or cluster identities are invalid: ' + key, code);
+    }
+    for (const row of rows) {
+      if (seen.has(row)) fail(label + ' split partitions overlap', code);
+      seen.add(row);
+    }
+  }
+  return core;
+}
+function validateR557V4ScopedRootManifest(manifest, scope, expectedCounts, label, code) {
+  if (!isRecord(manifest) || manifest.splitPartitionScope !== scope
+      || !isRecord(manifest.source) || manifest.source.splitPartitionScope !== scope) {
+    fail(label + ' root manifest has the wrong partition scope', code);
+  }
+  const core = { ...manifest };
+  delete core.sha256;
+  validateR557V4SplitManifest(manifest.splitManifest, expectedCounts, label, code);
+  if (sha(manifest.sha256, label + '.sha256') !== digest(core)) {
+    fail(label + ' root manifest digest is invalid', code);
+  }
+  return manifest.splitManifest;
+}
+function verifyR557V4Receipt(receipt, schema, label, code) {
+  if (!isRecord(receipt) || receipt.schema !== schema) fail(label + ' receipt schema is invalid', code);
+  const core = { ...receipt };
+  delete core.receiptSha256;
+  if (sha(receipt.receiptSha256, label + '.receiptSha256') !== digest(core)) {
+    fail(label + ' receipt digest is invalid', code);
+  }
+  return receipt;
+}
+function validateR557V4SelectionReceipt(receipt) {
+  verifyR557V4Receipt(receipt, R557_V4_SELECTION_RECEIPT_SCHEMA,
+    'R494 selection', 'R557_SELECTION_RECEIPT_INVALID');
+  validateR557V4ScopedRootManifest(receipt.rootClusterManifest, 'model_selection', {
+    trainingClusters: 0, modelSelectionClusters: 12, calibrationClusters: 0, finalTestClusters: 0
+  }, 'R494 selection', 'R557_SELECTION_RECEIPT_INVALID');
+  if (receipt.modelSelectionSeedCount !== 12
+      || receipt.modelSelectionPartitionAccessed !== true
+      || receipt.calibrationPartitionAccessed !== false
+      || receipt.finalTestPartitionAccessed !== false
+      || receipt.qualificationEligible !== false
+      || receipt.actionSelectionQualified !== false
+      || receipt.actionSubmissionEnabled !== false) {
+    fail('R494 receipt is incomplete or crosses its selection-only partition boundary',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
+  for (const field of ['planSha256', 'trainingReceiptSha256', 'trainingLockSha256', 'trainingLockIdentitySha256']) {
+    sha(receipt[field], 'R494 selection.' + field);
+  }
+  return receipt;
+}
+function validateR557V4CalibrationRootManifest(manifest) {
+  if (!isRecord(manifest) || manifest.schema !== R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA
+      || manifest.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || !Array.isArray(manifest.generatedPartitions)
+      || manifest.generatedPartitions.length !== 1 || manifest.generatedPartitions[0] !== 'calibration'
+      || manifest.sourceRootCount !== 12 || !Array.isArray(manifest.sourceRootRegistry)
+      || manifest.sourceRootRegistry.length !== 12
+      || !Array.isArray(manifest.cells)
+      || manifest.populationRootCount !== manifest.cells.length * 12
+      || !Array.isArray(manifest.populationRootReceiptRegistry)
+      || manifest.populationRootReceiptRegistry.length !== manifest.populationRootCount
+      || !isRecord(manifest.finalTest) || manifest.finalTest.expectedSeedCount !== 12
+      || manifest.finalTest.generatedSourceRootCount !== 0
+      || manifest.finalTest.generatedPopulationRootCount !== 0 || manifest.finalTest.accessed !== false
+      || manifest.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
+      || manifest.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)) {
+    fail('R495 calibration root manifest is invalid or contains final-test access',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  for (const cell of manifest.cells) {
+    if (!isRecord(cell) || !Array.isArray(cell.roots) || cell.roots.length !== 12
+        || cell.roots.some(row => !isRecord(row) || typeof row.clusterId !== 'string')) {
+      fail('R495 calibration root manifest has an incomplete cell root inventory',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+  }
+  const core = { ...manifest };
+  delete core.rootClusterManifestSha256;
+  if (sha(manifest.rootClusterManifestSha256, 'calibration root manifest digest') !== digest(core)) {
+    fail('R495 calibration root manifest digest is invalid', 'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  validateR557V4SplitManifest(manifest.splitManifest, {
+    trainingClusters: 20, modelSelectionClusters: 12, calibrationClusters: 12, finalTestClusters: 0
+  }, 'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  return manifest;
+}
+function validateR557V4CalibrationReceipt(receipt) {
+  verifyR557V4Receipt(receipt, R557_V4_CALIBRATION_RECEIPT_SCHEMA,
+    'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  validateR557V4CalibrationRootManifest(receipt.calibrationRootManifest);
+  if (receipt.trainingPartitionAccessed !== true
+      || receipt.modelSelectionPartitionConsumedUpstream !== true
+      || receipt.calibrationPartitionAccessed !== true
+      || receipt.finalTestPartitionAccessed !== false
+      || receipt.finalTestRootGenerationCount !== 0
+      || receipt.finalTestRootReadCount !== 0
+      || receipt.calibrationSeedCount !== 12
+      || receipt.calibrationSourceRootCount !== 12
+      || receipt.qualificationEligible !== false
+      || receipt.actionSelectionQualified !== false
+      || receipt.actionSubmissionEnabled !== false) {
+    fail('R495 receipt is incomplete or crosses the final-test partition boundary',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  for (const field of ['planSha256', 'selectionPlanSha256', 'trainingReceiptSha256',
+    'trainingLockSha256', 'trainingLockIdentitySha256', 'selectionReceiptSha256']) {
+    sha(receipt[field], 'R495 calibration.' + field);
+  }
+  return receipt;
+}
+function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, selectionReceipt) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
+      'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  validateR557V4SelectionReceipt(selectionReceipt);
+  const pinned = getPinnedSeedManifestState(version).manifest;
+  const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality', 'R557_SEED_MANIFEST_INVALID');
+  }
+  const training = validateV4SeedRows(pinned.seeds.slice(0, allocation.training),
+    'training', 'R557.4 upstream training inventory', allocation.training);
+  const selectionStart = allocation.training;
+  const selection = validateV4SeedRows(pinned.seeds.slice(selectionStart,
+    selectionStart + allocation.model_selection), 'model_selection',
+    'R557.4 upstream model-selection inventory', allocation.model_selection);
+  const calibrationStart = selectionStart + allocation.model_selection;
+  const seeds = validateV4SeedRows(pinned.seeds.slice(calibrationStart,
+    calibrationStart + allocation.calibration), 'calibration',
+    'R557.4 calibration-only seed inventory', allocation.calibration)
+    .slice().sort((a, b) => a.seedId.localeCompare(b.seedId));
+  const priorIds = new Set([...training, ...selection].map(row => row.seedId));
+  const priorSeeds = new Set([...training, ...selection].map(row => row.seed));
+  if (seeds.some(row => priorIds.has(row.seedId) || priorSeeds.has(row.seed))) {
+    fail('R557.4 calibration inventory overlaps a completed upstream partition', 'R557_SEED_PARTITION_OVERLAP');
+  }
+  return freeze({
+    schema: R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,
+    rootGeneratorId: pinned.rootGeneratorId,
+    rootGeneratorVersion: pinned.rootGeneratorVersion,
+    simulatorVersion: pinned.simulatorVersion,
+    seedProtocol: pinned.seedProtocol,
+    splitProtocol: pinned.splitProtocol,
+    splitPartitionScope: 'calibration',
+    seedManifestSha256: getSeedManifestSha256(version),
+    selectionReceiptSha256: selectionReceipt.receiptSha256,
+    selectionPlanSha256: selectionReceipt.planSha256,
+    trainingReceiptSha256: selectionReceipt.trainingReceiptSha256,
+    seeds
+  });
+}
+function getFinalTestSeedInventory(
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, calibrationReceipt, selectionReceipt
+) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the final-test-only inventory API is reserved for the R557.4 split protocol',
+      'R557_FINAL_TEST_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  if (!isRecord(calibrationReceipt) || !isRecord(selectionReceipt)) {
+    fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
+      'R557_CALIBRATION_RECEIPT_REQUIRED');
+  }
+  validateR557V4CalibrationReceipt(calibrationReceipt);
+  validateR557V4SelectionReceipt(selectionReceipt);
+  if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
+      || calibrationReceipt.selectionPlanSha256 !== selectionReceipt.planSha256
+      || calibrationReceipt.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
+      || calibrationReceipt.trainingLockSha256 !== selectionReceipt.trainingLockSha256
+      || calibrationReceipt.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
+    fail('R495 receipt does not bind the exact completed R494 selection receipt',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  const pinned = getPinnedSeedManifestState(version).manifest;
+  const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality', 'R557_SEED_MANIFEST_INVALID');
+  }
+  const training = validateV4SeedRows(pinned.seeds.slice(0, allocation.training),
+    'training', 'R557.4 final-test upstream training inventory', allocation.training);
+  const selectionStart = allocation.training;
+  const selection = validateV4SeedRows(pinned.seeds.slice(selectionStart,
+    selectionStart + allocation.model_selection), 'model_selection',
+    'R557.4 final-test upstream selection inventory', allocation.model_selection);
+  const calibrationStart = selectionStart + allocation.model_selection;
+  const calibration = validateV4SeedRows(pinned.seeds.slice(calibrationStart,
+    calibrationStart + allocation.calibration), 'calibration',
+    'R557.4 final-test upstream calibration inventory', allocation.calibration);
+  const finalStart = calibrationStart + allocation.calibration;
+  const seeds = validateV4SeedRows(pinned.seeds.slice(finalStart,
+    finalStart + allocation.final_test), 'final_test',
+    'R557.4 final-test-only seed inventory', allocation.final_test);
+  const priorIds = new Set([...training, ...selection, ...calibration].map(row => row.seedId));
+  const priorSeeds = new Set([...training, ...selection, ...calibration].map(row => row.seed));
+  if (seeds.some(row => priorIds.has(row.seedId) || priorSeeds.has(row.seed))) {
+    fail('R557.4 final-test inventory overlaps a consumed upstream partition', 'R557_SEED_PARTITION_OVERLAP');
+  }
+  return freeze({
+    schema: R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
+    rootGeneratorId: pinned.rootGeneratorId,
+    rootGeneratorVersion: pinned.rootGeneratorVersion,
+    simulatorVersion: pinned.simulatorVersion,
+    seedProtocol: pinned.seedProtocol,
+    splitProtocol: pinned.splitProtocol,
+    splitPartitionScope: 'final_test',
+    seedManifestSha256: getSeedManifestSha256(version),
+    calibrationReceiptSha256: calibrationReceipt.receiptSha256,
+    calibrationPlanSha256: calibrationReceipt.planSha256,
+    selectionReceiptSha256: calibrationReceipt.selectionReceiptSha256,
+    trainingReceiptSha256: calibrationReceipt.trainingReceiptSha256,
+    seeds
+  });
+}
+
 function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   const id = nonempty(seedId,'seedId');
   const row = getSeedManifest(rootGeneratorVersion).seeds.find(item=>item.seedId===id);
@@ -781,6 +1021,8 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,
+  getCalibrationSeedInventory,getFinalTestSeedInventory,
+  R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt
