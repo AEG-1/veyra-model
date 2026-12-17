@@ -616,6 +616,15 @@ function getFinalTestSeedInventory(
     fail('R495 receipt does not bind the exact completed R494 selection receipt',
       'R557_CALIBRATION_RECEIPT_INVALID');
   }
+  const selectionSplit = selectionReceipt.rootClusterManifest.splitManifest;
+  const calibrationManifest = calibrationReceipt.calibrationRootManifest;
+  const calibrationSelectionClusters = calibrationManifest.splitManifest.modelSelectionClusters
+    .slice().sort().join('|');
+  if (calibrationManifest.selectionRootManifestSha256 !== selectionReceipt.rootClusterManifest.sha256
+      || calibrationSelectionClusters !== selectionSplit.modelSelectionClusters.slice().sort().join('|')) {
+    fail('R495 calibration roots do not bind the exact consumed R494 selection manifest',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
   const pinned = getPinnedSeedManifestState(version).manifest;
   const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
   if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
