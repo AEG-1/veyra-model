@@ -31,8 +31,8 @@ try {
     error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
     'a copied training/selection receipt chain cannot mint calibration inventory authority outside the current calibration job');
   assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', {}, {}),
-    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
-    'the calibration path cannot expose final-test identities before #496 has a dedicated workflow');
+    error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
+    'the calibration path cannot expose final-test identities without the three-receipt current-run capability');
 } finally {
   if (savedCalibrationOidcUrl !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedCalibrationOidcUrl;
   if (savedCalibrationOidcToken !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedCalibrationOidcToken;
