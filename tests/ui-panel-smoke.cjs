@@ -963,4 +963,48 @@ assert.equal(recoveryPanel.destroy(), false);
   unavailablePanel.destroy();
 }
 
-console.log('UI panel smoke passed; live status refresh cleans up on destroy; production remains locked');
+// A source-backed match-ended flag is not a win/loss/draw attribution.
+// The panel preserves the explicit unknown and avoids rendering stale decision
+// candidates as though another action were evaluated after the match ended.
+status = {
+  ...status,
+  lastResult: {
+    status: 'not_ready',
+    actorTurnStatus: 'not_eligible',
+    eligibilityReasons: ['match_ended'],
+    turnNo: 5,
+    terminalOutcome: {
+      status: 'ended_outcome_unmapped',
+      outcomeKnown: false,
+      winnerSide: null,
+      draw: null
+    },
+    selectedAction: {
+      status: 'not_selected',
+      actionType: 'not_observed',
+      selectionBasis: 'not_observed',
+      targetCount: 0
+    },
+    requestOutcome: { status: 'not_attempted', requestSent: false }
+  }
+};
+panel.refresh();
+const terminalDiagnostic = JSON.parse(host.children[3].textContent).lastResult;
+assert.equal(terminalDiagnostic.status, 'not_ready');
+assert.deepEqual(terminalDiagnostic.eligibilityReasons, ['match_ended']);
+assert.deepEqual(terminalDiagnostic.terminalOutcome, {
+  status: 'ended_outcome_unmapped',
+  outcomeKnown: false,
+  winnerSide: null,
+  draw: null
+});
+assert.equal(terminalDiagnostic.requestOutcome.requestSent, false);
+assert.match(decisionPreviewText.textContent,
+  /Match ended\. Winner\/draw attribution remains unknown; no action was evaluated\./,
+  'the human preview reports the terminal fact without inventing a match result');
+assert.match(decisionPreviewText.textContent, /Gameplay action request: not sent\./);
+assert.doesNotMatch(decisionPreviewText.textContent, /Engine candidates:|Preview selection:/,
+  'terminal responses do not retain a stale candidate preview');
+assert.equal(JSON.stringify(terminalDiagnostic).includes('PRIVATE_UNMAPPED_WINNER_VALUE'), false);
+
+console.log('UI panel smoke passed; live status refresh cleans up on destroy; terminal outcome remains explicitly unmapped; production remains locked');
