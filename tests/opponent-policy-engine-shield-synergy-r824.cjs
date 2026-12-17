@@ -443,7 +443,22 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   assert.equal(evaluation.evaluation.worldCells.length, 4);
   assert.equal(comparisons.length, 4);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
-  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  const receiptDiagnostics = evaluation.evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    policyId: cell.opponentPolicyIdentity.id,
+    outcomes: cell.candidateOutcomes.map(outcome => ({
+      candidateHandle: outcome.candidateHandle,
+      complete: outcome.complete,
+      terminal: outcome.terminal,
+      outcomeKeys: Object.keys(outcome),
+      receiptSchema: outcome.continuationReceipt?.schema ?? null,
+      receiptDisposition: outcome.continuationReceiptDisposition ?? null,
+      unavailableReason: outcome.continuationReceiptUnavailableReason ?? null
+    }))
+  }));
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4,
+    'R386 receipt dispositions: ' + JSON.stringify(receiptDiagnostics)
+  );
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
 
