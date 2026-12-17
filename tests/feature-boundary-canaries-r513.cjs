@@ -18,7 +18,7 @@ const roster = [
   {
     id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
+    resource: 100, resourceMax: 100, damageDealt: 0, poisonTurns: 1, poisoned: true, stunTurns: 0,
     chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
     attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
     defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
