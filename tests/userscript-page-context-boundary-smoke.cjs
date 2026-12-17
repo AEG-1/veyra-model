@@ -76,6 +76,29 @@ function makeIteratorPoisonCombatant(id, side) {
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
       'incoming modifiers retain vulnerability-first precedence without Array iteration');
+
+    // Non-Array array-like rosters may inherit Array.prototype from the page
+    // realm. The timer boundary must inspect an own data length and traverse
+    // by index instead of falling back to Array.from() and the poisoned
+    // inherited iterator.
+    const arrayLikeUnit = makeIteratorPoisonCombatant('iterator-array-like-unit', 'ally');
+    arrayLikeUnit.effects = [{
+      key: 'attack_core', multiplier: 0.80, turns: 2,
+      source: 'iterator-array-like', applierId: 'iterator-array-like-applier'
+    }];
+    const arrayLikeRoster = Object.create(Array.prototype);
+    Object.defineProperty(arrayLikeRoster, 'length', {
+      configurable: true, enumerable: false, writable: true, value: 1
+    });
+    Object.defineProperty(arrayLikeRoster, '0', {
+      configurable: true, enumerable: true, writable: true, value: arrayLikeUnit
+    });
+    assert.deepEqual(effects.advanceApplierAction(arrayLikeRoster, 'iterator-array-like-applier', {
+      advanceAegis: false
+    }), []);
+    assert.equal(arrayLikeUnit.effects[0].turns, 1,
+      'array-like own-data roster length advances source-owned clocks without Array iteration');
+
     result = Engine.resolveAttack({
       attacker,
       defender,
