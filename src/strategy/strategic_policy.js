@@ -222,12 +222,56 @@ function idKey(value) {
   return String(value);
 }
 
+function snapshotRosterReferences(roster) {
+  let isArray;
+  let lengthDescriptor;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(roster);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('state.combatants must contain a dense own-data roster array');
+  }
+  const length = lengthDescriptor
+    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!isArray || !Number.isSafeInteger(length) || length < 2) {
+    throw new TypeError('state.combatants must contain at least two combatants');
+  }
+
+  // Copy only the roster container, preserving the original combatant
+  // identities for downstream Engine work. Own descriptors avoid Proxy get
+  // traps, inherited array slots and a page-controlled Array iterator.
+  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError('state.combatants[' + index + '] descriptor could not be read');
+    }
+    if (!descriptor
+        || !MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('each combatant must be an own-data roster entry');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: descriptor.value
+    });
+  }
+  return snapshot;
+}
+
 function normalizeRoster(roster) {
-  if (!Array.isArray(roster) || roster.length < 2) throw new TypeError('state.combatants must contain at least two combatants');
+  const snapshot = snapshotRosterReferences(roster);
   const ids = new Set();
   const sides = new Set();
-  for (const unit of roster) {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('each combatant must be an object');
+  for (let index = 0; index < snapshot.length; index += 1) {
+    const unit = snapshot[index];
+    if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
+      throw new TypeError('each combatant must be an object');
+    }
     const key = idKey(readMaterialOwnIdentity(unit, 'id'));
     if (ids.has(key)) throw new TypeError('duplicate combatant id: ' + key);
     ids.add(key);
@@ -239,14 +283,18 @@ function normalizeRoster(roster) {
     });
   }
   if (sides.size !== 2) throw new TypeError('strategic move policy requires exactly two sides; received ' + sides.size);
-  return roster;
+  return snapshot;
 }
 
 function findUnit(roster, id, label) {
   const key = idKey(id);
-  const unit = roster.find(row => idKey(readMaterialOwnIdentity(row, 'id')) === key);
-  if (!unit) throw new RangeError(String(label) + ' ' + key + ' is not in the supplied roster');
-  return unit;
+  // Do not call Array.prototype.find here. Roster combatant descriptor traps
+  // run during normalizeRoster and may replace page-owned Array methods.
+  for (let index = 0; index < roster.length; index += 1) {
+    const row = roster[index];
+    if (idKey(readMaterialOwnIdentity(row, 'id')) === key) return row;
+  }
+  throw new RangeError(String(label) + ' ' + key + ' is not in the supplied roster');
 }
 
 function summarizeEffectRows(effectRows, {
