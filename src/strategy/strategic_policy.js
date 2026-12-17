@@ -62,7 +62,8 @@ function inspectMaterialOwnField(record, field) {
 function failMaterialInput(field, reason, code, message = null) {
   const error = new TypeError(message
     || ('material evaluator requires ' + field + ' to be an explicit own-data value'));
-  error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+  error.code = code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+    ? 'STRATEGY_STUN_STATUS_STATE_INVALID' : 'STRATEGY_MECHANIC_STATE_INVALID';
   error.materialInputCode = code;
   error.field = field;
   error.reason = reason;
@@ -95,7 +96,9 @@ function readMaterialOwnNumber(unit, field, {
     && (!safeInteger || Number.isSafeInteger(value));
   if (!valid) {
     if (required) {
-      const reason = observed.state === 'value' ? 'invalid_numeric_value' : materialFieldReason(observed);
+      const reason = observed.state === 'value'
+        ? (observed.value === null ? 'null' : observed.value === undefined ? 'undefined' : 'invalid_numeric_value')
+        : materialFieldReason(observed);
       failMaterialInput(field, reason, code);
     }
     return null;
@@ -107,7 +110,9 @@ function readMaterialOwnBoolean(unit, field, { required = false, code } = {}) {
   const observed = inspectMaterialOwnField(unit, field);
   if (observed.state !== 'value' || typeof observed.value !== 'boolean') {
     if (required) {
-      const reason = observed.state === 'value' ? 'invalid_boolean_value' : materialFieldReason(observed);
+      const reason = observed.state === 'value'
+        ? (observed.value === null ? 'null' : observed.value === undefined ? 'undefined' : 'invalid_boolean_value')
+        : materialFieldReason(observed);
       failMaterialInput(field, reason, code);
     }
     return null;
