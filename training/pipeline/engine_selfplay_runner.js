@@ -23,7 +23,7 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
     moduleId: 'training/wpr/policy_win_features_r557_v2.js',
     exportName: 'buildPublicStateWinFeaturesV2',
     version: '2.0.0',
-    sourceSha256: '5aaf16fac1e4ded02ae4a4f0a7c850fa40d01e371f0f7ed7c1f30fe8db883f0a'
+    sourceSha256: 'e2c3445153f9fff59fc015120cae91ae382d0c6c379611929441a0714d72a868'
   })
 });
 
