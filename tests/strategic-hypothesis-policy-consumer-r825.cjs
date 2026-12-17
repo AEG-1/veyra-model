@@ -1842,4 +1842,101 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   }), /complete unresolved-outcome reason, input list and evidence/);
 }
 
+// Scheduled multi-ply continuation consumes callback-supplied legal-action
+// arrays after the root combatant snapshot has run caller Proxy traps. Keep
+// that extended Engine decision path on the same captured/own-data boundary
+// as one-ply candidate ranking.
+{
+  const originalMap = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+  const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  assert.ok(originalMap && typeof originalMap.value === 'function');
+  assert.ok(originalIterator && typeof originalIterator.value === 'function');
+  let poisonInstalled = false;
+  let turnProviderCalls = 0;
+  let advanceStateCalls = 0;
+  let decision;
+
+  const actor = new Proxy(materialUnit('scheduled-actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Array.prototype, 'map', {
+          value() { throw new Error('scheduled Engine search must not use live Array.prototype.map after roster snapshot'); },
+          writable: originalMap.writable,
+          enumerable: originalMap.enumerable,
+          configurable: originalMap.configurable
+        });
+        Object.defineProperty(Array.prototype, Symbol.iterator, {
+          value() { throw new Error('scheduled Engine search must not consume caller-poisoned Array iterators'); },
+          writable: originalIterator.writable,
+          enumerable: originalIterator.enumerable,
+          configurable: originalIterator.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('scheduled-enemy', 'enemy')
+        ]
+      },
+      actorId: 'scheduled-actor',
+      legalActions: [{
+        actorId: 'scheduled-actor',
+        skill: 'Heal',
+        targetId: 'scheduled-actor'
+      }],
+      actionResolvers: {
+        Heal({ state }) {
+          return { afterState: state };
+        }
+      },
+      turnProvider() {
+        turnProviderCalls += 1;
+        return {
+          actorId: 'scheduled-enemy',
+          legalActions: [{
+            actorId: 'scheduled-enemy',
+            skill: 'Heal',
+            targetId: 'scheduled-enemy'
+          }]
+        };
+      },
+      advanceState(state) {
+        advanceStateCalls += 1;
+        return { afterState: state, events: [] };
+      },
+      maxPlies: 2,
+      nodeBudget: 20,
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'map', originalMap);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the root combatant descriptor trap must poison Array map/iterator before scheduled continuation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'), originalMap,
+    'restore the exact original Array.prototype.map descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIterator,
+    'restore the exact original Array iterator descriptor');
+  assert.equal(turnProviderCalls, 1,
+    'the supplied scheduler must provide one next-actor candidate set');
+  assert.equal(advanceStateCalls, 2,
+    'both root and reply action transitions must reach the supplied scheduler');
+  assert.equal(decision.selectionStatus, 'ranked');
+  assert.equal(decision.chosenAction?.skill, 'Heal');
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].search.status, 'deterministic_minimax_with_caller_scheduler',
+    'the multi-ply Engine continuation must complete rather than silently falling back to one-ply scoring');
+  assert.equal(decision.rankedActions[0].search.nodesUsed, 1,
+    'the scheduled reply candidate must count as an evaluated Engine search node');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
