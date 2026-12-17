@@ -1625,6 +1625,72 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       'iterator-prototype probes must leave Array.prototype.length unchanged');
     assertArrayPrototypeRestored('iterator-prototype poison cycle');
   }
+  // Global collection/numeric constructor bindings are guarded separately
+  // from prototype methods. Poison each binding from the caller ownKeys trap
+  // so the integrity check must catch the replacement before new Map/Set,
+  // Number validation, or RegExp validation can observe it.
+  const guardedGlobalBindingKeys = ['Map', 'Set', 'Number', 'RegExp'];
+  for (let probeIndex = 0; probeIndex < guardedGlobalBindingKeys.length; probeIndex += 1) {
+    const key = guardedGlobalBindingKeys[probeIndex];
+    let row = null;
+    for (let index = 0; index < originals.length; index += 1) {
+      if (originals[index].target === globalThis && originals[index].key === key) {
+        row = originals[index];
+        break;
+      }
+    }
+    assert.ok(row && row.descriptor,
+      'the global ' + key + ' binding must have an exact pre-poison descriptor');
+    poisonCalls = 0;
+    contextProviderCalls = 0;
+    legalActionProviderCalls = 0;
+    policyFactoryCalls = 0;
+    let globalOwnKeysCalls = 0;
+    let globalFailure = null;
+    const globalHostileContext = new Proxy(context, {
+      ownKeys(target) {
+        globalOwnKeysCalls += 1;
+        originalDefineProperty(globalThis, key, {
+          configurable: row.descriptor.configurable,
+          enumerable: row.descriptor.enumerable,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('poisoned global ' + key + ' binding must not execute');
+          }
+        });
+        return originalReflectOwnKeys(target);
+      }
+    });
+    try {
+      MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+        hypothesisSet,
+        actorId,
+        baselineLegalActions,
+        rolloutContextProvider() {
+          contextProviderCalls += 1;
+          return globalHostileContext;
+        }
+      });
+    } catch (error) {
+      globalFailure = error;
+    } finally {
+      originalDefineProperty(globalThis, key, row.descriptor);
+    }
+    assert.equal(globalOwnKeysCalls, 1,
+      'the global ' + key + ' poison probe must reach the context ownKeys trap');
+    assert.equal(contextProviderCalls, 1,
+      'the global ' + key + ' poison probe must reach the rollout context provider');
+    assert.equal(globalFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+      'R824 must reject a replaced global ' + key + ' binding before using it');
+    assert.equal(poisonCalls, 0,
+      'the poisoned global ' + key + ' binding must not execute');
+    assert.equal(legalActionProviderCalls, 0);
+    assert.equal(policyFactoryCalls, 0);
+    assert.deepEqual(originalGetOwnPropertyDescriptor(globalThis, key), row.descriptor,
+      'the global ' + key + ' descriptor must be restored exactly');
+  }
+
   // The Proxy may also make the descriptor operation itself throw after
   // poisoning globals. Its catch path must revalidate before inspecting or
   // constructing an exception through the page's modified constructors.
