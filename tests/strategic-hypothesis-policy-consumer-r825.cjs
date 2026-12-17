@@ -1424,4 +1424,90 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   legalActions: []
 }), /between 2 and 100 combatants/);
 
+// The Native resolver path must consume the validated roster snapshot returned
+// by normalizeRoster(). A Proxy on the resolver's afterState array poisons
+// Array.prototype.map during snapshotting. The first safe downstream map is
+// over the resolved roster; the pre-action roster must never be mapped from
+// the caller path inside validateResolverState().
+{
+  const originalMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+  assert.ok(originalMapDescriptor && typeof originalMapDescriptor.value === 'function');
+  const resolverRows = new WeakSet();
+  let poisonInstalled = false;
+  let resolvedRosterMapSeen = false;
+  let decision;
+
+  const resolverAfterState = ({ state, action }) => {
+    const afterState = structuredClone(state);
+    const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+    assert.ok(target);
+    target.hp = Math.min(target.maxHP, target.hp + 10);
+    target.alive = target.hp > 0;
+    for (let index = 0; index < afterState.length; index += 1) {
+      resolverRows.add(afterState[index]);
+    }
+    return {
+      afterState: new Proxy(afterState, {
+        getOwnPropertyDescriptor(targetRoster, field) {
+          if (!poisonInstalled) {
+            poisonInstalled = true;
+            Object.defineProperty(Array.prototype, 'map', {
+              value(callback, thisArg) {
+                const first = this && this.length > 0 ? this[0] : null;
+                if (!resolvedRosterMapSeen) {
+                  if (!first || !resolverRows.has(first)) {
+                    throw new Error('resolver validation must not map the pre-action roster after a source descriptor trap');
+                  }
+                  resolvedRosterMapSeen = true;
+                }
+                return originalMapDescriptor.value.call(this, callback, thisArg);
+              },
+              writable: originalMapDescriptor.writable,
+              enumerable: originalMapDescriptor.enumerable,
+              configurable: originalMapDescriptor.configurable
+            });
+          }
+          return Reflect.getOwnPropertyDescriptor(targetRoster, field);
+        }
+      })
+    };
+  };
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          materialUnit('actor', 'ally', { hp: 40 }),
+          materialUnit('enemy', 'enemy', { hp: 90 })
+        ]
+      },
+      actorId: 'actor',
+      legalActions: [{
+        actorId: 'actor',
+        skill: 'Heal',
+        targetId: 'actor'
+      }],
+      actionResolvers: { Heal: resolverAfterState },
+      luckSamples: 0
+    });
+  } finally {
+    Object.defineProperty(Array.prototype, 'map', originalMapDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the resolver afterState descriptor trap must poison Array.prototype.map during validation');
+  assert.equal(resolvedRosterMapSeen, true,
+    'post-validation unit deltas must use the normalized resolver roster before mapping other collections');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    originalMapDescriptor,
+    'restore the exact original Array.prototype.map descriptor'
+  );
+  assert.equal(decision.selectionStatus, 'ranked');
+  assert.equal(decision.chosenAction?.skill, 'Heal');
+  assert.ok(decision.rankedActions[0].deterministic.utilityAfter
+    > decision.rankedActions[0].deterministic.utilityBefore,
+    'the validated resolver snapshot must preserve the actual material improvement');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
