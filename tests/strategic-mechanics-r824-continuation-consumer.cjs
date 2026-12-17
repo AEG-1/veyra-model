@@ -1617,22 +1617,23 @@ function makeR824IntrinsicGuardContext(overrides = {}) {
   };
 }
 
-function runR824LazyProxyPoisonCase(buildContext, label) {
+function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes') {
   const originalDefineProperty = Object.defineProperty;
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalReflectOwnKeys = Reflect.ownKeys;
   const originalError = Error;
-  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalMethodDescriptor = originalGetOwnPropertyDescriptor(Array.prototype, propertyKey);
   let poisonInstalled = false;
   let poisonCalls = 0;
   let failure = null;
+  const methodLabel = typeof propertyKey === 'symbol' ? 'Symbol.iterator' : String(propertyKey);
   const makeLazyPoisonProxy = value => new Proxy(value, {
     ownKeys(target) {
       if (!poisonInstalled) {
-        originalDefineProperty(Array.prototype, 'includes', {
-          configurable: originalIncludes.configurable,
-          enumerable: originalIncludes.enumerable,
-          writable: true,
+        originalDefineProperty(Array.prototype, propertyKey, {
+          configurable: originalMethodDescriptor.configurable,
+          enumerable: originalMethodDescriptor.enumerable,
+          writable: originalMethodDescriptor.writable,
           value() {
             poisonCalls += 1;
             throw new originalError('lazy R824 result Proxy escaped its guarded snapshot boundary');
@@ -1655,16 +1656,16 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     failure = error;
   } finally {
     if (poisonInstalled) {
-      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+      originalDefineProperty(Array.prototype, propertyKey, originalMethodDescriptor);
     }
   }
   assert.equal(poisonInstalled, true, label + ' must exercise a lazy returned-object ownKeys trap');
   assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-    label + ' must fail closed at the R824 callback boundary');
+    label + ' must fail closed before using a replaced Array intrinsic');
   assert.equal(poisonCalls, 0, label + ' must not invoke the poisoned Array intrinsic');
   assert.deepEqual(
-    originalGetOwnPropertyDescriptor(Array.prototype, 'includes'),
-    originalIncludes,
+    originalGetOwnPropertyDescriptor(Array.prototype, propertyKey),
+    originalMethodDescriptor,
     label + ' must leave the caller intrinsic descriptor exactly restored'
   );
 }
@@ -1696,6 +1697,43 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
   assert.equal(providerCalls, 1);
   assert.equal(policyFactoryCalls, 0,
     'policy factories must not run after a poisoned provider result snapshot');
+}
+
+// Exercise every mutable Array method called by the maintained consumer.
+// A caller Proxy may poison any of these while exposing its descriptor set;
+// the guard must reject before the poisoned method or iterator is invoked.
+{
+  const methodKeys = [
+    'includes', 'some', 'every', 'filter', 'map', 'push', Symbol.iterator
+  ];
+  for (let index = 0; index < methodKeys.length; index += 1) {
+    const propertyKey = methodKeys[index];
+    let providerCalls = 0;
+    const methodLabel = typeof propertyKey === 'symbol' ? 'Symbol.iterator' : propertyKey;
+    runR824LazyProxyPoisonCase(makeLazyPoisonProxy =>
+      makeR824IntrinsicGuardContext({
+        legalActionsProvider(roster, currentActorId) {
+          providerCalls += 1;
+          return makeLazyPoisonProxy(standardProvider(roster, currentActorId));
+        }
+      }), 'R824 Array.prototype.' + methodLabel, propertyKey);
+    assert.equal(providerCalls, 1,
+      'the poisoned method case must enter the guarded legal-action provider exactly once');
+  }
+}
+
+// Cover the three independent public ingress points: the context record,
+// the worlds array, and the provider's recursive result snapshot. The first
+// two are checked before normalizeContext can traverse their returned data.
+{
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy =>
+    makeLazyPoisonProxy(makeR824IntrinsicGuardContext()),
+  'R824 ownDataRecord context boundary', Symbol.iterator);
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const context = makeR824IntrinsicGuardContext();
+    context.worlds = makeLazyPoisonProxy(context.worlds);
+    return context;
+  }, 'R824 denseArray worlds boundary', 'map');
 }
 
 {
