@@ -562,4 +562,72 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
 }
 
-console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
+// Descriptor traps execute before Poison failures are constructed. Replacing
+// page-global constructors from that trap must not replace Engine diagnostics.
+{
+  const target = makeTarget('poison-reader-error-constructor', {
+    poisonTurns: 1.5, poisoned: true
+  });
+  const nativeTypeError = globalThis.TypeError;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'poisonTurns') {
+        globalThis.TypeError = function HostileTypeError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.isPoisonActive(proxy);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeTypeError,
+    'Poison reader validation must use the captured native TypeError after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(failure.field, 'poisonTurns');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.equal(hostileCalls, 0,
+    'the Poison descriptor trap must not redirect failure construction through global TypeError');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalDescriptor);
+}
+
+// The vacant-slot path raises Error after the same caller descriptor trap.
+// Preserve the fixed Engine error identity even when the page replaces Error.
+{
+  const target = makeTarget('poison-vacant-error-constructor', {
+    poisonTurns: 0, poisoned: false, slotVacant: true
+  });
+  const nativeError = globalThis.Error;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Error');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'slotVacant') {
+        globalThis.Error = function HostileError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.addPoison(proxy, 1);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'Error', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeError,
+    'Poison vacancy rejection must use the captured native Error after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT');
+  assert.equal(hostileCalls, 0,
+    'the Poison vacancy trap must not redirect failure construction through global Error');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Error'), originalDescriptor);
+}
+
+console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight, captured error constructors and accessor knownness.');
