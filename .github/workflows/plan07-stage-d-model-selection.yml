@@ -30,7 +30,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-r557-v4-model-selection-once
+  # Read-only checks for stacked PRs must not replace each other's pending run.
+  # Trusted main-only execution retains one global one-shot concurrency key.
+  group: ${{ github.event_name == 'pull_request' && format('veyra-r557-v4-model-selection-pr-{0}', github.event.pull_request.number) || 'veyra-r557-v4-model-selection-once' }}
   cancel-in-progress: false
 
 jobs:
@@ -72,14 +74,24 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
     permissions:
       actions: read
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }}
           fetch-depth: 0
+
+      - name: Pin the exact selection workflow source commit
+        run: |
+          SELECTION_SHA="$(git rev-parse HEAD)"
+          [[ "$SELECTION_SHA" =~ ^[a-f0-9]{40}$ ]]
+          echo "VEYRA_SELECTION_WORKFLOW_COMMIT=$SELECTION_SHA" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -93,7 +105,7 @@ jobs:
           npm run build:refresh
           npm run build:verify
 
-      - name: Exercise frozen shortlist, sample-floor and one-shot boundary contracts
+      - name: Exercise read-only shortlist, sample-floor and one-shot boundary contracts
         run: |
           node tests/plan07-model-selection-runner-r494.cjs
           node tests/plan07-model-selection-readiness-r494.cjs
@@ -223,6 +235,17 @@ jobs:
           echo "TRAINING_FILE=$TRAINING_FILE" >> "$GITHUB_ENV"
           echo "PREREG_FILE=$PREREG_FILE" >> "$GITHUB_ENV"
 
+      - name: Verify the signed R557.4 training receipt provenance
+        env:
+          TRAINING_HEAD_SHA: ${{ steps.training.outputs.head_sha }}
+        run: |
+          gh attestation verify "$TRAINING_FILE" \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --signer-workflow AEG-1/veyra-model/.github/workflows/plan07-stage-d-training.yml \\
+            --source-ref refs/heads/main \\
+            --source-digest "$TRAINING_HEAD_SHA"
+
+
       - name: Build the exact immutable R557 training source tree
         env:
           TRAINING_HEAD_SHA: ${{ steps.training.outputs.head_sha }}
@@ -298,6 +321,11 @@ jobs:
             --attempt-marker "$RUNNER_TEMP/r494-model-selection-attempt.json" \
             --output "$RUNNER_TEMP/r494-model-selection-receipt.json" \
             2>&1 | tee "$RUNNER_TEMP/r494-model-selection.log"
+
+      - name: Attest the completed R557.4 model-selection receipt
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/r494-model-selection-receipt.json
 
       - name: Retain immutable model-selection receipt
         if: ${{ success() }}
