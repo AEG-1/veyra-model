@@ -1750,6 +1750,47 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
 }
 
+
+// R250 metadata exposes non-enumerable symbol capabilities for its validated
+// action array/count. Those transport-private sidecars are not public scorer
+// inputs and must be omitted, not mistaken for enumerable provider payload.
+{
+  const privateTransportCapability = Symbol('native-action-sidecar');
+  let scoreCalls = 0;
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider() {
+      const metadata = {
+        skillDispositionReport: [],
+        source: 'validated-current-viewer-provider'
+      };
+      Object.defineProperty(metadata, privateTransportCapability, {
+        value: { nativeActions: legalActions, actionCount: legalActions.length },
+        enumerable: false,
+        configurable: false,
+        writable: false
+      });
+      return { legalActions, complete: true, metadata };
+    },
+    scoreScenario({ legalActions: candidates }) {
+      scoreCalls += 1;
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: 0.8 - index * 0.1
+        }))
+      };
+    }
+  });
+  assert.equal(scoreCalls, set.scenarios.length);
+  assert.equal(ranking.worldCount, set.scenarios.length);
+  assert.equal(ranking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(ranking.probabilitiesAssigned, false);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+}
+
   // A class-kit report may cover more skills than the actor's equipped
   // runtime inventory. A skill explicitly excluded as not equipped is still
   // part of the complete report and does not need provider callback echoes.
