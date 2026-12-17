@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const {
   buildActorObservableSelectorInput,
+  snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
 
@@ -665,6 +666,59 @@ function observeProviderSkills(skills) {
   revoked.revoke();
   assert.throws(() => observeProviderSkills(revoked.proxy), /descriptor-snapshotted/,
     'revoked skill-array proxies must fail closed');
+}
+
+
+// The public value path accepts a descriptor-only roster snapshot. A row
+// descriptor trap installing an inherited numeric setter must not intercept
+// the public output array's first row or promote private caller fields.
+{
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let trapCalls = 0;
+  let failure = null;
+  let snapshot;
+  const backing = makeUnit('public-ally', 'ally', {
+    attackCore: 9999,
+    armorPenBuff: 0.75,
+    sourceFieldStates: {}
+  });
+  const row = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates') {
+        trapCalls += 1;
+        Object.defineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          get() { return undefined; },
+          set() { setterCalls += 1; }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    snapshot = snapshotActorObservablePublicRoster([
+      row,
+      makeUnit('public-opponent', 'enemy')
+    ]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(failure, null, 'public value roster snapshot must survive descriptor traps');
+  assert.equal(trapCalls, 1, 'source provenance descriptor is read exactly once');
+  assert.equal(setterCalls, 0, 'snapshot array rows are written as own data properties');
+  assert.equal(snapshot.length, 2);
+  assert.equal(snapshot[0].id, 'public-ally');
+  assert.equal(snapshot[0].attackCore, undefined,
+    'caller-private fields do not survive the public value roster allowlist');
+  assert.equal(snapshot[0].armorPenBuff, undefined,
+    'actor-private runtime aggregates do not become public value state');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'the original inherited index descriptor is restored');
 }
 
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
