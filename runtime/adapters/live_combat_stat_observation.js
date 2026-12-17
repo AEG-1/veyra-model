@@ -1374,10 +1374,11 @@ function createLiveCombatStatObservationLedgerResearch246() {
     const resourceObservations = [...state.resourcesByLogId.values()].sort((a, b) => a.logId - b.logId);
     const supportObservations = [...state.supportByLogId.values()].sort((a, b) => a.logId - b.logId);
     const unitCombatHistory = new Map();
-    for (const observation of attackObservations) {
+    for (let observationIndex = 0; observationIndex < attackObservations.length; observationIndex += 1) {
+      const observation = attackObservations[observationIndex];
       const roles = ['actor', 'target'];
-    for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
-      const role = roles[roleIndex];
+      for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
+        const role = roles[roleIndex];
         const unitKey = observation[role].unitKey;
         if (!unitCombatHistory.has(unitKey)) unitCombatHistory.set(unitKey, []);
         unitCombatHistory.get(unitKey).push({
