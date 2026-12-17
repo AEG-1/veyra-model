@@ -510,7 +510,7 @@ function makeCombatant(options = {}) {
   if (!Number.isFinite(initialResource) || initialResource < 0 || !Number.isFinite(initialResourceMax) || initialResourceMax <= 0 || initialResource > initialResourceMax) {
     throw new RangeError('Combatant resource must be finite and within its positive maximum');
   }
-  const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: Math.max(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
+  const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), slotVacant: false, shield: Math.max(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
     poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
     // Taunt is a caster-owned aura. It remains active through the full opposing
     // turn and expires at the end of the caster's next own action. The fresh
