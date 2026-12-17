@@ -47,11 +47,11 @@ function terminalInputRegistryAdd(error) {
 
 function terminalInputError(message, code, field) {
   const error = new TERMINAL_INTRINSICS.TypeError(message);
-  TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, Object, [
+  TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, null, [
     error, 'code', { value: code, writable: true, enumerable: true, configurable: true }
   ]);
   if (field) {
-    TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, Object, [
+    TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, null, [
       error, 'field', { value: field, writable: true, enumerable: true, configurable: true }
     ]);
   }
@@ -400,6 +400,7 @@ function evaluateTerminalState(input = {}) {
 const TERMINAL_STATE_EVALUATOR_SOURCE = Object.freeze({
   schema: 'veyra.core.terminal_state_evaluator_source.v1',
   terminalInputErrorRegistry: 'WeakSet',
+  capturedIntrinsics: Object.freeze(Object.keys(TERMINAL_INTRINSICS).sort()),
   terminalInputError: terminalInputError.toString(),
   readTerminalOwnData: readTerminalOwnData.toString(),
   snapshotTerminalCombatants: snapshotTerminalCombatants.toString(),

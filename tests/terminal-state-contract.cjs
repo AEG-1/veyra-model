@@ -13,7 +13,7 @@ const terminalEvaluatorSource = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE;
 assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
   'the maintained terminal evaluator exports an immutable implementation-source descriptor');
 assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
-  'evaluateTerminalState', 'readTerminalOwnData', 'schema',
+  'capturedIntrinsics', 'evaluateTerminalState', 'readTerminalOwnData', 'schema',
   'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
 ].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
 assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
@@ -24,8 +24,15 @@ for (const field of ['terminalInputError', 'readTerminalOwnData',
   assert.equal(typeof terminalEvaluatorSource[field], 'string');
   assert.ok(terminalEvaluatorSource[field].length > 0);
 }
-assert.ok(terminalEvaluatorSource.terminalInputError.includes('TERMINAL_INPUT_ERRORS.add(error)'));
-assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('Object.getOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.terminalInputError.includes('terminalInputRegistryAdd(error)'));
+assert.ok(Object.isFrozen(terminalEvaluatorSource.capturedIntrinsics));
+assert.deepEqual(terminalEvaluatorSource.capturedIntrinsics, [
+  'Array', 'ArrayIsArray', 'ArrayPrototype', 'NumberIsFinite', 'NumberIsSafeInteger',
+  'ObjectCreate', 'ObjectDefineProperty', 'ObjectGetOwnPropertyDescriptor',
+  'ObjectGetPrototypeOf', 'ObjectIs', 'ObjectPrototype', 'ObjectPrototypeHasOwnProperty',
+  'ReflectApply', 'String', 'TypeError', 'WeakSet', 'WeakSetAdd', 'WeakSetHas'
+].sort());
+assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor'));
 assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
 assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
   'changes in own-data helpers must be represented in the source identity');
