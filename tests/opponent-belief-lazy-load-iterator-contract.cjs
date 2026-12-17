@@ -645,6 +645,52 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.equal(typeof tick.buildCaptureTickLedgerResearch430, 'function');
   assert.equal(typeof tick.buildCaptureObservationTickBundleResearch430, 'function');
 }
+
+{
+  const turnModule = 'research/capture/capture_turn_cycle_observer.js';
+  const turnSource = fs.readFileSync(path.join(ROOT, turnModule), 'utf8');
+  const turnContext = vm.createContext({});
+  const turnFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + turnSource + '\\n})',
+    turnContext,
+    { timeout: 30000 }
+  );
+  const turnFactories = Object.create(null);
+  turnFactories[turnModule] = turnFactory;
+  const turnCache = Object.create(null);
+  turnCache['research/capture/capture_observation_adapter.js'] = { exports: {} };
+  turnCache['research/capture/capture_tick_reconciler.js'] = { exports: {} };
+  turnContext.__VEYRA_TEST_FACTORIES__ = turnFactories;
+  turnContext.__VEYRA_TEST_CACHE__ = turnCache;
+  const turnLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during capture turn-cycle observer lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_TURN__ = __require('" + turnModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(turnLoadSource, turnContext, { timeout: 30000 });
+  assert.equal(turnContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual capture turn-cycle observer must initialize while the page iterator is poisoned');
+  assert.equal(turnContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the R439 action-kind allowlist must not consume the page Array iterator');
+  const turnObserver = turnContext.__VEYRA_TEST_CAPTURE_TURN__;
+  assert.ok(turnObserver && typeof turnObserver === 'object');
+  assert.equal(typeof turnObserver.buildTurnCycleLedgerFromRowsResearch439, 'function');
+  assert.equal(typeof turnObserver.createLiveTurnCycleObservationLedgerResearch439, 'function');
+}
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
