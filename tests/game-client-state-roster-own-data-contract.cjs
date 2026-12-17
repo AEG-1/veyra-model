@@ -191,6 +191,78 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+
+// An effect-row descriptor trap can replace the page-realm property writer
+// after R244 has begun source-field observation. Every normalized record write
+// must keep using the module-captured primitive.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.ally.players_by_num['1'];
+  const effect = {
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    turns: 2,
+    value: 'poison'
+  };
+  const originalDefine = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  let trapCalls = 0;
+  let poisonedCalls = 0;
+  let normalized = null;
+  let failure = null;
+  enemyRow.effects = [new Proxy(effect, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'key' && trapCalls === 0) {
+        trapCalls += 1;
+        Object.defineProperty = function poisonedDefineProperty() {
+          poisonedCalls += 1;
+          throw new Error('R244 must use its captured property writer after effect descriptor traps');
+        };
+      }
+      return nativeGetOwn(target, field);
+    }
+  })];
+  const before = structuredClone({
+    ...payload,
+    teams: {
+      ally: { players_by_num: { '1': { ...enemyRow, effects: [effect] } } },
+      enemy: payload.teams.enemy
+    }
+  });
+  try {
+    normalized = normalize(payload);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefine(Object, 'defineProperty', originalDefine);
+  }
+  assert.equal(failure, null,
+    'R244 effect normalization and source-knownness projection survive Object.defineProperty poisoning');
+  assert.equal(trapCalls, 1,
+    'the effect descriptor trap must install the hostile page intrinsic during normalization');
+  assert.equal(poisonedCalls, 0,
+    'R244 must use the module-captured property writer after the caller trap');
+  const actor = normalized.teams.ally[0];
+  assert.deepEqual(actor.effects[0], {
+    key: 'poison', kind: 'status', label: 'Poison', turns: 2, value: 'poison'
+  });
+  assert.deepEqual(actor.effectMemberFieldObservations[0], {
+    sourceFieldStates: {
+      key: 'nonempty_string',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'number_positive',
+      value: 'nonempty_string'
+    },
+    unmodeledMemberCount: 0
+  });
+  assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), originalDefine,
+    'page intrinsic descriptor must be restored exactly');
+  assert.equal(before.teams.ally.players_by_num['1'].effects[0].key, 'poison');
+}
+
 // The controlled skill inventory is exposed to the belief provider only
 // through an R244-owned WeakMap sidecar on the exact normalized response object.
 {
