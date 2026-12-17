@@ -1,6 +1,12 @@
 
 'use strict';
 
+function createSetFromIndexedArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 // Unweighted, public-only state features for a future trained outcome-value
 // model. This module extracts measurements; it assigns no strategic weights,
 // class priors, threat coefficients, or move preferences.
@@ -27,16 +33,16 @@ function slug(value) {
 }
 
 
-const HISTORY_EVENT_TYPES = new Set([
+const HISTORY_EVENT_TYPES = createSetFromIndexedArray([
   'attack', 'heal', 'status', 'passive', 'advanced_resource', 'advanced_effect',
   'support', 'revive', 'splash', 'equipment_passive', 'info', 'shield', 'turn', 'other'
 ]);
-const HISTORY_RESULT_TYPES = new Set([
+const HISTORY_RESULT_TYPES = createSetFromIndexedArray([
   'hit', 'critical', 'crit', 'miss', 'evade', 'evaded', 'blocked', 'killed',
   'healed', 'applied', 'refreshed', 'expired', 'resisted', 'skipped',
   'revived', 'redirected', 'reflected', 'other'
 ]);
-const HISTORY_PHASES = new Set([
+const HISTORY_PHASES = createSetFromIndexedArray([
   'action', 'before_action', 'root_before_action', 'post_action', 'scheduled_decision',
   'scheduled_leaf', 'search_continuation', 'simulation', 'owner_start', 'owner_end',
   'owner_turn_start', 'owner_turn_end', 'owner_start_before_dot', 'round_start',
@@ -44,11 +50,13 @@ const HISTORY_PHASES = new Set([
 ]);
 
 function validateProjectedHistory(history) {
-  const allowedHistoryKeys = new Set([
+  const allowedHistoryKeys = createSetFromIndexedArray([
     'available', 'complete', 'reason', 'truncated', 'suppliedEventCount',
     'windowEvents', 'asOf', 'events', 'cursorAligned'
   ]);
-  for (const key of Object.keys(history)) {
+  const historyKeys = Object.keys(history);
+  for (let keyIndex = 0; keyIndex < historyKeys.length; keyIndex += 1) {
+    const key = historyKeys[keyIndex];
     if (!allowedHistoryKeys.has(key)) throw new TypeError(`public value history contains non-projected field: ${key}`);
   }
   if (!Array.isArray(history.events)) throw new TypeError('public value history events must be an array');
@@ -85,12 +93,14 @@ function validateProjectedHistory(history) {
     if (!event || typeof event !== 'object' || Array.isArray(event)) {
       throw new TypeError(`public value history event ${index} must be an object`);
     }
-    const allowedEventKeys = new Set([
+    const allowedEventKeys = createSetFromIndexedArray([
       'turnNo', 'actionIndex', 'eventOrder', 'type', 'actorSide', 'targetSide',
       'actorRef', 'targetRef', 'actorClass', 'targetClass', 'skillName', 'phase',
       'resultType', 'effectName', 'amount', 'damage', 'heal', 'stacks', 'turns'
     ]);
-    for (const key of Object.keys(event)) {
+    const eventKeys = Object.keys(event);
+    for (let keyIndex = 0; keyIndex < eventKeys.length; keyIndex += 1) {
+      const key = eventKeys[keyIndex];
       if (!allowedEventKeys.has(key)) throw new TypeError(`public value history event ${index} contains non-projected field: ${key}`);
     }
     if (!cursor(event)) throw new TypeError(`public value history event ${index} has an invalid cursor`);
@@ -110,7 +120,11 @@ function validateProjectedHistory(history) {
         || !['self', 'opponent', 'unknown'].includes(event.targetSide)) {
       throw new TypeError(`public value history event ${index} has an invalid side reference`);
     }
-    for (const [refField, sideField] of [['actorRef', 'actorSide'], ['targetRef', 'targetSide']]) {
+    const refSidePairs = [['actorRef', 'actorSide'], ['targetRef', 'targetSide']];
+    for (let pairIndex = 0; pairIndex < refSidePairs.length; pairIndex += 1) {
+      const pair = refSidePairs[pairIndex];
+      const refField = pair[0];
+      const sideField = pair[1];
       if (event[refField] != null) {
         if (typeof event[refField] !== 'string' || !/^(self|opponent):[1-9]\d*$/.test(event[refField])
             || event[refField].split(':')[0] !== event[sideField]) {
@@ -120,7 +134,9 @@ function validateProjectedHistory(history) {
     }
     if (event.phase != null && !HISTORY_PHASES.has(event.phase)) throw new TypeError(`public value history event ${index} has an invalid phase`);
     if (event.resultType != null && !HISTORY_RESULT_TYPES.has(event.resultType)) throw new TypeError(`public value history event ${index} has an invalid result type`);
-    for (const field of ['actorClass', 'targetClass', 'skillName']) {
+    const publicEventTextFields = ['actorClass', 'targetClass', 'skillName'];
+    for (let fieldIndex = 0; fieldIndex < publicEventTextFields.length; fieldIndex += 1) {
+      const field = publicEventTextFields[fieldIndex];
       if (event[field] != null && (typeof event[field] !== 'string' || !event[field].trim() || event[field].length > 80)) {
         throw new TypeError(`public value history event ${index}.${field} is invalid`);
       }
@@ -128,7 +144,9 @@ function validateProjectedHistory(history) {
     if (event.effectName != null && (typeof event.effectName !== 'string' || !/^[a-z0-9_]{1,64}$/.test(event.effectName))) {
       throw new TypeError(`public value history event ${index}.effectName is invalid`);
     }
-    for (const field of ['amount', 'damage', 'heal', 'stacks', 'turns']) {
+    const publicEventNumericFields = ['amount', 'damage', 'heal', 'stacks', 'turns'];
+    for (let fieldIndex = 0; fieldIndex < publicEventNumericFields.length; fieldIndex += 1) {
+      const field = publicEventNumericFields[fieldIndex];
       if (event[field] == null) continue;
       if (typeof event[field] !== 'number' || !Number.isFinite(event[field]) || event[field] < 0
           || (['stacks', 'turns'].includes(field) && !Number.isInteger(event[field]))) {
@@ -203,9 +221,11 @@ function summarizeSide(units, prefix) {
   let genericEffectTurns = 0;
   const classes = new Map();
   const roles = new Map();
-  for (const unit of units) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
     const effects = Array.isArray(unit.effects) ? unit.effects : [];
-    for (const effect of effects) {
+    for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+      const effect = effects[effectIndex];
       const row = typeof effect === 'string' ? { kind: effect } : effect;
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
       const kind = typeof row.kind === 'string' ? slug(row.kind) : 'unknown';
@@ -233,22 +253,22 @@ function summarizeSide(units, prefix) {
   features[`${prefix}.effect_count`] = genericEffectCount;
   features[`${prefix}.effect_stacks_sum`] = genericEffectStacks;
   features[`${prefix}.effect_turns_sum`] = genericEffectTurns;
-  for (const [key, row] of effectKinds) {
+  effectKinds.forEach((row, key) => {
     features[`${prefix}.effect.${key}.count`] = row.count;
     features[`${prefix}.effect.${key}.stacks`] = row.stacks;
     features[`${prefix}.effect.${key}.turns`] = row.turns;
-  }
+  });
   features[`${prefix}.class_diversity`] = classes.size;
   features[`${prefix}.role_diversity`] = roles.size;
-  for (const [key, row] of classes) {
+  classes.forEach((row, key) => {
     features[`${prefix}.class.${key}.count`] = row.count;
     features[`${prefix}.class.${key}.alive_count`] = row.alive;
     features[`${prefix}.class.${key}.hp_fraction_sum`] = row.hpFractionSum;
-  }
-  for (const [key, row] of roles) {
+  });
+  roles.forEach((row, key) => {
     features[`${prefix}.role.${key}.count`] = row.count;
     features[`${prefix}.role.${key}.alive_count`] = row.alive;
-  }
+  });
   return features;
 }
 
@@ -339,7 +359,7 @@ function buildStrategicValueFeatures(observation) {
     throw error;
   }
   const normalized = observation.units.map(normalizeUnit);
-  const sides = new Set(normalized.map(unit => unit.side));
+  const sides = createSetFromIndexedArray(normalized.map(unit => unit.side));
   if (sides.size !== 2 || !sides.has(observation.perspectiveSide)) {
     throw new RangeError('strategic value observation must contain exactly two sides including perspectiveSide');
   }
@@ -390,7 +410,8 @@ function buildStrategicValueFeatures(observation) {
   let multipleTargetActions = 0;
   let actionsTargetingSelf = 0;
   let actionsTargetingOpponent = 0;
-  for (const action of actions) {
+  for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+    const action = actions[actionIndex];
     if (typeof action.skill === 'string' && action.skill.trim()) {
       const key = slug(action.skill);
       skillCounts.set(key, (skillCounts.get(key) || 0) + 1);
@@ -404,13 +425,24 @@ function buildStrategicValueFeatures(observation) {
     if (Number.isFinite(action.tokenCost ?? action.cost)) tokenCosts.push(action.tokenCost ?? action.cost);
     if (Number.isFinite(action.resourceCost)) resourceCosts.push(action.resourceCost);
     const targets = Array.isArray(action.targets) ? action.targets : [];
-    const perActionTargets = new Set([...targets, action.target].filter(Boolean));
+    const perActionTargets = new Set();
+    for (let targetIndex = 0; targetIndex < targets.length; targetIndex += 1) {
+      const target = targets[targetIndex];
+      if (target) perActionTargets.add(target);
+    }
+    if (action.target) perActionTargets.add(action.target);
     const count = perActionTargets.size;
     listedTargetCount += count;
     if (count > 1) multipleTargetActions++;
-    if ([...perActionTargets].some(target => target.startsWith('self:'))) actionsTargetingSelf++;
-    if ([...perActionTargets].some(target => target.startsWith('opponent:'))) actionsTargetingOpponent++;
-    for (const target of perActionTargets) eligibleTargets.add(target);
+    let targetsSelf = false;
+    let targetsOpponent = false;
+    perActionTargets.forEach(target => {
+      if (target.startsWith('self:')) targetsSelf = true;
+      if (target.startsWith('opponent:')) targetsOpponent = true;
+    });
+    if (targetsSelf) actionsTargetingSelf++;
+    if (targetsOpponent) actionsTargetingOpponent++;
+    perActionTargets.forEach(target => eligibleTargets.add(target));
   }
   features['decision.available'] = decision.available === true ? 1 : 0;
   features['decision.complete'] = decision.complete === true && decision.available === true ? 1 : 0;
@@ -453,11 +485,12 @@ function buildStrategicValueFeatures(observation) {
   features['decision.actor_known_token_cost_observed_count'] = countObservedSkillField('tokenCost');
   features['decision.actor_known_resource_cost_sum'] = sumObservedSkillField('resourceCost');
   features['decision.actor_known_resource_cost_observed_count'] = countObservedSkillField('resourceCost');
-  for (const [skill, count] of skillCounts) features[`decision.ability.${skill}.action_count`] = count;
-  for (const [kind, count] of kindCounts) features[`decision.kind.${kind}.action_count`] = count;
-  for (const [mode, count] of modeCounts) features[`decision.mode.${mode}.action_count`] = count;
-  for (const [variant, count] of variantCounts) features[`decision.variant.${variant}.action_count`] = count;
-  for (const skill of observedKnownSkills) {
+  skillCounts.forEach((count, skill) => { features[`decision.ability.${skill}.action_count`] = count; });
+  kindCounts.forEach((count, kind) => { features[`decision.kind.${kind}.action_count`] = count; });
+  modeCounts.forEach((count, mode) => { features[`decision.mode.${mode}.action_count`] = count; });
+  variantCounts.forEach((count, variant) => { features[`decision.variant.${variant}.action_count`] = count; });
+  for (let skillIndex = 0; skillIndex < observedKnownSkills.length; skillIndex += 1) {
+    const skill = observedKnownSkills[skillIndex];
     if (typeof skill.skillName === 'string' && skill.skillName.trim()) {
       const key = slug(skill.skillName);
       features[`decision.known_ability.${key}.available`] = skill.available === true ? 1 : skill.available === false ? 0 : -1;
@@ -496,19 +529,22 @@ function buildStrategicValueFeatures(observation) {
     && /\.(class|role|effect)\./.test(key));
   const opponentDynamic = Object.keys(features).filter(key => key.startsWith('opponent.')
     && /\.(class|role|effect)\./.test(key));
-  for (const key of selfDynamic) {
+  for (let dynamicIndex = 0; dynamicIndex < selfDynamic.length; dynamicIndex += 1) {
+    const key = selfDynamic[dynamicIndex];
     const suffix = key.slice('self.'.length);
     const otherKey = `opponent.${suffix}`;
     if (typeof features[otherKey] !== 'number') features[otherKey] = 0;
   }
-  for (const key of opponentDynamic) {
+  for (let dynamicIndex = 0; dynamicIndex < opponentDynamic.length; dynamicIndex += 1) {
+    const key = opponentDynamic[dynamicIndex];
     const suffix = key.slice('opponent.'.length);
     const ownKey = `self.${suffix}`;
     if (typeof features[ownKey] !== 'number') features[ownKey] = 0;
   }
   const numericKeys = Object.keys(features).filter(key =>
     key.startsWith('self.') && typeof features[key] === 'number');
-  for (const key of numericKeys) {
+  for (let numericIndex = 0; numericIndex < numericKeys.length; numericIndex += 1) {
+    const key = numericKeys[numericIndex];
     const suffix = key.slice('self.'.length);
     const otherKey = `opponent.${suffix}`;
     if (typeof features[otherKey] === 'number') {
@@ -551,7 +587,8 @@ function buildStrategicValueFeatures(observation) {
   let reviveEvents = 0;
   let stunApplicationEvents = 0;
   const increment = (map, key) => map.set(key, (map.get(key) || 0) + 1);
-  for (const event of historyEvents) {
+  for (let eventIndex = 0; eventIndex < historyEvents.length; eventIndex += 1) {
+    const event = historyEvents[eventIndex];
     if (!event || typeof event !== 'object' || !Number.isInteger(event.turnNo)
         || !Number.isInteger(event.actionIndex) || !Number.isInteger(event.eventOrder)) {
       throw new TypeError('public value history contains a malformed event cursor');
@@ -592,10 +629,10 @@ function buildStrategicValueFeatures(observation) {
   features['history.kill_event_count'] = killEvents;
   features['history.revive_event_count'] = reviveEvents;
   features['history.stun_application_event_count'] = stunApplicationEvents;
-  for (const [key, count] of historyTypeCounts) features[`history.type.${key}.count`] = count;
-  for (const [key, count] of historySkillCounts) features[`history.skill.${key}.count`] = count;
-  for (const [key, count] of historyEffectCounts) features[`history.effect.${key}.count`] = count;
-  for (const [key, count] of historyResultCounts) features[`history.result.${key}.count`] = count;
+  historyTypeCounts.forEach((count, key) => { features[`history.type.${key}.count`] = count; });
+  historySkillCounts.forEach((count, key) => { features[`history.skill.${key}.count`] = count; });
+  historyEffectCounts.forEach((count, key) => { features[`history.effect.${key}.count`] = count; });
+  historyResultCounts.forEach((count, key) => { features[`history.result.${key}.count`] = count; });
   // Keep only the last eight event positions as explicit short-horizon sequence
   // indicators. The full bounded event list remains in the observation for a
   // sequence model; these keys help simple baselines inspect recency.
