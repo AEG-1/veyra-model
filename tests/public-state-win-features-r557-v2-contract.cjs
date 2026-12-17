@@ -298,6 +298,10 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     [ownerZero, ownerPositive, ...allyMissing, ...opponentMissing], 'ally'
   );
   assert.equal(projected.units.length, 10);
+  assert.equal(projected.units.filter(unit => unit.side === 'self').length, 5,
+    'the R246 public projection retains exactly five self-side units');
+  assert.equal(projected.units.filter(unit => unit.side === 'opponent').length, 5,
+    'the R246 public projection retains exactly five opponent-side units');
   assert.equal(projected.units[0].chaosMarks, 0,
     'the public roster allowlist preserves an observed zero Chaos counter');
   assert.equal(projected.units[0].poisoned, false,
