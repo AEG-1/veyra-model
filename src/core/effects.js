@@ -1338,23 +1338,66 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Legacy poisoned status must be writable when its Engine clock changes');
   }
-  const writeOwnData = (field, value) => {
-    let committed;
+  const writes = [{
+    field: 'poisonTurns',
+    value: turns,
+    beforeDescriptor: status.turnsDescriptor
+  }];
+  if (status.hasLegacyFlag) {
+    writes.push({
+      field: 'poisoned',
+      value: turns > 0,
+      beforeDescriptor: status.poisonedDescriptor
+    });
+  }
+
+  // A Proxy set trap can accept the first field and reject the second. Treat
+  // the paired duration/legacy projection as one transaction: record each
+  // attempted write before calling user-controlled Proxy code, then restore
+  // the exact prior own descriptor (or remove a newly-created field) on any
+  // false return or exception.
+  const attemptedWrites = [];
+  let failedWrite = null;
+  for (const write of writes) {
+    attemptedWrites.push(write);
+    let committed = false;
     try {
-      committed = Reflect.set(unit, field, value);
+      committed = Reflect.set(unit, write.field, write.value);
     } catch (_writeError) {
-      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        `Poison ${field} write failed`,
-        { field, reason: 'write_failure' });
+      failedWrite = write;
+      break;
     }
     if (!committed) {
-      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        `Poison ${field} write failed`,
-        { field, reason: 'write_failure' });
+      failedWrite = write;
+      break;
     }
-  };
-  writeOwnData('poisonTurns', turns);
-  if (status.hasLegacyFlag) writeOwnData('poisoned', turns > 0);
+  }
+
+  if (failedWrite) {
+    let rollbackFailureField = null;
+    for (const write of attemptedWrites.reverse()) {
+      let restored = false;
+      try {
+        restored = write.beforeDescriptor
+          ? Reflect.defineProperty(unit, write.field, write.beforeDescriptor)
+          : Reflect.deleteProperty(unit, write.field);
+      } catch (_rollbackError) {
+        restored = false;
+      }
+      if (!restored && rollbackFailureField === null) {
+        rollbackFailureField = write.field;
+      }
+    }
+
+    if (rollbackFailureField !== null) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`,
+        { field: rollbackFailureField, reason: 'rollback_failure' });
+    }
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      `Poison ${failedWrite.field} write failed`,
+      { field: failedWrite.field, reason: 'write_failure' });
+  }
   return turns;
 }
 
