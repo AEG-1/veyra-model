@@ -172,6 +172,24 @@ assert.equal(features['opponent.units_with_stun'], 0);
 }
 
 
+// Debuff count is an optional material input too; accessors fail without
+// invoking the getter and without substituting a zero.
+{
+  let getterCalls = 0;
+  const descriptors = Object.getOwnPropertyDescriptors(observation.units[0]);
+  descriptors.debuffCount = {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  };
+  const accessorUnit = Object.create(Object.getPrototypeOf(observation.units[0]), descriptors);
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation, units: [accessorUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'debuffCount' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
 // Feature extraction is another trust boundary: the public observation may
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
 {
