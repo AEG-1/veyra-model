@@ -6,6 +6,89 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
+
+const readinessHelper = require('../.github/scripts/r557-v4-training-artifact-readiness.cjs');
+const selectionWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github', 'workflows', 'plan07-stage-d-model-selection.yml'), 'utf8');
+const readinessStepIndex = selectionWorkflow.indexOf(
+  '- name: Require exact-run R557.4 training artifacts before model selection');
+const reservationStepIndex = selectionWorkflow.indexOf(
+  '- name: Reject an already-reserved selection tag or artifact');
+assert.ok(readinessStepIndex >= 0 && reservationStepIndex > readinessStepIndex,
+  'exact upstream artifact readiness must gate the selection reservation workflow');
+assert.ok(selectionWorkflow.includes('r557-v4-training-artifact-readiness.cjs'),
+  'the selection workflow must execute the tested readiness resolver');
+
+{
+  const sha = 'a'.repeat(40);
+  const latestRun = {
+    id: 123456789,
+    workflow_id: '447957755',
+    head_branch: 'main',
+    head_sha: sha,
+    status: 'completed',
+    conclusion: 'success'
+  };
+  const artifacts = [
+    {
+      name: 'veyra-plan07-r557-v4-training-' + sha,
+      expired: false,
+      size_in_bytes: 128,
+      workflow_run: { id: 123456789 }
+    },
+    {
+      name: 'veyra-plan07-r557-v4-training-preregistration-' + sha,
+      expired: false,
+      size_in_bytes: 128,
+      workflow_run: { id: 123456789 }
+    }
+  ];
+  const ready = readinessHelper.resolveR557V4TrainingArtifactReadiness({
+    eventName: 'workflow_dispatch',
+    latestRun,
+    artifacts
+  });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.upstreamRunId, '123456789');
+  assert.equal(ready.selectionRootsRead, false);
+
+  const missingRunIdentity = readinessHelper.resolveR557V4TrainingArtifactReadiness({
+    eventName: 'workflow_dispatch',
+    latestRun,
+    artifacts: artifacts.map((artifact, index) => index === 0
+      ? { ...artifact, workflow_run: undefined } : artifact)
+  });
+  assert.equal(missingRunIdentity.ready, false,
+    'artifact without workflow_run.id must not satisfy exact-run readiness');
+
+  const wrongEventRun = readinessHelper.resolveR557V4TrainingArtifactReadiness({
+    eventName: 'workflow_run',
+    latestRun,
+    eventRun: { ...latestRun, id: 123456788 },
+    artifacts
+  });
+  assert.equal(wrongEventRun.ready, false,
+    'a completion event for a different training run must fail closed');
+
+  const expiredArtifact = readinessHelper.resolveR557V4TrainingArtifactReadiness({
+    eventName: 'workflow_dispatch',
+    latestRun,
+    artifacts: artifacts.map((artifact, index) => index === 1
+      ? { ...artifact, expired: true } : artifact)
+  });
+  assert.equal(expiredArtifact.ready, false,
+    'expired upstream artifacts must not satisfy readiness');
+
+  const mismatchedArtifactRun = readinessHelper.resolveR557V4TrainingArtifactReadiness({
+    eventName: 'workflow_dispatch',
+    latestRun,
+    artifacts: artifacts.map((artifact, index) => index === 0
+      ? { ...artifact, workflow_run: { id: 123456788 } } : artifact)
+  });
+  assert.equal(mismatchedArtifactRun.ready, false,
+    'an artifact from another workflow run must not satisfy readiness');
+}
+
 process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
 global.nativeRequire = require;
 global.__nativeRequire = require;
