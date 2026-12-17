@@ -71,6 +71,18 @@ function own(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
+// Alias-conflict diagnostics are projected from the detached own-data record.
+// Object.fromEntries(array) consumes the page Array iterator, which may already
+// be poisoned when the current-viewer availability provider runs.
+function projectAliasFields(record, present) {
+  const projected = {};
+  for (let index = 0; index < present.length; index += 1) {
+    const field = present[index];
+    projected[field] = record[field];
+  }
+  return projected;
+}
+
 function readNumericAlias(record, fields, label, { integer = false, min = 0 } = {}) {
   const present = fields.filter(field => own(record, field));
   if (!present.length) return { present: false, value: null, fields: [] };
@@ -87,7 +99,7 @@ function readNumericAlias(record, fields, label, { integer = false, min = 0 } = 
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasFields(record, present)
     });
   }
   return { present: true, value: values[0], fields: present };
@@ -106,7 +118,7 @@ function readBooleanLikeAlias(record, fields, label) {
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasFields(record, present)
     });
   }
   return { present: true, value: values[0], fields: present };
@@ -118,7 +130,8 @@ function readBooleanLikeAlias(record, fields, label) {
 function captureOwnDataAliasValues(record, fields) {
   const values = Object.create(null);
   const present = [];
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(record, field);
@@ -313,7 +326,9 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     && identity.pageUserIdType === typeof context.gameClientPageUserId;
   if (!identityMatches) invalid('identity');
   const snapshot = metadata.rawDescriptor;
-  for (const field of ['id', 'name']) {
+  const identityFields = ['id', 'name'];
+  for (let fieldIndex = 0; fieldIndex < identityFields.length; fieldIndex += 1) {
+    const field = identityFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(snapshot, field);
@@ -443,14 +458,17 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
       return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
     }
     const sideCounts = new Map();
-    for (const unit of roster) {
+    for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+      const unit = roster[unitIndex];
       if (!unit || unit.side == null) {
         return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
       }
       const key = String(unit.side);
       sideCounts.set(key, (sideCounts.get(key) || 0) + 1);
     }
-    const counts = [...sideCounts.values()].sort((a, b) => a - b);
+    const counts = [];
+    sideCounts.forEach(count => counts.push(count));
+    counts.sort((a, b) => a - b);
     const isSoloScope = mode === 'solo' && sideCounts.size === 2 && counts[0] === 1 && counts[1] === 1;
     const isTeamScope = ['team', '5v5'].includes(mode) && sideCounts.size === 2 && counts[0] === 5 && counts[1] === 5;
     if (isSoloScope || isTeamScope) {
