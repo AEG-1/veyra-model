@@ -3321,12 +3321,23 @@ function projectOpponentRuntimeStateFeatures(belief) {
   }
   const features = [];
   const actorRows = [
-    { actor: belief.controlledActor, actorRole: 'controlled_actor' },
-    ...belief.teammates.map(actor => ({ actor, actorRole: 'teammate' })),
-    ...belief.opponents.map(actor => ({ actor, actorRole: 'opponent' }))
+    { actor: belief.controlledActor, actorRole: 'controlled_actor' }
   ];
-  for (const { actor, actorRole } of actorRows) {
-    for (const [field, item] of Object.entries(actor.publicState || {})) {
+  for (let teammateIndex = 0; teammateIndex < belief.teammates.length; teammateIndex += 1) {
+    actorRows.push({ actor: belief.teammates[teammateIndex], actorRole: 'teammate' });
+  }
+  for (let opponentIndex = 0; opponentIndex < belief.opponents.length; opponentIndex += 1) {
+    actorRows.push({ actor: belief.opponents[opponentIndex], actorRole: 'opponent' });
+  }
+  for (let actorIndex = 0; actorIndex < actorRows.length; actorIndex += 1) {
+    const actorRow = actorRows[actorIndex];
+    const actor = actorRow.actor;
+    const actorRole = actorRow.actorRole;
+    const publicState = actor.publicState || {};
+    const publicFields = Object.keys(publicState);
+    for (let publicFieldIndex = 0; publicFieldIndex < publicFields.length; publicFieldIndex += 1) {
+      const field = publicFields[publicFieldIndex];
+      const item = publicState[field];
       features.push({
         actorRef: actor.ref,
         actorRole,
@@ -3357,7 +3368,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
       throw new TypeError('direct combat-stat features require exact same-response turn and log-watermark identity');
     }
     const directStatsByField = new Map();
-    for (const row of statRows) {
+    for (let statIndex = 0; statIndex < statRows.length; statIndex += 1) {
+      const row = statRows[statIndex];
       if (!isRecord(row) || typeof row.field !== 'string'
           || !DIRECT_COMBAT_STAT_FIELDS.includes(row.field)
           || directStatsByField.has(row.field)) {
@@ -3381,7 +3393,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
     if (directStatsByField.size !== DIRECT_COMBAT_STAT_FIELDS.length) {
       throw new TypeError('direct combat-stat observation set is incomplete');
     }
-    for (const field of DIRECT_COMBAT_STAT_FIELDS) {
+    for (let directFieldIndex = 0; directFieldIndex < DIRECT_COMBAT_STAT_FIELDS.length; directFieldIndex += 1) {
+      const field = DIRECT_COMBAT_STAT_FIELDS[directFieldIndex];
       const row = directStatsByField.get(field);
       features.push({
         actorRef: actor.ref,
@@ -3417,8 +3430,13 @@ function projectOpponentRuntimeStateFeatures(belief) {
         sourcePath: inventory.sourcePath || null,
         inventoryRevision: inventory.inventoryRevision || null
       });
-      for (const skill of inventory.skills || []) {
-        for (const [field, item] of Object.entries({
+      const skillRows = inventory.skills || [];
+      if (!Array.isArray(skillRows)) {
+        throw new TypeError('controlled actor skill inventory must contain an array of skills');
+      }
+      for (let skillIndex = 0; skillIndex < skillRows.length; skillIndex += 1) {
+        const skill = skillRows[skillIndex];
+        const skillItems = {
           id: { value: skill.id, knownness: 'observed_text' },
           name: { value: skill.name, knownness: 'observed_text' },
           targetType: { value: skill.targetType, knownness: 'observed_text' },
@@ -3428,7 +3446,11 @@ function projectOpponentRuntimeStateFeatures(belief) {
           requiresFullResource: skill.requiresFullResource,
           advancedSkillId: skill.advancedSkillId,
           isAdvanced: skill.isAdvanced
-        })) {
+        };
+        const skillFields = Object.keys(skillItems);
+        for (let skillFieldIndex = 0; skillFieldIndex < skillFields.length; skillFieldIndex += 1) {
+          const field = skillFields[skillFieldIndex];
+          const item = skillItems[field];
           features.push({
             actorRef: actor.ref,
             actorRole,
@@ -3455,7 +3477,11 @@ function projectOpponentRuntimeStateFeatures(belief) {
         temporalScope: 'current_decision_state'
       });
     }
-    for (const [field, item] of Object.entries(actor.currentPrivateProfile?.channels || {})) {
+    const currentProfileChannels = actor.currentPrivateProfile?.channels || {};
+    const currentProfileFields = Object.keys(currentProfileChannels);
+    for (let profileFieldIndex = 0; profileFieldIndex < currentProfileFields.length; profileFieldIndex += 1) {
+      const field = currentProfileFields[profileFieldIndex];
+      const item = currentProfileChannels[field];
       features.push({
         actorRef: actor.ref,
         actorRole,
@@ -3469,8 +3495,17 @@ function projectOpponentRuntimeStateFeatures(belief) {
     }
     // Formula snapshots remain in the evidence ledger, but only a validated
     // event-to-decision cursor binding can admit them to this decision's features.
-    for (const exchange of actor.decisionTimeExchangeObservations || []) {
-      for (const [field, item] of Object.entries(exchange.channels || {})) {
+    const decisionTimeExchanges = actor.decisionTimeExchangeObservations || [];
+    if (!Array.isArray(decisionTimeExchanges)) {
+      throw new TypeError('decision-time exchange observations must be an array');
+    }
+    for (let exchangeIndex = 0; exchangeIndex < decisionTimeExchanges.length; exchangeIndex += 1) {
+      const exchange = decisionTimeExchanges[exchangeIndex];
+      const exchangeChannels = exchange.channels || {};
+      const exchangeChannelFields = Object.keys(exchangeChannels);
+      for (let channelIndex = 0; channelIndex < exchangeChannelFields.length; channelIndex += 1) {
+        const field = exchangeChannelFields[channelIndex];
+        const item = exchangeChannels[field];
         features.push({
           actorRef: actor.ref,
           actorRole,
@@ -3485,8 +3520,13 @@ function projectOpponentRuntimeStateFeatures(belief) {
         });
       }
     }
-    for (const exchange of actor.decisionTimeExchangeObservations || []) {
-      for (const [field, item] of Object.entries(exchange.exchangeResolution || {})) {
+    for (let exchangeIndex = 0; exchangeIndex < decisionTimeExchanges.length; exchangeIndex += 1) {
+      const exchange = decisionTimeExchanges[exchangeIndex];
+      const exchangeResolution = exchange.exchangeResolution || {};
+      const resolutionFields = Object.keys(exchangeResolution);
+      for (let resolutionIndex = 0; resolutionIndex < resolutionFields.length; resolutionIndex += 1) {
+        const field = resolutionFields[resolutionIndex];
+        const item = exchangeResolution[field];
         features.push({
           actorRef: actor.ref,
           actorRole,
@@ -3500,7 +3540,11 @@ function projectOpponentRuntimeStateFeatures(belief) {
           evidenceSha256: exchange.evidenceSha256
         });
       }
-      for (const [field, item] of Object.entries(exchange.exchangeContext || {})) {
+      const exchangeContext = exchange.exchangeContext || {};
+      const contextFields = Object.keys(exchangeContext);
+      for (let contextIndex = 0; contextIndex < contextFields.length; contextIndex += 1) {
+        const field = contextFields[contextIndex];
+        const item = exchangeContext[field];
         features.push({
           actorRef: actor.ref,
           actorRole,
@@ -3515,7 +3559,12 @@ function projectOpponentRuntimeStateFeatures(belief) {
         });
       }
     }
-    for (const alternative of actor.latentAlternatives || []) {
+    const latentAlternatives = actor.latentAlternatives || [];
+    if (!Array.isArray(latentAlternatives)) {
+      throw new TypeError('latent profile alternatives must be an array');
+    }
+    for (let alternativeIndex = 0; alternativeIndex < latentAlternatives.length; alternativeIndex += 1) {
+      const alternative = latentAlternatives[alternativeIndex];
       features.push({
         actorRef: actor.ref,
         actorRole,

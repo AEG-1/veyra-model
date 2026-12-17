@@ -1,9 +1,16 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const { extractLiveCombatStatObservationsResearch246 } =
+  require('../runtime/adapters/live_combat_stat_observation.js');
+const liveBeliefProvider = require('../src/strategy/opponent_runtime_state_belief.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const BELIEF_MODULE = 'src/strategy/opponent_runtime_state_belief.js';
@@ -92,6 +99,82 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
   assert.equal(actualFields[index], expectedEngineProfileFields[index],
     'the R173 Engine profile field contract must preserve its exact order');
 }
+
+// Exercise the real public projection with a genuine normalizer-bound,
+// builder-issued belief. Module-import safety alone is insufficient: the browser
+// continues using the provider after its page Array iterator is hostile.
+function makeProjectionBelief() {
+  const ally = {
+    key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
+    shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
+    advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage',
+    effects: []
+  };
+  const enemy = {
+    key: 'enemy-key-1', alive: true, hp: 80, hp_max: 100, shield: 10,
+    tokens: 3, tokens_max: 40, role: 'Mage', advanced_resource: 12,
+    advanced_resource_max: 100, advanced_resource_name: 'Mana', effects: []
+  };
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match: { turn_no: 7, ended: false },
+    me: {
+      user_id: 'controlled-user', in_match: true, alive: true, skills: [],
+      tokens: 0, advanced_resource: 20, advanced_resource_max: 100
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
+    last_log_id: 5,
+    new_logs: [],
+    teams: {
+      ally: { players_by_num: { '1': ally } },
+      enemy: { players_by_num: { '1': enemy } }
+    }
+  };
+  const normalizedState = GameClientState.normalizeGameClientBattleState(payload, {
+    myBattleSide: 'ally', pageUserId: 'controlled-user'
+  });
+  const currentViewerBinding =
+    GameClientState.readNormalizedR244CurrentViewerBinding(normalizedState);
+  assert.ok(currentViewerBinding,
+    'the projection regression must use the normalizer-issued R244 capability');
+  const observationBatch =
+    extractLiveCombatStatObservationsResearch246(payload, { sinceLogId: 5 });
+  const providerSourceSha256 = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(ROOT, BELIEF_MODULE)))
+    .digest('hex');
+  return liveBeliefProvider.buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: { ...currentViewerBinding, r244NormalizedState: normalizedState },
+    observationBatch,
+    providerSourceSha256
+  });
+}
+
+const issuedBelief = makeProjectionBelief();
+const expectedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
+const originalIterator = Array.prototype[Symbol.iterator];
+let projectionIteratorCalls = 0;
+let poisonedProjection;
+try {
+  Array.prototype[Symbol.iterator] = function () {
+    projectionIteratorCalls += 1;
+    throw new Error('opponent feature projection consumed the poisoned page Array iterator');
+  };
+  poisonedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
+} finally {
+  Array.prototype[Symbol.iterator] = originalIterator;
+}
+assert.equal(projectionIteratorCalls, 0,
+  'the real feature projector must not use the page-owned Array iterator');
+assert.deepEqual(poisonedProjection, expectedProjection,
+  'poisoned-iterator projection must preserve every ordered feature and evidence disposition');
+assert.equal(poisonedProjection.wprReady, false);
+assert.equal(poisonedProjection.decisionPointReady, false);
+assert.ok(poisonedProjection.features.some(row =>
+  row.actorRef === 'enemy:1' && row.field === 'private_skill_inventory.status'
+    && row.knownness === 'not_observed_private_opponent_inventory'));
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
