@@ -162,7 +162,7 @@ export function mountVeyraStatusPanel({
     if (!isDisplayRecord(value)) return null;
     const result = {};
     const statusValue = displayEnum(value, 'status', [
-      'shadow_only', 'selected', 'withheld', 'not_selected', 'unresolved'
+      'shadow_only', 'selected', 'withheld', 'not_selected', 'unresolved', 'not_ready'
     ]);
     if (statusValue !== null) result.status = statusValue;
     const actorTurnStatus = displayEnum(value, 'actorTurnStatus', [
@@ -173,6 +173,18 @@ export function mountVeyraStatusPanel({
       ownDataValue(value, 'eligibilityReasons'), 16
     ).filter(item => typeof item === 'string' && /^[a-z0-9_]{1,64}$/.test(item));
     if (eligibilityReasons.length > 0) result.eligibilityReasons = eligibilityReasons;
+    const terminalOutcome = ownDataValue(value, 'terminalOutcome');
+    const terminalOutcomeStatus = displayEnum(terminalOutcome, 'status', [
+      'ended_outcome_unmapped'
+    ]);
+    if (terminalOutcomeStatus === 'ended_outcome_unmapped') {
+      result.terminalOutcome = {
+        status: terminalOutcomeStatus,
+        outcomeKnown: false,
+        winnerSide: null,
+        draw: null
+      };
+    }
     const partyLeadershipStatus = displayEnum(value, 'partyLeadershipStatus', [
       'not_required', 'verified', 'not_verified', 'unresolved'
     ]);
@@ -328,6 +340,18 @@ export function mountVeyraStatusPanel({
       lines.push('Actor and turn: not eligible to act on this response.');
     } else {
       lines.push('Actor mapping and turn binding: not established.');
+    }
+
+    const terminalOutcome = ownDataValue(result, 'terminalOutcome');
+    if (isDisplayRecord(terminalOutcome)
+        && ownDataValue(terminalOutcome, 'status') === 'ended_outcome_unmapped') {
+      lines.push('Match ended. Winner/draw attribution remains unknown; no action was evaluated.');
+      const terminalRequestOutcome = ownDataValue(result, 'requestOutcome');
+      if (ownDataValue(terminalRequestOutcome, 'requestSent') === false) {
+        lines.push('Gameplay action request: not sent.');
+      }
+      decisionPreviewText.textContent = lines.join('\\n');
+      return;
     }
 
     const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
