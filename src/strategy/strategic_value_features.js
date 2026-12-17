@@ -240,7 +240,19 @@ function validateProjectedHistory(history) {
 
 function median(values) {
   if (!values.length) return null;
-  const sorted = values.slice().sort((a, b) => a - b);
+  const sorted = [];
+  for (let index = 0; index < values.length; index += 1) sorted.push(values[index]);
+  // Bounded insertion sort avoids mutable Array methods after caller-owned
+  // descriptor traps have run during unit snapshotting.
+  for (let index = 1; index < sorted.length; index += 1) {
+    const value = sorted[index];
+    let insertion = index;
+    while (insertion > 0 && sorted[insertion - 1] > value) {
+      sorted[insertion] = sorted[insertion - 1];
+      insertion -= 1;
+    }
+    sorted[insertion] = value;
+  }
   const middle = sorted.length >> 1;
   return sorted.length % 2
     ? sorted[middle]
@@ -249,116 +261,145 @@ function median(values) {
 
 function summarizeSide(units, prefix) {
   const total = units.length;
-  const alive = units.filter(unit => unit.alive);
-  const hp = units.map(unit => unit.hpFraction);
-  const aliveHp = alive.map(unit => unit.hpFraction);
-  const shields = units.map(unit => unit.shieldFraction);
-  const resourceKnown = units.filter(unit => unit.resourceFraction != null);
-  const tokensKnown = units.filter(unit => unit.tokens != null);
-  const damageKnown = units.filter(unit => unit.damageDealt != null);
-  const reviveShieldAmountKnown = units.filter(unit => unit.reviveShieldAmountKnown);
-  const reviveShieldTurnsKnown = units.filter(unit => unit.reviveShieldTurnsKnown);
-  const chaosMarksKnown = units.filter(unit => unit.chaosMarksKnown);
-  const burnDamagePenaltyKnown = units.filter(unit => unit.burnDamagePenaltyActiveKnown);
-  const burnActionPendingKnown = units.filter(unit => unit.burnActionPendingKnown);
-  const tauntTurnsKnown = units.filter(unit => unit.tauntTurnsRemainingKnown);
-  const tauntSkipKnown = units.filter(unit => unit.tauntSkipNextOwnerEndKnown);
-  const tauntSourceKnown = units.filter(unit => unit.tauntSourceKnown);
-  const poisonStatusKnown = units.filter(unit => unit.poisonStatusKnown);
-  const poisonTurnsKnown = units.filter(unit => unit.poisonTurnsKnown);
-  const bleedStackTurnsKnown = units.filter(unit => unit.bleedStackTurnsKnown);
-  const bleedStacksKnown = units.filter(unit => unit.bleedStacksKnown);
-  const bleedTurnsKnown = units.filter(unit => unit.bleedTurnsKnown);
-  const burnTurnsKnown = units.filter(unit => unit.burnTurnsKnown);
-  const stunTurnsKnown = units.filter(unit => unit.stunTurnsKnown);
-  const debuffCountKnown = units.filter(unit => unit.debuffCountKnown);
-  const frostfireRemainingKnown = units.filter(unit => unit.frostfireRemainingKnown);
-  const count = predicate => units.filter(predicate).length;
-  const features = {
-    [`${prefix}.roster_count`]: total,
-    [`${prefix}.alive_count`]: alive.length,
-    [`${prefix}.dead_count`]: total - alive.length,
-    [`${prefix}.alive_fraction`]: total ? alive.length / total : 0,
-    [`${prefix}.hp_fraction_sum`]: hp.reduce((sum, value) => sum + value, 0),
-    [`${prefix}.hp_fraction_mean_all`]: total ? hp.reduce((sum, value) => sum + value, 0) / total : 0,
-    [`${prefix}.hp_fraction_mean_alive`]: aliveHp.length ? aliveHp.reduce((sum, value) => sum + value, 0) / aliveHp.length : 0,
-    [`${prefix}.hp_fraction_median_alive`]: median(aliveHp) ?? 0,
-    [`${prefix}.hp_fraction_min_alive`]: aliveHp.length ? Math.min(...aliveHp) : 0,
-    [`${prefix}.hp_fraction_max_alive`]: aliveHp.length ? Math.max(...aliveHp) : 0,
-    [`${prefix}.hp_le_10pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.10),
-    [`${prefix}.hp_le_25pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.25),
-    [`${prefix}.hp_le_50pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.50),
-    [`${prefix}.shield_fraction_sum`]: shields.reduce((sum, value) => sum + value, 0),
-    [`${prefix}.shielded_count`]: count(unit => unit.shieldFraction > 0),
-    [`${prefix}.revive_shield_amount_known_count`]: reviveShieldAmountKnown.length,
-    [`${prefix}.revive_shield_amount_sum`]: reviveShieldAmountKnown.reduce((sum, unit) => sum + unit.reviveShieldAmount, 0),
-    [`${prefix}.units_with_revive_shield`]: count(unit => unit.reviveShieldAmountKnown && unit.reviveShieldAmount > 0),
-    [`${prefix}.revive_shield_turns_known_count`]: reviveShieldTurnsKnown.length,
-    [`${prefix}.revive_shield_turns_sum`]: reviveShieldTurnsKnown.reduce((sum, unit) => sum + unit.reviveShieldTurns, 0),
-    [`${prefix}.chaos_marks_known_count`]: chaosMarksKnown.length,
-    [`${prefix}.chaos_marks_sum`]: chaosMarksKnown.reduce((sum, unit) => sum + unit.chaosMarks, 0),
-    [`${prefix}.units_with_chaos_marks`]: count(unit => unit.chaosMarksKnown && unit.chaosMarks > 0),
-    [`${prefix}.burn_damage_penalty_active_known_count`]: burnDamagePenaltyKnown.length,
-    [`${prefix}.burn_damage_penalty_active_count`]: count(unit => unit.burnDamagePenaltyActiveKnown && unit.burnDamagePenaltyActive),
-    [`${prefix}.burn_damage_penalty_inactive_count`]: count(unit => unit.burnDamagePenaltyActiveKnown && !unit.burnDamagePenaltyActive),
-    [`${prefix}.burn_action_pending_known_count`]: burnActionPendingKnown.length,
-    [`${prefix}.burn_action_pending_count`]: count(unit => unit.burnActionPendingKnown && unit.burnActionPending),
-    [`${prefix}.burn_action_not_pending_count`]: count(unit => unit.burnActionPendingKnown && !unit.burnActionPending),
-    [`${prefix}.taunt_turns_remaining_known_count`]: tauntTurnsKnown.length,
-    [`${prefix}.taunt_turns_remaining_sum`]: tauntTurnsKnown.reduce((sum, unit) => sum + unit.tauntTurnsRemaining, 0),
-    [`${prefix}.units_with_taunt`]: count(unit => unit.tauntTurnsRemainingKnown && unit.tauntTurnsRemaining > 0),
-    [`${prefix}.taunt_skip_next_owner_end_known_count`]: tauntSkipKnown.length,
-    [`${prefix}.taunt_skip_next_owner_end_count`]: count(unit => unit.tauntSkipNextOwnerEndKnown && unit.tauntSkipNextOwnerEnd),
-    [`${prefix}.taunt_skip_next_owner_end_false_count`]: count(unit => unit.tauntSkipNextOwnerEndKnown && !unit.tauntSkipNextOwnerEnd),
-    [`${prefix}.taunt_source_known_count`]: tauntSourceKnown.length,
-    [`${prefix}.taunt_source_null_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === null),
-    [`${prefix}.taunt_source_taunt_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Taunt'),
-    [`${prefix}.taunt_source_rampage_howl_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Rampage Howl'),
-    [`${prefix}.taunt_source_observed_count`]: count(unit => unit.tauntSourceKnown && unit.tauntSource === 'Observed'),
-    [`${prefix}.resource_known_count`]: resourceKnown.length,
-    [`${prefix}.resource_fraction_sum`]: resourceKnown.reduce((sum, unit) => sum + unit.resourceFraction, 0),
-    [`${prefix}.resource_fraction_mean`]: resourceKnown.length
-      ? resourceKnown.reduce((sum, unit) => sum + unit.resourceFraction, 0) / resourceKnown.length : 0,
-    [`${prefix}.tokens_known_count`]: tokensKnown.length,
-    [`${prefix}.tokens_sum`]: tokensKnown.reduce((sum, unit) => sum + unit.tokens, 0),
-    [`${prefix}.damage_dealt_known_count`]: damageKnown.length,
-    [`${prefix}.damage_dealt_sum`]: damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0),
-    [`${prefix}.damage_dealt_mean`]: damageKnown.length
-      ? damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0) / damageKnown.length : 0,
-    [`${prefix}.poison_status_known_count`]: poisonStatusKnown.length,
-    [`${prefix}.poison_turns_known_count`]: poisonTurnsKnown.length,
-    [`${prefix}.poison_turns_sum`]: poisonTurnsKnown.reduce((sum, unit) => sum + unit.poisonTurns, 0),
-    [`${prefix}.bleed_status_known_count`]: bleedStackTurnsKnown.length,
-    [`${prefix}.bleed_stacks_known_count`]: bleedStacksKnown.length,
-    [`${prefix}.bleed_turns_known_count`]: bleedTurnsKnown.length,
-    [`${prefix}.bleed_stack_turns_sum`]: bleedStackTurnsKnown.reduce((sum, unit) => sum + unit.bleedStackTurns, 0),
-    [`${prefix}.burn_turns_known_count`]: burnTurnsKnown.length,
-    [`${prefix}.burn_turns_sum`]: burnTurnsKnown.reduce((sum, unit) => sum + unit.burnTurns, 0),
-    [`${prefix}.stun_turns_known_count`]: stunTurnsKnown.length,
-    [`${prefix}.stun_turns_sum`]: stunTurnsKnown.reduce((sum, unit) => sum + unit.stunTurns, 0),
-    [`${prefix}.debuff_count_known_count`]: debuffCountKnown.length,
-    [`${prefix}.debuff_count_sum`]: debuffCountKnown.reduce((sum, unit) => sum + unit.debuffCount, 0),
-    [`${prefix}.frostfire_remaining_known_count`]: frostfireRemainingKnown.length,
-    [`${prefix}.frostfire_remaining_sum`]: frostfireRemainingKnown.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
-    [`${prefix}.units_with_poison`]: count(unit => unit.poisonStatusKnown && unit.poisonActive),
-    [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurnsKnown && unit.bleedStackTurns > 0),
-    [`${prefix}.units_with_burn`]: count(unit => unit.burnTurnsKnown && unit.burnTurns > 0),
-    [`${prefix}.units_with_stun`]: count(unit => unit.stunTurnsKnown && unit.stunTurns > 0),
-    [`${prefix}.units_with_debuffs`]: count(unit => unit.debuffCountKnown && unit.debuffCount > 0),
-    [`${prefix}.units_with_frostfire`]: count(unit => unit.frostfireRemainingKnown && unit.frostfireRemaining > 0)
+  let aliveCount = 0;
+  let hpSum = 0;
+  let hpAliveSum = 0;
+  let hpAliveMin = Infinity;
+  let hpAliveMax = -Infinity;
+  let shieldSum = 0;
+  let shieldedCount = 0;
+  let hpLe10 = 0;
+  let hpLe25 = 0;
+  let hpLe50 = 0;
+  const aliveHp = [];
+  const counts = {
+    reviveShieldAmount: 0, reviveShieldTurns: 0, chaosMarks: 0,
+    burnDamagePenaltyActive: 0, burnActionPending: 0,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: 0, tauntSource: 0,
+    resource: 0, tokens: 0, damageDealt: 0,
+    poisonStatus: 0, poisonTurns: 0, bleedStatus: 0, bleedStacks: 0,
+    bleedTurns: 0, burnTurns: 0, stunTurns: 0, debuffCount: 0,
+    frostfireRemaining: 0, poisonUnits: 0, bleedUnits: 0, burnUnits: 0,
+    stunUnits: 0, debuffUnits: 0, frostfireUnits: 0
   };
-
+  const sums = {
+    reviveShieldAmount: 0, reviveShieldTurns: 0, chaosMarks: 0,
+    tauntTurnsRemaining: 0, resource: 0, tokens: 0, damageDealt: 0,
+    poisonTurns: 0, bleedStackTurns: 0, burnTurns: 0, stunTurns: 0,
+    debuffCount: 0, frostfireRemaining: 0
+  };
   const effectKinds = new Map();
+  const classes = new Map();
+  const roles = new Map();
   let genericEffectCount = 0;
   let genericEffectStacks = 0;
   let genericEffectTurns = 0;
-  const classes = new Map();
-  const roles = new Map();
-  for (const unit of units) {
-    const effects = Array.isArray(unit.effects) ? unit.effects : [];
-    for (const effect of effects) {
-      const row = typeof effect === 'string' ? { kind: effect } : effect;
-      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+
+  for (let unitIndex = 0; unitIndex < total; unitIndex += 1) {
+    const unit = units[unitIndex];
+    hpSum += unit.hpFraction;
+    shieldSum += unit.shieldFraction;
+    if (unit.alive) {
+      aliveCount += 1;
+      hpAliveSum += unit.hpFraction;
+      aliveHp.push(unit.hpFraction);
+      if (unit.hpFraction < hpAliveMin) hpAliveMin = unit.hpFraction;
+      if (unit.hpFraction > hpAliveMax) hpAliveMax = unit.hpFraction;
+      if (unit.hpFraction <= 0.10) hpLe10 += 1;
+      if (unit.hpFraction <= 0.25) hpLe25 += 1;
+      if (unit.hpFraction <= 0.50) hpLe50 += 1;
+    }
+    if (unit.shieldFraction > 0) shieldedCount += 1;
+
+    if (unit.reviveShieldAmountKnown) {
+      counts.reviveShieldAmount += 1;
+      sums.reviveShieldAmount += unit.reviveShieldAmount;
+      if (unit.reviveShieldAmount > 0) counts.reviveShieldAmountUnits = (counts.reviveShieldAmountUnits || 0) + 1;
+    }
+    if (unit.reviveShieldTurnsKnown) {
+      counts.reviveShieldTurns += 1;
+      sums.reviveShieldTurns += unit.reviveShieldTurns;
+    }
+    if (unit.chaosMarksKnown) {
+      counts.chaosMarks += 1;
+      sums.chaosMarks += unit.chaosMarks;
+      if (unit.chaosMarks > 0) counts.chaosMarksUnits = (counts.chaosMarksUnits || 0) + 1;
+    }
+    if (unit.burnDamagePenaltyActiveKnown) {
+      counts.burnDamagePenaltyActive += 1;
+      if (unit.burnDamagePenaltyActive) counts.burnDamagePenaltyActiveTrue = (counts.burnDamagePenaltyActiveTrue || 0) + 1;
+    }
+    if (unit.burnActionPendingKnown) {
+      counts.burnActionPending += 1;
+      if (unit.burnActionPending) counts.burnActionPendingTrue = (counts.burnActionPendingTrue || 0) + 1;
+    }
+    if (unit.tauntTurnsRemainingKnown) {
+      counts.tauntTurnsRemaining += 1;
+      sums.tauntTurnsRemaining += unit.tauntTurnsRemaining;
+      if (unit.tauntTurnsRemaining > 0) counts.tauntUnits = (counts.tauntUnits || 0) + 1;
+    }
+    if (unit.tauntSkipNextOwnerEndKnown) {
+      counts.tauntSkipNextOwnerEnd += 1;
+      if (unit.tauntSkipNextOwnerEnd) counts.tauntSkipNextOwnerEndTrue = (counts.tauntSkipNextOwnerEndTrue || 0) + 1;
+    }
+    if (unit.tauntSourceKnown) {
+      counts.tauntSource += 1;
+      if (unit.tauntSource === null) counts.tauntSourceNull = (counts.tauntSourceNull || 0) + 1;
+      else if (unit.tauntSource === 'Taunt') counts.tauntSourceTaunt = (counts.tauntSourceTaunt || 0) + 1;
+      else if (unit.tauntSource === 'Rampage Howl') counts.tauntSourceRampageHowl = (counts.tauntSourceRampageHowl || 0) + 1;
+      else if (unit.tauntSource === 'Observed') counts.tauntSourceObserved = (counts.tauntSourceObserved || 0) + 1;
+    }
+    if (unit.resourceFraction != null) {
+      counts.resource += 1;
+      sums.resource += unit.resourceFraction;
+    }
+    if (unit.tokens != null) {
+      counts.tokens += 1;
+      sums.tokens += unit.tokens;
+    }
+    if (unit.damageDealt != null) {
+      counts.damageDealt += 1;
+      sums.damageDealt += unit.damageDealt;
+    }
+    if (unit.poisonStatusKnown) {
+      counts.poisonStatus += 1;
+      if (unit.poisonActive) counts.poisonUnits += 1;
+    }
+    if (unit.poisonTurnsKnown) {
+      counts.poisonTurns += 1;
+      sums.poisonTurns += unit.poisonTurns;
+    }
+    if (unit.bleedStackTurnsKnown) {
+      counts.bleedStatus += 1;
+      sums.bleedStackTurns += unit.bleedStackTurns;
+      if (unit.bleedStackTurns > 0) counts.bleedUnits += 1;
+    }
+    if (unit.bleedStacksKnown) counts.bleedStacks += 1;
+    if (unit.bleedTurnsKnown) counts.bleedTurns += 1;
+    if (unit.burnTurnsKnown) {
+      counts.burnTurns += 1;
+      sums.burnTurns += unit.burnTurns;
+      if (unit.burnTurns > 0) counts.burnUnits += 1;
+    }
+    if (unit.stunTurnsKnown) {
+      counts.stunTurns += 1;
+      sums.stunTurns += unit.stunTurns;
+      if (unit.stunTurns > 0) counts.stunUnits += 1;
+    }
+    if (unit.debuffCountKnown) {
+      counts.debuffCount += 1;
+      sums.debuffCount += unit.debuffCount;
+      if (unit.debuffCount > 0) counts.debuffUnits += 1;
+    }
+    if (unit.frostfireRemainingKnown) {
+      counts.frostfireRemaining += 1;
+      sums.frostfireRemaining += unit.frostfireRemaining;
+      if (unit.frostfireRemaining > 0) counts.frostfireUnits += 1;
+    }
+
+    const effects = unit.effects || [];
+    for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+      const row = effects[effectIndex];
       const kind = typeof row.kind === 'string' ? slug(row.kind) : 'unknown';
       const stacks = Number.isFinite(row.stacks) && row.stacks > 0 ? row.stacks : 0;
       const turns = Number.isFinite(row.turns) && row.turns > 0 ? row.turns : 0;
@@ -366,9 +407,12 @@ function summarizeSide(units, prefix) {
       genericEffectStacks += stacks;
       genericEffectTurns += turns;
       const effectRow = effectKinds.get(kind) || { count: 0, stacks: 0, turns: 0 };
-      effectRow.count += 1; effectRow.stacks += stacks; effectRow.turns += turns;
+      effectRow.count += 1;
+      effectRow.stacks += stacks;
+      effectRow.turns += turns;
       effectKinds.set(kind, effectRow);
     }
+
     const classKey = slug(unit.class);
     const roleKey = slug(unit.role);
     const classRow = classes.get(classKey) || { count: 0, alive: 0, hpFractionSum: 0 };
@@ -381,28 +425,99 @@ function summarizeSide(units, prefix) {
     roleRow.alive += unit.alive ? 1 : 0;
     roles.set(roleKey, roleRow);
   }
-  features[`${prefix}.effect_count`] = genericEffectCount;
-  features[`${prefix}.effect_stacks_sum`] = genericEffectStacks;
-  features[`${prefix}.effect_turns_sum`] = genericEffectTurns;
-  for (const [key, row] of effectKinds) {
+
+  const features = {
+    [`${prefix}.roster_count`]: total,
+    [`${prefix}.alive_count`]: aliveCount,
+    [`${prefix}.dead_count`]: total - aliveCount,
+    [`${prefix}.alive_fraction`]: total ? aliveCount / total : 0,
+    [`${prefix}.hp_fraction_sum`]: hpSum,
+    [`${prefix}.hp_fraction_mean_all`]: total ? hpSum / total : 0,
+    [`${prefix}.hp_fraction_mean_alive`]: aliveCount ? hpAliveSum / aliveCount : 0,
+    [`${prefix}.hp_fraction_median_alive`]: median(aliveHp) ?? 0,
+    [`${prefix}.hp_fraction_min_alive`]: aliveCount ? hpAliveMin : 0,
+    [`${prefix}.hp_fraction_max_alive`]: aliveCount ? hpAliveMax : 0,
+    [`${prefix}.hp_le_10pct_count`]: hpLe10,
+    [`${prefix}.hp_le_25pct_count`]: hpLe25,
+    [`${prefix}.hp_le_50pct_count`]: hpLe50,
+    [`${prefix}.shield_fraction_sum`]: shieldSum,
+    [`${prefix}.shielded_count`]: shieldedCount,
+    [`${prefix}.revive_shield_amount_known_count`]: counts.reviveShieldAmount,
+    [`${prefix}.revive_shield_amount_sum`]: sums.reviveShieldAmount,
+    [`${prefix}.units_with_revive_shield`]: counts.reviveShieldAmountUnits || 0,
+    [`${prefix}.revive_shield_turns_known_count`]: counts.reviveShieldTurns,
+    [`${prefix}.revive_shield_turns_sum`]: sums.reviveShieldTurns,
+    [`${prefix}.chaos_marks_known_count`]: counts.chaosMarks,
+    [`${prefix}.chaos_marks_sum`]: sums.chaosMarks,
+    [`${prefix}.units_with_chaos_marks`]: counts.chaosMarksUnits || 0,
+    [`${prefix}.burn_damage_penalty_active_known_count`]: counts.burnDamagePenaltyActive,
+    [`${prefix}.burn_damage_penalty_active_count`]: counts.burnDamagePenaltyActiveTrue || 0,
+    [`${prefix}.burn_damage_penalty_inactive_count`]: counts.burnDamagePenaltyActive - (counts.burnDamagePenaltyActiveTrue || 0),
+    [`${prefix}.burn_action_pending_known_count`]: counts.burnActionPending,
+    [`${prefix}.burn_action_pending_count`]: counts.burnActionPendingTrue || 0,
+    [`${prefix}.burn_action_not_pending_count`]: counts.burnActionPending - (counts.burnActionPendingTrue || 0),
+    [`${prefix}.taunt_turns_remaining_known_count`]: counts.tauntTurnsRemaining,
+    [`${prefix}.taunt_turns_remaining_sum`]: sums.tauntTurnsRemaining,
+    [`${prefix}.units_with_taunt`]: counts.tauntUnits || 0,
+    [`${prefix}.taunt_skip_next_owner_end_known_count`]: counts.tauntSkipNextOwnerEnd,
+    [`${prefix}.taunt_skip_next_owner_end_count`]: counts.tauntSkipNextOwnerEndTrue || 0,
+    [`${prefix}.taunt_skip_next_owner_end_false_count`]: counts.tauntSkipNextOwnerEnd - (counts.tauntSkipNextOwnerEndTrue || 0),
+    [`${prefix}.taunt_source_known_count`]: counts.tauntSource,
+    [`${prefix}.taunt_source_null_count`]: counts.tauntSourceNull || 0,
+    [`${prefix}.taunt_source_taunt_count`]: counts.tauntSourceTaunt || 0,
+    [`${prefix}.taunt_source_rampage_howl_count`]: counts.tauntSourceRampageHowl || 0,
+    [`${prefix}.taunt_source_observed_count`]: counts.tauntSourceObserved || 0,
+    [`${prefix}.resource_known_count`]: counts.resource,
+    [`${prefix}.resource_fraction_sum`]: sums.resource,
+    [`${prefix}.resource_fraction_mean`]: counts.resource ? sums.resource / counts.resource : 0,
+    [`${prefix}.tokens_known_count`]: counts.tokens,
+    [`${prefix}.tokens_sum`]: sums.tokens,
+    [`${prefix}.damage_dealt_known_count`]: counts.damageDealt,
+    [`${prefix}.damage_dealt_sum`]: sums.damageDealt,
+    [`${prefix}.damage_dealt_mean`]: counts.damageDealt ? sums.damageDealt / counts.damageDealt : 0,
+    [`${prefix}.poison_status_known_count`]: counts.poisonStatus,
+    [`${prefix}.poison_turns_known_count`]: counts.poisonTurns,
+    [`${prefix}.poison_turns_sum`]: sums.poisonTurns,
+    [`${prefix}.bleed_status_known_count`]: counts.bleedStatus,
+    [`${prefix}.bleed_stacks_known_count`]: counts.bleedStacks,
+    [`${prefix}.bleed_turns_known_count`]: counts.bleedTurns,
+    [`${prefix}.bleed_stack_turns_sum`]: sums.bleedStackTurns,
+    [`${prefix}.burn_turns_known_count`]: counts.burnTurns,
+    [`${prefix}.burn_turns_sum`]: sums.burnTurns,
+    [`${prefix}.stun_turns_known_count`]: counts.stunTurns,
+    [`${prefix}.stun_turns_sum`]: sums.stunTurns,
+    [`${prefix}.debuff_count_known_count`]: counts.debuffCount,
+    [`${prefix}.debuff_count_sum`]: sums.debuffCount,
+    [`${prefix}.frostfire_remaining_known_count`]: counts.frostfireRemaining,
+    [`${prefix}.frostfire_remaining_sum`]: sums.frostfireRemaining,
+    [`${prefix}.units_with_poison`]: counts.poisonUnits,
+    [`${prefix}.units_with_bleed`]: counts.bleedUnits,
+    [`${prefix}.units_with_burn`]: counts.burnUnits,
+    [`${prefix}.units_with_stun`]: counts.stunUnits,
+    [`${prefix}.units_with_debuffs`]: counts.debuffUnits,
+    [`${prefix}.units_with_frostfire`]: counts.frostfireUnits
+  };
+  effectKinds.forEach((row, key) => {
     features[`${prefix}.effect.${key}.count`] = row.count;
     features[`${prefix}.effect.${key}.stacks`] = row.stacks;
     features[`${prefix}.effect.${key}.turns`] = row.turns;
-  }
+  });
+  features[`${prefix}.effect_count`] = genericEffectCount;
+  features[`${prefix}.effect_stacks_sum`] = genericEffectStacks;
+  features[`${prefix}.effect_turns_sum`] = genericEffectTurns;
   features[`${prefix}.class_diversity`] = classes.size;
   features[`${prefix}.role_diversity`] = roles.size;
-  for (const [key, row] of classes) {
+  classes.forEach((row, key) => {
     features[`${prefix}.class.${key}.count`] = row.count;
     features[`${prefix}.class.${key}.alive_count`] = row.alive;
     features[`${prefix}.class.${key}.hp_fraction_sum`] = row.hpFractionSum;
-  }
-  for (const [key, row] of roles) {
+  });
+  roles.forEach((row, key) => {
     features[`${prefix}.role.${key}.count`] = row.count;
     features[`${prefix}.role.${key}.alive_count`] = row.alive;
-  }
+  });
   return features;
 }
-
 function normalizeUnit(unit, index) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`observation.units[${index}] is malformed`);
