@@ -37,6 +37,23 @@ function harness(adapter, requestIds = ['join-request-1', 'start-request-1'], re
 }
 
 async function main() {
+// A revoked Proxy can throw from Array.isArray itself. Adapter admission must
+// treat it as unavailable rather than letting reflection escape construction.
+{
+  const revoked = Proxy.revocable({
+    readStatus() { throw new Error('revoked adapter must never be invoked'); },
+    joinQueue() { throw new Error('revoked adapter must never be invoked'); },
+    startMatch() { throw new Error('revoked adapter must never be invoked'); },
+    reconcile() { throw new Error('revoked adapter must never be invoked'); }
+  }, {});
+  revoked.revoke();
+  const h = harness(revoked.proxy);
+  assert.equal(h.controller.getStatus().adapterAvailable, false);
+  assert.equal(h.controller.getStatus().status, 'adapter_unavailable');
+  assert.equal(h.controller.start(), false);
+  assert.equal(h.controller.tickNow(), false);
+  h.controller.stop();
+}
 // A scheduler that silently returns no timer handle must fail closed.
 // The controller cannot report itself enabled when there is no way to poll.
 {
@@ -924,6 +941,46 @@ async function main() {
   assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise.prototype, 'then'), saved.promiseThen);
 }
 
+
+// Request identity remains permanently unique across a long unattended
+// session. Reusing even the oldest ID is rejected before another adapter call.
+{
+  const sequenceLength = 2048;
+  const requestIds = Array.from(
+    { length: sequenceLength },
+    (_unused, index) => 'session-request-' + String(index)
+  );
+  requestIds.push('session-request-0');
+  let joins = 0;
+  let reconciliations = 0;
+  const h = harness({
+    async readStatus() { return { status: 'idle' }; },
+    async joinQueue() {
+      joins += 1;
+      return { status: 'ambiguous' };
+    },
+    async startMatch() { throw new Error('no match should be started'); },
+    async reconcile() {
+      reconciliations += 1;
+      return { status: 'not_applied' };
+    }
+  }, requestIds);
+
+  assert.equal(h.controller.start(), true);
+  for (let index = 0; index < sequenceLength; index += 1) {
+    await h.fireNext();
+    await h.fireNext();
+  }
+  assert.equal(joins, sequenceLength);
+  assert.equal(reconciliations, sequenceLength);
+
+  await h.fireNext();
+  assert.equal(joins, sequenceLength,
+    'reusing an ID from the beginning of a long session must not call the adapter');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_REQUEST_ID_UNAVAILABLE');
+  assert.equal(h.controller.getStatus().enabled, false);
+  h.controller.stop();
+}
 
 // Request/match identifiers use an exact ASCII allowlist. Characters outside
 // [A-Za-z0-9_-] and empty/overlong IDs must never be admitted as state targets.
