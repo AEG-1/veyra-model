@@ -8,6 +8,41 @@
  * This is intentionally independent of Node's node:util module so the native
  * transition bridge can be shipped in a browser bundle.
  */
+// Map/Set comparison and record-key matching must not consume a page-owned
+// Array iterator: Native action preflight can reach this module after a
+// caller Proxy has replaced Array.prototype[Symbol.iterator].
+const DEEP_EQUAL_MAP_FOR_EACH = Map.prototype.forEach;
+const DEEP_EQUAL_SET_FOR_EACH = Set.prototype.forEach;
+const DEEP_EQUAL_REFLECT_APPLY = Reflect.apply;
+
+function collectMapEntries(map) {
+  const entries = [];
+  DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, map, [(value, key) => {
+    entries[entries.length] = { key, value };
+  }]);
+  return entries;
+}
+
+function collectSetValues(set) {
+  const values = [];
+  DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, set, [value => {
+    values[values.length] = value;
+  }]);
+  return values;
+}
+
+function enumerableOwnKeys(value) {
+  const ownKeys = Reflect.ownKeys(value);
+  const enumerable = [];
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = ownKeys[index];
+    if (Object.prototype.propertyIsEnumerable.call(value, key)) {
+      enumerable[enumerable.length] = key;
+    }
+  }
+  return enumerable;
+}
+
 function isDeepStrictEqual(left, right, seen = new WeakMap()) {
   if (Object.is(left, right)) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
@@ -43,35 +78,56 @@ function isDeepStrictEqual(left, right, seen = new WeakMap()) {
 
   if (left instanceof Map) {
     if (left.size !== right.size) return false;
-    const unmatched = [...right.entries()];
-    for (const [leftKey, leftValue] of left.entries()) {
-      const found = unmatched.findIndex(([rightKey, rightValue]) =>
-        isDeepStrictEqual(leftKey, rightKey, new WeakMap())
-        && isDeepStrictEqual(leftValue, rightValue, new WeakMap()));
-      if (found < 0) return false;
-      unmatched.splice(found, 1);
+    const leftEntries = collectMapEntries(left);
+    const unmatched = collectMapEntries(right);
+    for (let leftIndex = 0; leftIndex < leftEntries.length; leftIndex += 1) {
+      const leftEntry = leftEntries[leftIndex];
+      let matchedIndex = -1;
+      for (let rightIndex = 0; rightIndex < unmatched.length; rightIndex += 1) {
+        const rightEntry = unmatched[rightIndex];
+        if (isDeepStrictEqual(leftEntry.key, rightEntry.key, new WeakMap())
+            && isDeepStrictEqual(leftEntry.value, rightEntry.value, new WeakMap())) {
+          matchedIndex = rightIndex;
+          break;
+        }
+      }
+      if (matchedIndex < 0) return false;
+      unmatched.splice(matchedIndex, 1);
     }
-    return true;
+    return unmatched.length === 0;
   }
 
   if (left instanceof Set) {
     if (left.size !== right.size) return false;
-    const unmatched = [...right.values()];
-    for (const leftValue of left.values()) {
-      const found = unmatched.findIndex(rightValue =>
-        isDeepStrictEqual(leftValue, rightValue, new WeakMap()));
-      if (found < 0) return false;
-      unmatched.splice(found, 1);
+    const leftValues = collectSetValues(left);
+    const unmatched = collectSetValues(right);
+    for (let leftIndex = 0; leftIndex < leftValues.length; leftIndex += 1) {
+      let matchedIndex = -1;
+      for (let rightIndex = 0; rightIndex < unmatched.length; rightIndex += 1) {
+        if (isDeepStrictEqual(leftValues[leftIndex], unmatched[rightIndex], new WeakMap())) {
+          matchedIndex = rightIndex;
+          break;
+        }
+      }
+      if (matchedIndex < 0) return false;
+      unmatched.splice(matchedIndex, 1);
     }
-    return true;
+    return unmatched.length === 0;
   }
 
-  const leftKeys = Reflect.ownKeys(left).filter(key => Object.prototype.propertyIsEnumerable.call(left, key));
-  const rightKeys = Reflect.ownKeys(right).filter(key => Object.prototype.propertyIsEnumerable.call(right, key));
+  const leftKeys = enumerableOwnKeys(left);
+  const rightKeys = enumerableOwnKeys(right);
   if (leftKeys.length !== rightKeys.length) return false;
-  const rightKeySet = new Set(rightKeys);
-  for (const key of leftKeys) {
-    if (!rightKeySet.has(key) || !isDeepStrictEqual(left[key], right[key], seen)) return false;
+  for (let leftIndex = 0; leftIndex < leftKeys.length; leftIndex += 1) {
+    const key = leftKeys[leftIndex];
+    let found = false;
+    for (let rightIndex = 0; rightIndex < rightKeys.length; rightIndex += 1) {
+      if (rightKeys[rightIndex] === key) {
+        found = true;
+        break;
+      }
+    }
+    if (!found || !isDeepStrictEqual(left[key], right[key], seen)) return false;
   }
   return true;
 }
