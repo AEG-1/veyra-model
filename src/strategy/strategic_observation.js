@@ -22,6 +22,12 @@ const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
   'outgoingMultiplier', 'damageTakenMultiplier'
 ]);
 
+// Runtime aggregate effects are actor-private decision inputs, but they are
+// not static opponent-profile dimensions for the R368 hidden-build audit.
+const ACTOR_PRIVATE_RUNTIME_FIELDS = Object.freeze([
+  'armorPenBuff'
+]);
+
 const PUBLIC_EVENT_FIELDS = Object.freeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -203,6 +209,10 @@ function actorObservableMechanicKnownness(field, value) {
   return 'malformed_type';
 }
 
+// Retain source-ledger origin separately from synthesized mechanic annotations.
+// This identity metadata is private to the projection and never enters the model input.
+const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
+
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
   if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -254,6 +264,7 @@ function snapshotActorObservableRosterUnit(unit, index) {
   const safeUnit = {};
   const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
+  ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
   for (const field of Object.keys(descriptors)) {
     if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
     const descriptor = descriptors[field];
@@ -306,6 +317,8 @@ function snapshotActorObservableRosterUnit(unit, index) {
       configurable: true, enumerable: true, writable: true, value: observedState
     });
   }
+  // Keep normalized mechanic/source tags available to downstream consumers.
+  // Original ledger provenance is stored separately in the private WeakMap.
   Object.defineProperty(safeUnit, 'sourceFieldStates', {
     configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
   });
@@ -357,6 +370,48 @@ function projectEffects(effects) {
   }).filter(Boolean);
 }
 
+// A current-viewer roster carries sourceFieldStates even when a particular
+// field was not projected by the accepted R244 adapter. In that case the
+// runtime's initialized zero must not be promoted into a known actor feature.
+// Simulator-owned worlds omit this ledger and retain their fully modeled value.
+const PARTY_ARMOR_PEN_SOURCE_MARKERS = Object.freeze({
+  partyArmorPenTurns: Object.freeze(['number_zero', 'number_positive']),
+  partyArmorPenBuff: Object.freeze(['number_zero', 'number_positive']),
+  partyArmorPenApplierId: Object.freeze(['null', 'nonempty_string']),
+  partyArmorPenSkipNextOwnerEnd: Object.freeze(['boolean_false', 'boolean_true'])
+});
+
+function hasCompletePartyArmorPenSourceState(unit) {
+  const originalSourceStatus = ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(unit);
+  if (originalSourceStatus === 'absent') return true;
+  if (originalSourceStatus !== undefined && originalSourceStatus !== 'present') return false;
+  let sourceDescriptor;
+  try {
+    sourceDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (!sourceDescriptor) return originalSourceStatus === undefined;
+  if (!Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')
+      || !isRecord(sourceDescriptor.value)) return false;
+
+  const sourceStates = sourceDescriptor.value;
+  for (const field of Object.keys(PARTY_ARMOR_PEN_SOURCE_MARKERS)) {
+    let fieldDescriptor;
+    try {
+      fieldDescriptor = Object.getOwnPropertyDescriptor(sourceStates, field);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!fieldDescriptor || !fieldDescriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
+        || !PARTY_ARMOR_PEN_SOURCE_MARKERS[field].includes(fieldDescriptor.value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
   const output = {
     ref: refs.get(String(unit.id)),
@@ -382,6 +437,18 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     output.actorPrivate = {};
     for (const field of actorPrivateFields) {
       const value = safeScalar(unit[field]);
+      if (value !== undefined) output.actorPrivate[field] = value;
+    }
+    for (const field of ACTOR_PRIVATE_RUNTIME_FIELDS) {
+      if (field === 'armorPenBuff' && !hasCompletePartyArmorPenSourceState(unit)) continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        descriptor = null;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      const value = safeScalar(descriptor.value);
       if (value !== undefined) output.actorPrivate[field] = value;
     }
   }
@@ -691,8 +758,17 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
     sideCounts.set(side, preceding + 1);
     const safeId = `r266_unit_${index}`;
     idMap.set(String(safeSourceUnit.id), safeId);
-    return { ...safeSourceUnit, id: safeId, side,
+    const projectedUnit = { ...safeSourceUnit, id: safeId, side,
       position: explicitPosition == null ? preceding + 1 : explicitPosition };
+    // The object spread creates the final row used by projection. Carry the
+    // original source-ledger origin across that clone so synthesized normalized
+    // mechanic tags do not turn an unledgered simulator row into current-viewer
+    // evidence. This private WeakMap identity never enters the model input.
+    ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(
+      projectedUnit,
+      ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(safeSourceUnit)
+    );
+    return projectedUnit;
   });
   const safeActorId = idMap.get(String(actorId));
   if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
