@@ -1,3 +1,9 @@
+function createPanelSetFromValues(...values) {
+  const set = new Set();
+  for (let index = 0; index < values.length; index += 1) set.add(values[index]);
+  return set;
+}
+
 export function mountVeyraStatusPanel({
   root,
   client,
@@ -496,7 +502,9 @@ export function mountVeyraStatusPanel({
       }
       if (candidateLines.length > 0) {
         lines.push('Modeled candidate summaries (rank and score ranges across the analyzed set):');
-        lines.push(...candidateLines);
+        for (let candidateIndex = 0; candidateIndex < candidateLines.length; candidateIndex += 1) {
+          lines[lines.length] = candidateLines[candidateIndex];
+        }
       }
     }
 
@@ -567,17 +575,17 @@ export function mountVeyraStatusPanel({
     }
   }
 
-  const MATCHMAKING_STATUSES = new Set([
+  const MATCHMAKING_STATUSES = createPanelSetFromValues(
     'adapter_unavailable', 'disabled', 'stopped_pending_reconciliation',
     'checking_queue', 'idle', 'joining_queue', 'queued', 'matched',
     'starting_match', 'in_match', 'reconciling',
     'ambiguous_reconciliation_required', 'rejected', 'adapter_error'
-  ]);
-  const MATCHMAKING_OUTCOMES = new Set([
+  );
+  const MATCHMAKING_OUTCOMES = createPanelSetFromValues(
     'not_sent', 'pending', 'ambiguous', 'accepted', 'rejected',
     'not_applied', 'reconciled'
-  ]);
-  const MATCHMAKING_ERRORS = new Set([
+  );
+  const MATCHMAKING_ERRORS = createPanelSetFromValues(
     'MATCHMAKING_SCHEDULER_UNAVAILABLE',
     'MATCHMAKING_ADAPTER_CALL_FAILED',
     'MATCHMAKING_ADAPTER_RESULT_INVALID',
@@ -585,7 +593,7 @@ export function mountVeyraStatusPanel({
     'MATCHMAKING_REQUEST_TIMEOUT_UNAVAILABLE',
     'MATCHMAKING_REQUEST_ID_UNAVAILABLE',
     'MATCHMAKING_ABORT_CONTROLLER_UNAVAILABLE'
-  ]);
+  );
 
   function summarizeMatchmaking(value) {
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
