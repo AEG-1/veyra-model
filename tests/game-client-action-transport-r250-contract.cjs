@@ -8124,6 +8124,148 @@ async function main() {
     );
     assert.deepEqual(completeMetadata.runtimeInventory.skillNames, ['Slash'],
       'only the exact same-response runtime inventory is authoritative');
+
+    // A Proxy returned by the Native provider can execute a descriptor trap
+    // while the action array is being validated and poison the page's
+    // Array/Set/Map/Number/Object/String/Reflect operations. The validator
+    // must detach the result with captured own-data primitives before using
+    // any collection operation, and unresolved/missing runtime dispositions
+    // must remain rejected.
+    {
+      const originalObject = Object;
+      const originalReflect = Reflect;
+      const originalArray = Array;
+      const originalNumber = Number;
+      const originalString = String;
+      const originalSet = Set;
+      const originalMap = Map;
+      const getOwn = originalObject.getOwnPropertyDescriptor;
+      const define = originalObject.defineProperty;
+      const slots = [
+        [originalArray.prototype, 'every'],
+        [originalArray.prototype, 'filter'],
+        [originalArray.prototype, Symbol.iterator],
+        [originalSet.prototype, 'has'],
+        [originalSet.prototype, 'add'],
+        [originalMap.prototype, 'get'],
+        [originalMap.prototype, 'set'],
+        [originalObject, 'keys'],
+        [originalObject, 'values'],
+        [originalObject, 'getOwnPropertyDescriptor'],
+        [originalObject, 'getPrototypeOf'],
+        [originalObject.prototype, 'hasOwnProperty'],
+        [originalNumber, 'isSafeInteger'],
+        [originalNumber, 'isFinite'],
+        [originalReflect, 'apply'],
+        [originalReflect, 'ownKeys']
+      ];
+      const originalDescriptors = slots.map(([target, key]) =>
+        [target, key, getOwn(target, key)]);
+      const originalStringBinding = getOwn(globalThis, 'String');
+      let poisonCalls = 0;
+      let poisonInstalled = false;
+      const poisonMethod = () => {
+        poisonCalls += 1;
+        return true;
+      };
+      const installPoison = () => {
+        if (poisonInstalled) return;
+        poisonInstalled = true;
+        for (const [target, key] of slots) {
+          const original = getOwn(target, key);
+          define(target, key, {
+            ...original,
+            value: poisonMethod
+          });
+        }
+        define(globalThis, 'String', {
+          ...originalStringBinding,
+          value: function HostileString() {
+            poisonCalls += 1;
+            return 'Slash';
+          }
+        });
+      };
+      const wrapProviderResult = actions => new Proxy(actions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length') installPoison();
+          return getOwn(target, key);
+        }
+      });
+      const makeActions = dispositionRows => {
+        const actions = [completeAction];
+        define(actions, '_nativeDecisionMetadata', {
+          value: {
+            actorId: partialActorId,
+            decisionKey: 'synthetic-r245-poisoned-native-provider',
+            decisionBinding: { schema: 'synthetic-r245-poisoned-native-provider' },
+            providerCallbackBindingEchoRequired: true,
+            runtimeInventory: {
+              mode: 'decision_bound_runtime_inventory',
+              skillNames: ['Slash'],
+              evidence: { complete: true }
+            },
+            skillDispositionReport: dispositionRows
+          },
+          enumerable: false,
+          configurable: false,
+          writable: false
+        });
+        return actions;
+      };
+      const unresolvedActions = makeActions([{
+        skillName: 'Slash',
+        kind: 'atk',
+        status: 'unresolved',
+        reasonCode: 'provider_disposition_unresolved',
+        legalActionCount: 0
+      }]);
+      const missingActions = makeActions([]);
+      let validResult = null;
+      let unresolvedFailure = null;
+      let missingFailure = null;
+      try {
+        // The valid case proves the captured validator can still admit a
+        // complete candidate set while the ambient helpers are poisoned.
+        validResult = actionTransport.assertCompleteNativeDecisionSet(
+          wrapProviderResult(completeActions), partialActorId
+        );
+        try {
+          actionTransport.assertCompleteNativeDecisionSet(
+            wrapProviderResult(unresolvedActions), partialActorId
+          );
+        } catch (error) {
+          unresolvedFailure = error;
+        }
+        try {
+          actionTransport.assertCompleteNativeDecisionSet(
+            wrapProviderResult(missingActions), partialActorId
+          );
+        } catch (error) {
+          missingFailure = error;
+        }
+      } finally {
+        for (const [target, key, descriptor] of originalDescriptors) {
+          define(target, key, descriptor);
+        }
+        define(globalThis, 'String', originalStringBinding);
+      }
+      assert.ok(validResult && validResult.runtimeInventory,
+        'captured Native validation accepts a valid decision-bound provider result');
+      assert.equal(unresolvedFailure?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'an unresolved per-skill disposition cannot be promoted by poisoned every/filter methods');
+      assert.equal(missingFailure?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'a missing per-skill disposition cannot be promoted by poisoned map/Set helpers');
+      assert.ok(poisonInstalled, 'the provider descriptor trap must actually poison the page intrinsics');
+      assert.equal(poisonCalls, 0,
+        'the Native validator must not invoke a page-poisoned collection, reflection, numeric or string method');
+      for (const [target, key, descriptor] of originalDescriptors) {
+        assert.deepEqual(getOwn(target, key), descriptor,
+          'the exact original intrinsic descriptor is restored for ' + String(key));
+      }
+      assert.deepEqual(getOwn(globalThis, 'String'), originalStringBinding,
+        'the exact original global String descriptor is restored');
+    }
     // This is a second synthetic GET poll. Model Response.json() with a
     // distinct parsed object rather than reusing the first poll's registered
     // pre-callback snapshot.
