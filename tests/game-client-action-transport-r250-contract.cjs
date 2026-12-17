@@ -6213,6 +6213,157 @@ async function main() {
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
 
+    // Exercise the R250 transport's conditional-availability path with a
+    // source-bound two-world hypothesis set. The simulated Native provider
+    // emits one exact action only in the world carrying the hypothesized
+    // recipient poison clock; the other world returns a complete explicit
+    // empty disposition. This is a test seam for world partitioning, not a
+    // claim that the game server or a live response authorizes the action.
+    {
+      const conditionalPayload = structuredClone(livePayload);
+      let conditionalProviderCalls = 0;
+      let conditionalWorldAction = null;
+      let conditionalSubmitCalls = 0;
+      const conditionalResult = await actionTransport.runGameClientEngineTurn({
+        payload: conditionalPayload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 16,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+          gameClientState.buildGameClientNativeEngineInput({
+            payload: state, pageUserId, myBattleSide
+          }),
+        legalActionsProvider(roster, actorId, context) {
+          const generated = provider(roster, actorId, context);
+          const metadata = generated._nativeDecisionMetadata;
+          const recipient = roster.find(unit =>
+            bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+          const includeCandidate = conditionalProviderCalls > 0
+            && recipient?.poisonTurns === 1;
+          conditionalProviderCalls += 1;
+          const selectedAction = includeCandidate ? generated[0] : null;
+          if (selectedAction) conditionalWorldAction = selectedAction;
+          const selectedSkillName = selectedAction
+            ? (typeof selectedAction.skill === 'string'
+              ? selectedAction.skill : selectedAction.skill?.name)
+            : null;
+          const skillDispositionReport = metadata.skillDispositionReport.map(row => {
+            if (!includeCandidate || String(row.skillName) !== String(selectedSkillName)) {
+              return {
+                ...row,
+                status: 'excluded',
+                reasonCode: 'conditional_hypothesis_world_excludes_skill',
+                legalActionCount: 0
+              };
+            }
+            const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
+            const selectedTargetKey = bridge.nativeIdToBattleKey[selectedAction.targetId];
+            assert.ok(evaluatedUnitIds.includes(selectedTargetKey),
+              'the selected Native target must belong to the provider-evaluated target partition');
+            return {
+              ...row,
+              status: 'legal_candidates',
+              reasonCode: null,
+              legalActionCount: 1,
+              targetCoverage: {
+                evaluatedUnitIds,
+                eligibleUnitIds: [selectedTargetKey],
+                excludedUnits: evaluatedUnitIds.filter(id => id !== selectedTargetKey).map(unitId => ({
+                  unitId,
+                  reasonCode: 'conditional_hypothesis_world_target_exclusion',
+                  reason: 'the target is excluded in this explicitly simulated mechanics world'
+                }))
+              }
+            };
+          });
+          const actions = selectedAction ? [selectedAction] : [];
+          Object.defineProperty(actions, '_nativeDecisionMetadata', {
+            value: { ...metadata, skillDispositionReport },
+            enumerable: false,
+            configurable: true
+          });
+          return actions;
+        },
+        hypothesisAnalysisProvider(options) {
+          const recipient = options.currentRoster.find(unit =>
+            options.nativeIdToBattleKey[unit.id] === 'ally:2');
+          assert.ok(recipient, 'the hypothesis set must bind the same-response recipient identity');
+          return LiveHypothesisDecision.buildLiveHypothesisSet({
+            matchId: options.matchId,
+            turnNo: options.turnNo,
+            actorId: options.actorId,
+            baselineState: options.currentRoster,
+            sourceCursor: options.sourceCursor,
+            hypothesisGroups: [{
+              id: 'conditional-recipient-poison-clock',
+              rationale: 'One current-response event leaves the recipient clock unknown at decision time.',
+              evidenceRefs: ['live-response:7001:log:14'],
+              options: [{
+                id: 'clock-not-modeled',
+                assumption: 'The recipient does not carry the hypothesized poison clock.',
+                evidenceClass: 'simulator_assumption',
+                patches: []
+              }, {
+                id: 'one-clock-unit',
+                assumption: 'The recipient carries one poison clock unit.',
+                evidenceClass: 'simulator_assumption',
+                patches: [{
+                  unitId: recipient.id,
+                  path: ['poisonTurns'],
+                  op: 'set',
+                  value: 1
+                }]
+              }]
+            }]
+          });
+        },
+        chooseMove({ legalActions }) {
+          return {
+            chosenAction: legalActions[0],
+            rankedActions: legalActions.map(action => ({ action, decisionScore: 0.7 }))
+          };
+        },
+        transport: {
+          async submit() {
+            conditionalSubmitCalls += 1;
+            throw new Error('conditional hypothesis selection must remain shadow-only');
+          }
+        }
+      });
+      const conditionalAnalysis = conditionalResult.decision.liveHypothesisAnalysis;
+      assert.equal(conditionalAnalysis.worldCount, 2);
+      assert.equal(conditionalAnalysis.recommendation.status,
+        'conditional_live_candidate_world_subset');
+      assert.equal(conditionalAnalysis.recommendation.liveSubmissionAuthorized, false);
+      assert.deepEqual(conditionalAnalysis.recommendation.conditionalAvailability, {
+        scope: 'only_worlds_where_native_provider_returned_candidate',
+        presentWorldCount: 1,
+        totalWorldCount: 2,
+        presentWorldIndexes: [1],
+        absentWorldIndexes: [0],
+        uniquelyBestInEveryAvailableWorld: true,
+        absentWorldsHaveNoAlternatives: true
+      });
+      assert.equal(conditionalAnalysis.recommendation.probabilitiesAssigned, false);
+      assert.equal(conditionalResult.decision.selectionStatus,
+        'selected_hypothesis_world_union_candidate');
+      assert.equal(conditionalResult.decision.chosenDecisionBasis,
+        'live_hypothesis_conditional_world_subset_min_score');
+      assert.equal(conditionalResult.decision.chosenScore, 0.7);
+      assert.strictEqual(conditionalResult.chosenAction, conditionalWorldAction,
+        'the transport must select the exact action object emitted by the per-world Native provider');
+      assert.deepEqual(conditionalResult.decision.chosenCandidateAvailability.presentWorldIndexes, [1]);
+      assert.equal(conditionalResult.status, 'shadow_only');
+      assert.equal(conditionalResult.submission.status, 'disabled');
+      assert.equal(conditionalResult.submission.requestSent, false);
+      assert.equal(conditionalSubmitCalls, 0);
+      assert.equal(conditionalProviderCalls, 3,
+        'the Native provider runs once for the baseline and once for each mechanics world');
+    }
+
     const incompleteCoveragePayload = structuredClone(livePayload);
     const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
       payload: incompleteCoveragePayload,
