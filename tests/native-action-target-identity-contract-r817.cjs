@@ -2436,6 +2436,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 
   const callbackCounts = { availability: 0, target: 0, envelope: 0 };
   assertCode(() => missingCloneCatalog.createNativeLegalActionProvider({
+    // The resolver validator is host-module code: supply its table from the
+    // host realm rather than allowing the VM realm's default Object prototype.
+    actionResolvers: Object.create(null),
     catalog: skillBook(),
     availabilityProvider() {
       callbackCounts.availability += 1;
