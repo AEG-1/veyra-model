@@ -450,4 +450,67 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// Reflection failures at the direct bridge boundary are normalized and
+// rejected before a resolver can inspect or mutate the candidate state.
+{
+  const cases = [
+    {
+      label: 'own-keys',
+      wrap(raw) {
+        return new Proxy(raw, {
+          ownKeys() { throw new Error('opaque action ownKeys trap'); }
+        });
+      },
+      field: 'action',
+      reason: 'own_keys_reflection_failed'
+    },
+    {
+      label: 'action-descriptor',
+      wrap(raw) {
+        return new Proxy(raw, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'skill') throw new Error('opaque action descriptor trap');
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+      },
+      field: 'action',
+      reason: 'descriptor_reflection_failed'
+    },
+    {
+      label: 'nested-ledger-descriptor',
+      wrap(raw) {
+        const ledger = new Proxy(raw.tokenTransition, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'cost') throw new Error('opaque token descriptor trap');
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+        return Object.assign({}, raw, { tokenTransition: ledger });
+      },
+      field: 'tokenTransition.cost',
+      reason: 'descriptor_reflection_failed'
+    }
+  ];
+
+  for (const item of cases) {
+    let resolverCalls = 0;
+    const roster = makeRoster();
+    const invalidAction = item.wrap(action());
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(747), eventKey: 'native-token-reflection-' + item.label
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === item.field
+      && error.reason === item.reason,
+    item.label + ': reflection failure must be normalized');
+    assert.equal(resolverCalls, 0, item.label + ': resolver must not run after invalid reflection');
+    assert.equal(roster[0].tokens, 10, item.label + ': token state remains unchanged');
+    assert.equal(roster[0].tokensMax, 40, item.label + ': token cap remains unchanged');
+  }
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
