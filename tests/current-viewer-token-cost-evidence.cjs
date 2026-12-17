@@ -121,7 +121,12 @@ function buildAssessmentRequest(skillName, descriptorCost, options = {}) {
   const context = {
     ...(bridge.context || {}),
     gameClientState: payload,
-    gameClientNormalizedState: normalized,
+    // Production supplies the normalizer-issued pre-callback snapshot. Direct
+    // compatibility tests with R420 disabled must instead exercise R385's
+    // own-data fallback against the post-bridge descriptor fixture.
+    ...(options.useBoundDescriptorSnapshot === false ? {} : {
+      gameClientNormalizedState: normalized
+    }),
     gameClientBattleSide: 'ally',
     gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorId: bridge.actorId,
