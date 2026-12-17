@@ -23,6 +23,7 @@ const R824_INTRINSICS = Object.freeze({
   objectHasOwnProperty: Object.prototype.hasOwnProperty,
   reflectOwnKeys: Reflect.ownKeys,
   reflectApply: Reflect.apply,
+  reflectDeleteProperty: Reflect.deleteProperty,
   arrayIsArray: Array.isArray,
   number: Number,
   numberIsFinite: Number.isFinite,
@@ -1314,7 +1315,7 @@ function normalizeWorldInventoryCoverage(value) {
       candidateSetBindingEnvelopeSha256: rolloutResult.receipt?.envelopeSha256 ?? null
     }
   };
-}function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
+}function evaluateStrategicMovesAcrossMechanicsAndOpponentPoliciesUnchecked(input = {}) {
   const options = ownDataRecord(input, 'input', r824MakeSet([
     'hypothesisSet', 'actorId', 'baselineLegalActions', 'rolloutContextProvider'
   ]), ['hypothesisSet', 'actorId', 'rolloutContextProvider']);
@@ -1346,6 +1347,7 @@ function normalizeWorldInventoryCoverage(value) {
         scenario: scenarioContext,
         worldIndex
       });
+      r824QuarantineChangedIntrinsics();
       const label = 'rolloutContextProvider world ' + worldIndex;
       const context = normalizeContext(supplied, label);
       const side = assertSharedOwnerState(initialState, context.worlds, actorId, label);
@@ -1518,7 +1520,23 @@ function normalizeWorldInventoryCoverage(value) {
     liveSubmissionAuthorized: false,
     qualification: 'mechanics-world Engine candidate subsets and R824 continuation receipts are conditional simulator evidence; they do not create server legality, current-viewer authorization, or action-write permission'
   };
-}module.exports = Object.freeze({
+}function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
+  const previousGuard = R824_ACTIVE_INTRINSIC_GUARD;
+  const guard = r824CreateIntrinsicGuardState();
+  R824_ACTIVE_INTRINSIC_GUARD = guard;
+  try {
+    return evaluateStrategicMovesAcrossMechanicsAndOpponentPoliciesUnchecked(input);
+  } finally {
+    try {
+      r824RestoreCallerIntrinsicState(guard);
+    } finally {
+      R824_ACTIVE_INTRINSIC_GUARD = previousGuard;
+      if (previousGuard) r824QuarantineChangedIntrinsics();
+    }
+  }
+}
+
+module.exports = Object.freeze({
   RESULT_SCHEMA,
   evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies
 });
