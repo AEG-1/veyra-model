@@ -2577,6 +2577,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 {
   const roster = makeRoster();
   roster[0].chaosMarks = 0;
+  roster[0].burnActionPending = 1;
   const originalLaterRow = roster[1];
   const originals = {
     has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
@@ -2584,8 +2585,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   };
   const poisonedCalls = { has: 0, add: 0 };
   let ownKeysCalls = 0;
+  let resolverCalls = 0;
   let failure = null;
-  let result = null;
   roster[1] = new Proxy(originalLaterRow, {
     ownKeys(target) {
       ownKeysCalls += 1;
@@ -2606,14 +2607,15 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   try {
     const transition = NativeTransition.createNativeActionTransition({
       actionResolvers: {
-        'Native Set Poison Probe': ({ state }) => ({
-          afterState: state, mutations: [], uncertainty: []
-        })
+        'Native Set Poison Probe': ({ state }) => {
+          resolverCalls += 1;
+          return { afterState: state, mutations: [], uncertainty: [] };
+        }
       }
     });
     const suppliedAction = action();
     suppliedAction.skill = { name: 'Native Set Poison Probe', kind: 'support' };
-    result = transition(roster, suppliedAction, {
+    transition(roster, suppliedAction, {
       rng: new RandomStream(869),
       eventKey: 'native-mechanic-set-poison'
     });
@@ -2625,9 +2627,12 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     roster[1] = originalLaterRow;
   }
   assert.ok(ownKeysCalls > 0, 'later-row ownKeys trap must execute before optional-field validation');
-  assert.equal(failure, null,
-    'valid state with absent optional mechanics remains accepted after Set method poisoning');
-  assert.ok(result && result.afterState);
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID');
+  assert.equal(failure?.field, 'burnActionPending');
+  assert.equal(failure?.reason, 'invalid_value',
+    'invalid Burn data must be rejected after the bounded missing-field walk');
+  assert.equal(resolverCalls, 0,
+    'invalid Burn state must be rejected before the action resolver');
   assert.deepEqual(poisonedCalls, { has: 0, add: 0 },
     'bounded prototype walk must not call mutable Set methods');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originals.has);
