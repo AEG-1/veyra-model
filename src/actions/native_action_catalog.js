@@ -2766,7 +2766,7 @@ function reviveRecipientStateDiagnosticFields(projection) {
 }
 
 function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
-  if (!targetSet || typeof targetSet !== 'object' || Array.isArray(targetSet)
+  if (!targetSet || typeof targetSet !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet)
       || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
   const expected = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
   const hasReviveProjection = skillName === 'Revive'
@@ -2777,7 +2777,7 @@ function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
     && !(hasReviveProjection && key === 'reviveRecipientStateProjection'));
   if (missing.length || unknown.length || targetSet.status !== 'unresolved'
       || targetSet.reasonCode !== 'target_set_input_unknown'
-      || !Array.isArray(targetSet.unresolvedInputs) || targetSet.unresolvedInputs.length === 0
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.unresolvedInputs) || targetSet.unresolvedInputs.length === 0
       || targetSet.unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
       || new Set(targetSet.unresolvedInputs).size !== targetSet.unresolvedInputs.length
       || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()) {
