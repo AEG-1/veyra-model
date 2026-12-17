@@ -110,6 +110,7 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let aegisResult = null;
   let aegisGrantResult = null;
   let failure = null;
+  let unknownResourceError = null;
   try {
     Array.prototype[Symbol.iterator] = function () {
       throw new Error('page Array iterator remained poisoned during Engine attack resolution');
@@ -119,11 +120,11 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
       'incoming modifiers retain vulnerability-first precedence without Array iteration');
 
-    assert.throws(() => advancedResource.readAdvancedResource({ resource: null }), error =>
-      error?.code === 'RESOURCE_STATE_UNKNOWN'
-        && error.unknownFields?.length === 1
-        && error.unknownFields[0] === 'resource',
-    'an explicitly unknown resource alias retains its typed error under a poisoned Array iterator');
+    try {
+      advancedResource.readAdvancedResource({ resource: null });
+    } catch (error) {
+      unknownResourceError = error;
+    }
 
     // Non-Array array-like rosters may inherit Array.prototype from the page
     // realm. The timer boundary must inspect an own data length and traverse
@@ -204,6 +205,10 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   }
   assert.equal(failure, null,
     'Engine.resolveAttack completes with a poisoned Array iterator: ' + (failure?.message || ''));
+  assert.equal(unknownResourceError?.code, 'RESOURCE_STATE_UNKNOWN',
+    'an explicitly unknown resource alias retains its typed error under a poisoned Array iterator');
+  assert.equal(unknownResourceError?.unknownFields?.length, 1);
+  assert.equal(unknownResourceError?.unknownFields?.[0], 'resource');
   assert.ok(result && result.damage?.target?.dealt > 0,
     'Engine attack resolution commits the ordinary primary damage event');
   assert.ok(shieldedResult && shieldedResult.damage?.target?.blocked > 0,
