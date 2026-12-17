@@ -1898,7 +1898,8 @@ function inspectBurnStatus(target, {
 } = {}) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const descriptors = Object.create(null);
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(target, field);
@@ -1919,7 +1920,8 @@ function inspectBurnStatus(target, {
   if (!Number.isSafeInteger(turns) || turns < 0) {
     failure('invalid_value', 'burnTurns');
   }
-  for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
+  for (let fieldIndex = 1; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     if (typeof descriptors[field].value !== 'boolean') {
       failure('invalid_value', field);
     }
@@ -1927,8 +1929,152 @@ function inspectBurnStatus(target, {
   return {
     turns,
     outgoingDamagePenaltyActive: descriptors.burnDamagePenaltyActive.value,
-    actionPending: descriptors.burnActionPending.value
+    actionPending: descriptors.burnActionPending.value,
+    descriptors,
+    failure
   };
+}
+
+function sameBurnOwnDataDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  return Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function writeBurnStatusFields(target, updates, status, failure = status.failure) {
+  const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  const expected = Object.create(null);
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
+    const before = status.descriptors[field];
+    expected[field] = Object.prototype.hasOwnProperty.call(updates, field)
+      ? { ...before, value: updates[field] }
+      : before;
+  }
+
+  let failureField = null;
+  let failureReason = null;
+  const markFailure = (field, reason) => {
+    if (failureField === null) {
+      failureField = field;
+      failureReason = reason;
+    }
+  };
+  const matchesDescriptor = (field, descriptor) => {
+    let actual;
+    try {
+      actual = Object.getOwnPropertyDescriptor(target, field);
+    } catch (_reflectionError) {
+      markFailure(field, 'reflection_failure');
+      return false;
+    }
+    if (!sameBurnOwnDataDescriptor(actual, descriptor)) {
+      markFailure(field, 'write_failure');
+      return false;
+    }
+    return true;
+  };
+
+  const rollbackAndFail = () => {
+    let rollbackFailureField = null;
+    for (let index = fields.length - 1; index >= 0; index -= 1) {
+      const field = fields[index];
+      try {
+        Reflect.defineProperty(target, field, status.descriptors[field]);
+      } catch (_rollbackError) {
+        // The descriptor postcondition below is authoritative.
+      }
+      // A Proxy may report false after applying the exact original
+      // descriptor. The descriptor postcondition, not the trap's boolean
+      // result, decides whether this field was actually restored.
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(target, field);
+      } catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = field;
+        continue;
+      }
+      if (!sameBurnOwnDataDescriptor(actual, status.descriptors[field])
+          && rollbackFailureField === null) {
+        rollbackFailureField = field;
+      }
+    }
+
+    // A later Proxy restoration trap may mutate a field whose individual
+    // rollback postcondition already passed. Verify the complete original
+    // Burn tuple only after every restoration trap has completed.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+        const field = fields[fieldIndex];
+        let actual;
+        try {
+          actual = Object.getOwnPropertyDescriptor(target, field);
+        } catch (_reflectionError) {
+          if (rollbackFailureField === null) rollbackFailureField = field;
+          continue;
+        }
+        if (!sameBurnOwnDataDescriptor(actual, status.descriptors[field])
+            && rollbackFailureField === null) {
+          rollbackFailureField = field;
+        }
+      }
+    }
+
+    if (rollbackFailureField !== null) {
+      failure('rollback_failure', rollbackFailureField);
+    }
+    failure(failureReason || 'write_failure', failureField || fields[0]);
+  };
+
+  // Recheck the complete source tuple twice before the first write. Descriptor
+  // traps can re-enter and mutate a field that an earlier read just validated.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      if (!matchesDescriptor(field, status.descriptors[field])) {
+        if (failureReason !== 'reflection_failure') {
+          failureReason = 'destination_changed_after_preflight';
+        }
+        rollbackAndFail();
+      }
+    }
+  }
+
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+
+    const field = fields[fieldIndex];
+    if (!Object.prototype.hasOwnProperty.call(updates, field)) continue;
+    let accepted = false;
+    try {
+      accepted = Reflect.set(target, field, updates[field]);
+    } catch (_writeError) {
+      markFailure(field, 'write_failure');
+      rollbackAndFail();
+    }
+    if (!accepted) {
+      markFailure(field, 'write_failure');
+      rollbackAndFail();
+    }
+    if (!matchesDescriptor(field, expected[field])) {
+      rollbackAndFail();
+    }
+  }
+
+  // A later set trap or descriptor trap can invalidate a field after its
+  // individual postcondition passed. Require two complete tuple scans after
+  // every setter and first-pass reflection trap has returned.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      if (!matchesDescriptor(field, expected[field])) {
+        rollbackAndFail();
+      }
+    }
+  }
 }
 
 function burnCleanseStatusFailure(reason, field) {
@@ -1957,9 +2103,11 @@ function addBurn(target, turns) {
   // Preflight every destination before the first write. Burn's turn clock and
   // one-action penalty latches are updated together; a bad descriptor must not
   // leave a refreshed clock with stale penalty state (or vice versa).
-  target.burnTurns = nextTurns;
-  target.burnDamagePenaltyActive = true;
-  target.burnActionPending = false;
+  writeBurnStatusFields(target, {
+    burnTurns: nextTurns,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  }, current, burnStatusFailure);
   return { turns: nextTurns, outgoingDamagePenaltyActive: true };
 }
 
@@ -1976,8 +2124,10 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   const pendingBefore = current.actionPending;
   // Both latch destinations have been proven writable own data properties
   // before either state update; the clock remains unchanged by a cleanse.
-  target.burnDamagePenaltyActive = false;
-  target.burnActionPending = false;
+  writeBurnStatusFields(target, {
+    burnDamagePenaltyActive: false,
+    burnActionPending: false
+  }, current, current.failure);
   return {
     type: 'cleanse', source, effect: 'burn_outgoing_damage_penalty',
     recipientId: target.id == null ? null : String(target.id),
