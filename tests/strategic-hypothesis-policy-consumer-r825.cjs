@@ -1696,6 +1696,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
         actorId: 'policy-poison-actor',
         skill: 'Slash',
         targetId: 'policy-poison-enemy',
+        targetIds: ['policy-poison-enemy'],
         outcomeStatus: 'unresolved',
         outcomeReasonCode: 'TEST_ROOT_MECHANICS_OUTCOME_UNRESOLVED',
         outcomeUnresolvedInputs: ['enemy.attackCore'],
