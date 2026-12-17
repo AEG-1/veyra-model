@@ -398,7 +398,9 @@ function buildLiveMechanicsHypothesisSet({
     if (!actor.valid || !target.valid) return [];
     const actorKey = readObservationUnitKey(actor.value);
     const targetKey = readObservationUnitKey(target.value);
-    return actorKey && targetKey ? [{ actorKey, targetKey }] : [];
+    const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
+    const targetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
+    return actorId && targetId ? [{ actorId, targetId }] : [];
   });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
@@ -992,8 +994,6 @@ const seenAegisLogIds = new Set();
       sensitivity = {
         recipientId,
         applierId: actorId,
-        applierBattleKey: row.actor.unitKey,
-        recipientBattleKey: row.target.unitKey,
         events: [],
         patchEligible: true
       };
@@ -1020,10 +1020,8 @@ const seenAegisLogIds = new Set();
   const judgmentSealHypothesisGroups = [];
   for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
     const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair =>
-      (pair.actorKey === sensitivity.applierBattleKey
-        && pair.targetKey === sensitivity.recipientBattleKey)
-      || (pair.actorKey === sensitivity.recipientBattleKey
-        && pair.targetKey === sensitivity.applierBattleKey));
+      (pair.actorId === sensitivity.applierId && pair.targetId === sensitivity.recipientId)
+      || (pair.actorId === sensitivity.recipientId && pair.targetId === sensitivity.applierId));
     if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
         || hasCompetingStatusIdentity || sensitivity.events.length !== 1
         || !sensitivity.events[0].isFinalResponseEvent) continue;
