@@ -1660,23 +1660,96 @@ function assertGameClientActionLifecycleActive(shouldContinue) {
 function hasExplicitNativeEmptyWorldDispositions({
   candidateRow, actorId, selectedAction, worldCount
 } = {}) {
-  const worlds = candidateRow?.availabilityByWorld;
-  const absentIndexes = candidateRow?.availability?.absentWorldIndexes;
-  const decisionBinding = selectedAction?.legalityEvidence?.runtimeDecisionBinding;
-  const skillName = selectedAction
-    ? (typeof selectedAction.skill === 'string'
-      ? selectedAction.skill : selectedAction.skill?.name)
-    : null;
-  if (!candidateRow || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(worldCount) || worldCount < 1
-      || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(worlds) || worlds.length !== worldCount
-      || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(absentIndexes) || absentIndexes.length === 0
-      || typeof actorId !== 'string' || !actorId
-      || typeof skillName !== 'string' || !skillName
-      || !decisionBinding
-      || typeof decisionBinding.providerId !== 'string'
-      || !decisionBinding.providerId
-      || typeof decisionBinding.providerConfigSha256 !== 'string'
-      || !/^[a-f0-9]{64}$/i.test(decisionBinding.providerConfigSha256)) {
+  const readOwn = (object, key) => {
+    if (!object || (typeof object !== 'object' && typeof object !== 'function')) {
+      return { present: false, value: undefined };
+    }
+    let descriptor;
+    try {
+      descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(object, key);
+    } catch (_error) {
+      return { present: false, value: undefined };
+    }
+    if (!descriptor || !ACTION_TRANSPORT_REFLECT_APPLY(
+      ACTION_TRANSPORT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return { present: false, value: undefined };
+    }
+    return { present: true, value: descriptor.value };
+  };
+  const value = (object, key) => {
+    const entry = readOwn(object, key);
+    return entry.present ? entry.value : undefined;
+  };
+  const isRecord = object => {
+    if (!object || typeof object !== 'object' || ACTION_TRANSPORT_ARRAY_IS_ARRAY(object)) return false;
+    try {
+      const prototype = ACTION_TRANSPORT_GET_PROTOTYPE_OF(object);
+      return prototype === Object.prototype || prototype === null;
+    } catch (_error) {
+      return false;
+    }
+  };
+  const denseValues = (array, maximumLength = 512) => {
+    if (!ACTION_TRANSPORT_ARRAY_IS_ARRAY(array)) return null;
+    try {
+      if (ACTION_TRANSPORT_GET_PROTOTYPE_OF(array) !== ACTION_TRANSPORT_ARRAY_PROTOTYPE) return null;
+      const lengthEntry = readOwn(array, 'length');
+      const length = lengthEntry.value;
+      if (!lengthEntry.present || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(length)
+          || length < 0 || length > maximumLength) return null;
+      const keys = ACTION_TRANSPORT_REFLECT_OWN_KEYS(array);
+      if (keys.length !== length + 1) return null;
+      const output = [];
+      for (let index = 0; index < length; index += 1) {
+        const key = ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_STRING, undefined, [index]);
+        const entry = readOwn(array, key);
+        const descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(array, key);
+        if (!entry.present || !descriptor || descriptor.enumerable !== true) return null;
+        ACTION_TRANSPORT_DEFINE_PROPERTY(output,
+          ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_STRING, undefined, [output.length]), {
+            configurable: true, enumerable: true, writable: true, value: entry.value
+          });
+      }
+      return output;
+    } catch (_error) {
+      return null;
+    }
+  };
+  const nonEmptyString = candidate => typeof candidate === 'string'
+    && ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_STRING_TRIM, candidate, []).length > 0
+    && ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_STRING_TRIM, candidate, []) === candidate;
+  const isSha256 = candidate => {
+    if (typeof candidate !== 'string' || candidate.length !== 64) return false;
+    for (let index = 0; index < candidate.length; index += 1) {
+      const code = ACTION_TRANSPORT_REFLECT_APPLY(
+        ACTION_TRANSPORT_STRING_CHAR_CODE_AT, candidate, [index]);
+      if (!((code >= 48 && code <= 57) || (code >= 65 && code <= 70)
+          || (code >= 97 && code <= 102))) return false;
+    }
+    return true;
+  };
+  const rowCandidate = candidateRow;
+  const availability = value(rowCandidate, 'availability');
+  const worlds = denseValues(value(rowCandidate, 'availabilityByWorld'), 256);
+  const absentIndexes = denseValues(value(availability, 'absentWorldIndexes'), 256);
+  const legalityEvidence = value(selectedAction, 'legalityEvidence');
+  const decisionBinding = value(legalityEvidence, 'runtimeDecisionBinding');
+  const skillValue = value(selectedAction, 'skill');
+  const skillName = typeof skillValue === 'string' ? skillValue
+    : value(skillValue, 'name');
+  if (!isRecord(rowCandidate) || !isRecord(availability)
+      || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(worldCount) || worldCount < 1
+      || !worlds || worlds.length !== worldCount
+      || !absentIndexes || absentIndexes.length === 0
+      || typeof actorId !== 'string' || actorId.length === 0
+      || !nonEmptyString(skillName)
+      || !isRecord(legalityEvidence) || !isRecord(decisionBinding)
+      || !nonEmptyString(value(decisionBinding, 'decisionKey'))
+      || !isSha256(value(decisionBinding, 'decisionStateSha256'))
+      || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(value(decisionBinding, 'invocation'))
+      || value(decisionBinding, 'invocation') < 1
+      || !nonEmptyString(value(decisionBinding, 'providerId'))
+      || !isSha256(value(decisionBinding, 'providerConfigSha256'))) {
     return false;
   }
   for (let index = 0; index < absentIndexes.length; index += 1) {
@@ -1687,31 +1760,44 @@ function hasExplicitNativeEmptyWorldDispositions({
       if (absentIndexes[previous] === worldIndex) return false;
     }
     const world = worlds[worldIndex];
-    const emptySet = world?.nativeEmptySetDisposition;
-    if (world?.worldIndex !== worldIndex
-        || world.status !== 'not_available'
-        || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(world.unresolvedInputs)
-        || world.unresolvedInputs.length !== 0
-        || world.candidateDisposition?.status !== 'not_available'
-        || world.candidateDisposition?.providerDispositionStatus
+    const emptySet = value(world, 'nativeEmptySetDisposition');
+    const candidateDisposition = value(world, 'candidateDisposition');
+    const unresolvedInputs = denseValues(value(world, 'unresolvedInputs'), 64);
+    const excludedSkillNames = denseValues(value(emptySet, 'excludedSkillNames'), 512);
+    const excludedSkillDispositions = denseValues(value(emptySet, 'excludedSkillDispositions'), 512);
+    const runtimeSkillCount = value(emptySet, 'runtimeSkillCount');
+    if (!isRecord(world) || !isRecord(candidateDisposition) || !isRecord(emptySet)
+        || value(world, 'worldIndex') !== worldIndex
+        || value(world, 'status') !== 'not_available'
+        || !unresolvedInputs || unresolvedInputs.length !== 0
+        || value(candidateDisposition, 'status') !== 'not_available'
+        || value(candidateDisposition, 'providerDispositionStatus')
           !== 'current_viewer_provider_excluded_or_unavailable'
-        || emptySet?.status !== 'explicit_complete_native_empty_set'
-        || emptySet.actorId !== actorId
-        || emptySet.providerId !== decisionBinding.providerId
-        || emptySet.providerConfigSha256 !== decisionBinding.providerConfigSha256
-        || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(emptySet.excludedSkillNames)
-        || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(emptySet.runtimeSkillCount)
-        || emptySet.runtimeSkillCount < 1
-        || emptySet.excludedSkillNames.length !== emptySet.runtimeSkillCount
-        || emptySet.unresolvedSkillCount !== 0) {
+        || value(emptySet, 'status') !== 'explicit_complete_native_empty_set'
+        || value(emptySet, 'actorId') !== actorId
+        || value(emptySet, 'decisionKey') !== value(decisionBinding, 'decisionKey')
+        || value(emptySet, 'decisionStateSha256') !== value(decisionBinding, 'decisionStateSha256')
+        || value(emptySet, 'providerId') !== value(decisionBinding, 'providerId')
+        || value(emptySet, 'providerConfigSha256') !== value(decisionBinding, 'providerConfigSha256')
+        || !excludedSkillNames || !excludedSkillDispositions
+        || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(runtimeSkillCount)
+        || runtimeSkillCount < 1
+        || excludedSkillNames.length !== runtimeSkillCount
+        || excludedSkillDispositions.length !== runtimeSkillCount
+        || value(emptySet, 'unresolvedSkillCount') !== 0) {
       return false;
     }
     let selectedSkillExcluded = false;
-    for (let skillIndex = 0; skillIndex < emptySet.excludedSkillNames.length; skillIndex += 1) {
-      if (emptySet.excludedSkillNames[skillIndex] === skillName) {
-        selectedSkillExcluded = true;
-        break;
+    for (let skillIndex = 0; skillIndex < excludedSkillNames.length; skillIndex += 1) {
+      const excludedName = excludedSkillNames[skillIndex];
+      const disposition = excludedSkillDispositions[skillIndex];
+      if (!nonEmptyString(excludedName) || !isRecord(disposition)
+          || value(disposition, 'skillName') !== excludedName
+          || !nonEmptyString(value(disposition, 'reasonCode'))) return false;
+      for (let previous = 0; previous < skillIndex; previous += 1) {
+        if (excludedSkillNames[previous] === excludedName) return false;
       }
+      if (excludedName === skillName) selectedSkillExcluded = true;
     }
     if (!selectedSkillExcluded) return false;
   }
