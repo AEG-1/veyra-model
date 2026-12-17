@@ -267,19 +267,12 @@ function r824ArrayWrite(array, index, value) {
   });
 }
 function r824ArrayCopy(values, mapValue = null) {
-  if (!Array.isArray(values)) return [];
+  if (!R824_CAPTURED_ARRAY_IS_ARRAY(values)) return [];
   const output = new R824_CAPTURED_ARRAY(values.length);
   for (let index = 0; index < values.length; index += 1) {
     r824ArrayWrite(output, index, mapValue ? mapValue(values[index], index) : values[index]);
   }
   return output;
-}
-function r824ArrayContains(values, expected) {
-  if (!Array.isArray(values)) return false;
-  for (let index = 0; index < values.length; index += 1) {
-    if (values[index] === expected) return true;
-  }
-  return false;
 }
 
 function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
@@ -402,7 +395,9 @@ function normalizeCursor(value) {
   const cursor = ownDataRecord(value, 'decisionCursor',
     new Set(['turnNo', 'actionIndex', 'eventOrder']),
     ['turnNo', 'actionIndex', 'eventOrder']);
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let index = 0; index < cursorFields.length; index += 1) {
+    const field = cursorFields[index];
     if (!Number.isSafeInteger(cursor[field]) || cursor[field] < 0) {
       throw new R824_CAPTURED_TYPE_ERROR('decisionCursor.' + field + ' must be a nonnegative safe integer');
     }
@@ -788,7 +783,7 @@ function guardedChaosEvidenceProvider(provider, label) {
 }
 
 function ownSideDigest(roster, side) {
-  if (!Array.isArray(roster)) {
+  if (!R824_CAPTURED_ARRAY_IS_ARRAY(roster)) {
     throw new R824_CAPTURED_TYPE_ERROR('world scenario initialState must be an array');
   }
   const ownSide = [];
@@ -812,13 +807,13 @@ function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
   const seenWorldIds = new Set();
   for (let index = 0; index < stateWorlds.length; index += 1) {
     const world = stateWorlds[index];
-    if (!world || typeof world !== 'object' || Array.isArray(world) || !world.scenario) {
+    if (!world || typeof world !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(world) || !world.scenario) {
       throw new R824_CAPTURED_TYPE_ERROR(label + '.worlds[' + index + '] must contain a materialized Engine scenario');
     }
     const scenario = world.scenario;
     let worldActor = null;
     const scenarioState = scenario.initialState;
-    if (Array.isArray(scenarioState)) {
+    if (R824_CAPTURED_ARRAY_IS_ARRAY(scenarioState)) {
       for (let stateIndex = 0; stateIndex < scenarioState.length; stateIndex += 1) {
         const unit = scenarioState[stateIndex];
         if (String(unit?.id) === actorId) { worldActor = unit; break; }
@@ -845,22 +840,22 @@ function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
 function candidateDispositionMetadata(preflight) {
   const coverage = preflight.legalActionSet.coverage || {};
   const availableSkillNames = new Set();
-  const suppliedAvailableSkills = Array.isArray(coverage.skillNames) ? coverage.skillNames : [];
+  const suppliedAvailableSkills = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.skillNames) ? coverage.skillNames : [];
   for (let index = 0; index < suppliedAvailableSkills.length; index += 1) {
     availableSkillNames.add(suppliedAvailableSkills[index]);
   }
   const excludedBySkill = new Map();
-  const suppliedExcludedSkills = Array.isArray(coverage.excludedSkills) ? coverage.excludedSkills : [];
+  const suppliedExcludedSkills = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.excludedSkills) ? coverage.excludedSkills : [];
   for (let index = 0; index < suppliedExcludedSkills.length; index += 1) {
     const row = suppliedExcludedSkills[index];
     excludedBySkill.set(String(row?.skillName ?? ''), row);
   }
-  const suppliedEligibleUnitIds = Array.isArray(coverage.eligibleTargetIds) ? coverage.eligibleTargetIds : [];
+  const suppliedEligibleUnitIds = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.eligibleTargetIds) ? coverage.eligibleTargetIds : [];
   const eligibleUnitIds = new R824_CAPTURED_ARRAY(suppliedEligibleUnitIds.length);
   for (let index = 0; index < suppliedEligibleUnitIds.length; index += 1) {
     r824ArrayWrite(eligibleUnitIds, index, String(suppliedEligibleUnitIds[index]));
   }
-  const suppliedExcludedUnits = Array.isArray(coverage.excludedUnits) ? coverage.excludedUnits : [];
+  const suppliedExcludedUnits = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.excludedUnits) ? coverage.excludedUnits : [];
   const excludedUnits = new R824_CAPTURED_ARRAY(suppliedExcludedUnits.length);
   for (let index = 0; index < suppliedExcludedUnits.length; index += 1) {
     const row = suppliedExcludedUnits[index];
@@ -870,12 +865,12 @@ function candidateDispositionMetadata(preflight) {
       reasonCode: row?.reasonCode ?? null
     });
   }
-  const declaredSkillNames = Array.isArray(coverage.declaredSkillNames) ? coverage.declaredSkillNames : [];
+  const declaredSkillNames = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.declaredSkillNames) ? coverage.declaredSkillNames : [];
   const skillDispositionReport = new R824_CAPTURED_ARRAY(declaredSkillNames.length);
   for (let index = 0; index < declaredSkillNames.length; index += 1) {
     const skillName = declaredSkillNames[index];
     const excluded = excludedBySkill.get(String(skillName));
-    const unresolvedGates = Array.isArray(excluded?.unresolvedGates)
+    const unresolvedGates = R824_CAPTURED_ARRAY_IS_ARRAY(excluded?.unresolvedGates)
       ? r824ArrayCopy(excluded.unresolvedGates) : [];
     const excludedUnitCopies = new R824_CAPTURED_ARRAY(excludedUnits.length);
     for (let unitIndex = 0; unitIndex < excludedUnits.length; unitIndex += 1) {
@@ -896,13 +891,13 @@ function candidateDispositionMetadata(preflight) {
   // support actions can have no single target. Never reuse the attack
   // eligibleTargetIds/excludedUnits partition for these actions.
   let rootActor = null;
-  if (Array.isArray(preflight.decisionState)) {
+  if (R824_CAPTURED_ARRAY_IS_ARRAY(preflight.decisionState)) {
     for (let index = 0; index < preflight.decisionState.length; index += 1) {
       const unit = preflight.decisionState[index];
       if (String(unit.id) === String(preflight.actorId)) { rootActor = unit; break; }
     }
   }
-  const declaredNativeActionNames = Array.isArray(coverage.declaredNativeActionNames)
+  const declaredNativeActionNames = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.declaredNativeActionNames)
     ? coverage.declaredNativeActionNames
     : rootActor && typeof rootActor.class === 'string'
       ? Runner.listCatalogNativeActionSkills(rootActor.class) : [];
@@ -911,24 +906,24 @@ function candidateDispositionMetadata(preflight) {
     declaredNativeActionSet.add(declaredNativeActionNames[index]);
   }
   const availableNativeActionNames = new Set();
-  const suppliedNativeActionNames = Array.isArray(coverage.nativeActionNames) ? coverage.nativeActionNames : [];
+  const suppliedNativeActionNames = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.nativeActionNames) ? coverage.nativeActionNames : [];
   for (let index = 0; index < suppliedNativeActionNames.length; index += 1) {
     availableNativeActionNames.add(suppliedNativeActionNames[index]);
   }
   const excludedNativeBySkill = new Map();
-  const suppliedExcludedNative = Array.isArray(coverage.excludedNativeActions) ? coverage.excludedNativeActions : [];
+  const suppliedExcludedNative = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.excludedNativeActions) ? coverage.excludedNativeActions : [];
   for (let index = 0; index < suppliedExcludedNative.length; index += 1) {
     const row = suppliedExcludedNative[index];
     excludedNativeBySkill.set(String(row?.skillName ?? ''), row);
   }
   const unresolvedNativeBySkill = new Map();
-  const suppliedUnresolvedNative = Array.isArray(coverage.unresolvedNativeActions) ? coverage.unresolvedNativeActions : [];
+  const suppliedUnresolvedNative = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.unresolvedNativeActions) ? coverage.unresolvedNativeActions : [];
   for (let index = 0; index < suppliedUnresolvedNative.length; index += 1) {
     const row = suppliedUnresolvedNative[index];
     unresolvedNativeBySkill.set(String(row?.skillName ?? ''), row);
   }
   const nativeTargetCoverageBySkill = new Map();
-  const suppliedNativeTargetCoverage = Array.isArray(coverage.nativeActionTargetCoverage)
+  const suppliedNativeTargetCoverage = R824_CAPTURED_ARRAY_IS_ARRAY(coverage.nativeActionTargetCoverage)
     ? coverage.nativeActionTargetCoverage : [];
   for (let index = 0; index < suppliedNativeTargetCoverage.length; index += 1) {
     const row = suppliedNativeTargetCoverage[index];
@@ -936,7 +931,7 @@ function candidateDispositionMetadata(preflight) {
   }
   const nativeCandidateTargetsBySkill = new Map();
   const nativeCandidateTargetSetsBySkill = new Map();
-  const legalActions = Array.isArray(preflight.legalActions) ? preflight.legalActions : [];
+  const legalActions = R824_CAPTURED_ARRAY_IS_ARRAY(preflight.legalActions) ? preflight.legalActions : [];
   for (let index = 0; index < legalActions.length; index += 1) {
     const action = legalActions[index];
     const skillName = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
@@ -956,7 +951,7 @@ function candidateDispositionMetadata(preflight) {
         r824ArrayWrite(targets, targets.length, targetId);
       }
     }
-    const actionTargetIds = Array.isArray(action?.targetIds) ? action.targetIds : [];
+    const actionTargetIds = R824_CAPTURED_ARRAY_IS_ARRAY(action?.targetIds) ? action.targetIds : [];
     for (let targetIndex = 0; targetIndex < actionTargetIds.length; targetIndex += 1) {
       const targetId = String(actionTargetIds[targetIndex]);
       if (!targetSet.has(targetId)) {
@@ -974,12 +969,12 @@ function candidateDispositionMetadata(preflight) {
     const explicitTargetCoverage = unresolved?.targetCoverage
       || nativeTargetCoverageBySkill.get(String(skillName)) || null;
     const candidateTargets = nativeCandidateTargetsBySkill.get(skillName);
-    const suppliedNativeEligibleIds = Array.isArray(explicitTargetCoverage?.eligibleUnitIds)
+    const suppliedNativeEligibleIds = R824_CAPTURED_ARRAY_IS_ARRAY(explicitTargetCoverage?.eligibleUnitIds)
       ? explicitTargetCoverage.eligibleUnitIds : null;
     const eligibleNativeTargetIds = suppliedNativeEligibleIds
       ? r824ArrayCopy(suppliedNativeEligibleIds, value => String(value))
       : candidateTargets ? r824ArrayCopy(candidateTargets) : [];
-    const suppliedExcludedNativeUnits = Array.isArray(explicitTargetCoverage?.excludedUnits)
+    const suppliedExcludedNativeUnits = R824_CAPTURED_ARRAY_IS_ARRAY(explicitTargetCoverage?.excludedUnits)
       ? explicitTargetCoverage.excludedUnits : [];
     const excludedNativeUnits = new R824_CAPTURED_ARRAY(suppliedExcludedNativeUnits.length);
     for (let unitIndex = 0; unitIndex < suppliedExcludedNativeUnits.length; unitIndex += 1) {
@@ -992,7 +987,7 @@ function candidateDispositionMetadata(preflight) {
     }
     const available = availableNativeActionNames.has(skillName);
     const disposition = unresolved || excluded;
-    const unresolvedGates = Array.isArray(disposition?.unresolvedGates)
+    const unresolvedGates = R824_CAPTURED_ARRAY_IS_ARRAY(disposition?.unresolvedGates)
       ? r824ArrayCopy(disposition.unresolvedGates) : [];
     r824ArrayWrite(nativeActionDispositionReport, index, {
       skillName: String(skillName),
@@ -1021,7 +1016,7 @@ function candidateDispositionMetadata(preflight) {
 }
 
 function orderedCandidateIdentityMatches(left, right) {
-  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  if (!R824_CAPTURED_ARRAY_IS_ARRAY(left) || !R824_CAPTURED_ARRAY_IS_ARRAY(right) || left.length !== right.length) return false;
   for (let index = 0; index < left.length; index += 1) {
     if (LiveHypothesis.candidateExecutionIdentity(left[index])
           !== LiveHypothesis.candidateExecutionIdentity(right[index])
@@ -1095,7 +1090,7 @@ function normalizeWorldInventoryCoverage(value) {
 
 function candidateRowsForMatrix(evaluation, candidateCount) {
   const worldInventoryCoverage = normalizeWorldInventoryCoverage(evaluation?.worldInventory);
-  const cells = Array.isArray(evaluation?.worldCells) ? evaluation.worldCells : [];
+  const cells = R824_CAPTURED_ARRAY_IS_ARRAY(evaluation?.worldCells) ? evaluation.worldCells : [];
   const expectedCellCount = evaluation?.coverage?.expectedCellCount;
   const gridComplete = evaluation?.coverage?.gridComplete === true
     && Number.isSafeInteger(expectedCellCount)
@@ -1185,7 +1180,7 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
   const cellSummaries = [];
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
     const cell = cells[cellIndex];
-    const rows = Array.isArray(cell?.candidateOutcomes) ? cell.candidateOutcomes : [];
+    const rows = R824_CAPTURED_ARRAY_IS_ARRAY(cell?.candidateOutcomes) ? cell.candidateOutcomes : [];
     if (rows.length !== candidateCount) {
       r824ArrayWrite(cellSummaries, cellSummaries.length, {
         worldId: cell?.worldId ?? null,
