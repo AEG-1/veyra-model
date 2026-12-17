@@ -792,8 +792,9 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   ...ATTACKER_PROBE_FIELDS,
   'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
   'petAttackContribution', 'defenseCore', 'defenseEquipment',
-  'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
-  'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
+  'petDefenseContribution', 'petDefenseRaw',
+  // armorPenBuff and backStabPenetration are inherited from ATTACKER_PROBE_FIELDS.
+  'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
   'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
