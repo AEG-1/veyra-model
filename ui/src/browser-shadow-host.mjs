@@ -47,8 +47,20 @@ const HOST_MATH_ROUND = Math.round;
 const HOST_DATE_NOW = Date.now;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
 const HOST_PROMISE_THEN = Promise.prototype.then;
-const HOST_URL = globalThis.URL;
-const HOST_URL_SEARCH_PARAMS = globalThis.URLSearchParams;
+// Read ambient APIs only through own data descriptors. An accessor installed
+// on the page global before userscript bootstrap is untrusted code; reject it
+// as an unavailable API without executing its getter.
+function captureHostGlobalData(key) {
+  try {
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, key);
+    return descriptor && HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
+      ? descriptor.value : undefined;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
+const HOST_URL = captureHostGlobalData('URL');
+const HOST_URL_SEARCH_PARAMS = captureHostGlobalData('URLSearchParams');
 const HOST_FETCH = globalThis.fetch;
 const HOST_LOCATION = globalThis.location;
 const HOST_ABORT_CONTROLLER = globalThis.AbortController;
