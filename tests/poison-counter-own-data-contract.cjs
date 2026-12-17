@@ -41,6 +41,29 @@ function capturePoisonFailure(operation, expectedField, expectedReason) {
   return error;
 }
 
+// New Engine-owned combatants publish a complete paired Poison status.
+// Duration-only inputs derive the compatibility boolean; legacy boolean-only
+// inputs remain legacy-only rather than becoming contradictory by default.
+{
+  const ordinary = api.effects.makeCombatant({
+    id: 'poison-constructor-default', side: 'enemy', maxHP: 1000
+  });
+  assert.equal(Object.getOwnPropertyDescriptor(ordinary, 'poisonTurns').value, 0);
+  assert.equal(Object.getOwnPropertyDescriptor(ordinary, 'poisoned').value, false);
+
+  const durationOnly = api.effects.makeCombatant({
+    id: 'poison-constructor-duration-only', side: 'enemy', maxHP: 1000, poisonTurns: 2
+  });
+  assert.equal(Object.getOwnPropertyDescriptor(durationOnly, 'poisonTurns').value, 2);
+  assert.equal(Object.getOwnPropertyDescriptor(durationOnly, 'poisoned').value, true);
+
+  const legacyOnly = api.effects.makeCombatant({
+    id: 'poison-constructor-legacy-only', side: 'enemy', maxHP: 1000, poisoned: true
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(legacyOnly, 'poisonTurns'), false);
+  assert.equal(Object.getOwnPropertyDescriptor(legacyOnly, 'poisoned').value, true);
+}
+
 // The supported additive application/refresh rule remains monotone in the
 // owner-turn clock. The compatibility boolean is committed as part of the
 // same state transition when the legacy projection is present.
@@ -566,46 +589,45 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
 }
 
-// An inherited vacancy marker must be found by a bounded descriptor walk,
-// not the Proxy [[HasProperty]] trap, which can conceal inherited state.
+// Inherited vacancy markers are inspected only through the exact raw
+// Engine-owned identity; a Proxy wrapper cannot lie about its prototype.
 {
-  const target = makeTarget('poison-inherited-vacancy-has-trap', {
-    poisonTurns: 0, poisoned: false
-  });
+  const target = makeTarget('poison-inherited-vacancy-owned');
+  delete target.slotVacant;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperty(prototype, 'slotVacant', {
     value: true, writable: true, enumerable: true, configurable: true
   });
   Object.setPrototypeOf(target, prototype);
-  let hasCalls = 0;
-  const proxy = new Proxy(target, {
-    has(inner, field) {
-      if (field === 'slotVacant') {
-        hasCalls += 1;
-        return false;
-      }
-      return Reflect.has(inner, field);
-    }
-  });
   let failure;
-  try { api.effects.addPoison(proxy, 1); } catch (error) { failure = error; }
+  try { api.effects.addPoison(target, 1); } catch (error) { failure = error; }
   assert.equal(failure?.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
   assert.equal(failure?.field, 'slotVacant');
-  assert.equal(failure?.reason, 'inherited_property',
-    'an inherited slotVacant marker must reject Poison even when Proxy [[HasProperty]] lies');
-  assert.equal(hasCalls, 0,
-    'Poison vacancy validation must traverse own descriptors instead of dispatching Proxy [[HasProperty]]');
+  assert.equal(failure?.reason, 'inherited_property');
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.poisoned, false);
+
+  let getPrototypeOfCalls = 0;
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    getPrototypeOf() { getPrototypeOfCalls += 1; return null; },
+    has() { hasCalls += 1; return false; }
+  });
+  const proxyFailure = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 1), 'slotVacant', 'untrusted_missing_own_data'
+  );
+  assert.match(proxyFailure.message, /own data property on a non-Engine-owned target/);
+  assert.equal(getPrototypeOfCalls, 0);
+  assert.equal(hasCalls, 0);
   assert.equal(target.poisonTurns, 0);
   assert.equal(target.poisoned, false);
 }
 
-// Poison state fields must be found by the captured bounded prototype
-// descriptor walk, not Proxy [[HasProperty]]. A lying `has` trap may
-// not hide an inherited active clock and let a writer shadow it with own data.
+// The raw Engine-owned identity can inspect its real prototype chain; a
+// Proxy wrapper is rejected before its getPrototypeOf/has traps can hide an
+// inherited active status and cause writer-created own counters to shadow it.
 {
-  const target = makeTarget('poison-inherited-status-has-trap', {
-    poisonTurns: 0, poisoned: false
-  });
+  const target = makeTarget('poison-inherited-status-owned');
   delete target.poisonTurns;
   delete target.poisoned;
   const before = descriptorPair(target);
@@ -617,40 +639,41 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     value: true, writable: true, enumerable: true, configurable: true
   });
   Object.setPrototypeOf(target, prototype);
-  let hasCalls = 0;
-  const proxy = new Proxy(target, {
-    has(inner, field) {
-      if (field === 'poisonTurns' || field === 'poisoned') {
-        hasCalls += 1;
-        return false;
-      }
-      return Reflect.has(inner, field);
-    }
-  });
 
   const writerFailure = capturePoisonFailure(
-    () => api.effects.addPoison(proxy, 2), 'poisonTurns', 'inherited_property'
+    () => api.effects.addPoison(target, 2), 'poisonTurns', 'inherited_property'
   );
   assert.match(writerFailure.message, /inherited status is not accepted/);
   const readerFailure = capturePoisonFailure(
-    () => api.effects.isPoisonActive(proxy), 'poisonTurns', 'inherited_property'
+    () => api.effects.isPoisonActive(target), 'poisonTurns', 'inherited_property'
   );
   assert.match(readerFailure.message, /inherited status is not accepted/);
-  assert.equal(hasCalls, 0,
-    'Poison status validation must walk inherited own descriptors without invoking Proxy [[HasProperty]]');
+
+  let getPrototypeOfCalls = 0;
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    getPrototypeOf() { getPrototypeOfCalls += 1; return null; },
+    has() { hasCalls += 1; return false; }
+  });
+  const proxyWriterFailure = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2), 'poisonTurns', 'untrusted_missing_own_data'
+  );
+  const proxyReaderFailure = capturePoisonFailure(
+    () => api.effects.isPoisonActive(proxy), 'poisonTurns', 'untrusted_missing_own_data'
+  );
+  assert.match(proxyWriterFailure.message, /own data property on a non-Engine-owned target/);
+  assert.match(proxyReaderFailure.message, /own data property on a non-Engine-owned target/);
+  assert.equal(getPrototypeOfCalls, 0);
+  assert.equal(hasCalls, 0);
   assertPair(target, before,
-    'a hidden inherited active Poison clock must not be shadowed by writer-created own counters');
+    'neither the raw inherited status nor its Proxy wrapper may synthesize own counters');
   assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisonTurns'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisoned'), false);
 }
 
-// Exercise the inherited compatibility boolean independently: the own
-// duration counter is valid, while an inherited active legacy flag is hidden
-// by a Proxy has trap. Both the reader and writer must reject before shadowing.
+// The legacy boolean-only shape follows the same owned/raw prototype rule.
 {
-  const target = makeTarget('poison-inherited-legacy-flag-has-trap', {
-    poisonTurns: 0, poisoned: false
-  });
+  const target = makeTarget('poison-inherited-legacy-flag-owned');
   delete target.poisoned;
   const before = descriptorPair(target);
   const prototype = Object.create(Object.getPrototypeOf(target));
@@ -658,29 +681,34 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     value: true, writable: true, enumerable: true, configurable: true
   });
   Object.setPrototypeOf(target, prototype);
-  let hasCalls = 0;
-  const proxy = new Proxy(target, {
-    has(inner, field) {
-      if (field === 'poisoned') {
-        hasCalls += 1;
-        return false;
-      }
-      return Reflect.has(inner, field);
-    }
-  });
 
   const writerFailure = capturePoisonFailure(
-    () => api.effects.addPoison(proxy, 2), 'poisoned', 'inherited_property'
+    () => api.effects.addPoison(target, 2), 'poisoned', 'inherited_property'
   );
   const readerFailure = capturePoisonFailure(
-    () => api.effects.isPoisonActive(proxy), 'poisoned', 'inherited_property'
+    () => api.effects.isPoisonActive(target), 'poisoned', 'inherited_property'
   );
   assert.match(writerFailure.message, /inherited status is not accepted/);
   assert.match(readerFailure.message, /inherited status is not accepted/);
-  assert.equal(hasCalls, 0,
-    'Poison legacy-flag validation must not dispatch a lying Proxy [[HasProperty]] trap');
+
+  let getPrototypeOfCalls = 0;
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    getPrototypeOf() { getPrototypeOfCalls += 1; return null; },
+    has() { hasCalls += 1; return false; }
+  });
+  const proxyWriterFailure = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2), 'poisoned', 'untrusted_missing_own_data'
+  );
+  const proxyReaderFailure = capturePoisonFailure(
+    () => api.effects.isPoisonActive(proxy), 'poisoned', 'untrusted_missing_own_data'
+  );
+  assert.equal(getPrototypeOfCalls, 0);
+  assert.equal(hasCalls, 0);
+  assert.match(proxyWriterFailure.message, /own data property on a non-Engine-owned target/);
+  assert.match(proxyReaderFailure.message, /own data property on a non-Engine-owned target/);
   assertPair(target, before,
-    'an inherited active legacy flag must not be shadowed by a writer-created own boolean');
+    'an inherited active legacy flag cannot be shadowed by a Proxy wrapper');
   assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisoned'), false);
 }
 
