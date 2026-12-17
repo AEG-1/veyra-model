@@ -26,6 +26,9 @@ const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const R824_CAPTURED_OBJECT_IS = Object.is;
 const R824_INTRINSIC_GLOBAL = globalThis;
 const R824_CAPTURED_ERROR = Error;
+const R824_CAPTURED_TYPE_ERROR = TypeError;
+const R824_CAPTURED_RANGE_ERROR = RangeError;
+const R824_CAPTURED_STRING = String;
 
 function r824CaptureOwnDescriptorSet(target, label) {
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(target);
@@ -102,9 +105,9 @@ function r824DescriptorSetMismatch(snapshot) {
     for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
       if (currentKeys[currentIndex] === key) { present = true; break; }
     }
-    if (!present) return String(key) + ':missing';
+    if (!present) return R824_CAPTURED_STRING(key) + ':missing';
     const current = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
-    if (!r824SameOwnDescriptor(current, snapshot.descriptors[index])) return String(key);
+    if (!r824SameOwnDescriptor(current, snapshot.descriptors[index])) return R824_CAPTURED_STRING(key);
   }
   return null;
 }
@@ -176,7 +179,7 @@ function fail(code, message) {
 function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   assertR824CallerIntrinsicsIntact();
   if (!value || typeof value !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(value)) {
-    throw new TypeError(label + ' must be a plain own-data record');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a plain own-data record');
   }
   let prototype;
   let descriptors;
@@ -187,16 +190,16 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
     if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
-    throw new TypeError(label + ' descriptors must be safely readable');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' descriptors must be safely readable');
   }
   if (prototype !== Object.prototype && prototype !== null) {
-    throw new TypeError(label + ' must not inherit configuration values');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must not inherit configuration values');
   }
   const output = R824_CAPTURED_OBJECT_CREATE(null);
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    if (typeof key !== 'string') throw new TypeError(label + ' cannot contain symbol keys');
+    if (typeof key !== 'string') throw new R824_CAPTURED_TYPE_ERROR(label + ' cannot contain symbol keys');
     if (allowedKeys && !allowedKeys.has(key)) {
       fail('STRATEGIC_R824_ROLLOUT_OPTION_UNSUPPORTED',
         label + ' contains unsupported field: ' + key);
@@ -205,7 +208,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     if (!R824_CAPTURED_REFLECT_APPLY(
       R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
     ) || descriptor.enumerable !== true) {
-      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.' + key + ' must be an enumerable own-data property');
     }
     R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, key, {
       value: descriptor.value,
@@ -219,7 +222,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     if (!R824_CAPTURED_REFLECT_APPLY(
       R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, output, [key]
     )) {
-      throw new TypeError(label + '.' + key + ' is required');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.' + key + ' is required');
     }
   }
   return output;
@@ -238,24 +241,24 @@ function denseArray(value, label, minimumLength = 0) {
     if (isArray) assertR824CallerIntrinsicsIntact();
   } catch (_error) {
     if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
-    throw new TypeError(label + ' could not be safely inspected');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' could not be safely inspected');
   }
   if (!isArray || prototype !== Array.prototype || !descriptors
       || !descriptors.length
       || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptors.length, ['value'])) {
-    throw new TypeError(label + ' must be an ordinary dense array');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must be an ordinary dense array');
   }
   const length = descriptors.length.value;
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
   if (!Number.isSafeInteger(length) || length < minimumLength
       || keys.length !== length + 1) {
-    throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense array with at least ' + minimumLength + ' entries');
   }
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     if (typeof key !== 'string' || (key !== 'length'
         && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
-      throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
+      throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense array with at least ' + minimumLength + ' entries');
     }
   }
   const output = new R824_CAPTURED_ARRAY(length);
@@ -263,7 +266,7 @@ function denseArray(value, label, minimumLength = 0) {
     const descriptor = descriptors[`${index}`];
     if (!descriptor || descriptor.enumerable !== true
         || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-      throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '[' + index + '] must be an enumerable own-data element');
     }
     R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, `${index}`, {
       value: descriptor.value, enumerable: true, configurable: true, writable: true
@@ -276,12 +279,12 @@ function identityRecord(value, label, fields) {
   const identity = ownDataRecord(value, label, new Set(fields), fields);
   for (const field of fields) {
     if (typeof identity[field] !== 'string' || !identity[field].trim()) {
-      throw new TypeError(label + '.' + field + ' must be a nonempty string');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.' + field + ' must be a nonempty string');
     }
   }
   for (const field of fields.filter(name => name.toLowerCase().includes('sha256'))) {
     if (!/^[a-f0-9]{64}$/i.test(identity[field])) {
-      throw new TypeError(label + '.' + field + ' must be a SHA-256 digest');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.' + field + ' must be a SHA-256 digest');
     }
   }
   return Object.freeze({ ...identity });
@@ -293,7 +296,7 @@ function normalizeCursor(value) {
     ['turnNo', 'actionIndex', 'eventOrder']);
   for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
     if (!Number.isSafeInteger(cursor[field]) || cursor[field] < 0) {
-      throw new TypeError('decisionCursor.' + field + ' must be a nonnegative safe integer');
+      throw new R824_CAPTURED_TYPE_ERROR('decisionCursor.' + field + ' must be a nonnegative safe integer');
     }
   }
   return Object.freeze({
@@ -318,7 +321,7 @@ function normalizeDecisionPointIdentity(value) {
       || !/^[a-f0-9]{64}$/i.test(point.candidateSetSha256)
       || !Number.isSafeInteger(point.candidateCount)
       || point.candidateCount < 1 || point.candidateCount > 256) {
-    throw new TypeError('decisionPointIdentity does not match the maintained R824 decision-point schema');
+    throw new R824_CAPTURED_TYPE_ERROR('decisionPointIdentity does not match the maintained R824 decision-point schema');
   }
   return Object.freeze({
     schema: point.schema,
@@ -339,14 +342,14 @@ function normalizeWorldInventory(value) {
     : new Set(['complete']);
   const inventory = ownDataRecord(snapshot, 'worldInventory', allowed, ['complete']);
   if (typeof inventory.complete !== 'boolean') {
-    throw new TypeError('worldInventory.complete must be an explicit Boolean');
+    throw new R824_CAPTURED_TYPE_ERROR('worldInventory.complete must be an explicit Boolean');
   }
   if (!complete) return Object.freeze({ complete: false });
   if (typeof inventory.completenessEvidenceRef !== 'string'
       || !inventory.completenessEvidenceRef.trim()
       || typeof inventory.completenessEvidenceSha256 !== 'string'
       || !/^[a-f0-9]{64}$/i.test(inventory.completenessEvidenceSha256)) {
-    throw new TypeError('complete worldInventory requires a completeness evidence reference and SHA-256 digest');
+    throw new R824_CAPTURED_TYPE_ERROR('complete worldInventory requires a completeness evidence reference and SHA-256 digest');
   }
   return Object.freeze({
     complete: true,
@@ -376,7 +379,7 @@ function normalizeRolloutOptions(value) {
       new Set(['id', 'version', 'configSha256', 'createPolicy']),
       ['id', 'version', 'configSha256', 'createPolicy']);
     if (typeof descriptor.createPolicy !== 'function') {
-      throw new TypeError('rolloutOptions.actorObservableContinuationPolicy.createPolicy must be a function');
+      throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.actorObservableContinuationPolicy.createPolicy must be a function');
     }
     output.actorObservableContinuationPolicy = descriptor;
   }
@@ -390,16 +393,16 @@ function normalizeRolloutOptions(value) {
     output.cellResultCacheMaxBytes = supplied.cellResultCacheMaxBytes;
   }
   if (!['material_baseline', 'search_policy', 'actor_observable_policy'].includes(output.continuationPolicy)) {
-    throw new TypeError('rolloutOptions.continuationPolicy is unsupported');
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.continuationPolicy is unsupported');
   }
   if (output.continuationPolicy === 'actor_observable_policy'
       && (!output.actorObservableContinuationPolicy
         || typeof output.actorObservableContinuationPolicy.createPolicy !== 'function')) {
-    throw new TypeError('actor_observable_policy requires actorObservableContinuationPolicy.createPolicy()');
+    throw new R824_CAPTURED_TYPE_ERROR('actor_observable_policy requires actorObservableContinuationPolicy.createPolicy()');
   }
   if (output.continuationPolicy !== 'actor_observable_policy'
       && output.actorObservableContinuationPolicy != null) {
-    throw new TypeError('actorObservableContinuationPolicy is only valid for actor_observable_policy');
+    throw new R824_CAPTURED_TYPE_ERROR('actorObservableContinuationPolicy is only valid for actor_observable_policy');
   }
   if (!Number.isSafeInteger(output.searchPlies) || output.searchPlies < 2 || output.searchPlies > 8
       || !Number.isSafeInteger(output.nodeBudget) || output.nodeBudget < 1 || output.nodeBudget > 100000
@@ -407,20 +410,20 @@ function normalizeRolloutOptions(value) {
       || !Number.isSafeInteger(output.maxCandidates) || output.maxCandidates < 1 || output.maxCandidates > 256
       || !Number.isSafeInteger(output.maxCells) || output.maxCells < 1 || output.maxCells > 256
       || !Number.isSafeInteger(output.maxTotalBranches) || output.maxTotalBranches < 1 || output.maxTotalBranches > 10000) {
-    throw new RangeError('rolloutOptions contains a workload value outside the maintained R824 bounds');
+    throw new R824_CAPTURED_RANGE_ERROR('rolloutOptions contains a workload value outside the maintained R824 bounds');
   }
   const weightOverrides = ownDataRecord(output.weights, 'rolloutOptions.weights');
   for (const [name, value] of Object.entries(weightOverrides)) {
     if (!name.trim() || typeof value !== 'number' || !Number.isFinite(value)) {
-      throw new TypeError('rolloutOptions.weights must contain finite numeric own-data values');
+      throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.weights must contain finite numeric own-data values');
     }
   }
   output.weights = Object.freeze({ ...weightOverrides });
   if (typeof output.reusePrevalidatedRootActionSet !== 'boolean') {
-    throw new TypeError('rolloutOptions.reusePrevalidatedRootActionSet must be Boolean');
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.reusePrevalidatedRootActionSet must be Boolean');
   }
   if (supplied.enableCellResultCache != null && typeof supplied.enableCellResultCache !== 'boolean') {
-    throw new TypeError('rolloutOptions.enableCellResultCache must be Boolean');
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.enableCellResultCache must be Boolean');
   }
   return Object.freeze(output);
 }
@@ -438,7 +441,7 @@ function normalizeContext(value, label) {
         new Set(['id', 'version', 'configSha256', 'createPolicy']),
         ['id', 'version', 'configSha256', 'createPolicy']);
       if (typeof descriptor.createPolicy !== 'function') {
-        throw new TypeError(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
+        throw new R824_CAPTURED_TYPE_ERROR(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
       }
       const suppliedCreatePolicy = descriptor.createPolicy;
       descriptor.createPolicy = function (...args) {
@@ -450,7 +453,7 @@ function normalizeContext(value, label) {
       return descriptor;
     });
   if (typeof context.legalActionsProvider !== 'function') {
-    throw new TypeError(label + '.legalActionsProvider must be a synchronous Engine candidate provider');
+    throw new R824_CAPTURED_TYPE_ERROR(label + '.legalActionsProvider must be a synchronous Engine candidate provider');
   }
   const legalActionProviderIdentity = identityRecord(context.legalActionProviderIdentity,
     label + '.legalActionProviderIdentity', ['id', 'version', 'configSha256']);
@@ -490,16 +493,16 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
   assertR824CallerIntrinsicsIntact();
   state.nodes += 1;
   if (state.nodes > 100000 || depth > 20) {
-    throw new TypeError(label + ' exceeds the bounded world snapshot size');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' exceeds the bounded world snapshot size');
   }
   if (value === null || value === undefined
       || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new TypeError(label + ' contains a non-finite number');
+    if (!Number.isFinite(value)) throw new R824_CAPTURED_TYPE_ERROR(label + ' contains a non-finite number');
     return value;
   }
   if (!value || typeof value !== 'object') {
-    throw new TypeError(label + ' contains a non-data value');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' contains a non-data value');
   }
   let isArray;
   let prototype;
@@ -512,7 +515,7 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
     if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
-    throw new TypeError(label + ' descriptors must be safely readable');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' descriptors must be safely readable');
   }
   if (isArray) {
     const lengthDescriptor = descriptors.length;
@@ -522,13 +525,13 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
         || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
         || !Number.isSafeInteger(length) || length < 0 || length > 10000
         || keys.length !== length + 1) {
-      throw new TypeError(label + ' must be a dense ordinary array');
+      throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense ordinary array');
     }
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
       if (typeof key !== 'string' || (key !== 'length'
           && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
-        throw new TypeError(label + ' must be a dense ordinary array');
+        throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a dense ordinary array');
       }
     }
     const output = new R824_CAPTURED_ARRAY(length);
@@ -536,7 +539,7 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
       const descriptor = descriptors[`${index}`];
       if (!descriptor || descriptor.enumerable !== true
           || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-        throw new TypeError(label + '[' + index + '] must be an enumerable own-data element');
+        throw new R824_CAPTURED_TYPE_ERROR(label + '[' + index + '] must be an enumerable own-data element');
       }
       R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, `${index}`, {
         value: snapshotPlainDataTree(descriptor.value,
@@ -547,19 +550,19 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
     return output;
   }
   if (prototype !== Object.prototype && prototype !== null) {
-    throw new TypeError(label + ' must contain only plain own-data records');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must contain only plain own-data records');
   }
   const output = R824_CAPTURED_OBJECT_CREATE(null);
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(descriptors);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
     if (typeof key !== 'string' || key === '__proto__' || key === 'prototype' || key === 'constructor') {
-      throw new TypeError(label + ' contains an unsupported object key');
+      throw new R824_CAPTURED_TYPE_ERROR(label + ' contains an unsupported object key');
     }
     const descriptor = descriptors[key];
     if (!descriptor || descriptor.enumerable !== true
         || !R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.' + key + ' must be an enumerable own-data property');
     }
     R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, key, {
       value: snapshotPlainDataTree(descriptor.value, label + '.' + key, state, depth + 1),
@@ -572,20 +575,20 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
 }
 
 function ownSideDigest(roster, side) {
-  if (!Array.isArray(roster)) throw new TypeError('world scenario initialState must be an array');
+  if (!Array.isArray(roster)) throw new R824_CAPTURED_TYPE_ERROR('world scenario initialState must be an array');
   return Runner.hashJson(roster.filter(unit => unit && unit.side === side));
 }
 
 function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
   const actor = initialState.find(unit => String(unit?.id) === actorId);
   if (!actor || !['ally', 'enemy'].includes(actor.side)) {
-    throw new TypeError(label + ' mechanics world must contain the controlled actor on a recognized side');
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' mechanics world must contain the controlled actor on a recognized side');
   }
   const ownDigest = ownSideDigest(initialState, actor.side);
   const seenWorldIds = new Set();
   for (const [index, world] of stateWorlds.entries()) {
     if (!world || typeof world !== 'object' || Array.isArray(world) || !world.scenario) {
-      throw new TypeError(label + '.worlds[' + index + '] must contain a materialized Engine scenario');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.worlds[' + index + '] must contain a materialized Engine scenario');
     }
     const scenario = world.scenario;
     if (String(scenario.initialActorId) !== actorId
@@ -599,7 +602,7 @@ function assertSharedOwnerState(initialState, stateWorlds, actorId, label) {
     }
     const worldId = String(world.worldId ?? '');
     if (!worldId || seenWorldIds.has(worldId)) {
-      throw new TypeError(label + '.worlds requires unique nonempty worldId values');
+      throw new R824_CAPTURED_TYPE_ERROR(label + '.worlds requires unique nonempty worldId values');
     }
     seenWorldIds.add(worldId);
   }
@@ -1068,9 +1071,9 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
     'hypothesisSet', 'actorId', 'baselineLegalActions', 'rolloutContextProvider'
   ]), ['hypothesisSet', 'actorId', 'rolloutContextProvider']);
   const actorId = String(options.actorId);
-  if (!actorId.trim()) throw new TypeError('actorId must be a nonempty controlled actor ID');
+  if (!actorId.trim()) throw new R824_CAPTURED_TYPE_ERROR('actorId must be a nonempty controlled actor ID');
   if (typeof options.rolloutContextProvider !== 'function') {
-    throw new TypeError('rolloutContextProvider must be a synchronous mechanics-world R824 context provider');
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutContextProvider must be a synchronous mechanics-world R824 context provider');
   }
   const baselineLegalActions = options.baselineLegalActions == null
     ? [] : denseArray(options.baselineLegalActions, 'baselineLegalActions');
