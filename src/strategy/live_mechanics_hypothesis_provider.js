@@ -376,6 +376,7 @@ function buildLiveMechanicsHypothesisSet({
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
   const judgmentSealSensitivityByRecipient = new Map();
+  let judgmentSealAttackCandidateCount = 0;
   const hasSameResponseJudgmentSealStatusObservation = (eventEvidence.effectObservations || []).some(row => {
     const effect = readOwnDataValue(row, 'effect');
     const source = readOwnDataValue(row, 'source');
@@ -973,6 +974,7 @@ const seenAegisLogIds = new Set();
         || row.target.side !== recipient.side
         || actor.side === recipient.side) return null;
 
+    judgmentSealAttackCandidateCount += 1;
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
       'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The client effects projection may be missing, and expiry when the applier is defeated before acting remains unresolved; a bounded sensitivity never upgrades either assumption to observed state.',
       actorId, 'application_and_source_owned_clock_unresolved');
@@ -999,17 +1001,18 @@ const seenAegisLogIds = new Set();
       && actor.alive === true && Number.isFinite(actor.hp) && actor.hp > 0
       && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
-  // One same-response Judgment Seal attack row can support an application
-  // sensitivity only when there is no competing status observation, the client
-  // effects projection is explicitly missing,
-  // both participants remain alive, and the event is the final source cursor.
+  // Exactly one same-response Judgment Seal attack row can support an
+  // application sensitivity only when no competing status observation exists,
+  // the client effects projection is explicitly missing, both participants
+  // remain alive, and the event is the final source cursor.
   // The active world uses the Engine's exact one-action applier-owned record;
   // it is still a simulator assumption because the attack row does not prove
   // application. The source-death rule remains unmodeled.
   const judgmentSealHypothesisGroups = [];
   for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
-    if (!sensitivity.patchEligible || hasSameResponseJudgmentSealStatusObservation
-        || sensitivity.events.length !== 1 || !sensitivity.events[0].isFinalResponseEvent) continue;
+    if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
+        || hasSameResponseJudgmentSealStatusObservation || sensitivity.events.length !== 1
+        || !sensitivity.events[0].isFinalResponseEvent) continue;
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
     judgmentSealHypothesisGroups.push({
