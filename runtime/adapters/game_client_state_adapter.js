@@ -1831,8 +1831,9 @@ function buildGameClientNativeEngineInput({
       if (reviveShieldTurnsSource.hasOwnDataValue) {
         nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
       }
-      for (let entryIndex = 0; entryIndex < mechanicStateEntries.length; entryIndex += 1) {
-        const [field, snapshot] = mechanicStateEntries[entryIndex];
+      for (let stateIndex = 0; stateIndex < mechanicStateFields.length; stateIndex += 1) {
+        const field = mechanicStateFields[stateIndex];
+        const snapshot = mechanicStateSources[field];
         if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
       }
       // Taunt's clock, fresh-owner-end latch and source are one Engine state.
