@@ -53,11 +53,29 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function readProjectedSourceFieldState(unit, field) {
+  try {
+    const mapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
+        || !mapDescriptor.value || typeof mapDescriptor.value !== 'object'
+        || Array.isArray(mapDescriptor.value)) return null;
+    const fieldDescriptor = Object.getOwnPropertyDescriptor(mapDescriptor.value, field);
+    return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
+      && typeof fieldDescriptor.value === 'string' ? fieldDescriptor.value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function hasVerifiedDeadLifeState(unit) {
   const alive = inspectProjectedOwnField(unit, 'alive');
   const hp = inspectProjectedOwnField(unit, 'hp');
+  const aliveSourceState = readProjectedSourceFieldState(unit, 'alive');
+  const hpSourceState = readProjectedSourceFieldState(unit, 'hp');
   return alive.valid && alive.present && alive.value === false
-    && hp.valid && hp.present && hp.value === 0;
+    && ['boolean_false', 'number_zero'].includes(aliveSourceState)
+    && hp.valid && hp.present && hp.value === 0
+    && hpSourceState === 'number_zero';
 }
 
 function inspectJudgmentSealEffectProjection(unit) {

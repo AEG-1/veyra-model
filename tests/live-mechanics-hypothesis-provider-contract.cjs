@@ -1749,7 +1749,9 @@ for (const [aliveState, label] of [
 for (const invalidLife of [
   { alive: false, hp: 0 },
   { alive: false, hp: 5, sourceFieldStates: { alive: 'boolean_false', hp: 'number_positive' } },
-  { alive: true, hp: 0, sourceFieldStates: { alive: 'boolean_true', hp: 'number_zero' } }
+  { alive: true, hp: 0, sourceFieldStates: { alive: 'boolean_true', hp: 'number_zero' } },
+  { alive: false, hp: 0, sourceFieldStates: { alive: 'nonempty_string', hp: 'number_zero' } },
+  { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'boolean_false' } }
 ]) {
   const unknownApplierRoster = structuredClone(input.currentRoster);
   Object.assign(unknownApplierRoster.find(unit => unit.id === 'rogue-1'), invalidLife);
