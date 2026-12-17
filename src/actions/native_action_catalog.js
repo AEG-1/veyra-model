@@ -1745,8 +1745,8 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       expectedCost: costRef.effectiveCost, actualCost: ledger.cost, observations: costRef.observations
     });
   }
-  if (typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
-    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a token balance compatible with ${skill.name}`);
+  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
+    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
