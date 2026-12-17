@@ -1462,7 +1462,7 @@ function validateNativeMechanicState(roster) {
       for (let fieldIndex = 0; fieldIndex < burnFields.length; fieldIndex += 1) {
         const field = burnFields[fieldIndex];
         if (hasMissingField(field)) {
-          uncertainty.push('native_mechanic_state_unknown:' + field);
+          nativeSnapshotAppendArrayValue(uncertainty, 'native_mechanic_state_unknown:' + field);
         }
       }
     }
