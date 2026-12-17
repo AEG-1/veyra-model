@@ -228,6 +228,59 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
   assert.equal(emptyFeatures['decision.actor_known_ability_count'], 0);
   assert.equal(emptyFeatures['decision.actor_known_available_ability_count'], 0);
   assert.equal(emptyFeatures['decision.actor_known_unavailable_ability_count'], 0);
+
+  let topLevelGetterCalls = 0;
+  const accessorContext = { ...baseDecisionContext };
+  Object.defineProperty(accessorContext, 'actorKnownSkills', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      topLevelGetterCalls += 1;
+      return [];
+    }
+  });
+  assert.throws(
+    () => api.strategicValueObservation.buildPublicStateValueObservation(
+      roster, 'ally', null, accessorContext
+    ),
+    /actorKnownSkills must be an own data property/,
+    'an accessor-backed top-level inventory must fail closed without execution'
+  );
+  assert.equal(topLevelGetterCalls, 0,
+    'the top-level actorKnownSkills accessor is never invoked');
+
+  const inheritedContext = Object.assign(
+    Object.create({ actorKnownSkills: [] }),
+    baseDecisionContext
+  );
+  const inheritedObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, inheritedContext
+  );
+  const inheritedFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(inheritedObservation);
+  assert.equal(inheritedObservation.decision.actorKnownSkillsObserved, false,
+    'an inherited empty array is not current-response inventory evidence');
+  assert.equal(inheritedFeatures['decision.actor_known_ability_inventory_observed'], 0);
+  assert.equal(inheritedFeatures['decision.actor_known_ability_count'], 0);
+
+  let descriptorTrapCalls = 0;
+  const reflectionContext = new Proxy({ ...baseDecisionContext, actorKnownSkills: [] }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'actorKnownSkills') {
+        descriptorTrapCalls += 1;
+        throw new Error('private descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => api.strategicValueObservation.buildPublicStateValueObservation(
+      roster, 'ally', null, reflectionContext
+    ),
+    /actorKnownSkills descriptor could not be inspected/,
+    'reflection failure on the containing inventory field must fail closed'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    'the top-level inventory descriptor is inspected exactly once');
 }
 
 // The versioned vector is consumed through the public Strategic Policy
