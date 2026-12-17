@@ -213,7 +213,10 @@ function collectProcResolutionUncertainty(procResults) {
     if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
     return 'unnamed';
   };
-  for (const procResult of procResults) {
+  // This shared decision-kernel helper can run during lazy Engine loading
+  // after page code has poisoned Array.prototype[Symbol.iterator].
+  for (let procIndex = 0; procIndex < procResults.length; procIndex += 1) {
+    const procResult = procResults[procIndex];
     const label = safeLabel(procResult);
     // trigger() and forcedTrigger() produce an explicit boolean. A false
     // result is a known non-trigger, not missing applied-outcome evidence.
