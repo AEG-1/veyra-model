@@ -70,7 +70,7 @@ assert.throws(
   error => error.code === 'RESOURCE_TRANSITION_MISMATCH'
 );
 
-// The legacy default remains unchanged when no maximum alias is present.
+// An explicitly modeled synthetic baseline remains unchanged.
 assert.deepEqual(readAdvancedResource({ resource: 25, resourceMax: 100 }), {
   value: 25,
   max: 100,
