@@ -166,14 +166,20 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     };
   }
   function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null,
-    { providerId = 'veyra-r244-current-viewer-me-skills-v1', includeDescriptor = true } = {}) {
+    {
+      providerId = 'veyra-r244-current-viewer-me-skills-v1',
+      includeDescriptor = true,
+      preboundDescriptor = undefined
+    } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
     if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
-    const currentViewerSkillDescriptor = includeDescriptor ? {
-      descriptor: {
-        descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0)
-      }
-    } : null;
+    const currentViewerSkillDescriptor = preboundDescriptor !== undefined
+      ? preboundDescriptor
+      : includeDescriptor ? {
+        descriptor: {
+          descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0)
+        }
+      } : null;
     const decisionBinding = makeDecisionBinding(providerId);
     const callbackBinding = {
       ...decisionBinding,
@@ -239,9 +245,23 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   assert.equal(offlineReviveWithoutDescriptor.tokenTransition.gain, 0,
     'offline simulator decisions retain their distinct no-descriptor path');
 
-  // The lifecycle detector is invoked after same-realm page code has poisoned
-  // Array.prototype.some and Object.prototype.hasOwnProperty. It must use only
-  // the operations captured when the action-envelope module was initialized.
+  // Normalize the test's live descriptor before poisoning. The probe below
+  // targets the downstream action-envelope consumer after the upstream R420
+  // boundary has already issued its immutable same-response snapshot.
+  const preboundPoisonedReviveDescriptor = {
+    descriptor: {
+      descriptorMetadata: R420.normalizeDescriptorMetadata({
+        id: 'token-lifecycle-poisoned-revive',
+        name: 'Revive',
+        free_token_proc: false
+      }, 0)
+    }
+  };
+
+  // The lifecycle detector and unresolved envelope path are invoked after
+  // same-realm page code has poisoned Array iteration, .some and
+  // Object.prototype.hasOwnProperty. They must use the operations captured
+  // when their modules were initialized.
   {
     const originalIterator = Array.prototype[Symbol.iterator];
     const originalSome = Array.prototype.some;
@@ -273,7 +293,9 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       // Exercise the maintained action-envelope consumer, not just its helper:
       // this enters Shared.unresolved() with a real current-viewer decision and
       // must still return a normal unresolved envelope after iterator poisoning.
-      maintainedUnresolved = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false);
+      maintainedUnresolved = resolveEnvelope('Revive', 'Cleric', null, null, {
+        preboundDescriptor: preboundPoisonedReviveDescriptor
+      });
     } finally {
       Array.prototype[Symbol.iterator] = originalIterator;
       Array.prototype.some = originalSome;
