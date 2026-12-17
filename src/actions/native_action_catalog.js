@@ -2889,7 +2889,7 @@ function createNativeLegalActionProvider({
     // target-owned DOT processing. The catalog must never create actions while
     // that scheduled skip is still pending; it does not consume Stun itself.
     validateActorStunActionBoundary(actor, actorId);
-    if (typeof actor.class !== 'string' || !Array.isArray(catalogSnapshot.kits[actor.class])) {
+    if (typeof actor.class !== 'string' || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(catalogSnapshot.kits[actor.class])) {
       fail('STRATEGY_CLASS_KIT_MISSING', `no skill kit exists for actor class ${actor.class || '(missing)'}`);
     }
 
