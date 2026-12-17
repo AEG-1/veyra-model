@@ -414,7 +414,23 @@ function makeBelief(source, options = {}) {
       .find(row => row.unitRef === 'enemy:1').mechanics;
     assert.equal(knownness.tauntSource, 'observed_explicit_null');
 
-    const features = projectOpponentRuntimeStateFeatures(belief);
+    const expectedFeatures = projectOpponentRuntimeStateFeatures(belief);
+    const originalArrayIterator = Array.prototype[Symbol.iterator];
+    let iteratorCalls = 0;
+    let features;
+    try {
+      Array.prototype[Symbol.iterator] = function () {
+        iteratorCalls += 1;
+        throw new Error('R824 mechanic-state feature projection consumed the page Array iterator');
+      };
+      features = projectOpponentRuntimeStateFeatures(belief);
+    } finally {
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+    }
+    assert.equal(iteratorCalls, 0,
+      'the R824 projection with valid mechanic state and an R173 Native roster must be iterator-safe');
+    assert.equal(JSON.stringify(features), JSON.stringify(expectedFeatures),
+      'poisoned-iterator mechanic projection preserves the complete ordered feature evidence');
     const mechanicFeatures = features.features.filter(row => row.field.startsWith('mechanic_state.'));
     const statusFeatures = features.features.filter(row => row.field.startsWith('current_status.'));
     assert.equal(mechanicFeatures.length, 3 * 8);
