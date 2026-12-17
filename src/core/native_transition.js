@@ -1226,7 +1226,13 @@ function validateNativeMechanicState(roster) {
     }
     const values = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     const knownness = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
-    const missing = new Set();
+    const missing = [];
+    const hasMissingField = field => {
+      for (let index = 0; index < missing.length; index += 1) {
+        if (missing[index] === field) return true;
+      }
+      return false;
+    };
     const hasInheritedField = field => {
       let prototype;
       try {
@@ -1259,7 +1265,7 @@ function validateNativeMechanicState(roster) {
     const validateMechanicField = (field, valueType, descriptor) => {
       if (!descriptor) {
         if (hasInheritedField(field)) nativeMechanicStateFailure(field, 'inherited');
-        missing.add(field);
+        missing[missing.length] = field;
         return;
       }
       if (!descriptor.enumerable
@@ -1365,8 +1371,8 @@ function validateNativeMechanicState(roster) {
       }
     }
 
-    for (const field of missing) {
-      uncertainty.push('native_mechanic_state_unknown:' + field);
+    for (let missingIndex = 0; missingIndex < missing.length; missingIndex += 1) {
+      uncertainty.push('native_mechanic_state_unknown:' + missing[missingIndex]);
     }
 
     const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
@@ -1387,7 +1393,7 @@ function validateNativeMechanicState(roster) {
       const burnFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
       for (let fieldIndex = 0; fieldIndex < burnFields.length; fieldIndex += 1) {
         const field = burnFields[fieldIndex];
-        if (missing.has(field)) {
+        if (hasMissingField(field)) {
           uncertainty.push('native_mechanic_state_unknown:' + field);
         }
       }
