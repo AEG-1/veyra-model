@@ -2012,7 +2012,7 @@ function applySkillHeal(target, options = undefined) {
 
 function addPoison(target, turns = 3) {
   assertRealCombatantTarget(target, 'Poison');
-  if (!Number.isSafeInteger(turns) || turns < 1) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     throw new TypeError('Poison duration must be a positive safe integer number of owner turns');
   }
   const status = inspectPoisonStatus(target);
