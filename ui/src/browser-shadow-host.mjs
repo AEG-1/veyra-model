@@ -1372,15 +1372,10 @@ export function createVeyraBrowserShadowHost({
     }
   }
 
-  function stop() {
+  function stopShadow() {
     const wasRunning = running;
-    let wasMatchmakingRunning = false;
-    try {
-      wasMatchmakingRunning = matchmakingController?.stop() === true;
-    } catch (_) { /* gameplay Stop remains independent */ }
-    // Engage the transport-level R459 interlock before stopping the poller so
-    // future action-capable transports inherit the same emergency-stop path.
-    // This operation cannot release the switch or authorize submission.
+    // Shadow owns only the foreground observation lifecycle. Keep the action
+    // interlock engaged, but do not cancel the independent matchmaking loop.
     engageActiveKillSwitch('browser_shadow_stop');
     running = false;
     sessionGeneration += 1;
@@ -1390,7 +1385,18 @@ export function createVeyraBrowserShadowHost({
     agent = null;
     pinned = null;
     stateReadNextRetryDelayMs = null;
-    return wasRunning || wasMatchmakingRunning;
+    return wasRunning;
+  }
+
+  function stop() {
+    // Global Stop and page teardown remain full shutdowns. Visibility changes
+    // call stopShadow() directly so unattended matchmaking can continue.
+    let wasMatchmakingRunning = false;
+    try {
+      wasMatchmakingRunning = matchmakingController?.stop() === true;
+    } catch (_) { /* gameplay Stop remains independent */ }
+    const wasShadowRunning = stopShadow();
+    return wasShadowRunning || wasMatchmakingRunning;
   }
 
   function startUnattendedMatchmaking() {
@@ -1412,6 +1418,7 @@ export function createVeyraBrowserShadowHost({
     startShadow,
     startUnattendedMatchmaking,
     stopUnattendedMatchmaking,
+    stopShadow,
     stop,
     tickNow,
     getStatus() {

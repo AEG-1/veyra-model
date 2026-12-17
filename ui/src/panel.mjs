@@ -59,7 +59,7 @@ export function mountVeyraStatusPanel({
   accountInput.addEventListener('input', render);
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
-  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change or page navigation stops polling; select Start shadow again when you return. Unattended matchmaking stays disabled without a supported target-page adapter.';
+  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change stops Shadow polling only; page navigation or global Stop also cancels unattended matchmaking. Select Start shadow again when you return. Unattended matchmaking stays unavailable without a supported target-page adapter.';
   const decisionPreview = doc.createElement('section');
   decisionPreview.setAttribute('aria-label', 'Latest decision preview');
   const decisionPreviewTitle = doc.createElement('strong');

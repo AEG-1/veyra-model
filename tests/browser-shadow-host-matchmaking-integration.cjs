@@ -79,6 +79,12 @@ async function main() {
   const scheduled = timers.find(timer => !timer.cancelled);
   assert.ok(scheduled, 'the browser host uses the coordinator scheduler');
   assert.equal(scheduled.delay, 0);
+  assert.equal(host.stopShadow(), false,
+    'stopping Shadow observation does not stop an independent matchmaking session');
+  assert.equal(host.getStatus().matchmaking.enabled, true,
+    'the unattended controller remains enabled after Shadow stops');
+  assert.equal(scheduled.cancelled, false,
+    'Shadow stop leaves the matchmaking controller timer scheduled');
   scheduled.callback();
   for (let index = 0; index < 16; index += 1) await Promise.resolve();
 
@@ -99,7 +105,7 @@ async function main() {
   assert.equal(host.getStatus().matchmaking.enabled, false);
   assert.equal(host.stop(), false);
 
-  console.log('Browser host matchmaking integration passed: controller wiring, fake queue adapter, explicit independent enable/disable and global Stop');
+  console.log('Browser host matchmaking integration passed: Shadow-only stop isolation, fake queue adapter, explicit independent enable/disable and global Stop');
 }
 
 main().catch(error => {
