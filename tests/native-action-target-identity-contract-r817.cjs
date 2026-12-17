@@ -1482,6 +1482,68 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(rosterGetterCalls, 0, 'roster ID accessor must never execute');
 }
 
+// Token balance/cap descriptors must be validated before structuredClone,
+// which otherwise invokes enumerable own getters and turns their return values
+// into ordinary data properties. Missing values remain missing; no defaults
+// are introduced by this preflight.
+{
+  const cases = [
+    { unitIndex: 0, field: 'tokens', label: 'actor token balance' },
+    { unitIndex: 0, field: 'tokensMax', label: 'actor token maximum' },
+    { unitIndex: 2, field: 'tokens', label: 'opponent token balance' }
+  ];
+  for (const item of cases) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    let getterCalls = 0;
+    Object.defineProperty(fixture.roster[item.unitIndex], item.field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return 100;
+      }
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    item.label + ': accessor-backed token state must fail before roster cloning');
+    assert.equal(getterCalls, 0, item.label + ': token getter must never execute');
+  }
+}
+
+// Inherited token state is not a substitute for a same-record ledger. In
+// particular, a getter on Object.prototype would otherwise survive cloning
+// and could be read while reporting a missing own balance.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  delete fixture.roster[0].tokens;
+  let getterCalls = 0;
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, 'tokens');
+  Object.defineProperty(Object.prototype, 'tokens', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  try {
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    'inherited token balance getter must fail before roster cloning');
+    assert.equal(getterCalls, 0, 'inherited token getter must never execute');
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, 'tokens', original);
+    else delete Object.prototype.tokens;
+  }
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
