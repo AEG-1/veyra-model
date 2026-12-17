@@ -282,9 +282,31 @@ const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCand
   directNativeEmptyProvided.actions._nativeDecisionMetadata,
   actorId
 );
+const directNativeMetadata = directNativeEmptyProvided.actions._nativeDecisionMetadata;
+const directNativeInventory = directNativeMetadata?.runtimeInventory;
+const directNativeDecisionBinding = directNativeMetadata?.decisionBinding;
 assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_set',
   'the Native fixture sidecar must satisfy the maintained empty-set evidence contract: '
-    + JSON.stringify(directNativeEmptySummary));
+    + JSON.stringify({
+      summary: directNativeEmptySummary,
+      metadataPresent: directNativeMetadata != null,
+      actorMatches: directNativeMetadata?.actorId === actorId,
+      echoRequired: directNativeMetadata?.providerCallbackBindingEchoRequired === true,
+      metadataKeyMatches: directNativeMetadata?.decisionKey === directNativeDecisionBinding?.decisionKey,
+      evidenceComplete: directNativeInventory?.evidence?.complete === true,
+      inventoryActorMatches: directNativeInventory?.evidence?.actorId === actorId,
+      inventoryKeyMatches: directNativeInventory?.evidence?.decisionKey === directNativeDecisionBinding?.decisionKey,
+      inventoryMode: directNativeInventory?.mode,
+      skillNamesLength: directNativeInventory?.skillNames?.length,
+      unknownSkillNamesLength: directNativeInventory?.unrecognizedSkillNames?.length,
+      unknownSkillDispositionsLength: directNativeInventory?.unrecognizedSkillDispositions?.length,
+      stateDigestLength: directNativeDecisionBinding?.decisionStateSha256?.length,
+      stateDigestHex: /^[a-f0-9]{64}$/i.test(directNativeDecisionBinding?.decisionStateSha256 ?? ''),
+      providerConfigDigestLength: directNativeDecisionBinding?.providerConfigSha256?.length,
+      providerConfigDigestHex: /^[a-f0-9]{64}$/i.test(directNativeDecisionBinding?.providerConfigSha256 ?? ''),
+      invocation: directNativeDecisionBinding?.invocation,
+      providerId: directNativeDecisionBinding?.providerId
+    }));
 
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
