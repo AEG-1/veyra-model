@@ -397,7 +397,8 @@ function snapshotResourceTransition(transition) {
     // TypeError; object formulas are copied only across consumed operands.
     if (formula && typeof formula === 'object') {
       const formulaSnapshot = Object.create(null);
-      for (const formulaField of CAPTURED_RESOURCE_FORMULA_FIELDS) {
+      for (let fieldIndex = 0; fieldIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; fieldIndex += 1) {
+        const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[fieldIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
           formula, formulaField, 'formula.' + formulaField);
         if (formulaFieldEntry.present) {
@@ -423,7 +424,9 @@ function snapshotResourceTransition(transition) {
   // Missing/falsy formula selects applyAdvancedResourceAction(), which only
   // consumes these four operands and retains its existing destructuring
   // defaults for absent/undefined values.
-  for (const field of ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive']) {
+  const ordinaryFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
+  for (let fieldIndex = 0; fieldIndex < ordinaryFields.length; fieldIndex += 1) {
+    const field = ordinaryFields[fieldIndex];
     const entry = readOwnResourceTransitionField(transition, field, field);
     if (entry.present) {
       Object.defineProperty(snapshot, field, {
