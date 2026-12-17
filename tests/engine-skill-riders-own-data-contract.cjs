@@ -259,6 +259,202 @@ function descriptorSnapshot(unit) {
   });
 }
 
+// armorPenBuff contributes to every attack's penetration formula, not only
+// Runic/Runebound shield actions. It must therefore cross the same own-data
+// snapshot boundary on ordinary actions before any caller getter can execute.
+{
+  const attacker = fighter({
+    id: 'armor-penetration-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'armor-penetration-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let getterCalls = 0;
+  Object.defineProperty(attacker, 'armorPenBuff', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      defender.hp = 1;
+      return 0.13;
+    }
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey: 'armor-penetration-own-data-getter',
+    rng: new api.triggers.RandomStream(55831),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === 'armorPenBuff'
+    && error.reason === 'own_accessor');
+  assert.equal(getterCalls, 0,
+    'ordinary attack resolution must not invoke the caller-owned armorPenBuff getter');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'the failed formula preflight must leave both combatants and all descriptors unchanged');
+}
+
+// The detached Back Stab base and Party AP aggregate must combine
+// through the real ordinary attack formula, not only the scalar helper.
+{
+  const attacker = fighter({
+    id: 'party-ap-backstab-formula-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'party-ap-backstab-formula-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  attacker.backStabPenetration = 0.20;
+  attacker.armorPenBuff = 0.13;
+  defender.poisoned = false;
+  defender.poisonTurns = 0;
+
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Back Stab' },
+    eventKey: 'party-ap-backstab-formula-consumer',
+    rng: new api.triggers.RandomStream(55835),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+
+  assert.ok(Math.abs(result.armor.penetration - 0.33) < 1e-12,
+    'the own-data Back Stab base must add to the Party AP aggregate');
+}
+
+// Back Stab's source-owned base is a separate input to the same
+// penetration scalar and must cross the same own-data boundary.
+{
+  const attacker = fighter({
+    id: 'backstab-penetration-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'backstab-penetration-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let getterCalls = 0;
+  Object.defineProperty(attacker, 'backStabPenetration', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      defender.hp = 1;
+      return 0.20;
+    }
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Back Stab' },
+    eventKey: 'backstab-penetration-own-data-getter',
+    rng: new api.triggers.RandomStream(55834),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === 'backStabPenetration'
+    && error.reason === 'own_accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before);
+}
+
+// A data property with a coercion-capable object is not a numeric combat stat.
+// Reject it without valueOf/Symbol.toPrimitive and without entering the exchange.
+{
+  const attacker = fighter({
+    id: 'armor-penetration-coercion-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'armor-penetration-coercion-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let coercionCalls = 0;
+  const hostileValue = {
+    valueOf() { coercionCalls += 1; return 0.13; },
+    [Symbol.toPrimitive]() { coercionCalls += 1; return 0.13; }
+  };
+  attacker.armorPenBuff = hostileValue;
+  const attackerHp = attacker.hp;
+  const defenderHp = defender.hp;
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey: 'armor-penetration-no-coercion',
+    rng: new api.triggers.RandomStream(55832),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === 'armorPenBuff'
+    && error.reason === 'invalid_value');
+  assert.equal(coercionCalls, 0);
+  assert.equal(attacker.armorPenBuff, hostileValue);
+  assert.equal(attacker.hp, attackerHp);
+  assert.equal(defender.hp, defenderHp);
+}
+
+// The same descriptor snapshot is used by the ordinary attack formula: a
+// Party AP aggregate is added to the attack's effective penetration scalar.
+{
+  const attacker = fighter({
+    id: 'party-ap-formula-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'party-ap-formula-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  attacker.armorPenBuff = 0.13;
+
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey: 'party-ap-formula-consumer',
+    rng: new api.triggers.RandomStream(55833),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+
+  assert.equal(result.armor.penetration, 0.13,
+    'the descriptor-snapshotted Party AP aggregate must feed the ordinary Engine attack formula');
+}
+
 // Direct Runic and Runebound actions must establish the descriptor-safe ledger
 // boundary before legacy residual checks inspect typed shield sources. The
 // Runic case also uses a resource transition, whose preview must not spread the
