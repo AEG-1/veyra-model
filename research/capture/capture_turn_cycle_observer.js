@@ -15,7 +15,7 @@
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const CaptureTickReconciler = __require('research/capture/capture_tick_reconciler.js');
 
-const ACTION_KINDS = new Set(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
+const ACTION_KINDS = setFromArray(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
 const MAX_ROTATION_PERIOD = 8;
 const MAX_ORDER_PERIOD = 10;
 
@@ -32,6 +32,29 @@ function fail(code, message, details = {}) {
   error.code = code;
   Object.assign(error, details);
   throw error;
+}
+
+// Keep the live observation path independent of page-realm Array iteration.
+// Set/Map materialization uses forEach and indexed array reads, never iterators.
+function setFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+function valuesFromSet(set) {
+  const result = [];
+  set.forEach(value => { result[result.length] = value; });
+  return result;
+}
+function valuesFromMap(map) {
+  const result = [];
+  map.forEach(value => { result[result.length] = value; });
+  return result;
+}
+function entriesFromMap(map) {
+  const result = [];
+  map.forEach((value, key) => { result[result.length] = [key, value]; });
+  return result;
 }
 
 function normalizeName(value) {
@@ -67,7 +90,7 @@ function manifestLoadoutEvidence(member, manifest) {
   const observerSide = ['ally', 'enemy'].includes(context.mySide) ? context.mySide : null;
   const observerKey = typeof context.myKey === 'string' && context.myKey.trim()
     ? context.myKey : null;
-  const allowedPerspectiveStatuses = new Set([
+  const allowedPerspectiveStatuses = setFromArray([
     'manifest_observer_mapping_present',
     'manifest_observer_mapping_incomplete',
     'manifest_observer_mapping_invalid',
@@ -127,10 +150,15 @@ function rosterEntriesFromLive(payload) {
   const teams = payload?.teams;
   if (!isRecord(teams)) return [];
   const entries = [];
-  for (const side of ['ally', 'enemy']) {
+  const sides = ['ally', 'enemy'];
+  for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+    const side = sides[sideIndex];
     const players = teams?.[side]?.players_by_num;
     if (!isRecord(players)) continue;
-    for (const [slot, raw] of Object.entries(players)) {
+    const playerEntries = Object.entries(players);
+    for (let entryIndex = 0; entryIndex < playerEntries.length; entryIndex += 1) {
+      const entry = playerEntries[entryIndex];
+      const slot = entry[0], raw = entry[1];
       if (!isRecord(raw)) continue;
       const unitKey = raw.key == null ? null : String(raw.key);
       if (!unitKey) continue;
@@ -148,7 +176,8 @@ function rosterEntriesFromLive(payload) {
 function buildNameIndex(rosterEntries) {
   const byName = new Map();
   const byKey = new Map();
-  for (const member of rosterEntries) {
+  for (let memberIndex = 0; memberIndex < rosterEntries.length; memberIndex += 1) {
+    const member = rosterEntries[memberIndex];
     if (!member?.unitKey) continue;
     byKey.set(String(member.unitKey), member);
     const normalized = normalizeName(member.name);
@@ -197,8 +226,8 @@ function parseTextSkill(content) {
     /^\s*.+?\s+used\s+(.+?)\s+on\s+.+?(?:\s+-|$)/i,
     /^\s*.+?\s+cast\s+(.+?)\s+(?:on\s+.+?)?(?:\.|$)/i
   ];
-  for (const pattern of patterns) {
-    const match = pattern.exec(content);
+  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex += 1) {
+    const match = patterns[patternIndex].exec(content);
     if (match && match[1]) return match[1].trim();
   }
   return null;
@@ -253,12 +282,12 @@ function extractAction(row, currentTurn, nameIndex) {
 
 function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGaps = [], conflictedLogIds = [] } = {}) {
   const nameIndex = buildNameIndex(rosterEntries);
-  const ordered = [...rows].sort((a, b) => Number(a.logId) - Number(b.logId));
+  const ordered = rows.slice().sort((a, b) => Number(a.logId) - Number(b.logId));
   const ownerTurns = [];
   const unassignedEvents = [];
   const barriers = [];
   const gapRanges = Array.isArray(cursorGaps) ? cursorGaps : [];
-  const conflictIds = new Set((Array.isArray(conflictedLogIds) ? conflictedLogIds : []).map(Number));
+  const conflictIds = setFromArray((Array.isArray(conflictedLogIds) ? conflictedLogIds : []).map(Number));
   let gapIndex = 0;
   let current = null;
   let previousLogId = null;
@@ -266,7 +295,7 @@ function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGa
 
   function closeCurrent() {
     if (!current) return;
-    const actorKeys = new Set(current.actions.map(action => action.actorKey).filter(Boolean));
+    const actorKeys = setFromArray(current.actions.map(action => action.actorKey).filter(Boolean));
     const explicitMismatch = current.actions.some(action => ['event_actor_conflicts_with_turn_marker', 'event_text_actor_conflicts_with_turn_marker', 'event_structured_actor_conflicts_with_action_text'].includes(action.actorBinding));
     const unresolvedActionActor = current.actions.some(action => !action.actorKey || action.actorBinding === 'event_text_actor_unresolved');
     const allActionsHaveSameOwner = actorKeys.size <= 1 && !explicitMismatch;
@@ -283,7 +312,8 @@ function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGa
     const matchingHints = current.resourceHints.filter(hint => hint.skillName
       && current.actions.some(action => normalizeName(action.skillName) === normalizeName(hint.skillName)
         && (!hint.actorKey || !action.actorKey || hint.actorKey === action.actorKey)));
-    for (const action of current.actions) {
+    for (let actionIndex = 0; actionIndex < current.actions.length; actionIndex += 1) {
+      const action = current.actions[actionIndex];
       action.associatedResourceHintLogIds = matchingHints
         .filter(hint => normalizeName(hint.skillName) === normalizeName(action.skillName))
         .map(hint => hint.logId);
@@ -299,13 +329,14 @@ function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGa
     current.resourceHintCount = current.resourceHints.length;
     current.explicitSkipCount = current.skipObservations.filter(item => item.status === 'explicit').length;
     current.skipIfEffectActiveCandidates = current.skipObservations.filter(item => item.status === 'candidate_only');
-    current.actorKeysOnActions = [...actorKeys].sort();
+    current.actorKeysOnActions = valuesFromSet(actorKeys).sort();
     current.ownerTurnScope = 'observed_turn_marker_segment_not_authoritative_scheduler_turn';
     ownerTurns.push(current);
     current = null;
   }
 
-  for (const row of ordered) {
+  for (let rowIndex = 0; rowIndex < ordered.length; rowIndex += 1) {
+    const row = ordered[rowIndex];
     const logId = Number(row.logId);
     if (!Number.isSafeInteger(logId) || logId <= 0) continue;
     while (gapIndex < gapRanges.length && Number(gapRanges[gapIndex].to) < logId) {
@@ -314,7 +345,9 @@ function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGa
       continuitySegmentId += 1;
       barriers.push({ type: 'cursor_gap', fromLogId: Number(gap.from), toLogId: Number(gap.to), breaksOwnerTurnAndCycleContinuity: true });
     }
-    for (const conflictedId of [...conflictIds].filter(id => id < logId).sort((a, b) => a - b)) {
+    const priorConflictIds = valuesFromSet(conflictIds).filter(id => id < logId).sort((a, b) => a - b);
+    for (let conflictIndex = 0; conflictIndex < priorConflictIds.length; conflictIndex += 1) {
+      const conflictedId = priorConflictIds[conflictIndex];
       closeCurrent();
       continuitySegmentId += 1;
       barriers.push({ type: 'conflicted_log_id', logId: conflictedId, breaksOwnerTurnAndCycleContinuity: true });
@@ -390,7 +423,9 @@ function projectRowsToOwnerTurns(rows, rosterEntries, { matchId = null, cursorGa
     const gap = gapRanges[gapIndex++];
     barriers.push({ type: 'cursor_gap', fromLogId: Number(gap.from), toLogId: Number(gap.to), breaksOwnerTurnAndCycleContinuity: true });
   }
-  for (const conflictedId of [...conflictIds].sort((a, b) => a - b)) {
+  const remainingConflictIds = valuesFromSet(conflictIds).sort((a, b) => a - b);
+  for (let conflictIndex = 0; conflictIndex < remainingConflictIds.length; conflictIndex += 1) {
+    const conflictedId = remainingConflictIds[conflictIndex];
     closeCurrent();
     continuitySegmentId += 1;
     barriers.push({ type: 'conflicted_log_id', logId: conflictedId, breaksOwnerTurnAndCycleContinuity: true });
@@ -454,7 +489,8 @@ function findRepeatedSequenceHypotheses(turns, tokenForTurn, maxPeriod, minimumR
     }
     segment = [];
   };
-  for (const turn of turns) {
+  for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
+    const turn = turns[turnIndex];
     const token = tokenForTurn(turn);
     if (token == null) { flush(); continue; }
     segment.push({ turn, token });
@@ -476,7 +512,7 @@ function findOwnerOrderCycles(ownerTurns, rosterCount) {
       const remaining = segment.length - index;
       for (let period = 2; period <= Math.min(maxPeriod, Math.floor(remaining / 3)); period++) {
         const pattern = segment.slice(index, index + period).map(item => item.actorKey);
-        if (pattern.some(key => !key) || new Set(pattern).size !== pattern.length) continue;
+        if (pattern.some(key => !key) || setFromArray(pattern).size !== pattern.length) continue;
         let repeats = 1;
         while (index + (repeats + 1) * period <= segment.length) {
           let matches = true;
@@ -493,7 +529,13 @@ function findOwnerOrderCycles(ownerTurns, rosterCount) {
         const group = segment.slice(index + repeatIndex * found.period, index + (repeatIndex + 1) * found.period);
         const cycleIndex = cycles.length + 1;
         const cycleActors = group.map(item => item.actorKey);
-        for (const item of group) item.observedOrderCycleIndex = cycleIndex;
+        for (let groupIndex = 0; groupIndex < group.length; groupIndex += 1) {
+          group[groupIndex].observedOrderCycleIndex = cycleIndex;
+        }
+        const observedRosterActorCount = setFromArray(cycleActors).size;
+        const observedTurnNumbers = setFromArray(
+          group.map(item => item.markerTurnNo).filter(value => Number.isFinite(value))
+        );
         cycles.push({
           observedOrderCycleIndex: cycleIndex,
           continuitySegmentId: group[0].continuitySegmentId ?? null,
@@ -504,10 +546,10 @@ function findOwnerOrderCycles(ownerTurns, rosterCount) {
           repeatedPatternOccurrenceCount: found.repeats,
           actorOrder: cycleActors,
           repeatedPattern: found.pattern,
-          observedRosterActorCount: new Set(cycleActors).size,
+          observedRosterActorCount,
           expectedRosterCount: rosterCount || null,
-          allManifestRosterMembersObserved: rosterCount ? new Set(cycleActors).size === rosterCount : null,
-          turnNoValues: [...new Set(group.map(item => item.markerTurnNo).filter(value => Number.isFinite(value)))],
+          allManifestRosterMembersObserved: rosterCount ? observedRosterActorCount === rosterCount : null,
+          turnNoValues: valuesFromSet(observedTurnNumbers),
           status: 'repeated_observed_owner_order_period_not_authoritative_scheduler_cycle',
           schedulerOrderCertified: false,
           eligibilitySetCertified: false,
@@ -518,7 +560,8 @@ function findOwnerOrderCycles(ownerTurns, rosterCount) {
     }
     segment = [];
   };
-  for (const turn of annotated) {
+  for (let turnIndex = 0; turnIndex < annotated.length; turnIndex += 1) {
+    const turn = annotated[turnIndex];
     if (!turn.actorKey) { flush(); activeSegmentId = null; continue; }
     if (activeSegmentId !== null && turn.continuitySegmentId !== activeSegmentId) flush();
     activeSegmentId = turn.continuitySegmentId;
