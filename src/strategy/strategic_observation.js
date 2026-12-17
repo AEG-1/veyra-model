@@ -758,8 +758,17 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
     sideCounts.set(side, preceding + 1);
     const safeId = `r266_unit_${index}`;
     idMap.set(String(safeSourceUnit.id), safeId);
-    return { ...safeSourceUnit, id: safeId, side,
+    const projectedUnit = { ...safeSourceUnit, id: safeId, side,
       position: explicitPosition == null ? preceding + 1 : explicitPosition };
+    // The object spread creates the final row used by projection. Carry the
+    // original source-ledger origin across that clone so synthesized normalized
+    // mechanic tags do not turn an unledgered simulator row into current-viewer
+    // evidence. This private WeakMap identity never enters the model input.
+    ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(
+      projectedUnit,
+      ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(safeSourceUnit)
+    );
+    return projectedUnit;
   });
   const safeActorId = idMap.get(String(actorId));
   if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
