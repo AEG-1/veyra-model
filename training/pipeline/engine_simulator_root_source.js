@@ -421,8 +421,11 @@ function getModelSelectionSeedInventory(
   });
 }
 
+function isR557V4Record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 function validateR557V4SplitManifest(split, expectedCounts, label, code) {
-  if (!isRecord(split)) fail(label + ' split manifest is missing', code);
+  if (!isR557V4Record(split)) fail(label + ' split manifest is missing', code);
   const core = { ...split };
   delete core.sha256;
   const keys = ['calibrationClusters', 'finalTestClusters', 'modelSelectionClusters', 'trainingClusters'];
@@ -446,8 +449,8 @@ function validateR557V4SplitManifest(split, expectedCounts, label, code) {
   return core;
 }
 function validateR557V4ScopedRootManifest(manifest, scope, expectedCounts, label, code) {
-  if (!isRecord(manifest) || manifest.splitPartitionScope !== scope
-      || !isRecord(manifest.source) || manifest.source.splitPartitionScope !== scope) {
+  if (!isR557V4Record(manifest) || manifest.splitPartitionScope !== scope
+      || !isR557V4Record(manifest.source) || manifest.source.splitPartitionScope !== scope) {
     fail(label + ' root manifest has the wrong partition scope', code);
   }
   const core = { ...manifest };
@@ -459,7 +462,7 @@ function validateR557V4ScopedRootManifest(manifest, scope, expectedCounts, label
   return manifest.splitManifest;
 }
 function verifyR557V4Receipt(receipt, schema, label, code) {
-  if (!isRecord(receipt) || receipt.schema !== schema) fail(label + ' receipt schema is invalid', code);
+  if (!isR557V4Record(receipt) || receipt.schema !== schema) fail(label + ' receipt schema is invalid', code);
   const core = { ...receipt };
   delete core.receiptSha256;
   if (sha(receipt.receiptSha256, label + '.receiptSha256') !== digest(core)) {
@@ -489,7 +492,7 @@ function validateR557V4SelectionReceipt(receipt) {
   return receipt;
 }
 function validateR557V4CalibrationRootManifest(manifest) {
-  if (!isRecord(manifest) || manifest.schema !== R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA
+  if (!isR557V4Record(manifest) || manifest.schema !== R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA
       || manifest.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
       || !Array.isArray(manifest.generatedPartitions)
       || manifest.generatedPartitions.length !== 1 || manifest.generatedPartitions[0] !== 'calibration'
@@ -499,7 +502,7 @@ function validateR557V4CalibrationRootManifest(manifest) {
       || manifest.populationRootCount !== manifest.cells.length * 12
       || !Array.isArray(manifest.populationRootReceiptRegistry)
       || manifest.populationRootReceiptRegistry.length !== manifest.populationRootCount
-      || !isRecord(manifest.finalTest) || manifest.finalTest.expectedSeedCount !== 12
+      || !isR557V4Record(manifest.finalTest) || manifest.finalTest.expectedSeedCount !== 12
       || manifest.finalTest.generatedSourceRootCount !== 0
       || manifest.finalTest.generatedPopulationRootCount !== 0 || manifest.finalTest.accessed !== false
       || manifest.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
@@ -508,8 +511,8 @@ function validateR557V4CalibrationRootManifest(manifest) {
       'R557_CALIBRATION_RECEIPT_INVALID');
   }
   for (const cell of manifest.cells) {
-    if (!isRecord(cell) || !Array.isArray(cell.roots) || cell.roots.length !== 12
-        || cell.roots.some(row => !isRecord(row) || typeof row.clusterId !== 'string')) {
+    if (!isR557V4Record(cell) || !Array.isArray(cell.roots) || cell.roots.length !== 12
+        || cell.roots.some(row => !isR557V4Record(row) || typeof row.clusterId !== 'string')) {
       fail('R495 calibration root manifest has an incomplete cell root inventory',
         'R557_CALIBRATION_RECEIPT_INVALID');
     }
@@ -599,7 +602,7 @@ function getFinalTestSeedInventory(
     fail('the final-test-only inventory API is reserved for the R557.4 split protocol',
       'R557_FINAL_TEST_SEED_INVENTORY_VERSION_MISMATCH');
   }
-  if (!isRecord(calibrationReceipt) || !isRecord(selectionReceipt)) {
+  if (!isR557V4Record(calibrationReceipt) || !isR557V4Record(selectionReceipt)) {
     fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
       'R557_CALIBRATION_RECEIPT_REQUIRED');
   }
