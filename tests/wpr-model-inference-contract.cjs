@@ -863,8 +863,8 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
 
-// The current R246 producer is v1.9.0, but its real projection still has no
-// authenticated exclusive decision cursor and therefore remains WPR-unready.
+// The current R246 projection exposes public runtime-state features, but it
+// still has no authenticated exclusive decision cursor and remains WPR-unready.
 assert.throws(() => inference.evaluateWprBeliefProjection({
   featureProjection: {
     ...beliefProjection,
@@ -885,7 +885,6 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 // projections cannot borrow the current v1.9 decision-time contract.
 for (const unsupportedSchema of [
   'veyra.opponent_runtime_state_features.v1.4.0',
-  'veyra.opponent_runtime_state_features.v1.10.0',
   'veyra.opponent_runtime_state_features.v1.11.0',
   'veyra.opponent_runtime_state_features.v1.12.0'
 ]) {
