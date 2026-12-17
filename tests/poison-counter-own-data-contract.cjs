@@ -300,4 +300,126 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.poisonTurns, 0);
 }
 
+// Hostile Proxy reflection is normalized at each public Poison boundary. These
+// tests keep the target's observable state byte-for-byte unchanged and ensure
+// attacker-controlled trap messages never escape in Engine errors.
+{
+  const target = makeTarget('poison-revoked-add-proxy');
+  const before = descriptorPair(target);
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(revocable.proxy, 2),
+    'slotVacant',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison slotVacant descriptor inspection failed');
+  assertPair(target, before,
+    'a revoked target must fail the vacancy preflight before changing Poison state');
+}
+{
+  const target = makeTarget('poison-revoked-query-proxy');
+  const before = descriptorPair(target);
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  const error = capturePoisonFailure(
+    () => api.effects.isPoisonActive(revocable.proxy),
+    'unit',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison status type inspection failed');
+  assertPair(target, before,
+    'a revoked read-only Poison query must not mutate its wrapped target');
+}
+
+// Descriptor-trap failures during own-data inspection must be converted to
+// the fixed field-specific TypeError rather than leaking a Proxy exception.
+{
+  const target = makeTarget('poison-poison-turns-descriptor-trap');
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'poisonTurns') throw new Error('opaque poisonTurns descriptor trap detail');
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2),
+    'poisonTurns',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison poisonTurns descriptor inspection failed');
+  assert.equal(error.message.includes('opaque poisonTurns descriptor trap detail'), false);
+  assertPair(target, before,
+    'a failed poisonTurns descriptor read must not change either status descriptor');
+}
+
+// A missing own counter requires a separate inherited-property presence
+// check. A throwing Proxy has trap is a reflection failure, not a missing
+// clock that the Engine may create.
+{
+  const target = makeTarget('poison-poison-turns-has-trap');
+  delete target.poisonTurns;
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    has(inner, key) {
+      if (key === 'poisonTurns') throw new Error('opaque poisonTurns has trap detail');
+      return Reflect.has(inner, key);
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2),
+    'poisonTurns',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison poisonTurns inherited-property inspection failed');
+  assert.equal(error.message.includes('opaque poisonTurns has trap detail'), false);
+  assertPair(target, before,
+    'a failed inherited-presence check must not synthesize poisonTurns or alter poisoned');
+}
+
+// Creating a missing owner-turn counter requires an explicit extensibility
+// check. A trap failure must be normalized before either paired field changes.
+{
+  const target = makeTarget('poison-poison-turns-extensibility-trap');
+  delete target.poisonTurns;
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    isExtensible() {
+      throw new Error('opaque Poison extensibility trap detail');
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2),
+    'poisonTurns',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison turn counter extensibility inspection failed');
+  assert.equal(error.message.includes('opaque Poison extensibility trap detail'), false);
+  assertPair(target, before,
+    'a failed extensibility check must not add poisonTurns or alter the legacy flag');
+}
+
+// The Poison vacancy preflight itself uses own-descriptor reflection; this
+// trap must be normalized before the status descriptors are even inspected.
+{
+  const target = makeTarget('poison-slot-vacant-descriptor-trap');
+  const before = descriptorPair(target);
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'slotVacant') throw new Error('opaque slotVacant descriptor trap detail');
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const error = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2),
+    'slotVacant',
+    'reflection_failure'
+  );
+  assert.equal(error.message, 'Poison slotVacant descriptor inspection failed');
+  assert.equal(error.message.includes('opaque slotVacant descriptor trap detail'), false);
+  assertPair(target, before,
+    'a throwing vacancy descriptor trap must not mutate either Poison field');
+}
+
 console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
