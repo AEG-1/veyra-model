@@ -572,7 +572,11 @@ function compose(enginePolicy, gameManagedPolicy) {
           id: ENGINE_ENEMY_ID,
           side: 'enemy',
           position: 1,
-          hp: 500000,
+          // Each first owner Slash deals at most 12k here, so both 15k
+          // targets remain alive for the complete first response cycle.
+          // Subsequent owner Slash actions can now terminalize even the
+          // all-Slash managed-control branches within the unchanged horizon.
+          hp: 15000,
           attackCore: responseAttackCore,
           defenseCore: 1000
         }),
@@ -580,7 +584,11 @@ function compose(enginePolicy, gameManagedPolicy) {
           id: MANAGED_ENEMY_ID,
           side: 'enemy',
           position: 2,
-          hp: 500000,
+          // Each first owner Slash deals at most 12k here, so both 15k
+          // targets remain alive for the complete first response cycle.
+          // Subsequent owner Slash actions can now terminalize even the
+          // all-Slash managed-control branches within the unchanged horizon.
+          hp: 15000,
           attackCore: responseAttackCore,
           defenseCore: 1000
         })
