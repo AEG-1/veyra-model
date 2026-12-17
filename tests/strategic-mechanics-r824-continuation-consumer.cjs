@@ -270,6 +270,22 @@ function createLegalActionsProvider({
   };
 }
 
+const directNativeEmptyProvider = createLegalActionsProvider({
+  emptyRootCandidateSet: true
+});
+const directNativeEmptyProvided = directNativeEmptyProvider(
+  baseScenario.initialState,
+  actorId,
+  { decisionStateSha256: DIGEST('r824-native-empty-state') }
+);
+const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+  directNativeEmptyProvided.actions._nativeDecisionMetadata,
+  actorId
+);
+assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_set',
+  'the Native fixture sidecar must satisfy the maintained empty-set evidence contract: '
+    + JSON.stringify(directNativeEmptySummary));
+
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
