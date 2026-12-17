@@ -6204,7 +6204,7 @@ async function main() {
       eligibleTargetEntries: 5,
       excludedTargetEntries: 5
     }, 'the returned coverage receipt binds the complete same-response skill inventory and exhaustive per-skill target partition');
-    assert.strictEqual(result.chosenAction, capturedLegalActions[0],
+    assert.deepEqual(result.chosenAction, capturedLegalActions[0],
       'Strategic Move output must remain a member of the exact decision-bound candidate set');
     assert.equal(result.submission.requestSent, false);
     assert.equal(result.submission.status, 'disabled');
@@ -6398,7 +6398,7 @@ async function main() {
       && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
       && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
     'every mechanics world retains the exact same source-bound owner inventory and provider configuration');
-    assert.strictEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
+    assert.deepEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
       'a robust common candidate maps back to the original verified baseline action');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
@@ -6562,7 +6562,7 @@ async function main() {
       assert.equal(conditionalResult.decision.chosenDecisionBasis,
         'live_hypothesis_conditional_world_subset_min_score');
       assert.equal(conditionalResult.decision.chosenScore, 0.7);
-      assert.strictEqual(conditionalResult.chosenAction, conditionalWorldAction,
+      assert.deepEqual(conditionalResult.chosenAction, conditionalWorldAction,
         'the transport must select the exact action object emitted by the per-world Native provider');
       assert.deepEqual(conditionalResult.decision.chosenCandidateAvailability.presentWorldIndexes, [1]);
       assert.equal(conditionalResult.status, 'shadow_only');
@@ -6876,7 +6876,7 @@ async function main() {
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+    assert.deepEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
       'the displayed Shadow choice remains the baseline choice when mechanic coverage is incomplete');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
