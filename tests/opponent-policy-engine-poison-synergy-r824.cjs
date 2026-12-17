@@ -634,7 +634,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     assert.equal(firstResponse.skill, 'Venom Rend');
     const expectedTarget = cell.opponentPolicyIdentity.id === synergy.id ? ROOT_ID : FRONT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
-      'R384 should choose the confirmed poisoned target only in the world where it exists; otherwise both policies retain st_low');
+      'both worlds retain the same poisoned controlled-side target; only R384 uses the canonical rider to prefer it over the low-HP unpoisoned target');
     if (expectedTarget === ROOT_ID) {
       const before = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
       assert.ok(before && before.poisonTurns > 0 && before.poisoned === true,
