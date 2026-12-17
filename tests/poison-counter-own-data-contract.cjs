@@ -354,28 +354,32 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a failed poisonTurns descriptor read must not change either status descriptor');
 }
 
-// A missing own counter requires a separate inherited-property presence
-// check. A throwing Proxy has trap is a reflection failure, not a missing
-// clock that the Engine may create.
+// Missing own counters are checked with the captured prototype-descriptor
+// walk. The Proxy [[HasProperty]] trap is irrelevant to that decision and
+// must not run; a truly absent counter can still be initialized normally.
 {
   const target = makeTarget('poison-poison-turns-has-trap');
   delete target.poisonTurns;
-  const before = descriptorPair(target);
+  let hasCalls = 0;
   const proxy = new Proxy(target, {
     has(inner, key) {
-      if (key === 'poisonTurns') throw new Error('opaque poisonTurns has trap detail');
+      if (key === 'poisonTurns') {
+        hasCalls += 1;
+        throw new Error('opaque poisonTurns has trap detail');
+      }
       return Reflect.has(inner, key);
     }
   });
-  const error = capturePoisonFailure(
+  assert.doesNotThrow(
     () => api.effects.addPoison(proxy, 2),
-    'poisonTurns',
-    'reflection_failure'
+    'an absent own counter with no inherited descriptor remains initializable'
   );
-  assert.equal(error.message, 'Poison poisonTurns inherited-property inspection failed');
-  assert.equal(error.message.includes('opaque poisonTurns has trap detail'), false);
-  assertPair(target, before,
-    'a failed inherited-presence check must not synthesize poisonTurns or alter poisoned');
+  assert.equal(hasCalls, 0,
+    'the missing-counter path must not consult Proxy [[HasProperty]]');
+  assertPair(target, {
+    poisonTurns: { value: 2, writable: true, enumerable: true, configurable: true },
+    poisoned: { value: true, writable: true, enumerable: true, configurable: true }
+  }, 'a genuinely absent counter is initialized with the paired own-data Poison state');
 }
 
 // Creating a missing owner-turn counter requires an explicit extensibility
