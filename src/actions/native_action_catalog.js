@@ -355,6 +355,11 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
           'roster token-ledger fields must be own data properties before cloning',
           { unitIndex, field, reason: 'accessor' });
       }
+      if (descriptor && descriptor.enumerable !== true) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          'roster token-ledger fields must be enumerable so cloning preserves their values',
+          { unitIndex, field, reason: 'non_enumerable' });
+      }
       if (!descriptor) {
         const inherited = inspectInheritedDataDescriptor(unit, field);
         if (inherited.status !== 'absent') {
