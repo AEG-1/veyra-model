@@ -168,6 +168,7 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
     providerId,
     providerConfigSha256,
     runtimeSkillCount: 2,
+    dispositionCount: 2,
     excludedSkillNames: ['Slash', 'Power Slash'],
     unresolvedSkillCount: 0
   };
@@ -198,12 +199,16 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
       runtimeDecisionBinding: { providerId, providerConfigSha256 }
     }
   };
-  const validate = row => actionTransport.hasExplicitNativeEmptyWorldDispositions({
+  const validate = (row, action = selectedAction) => actionTransport.hasExplicitNativeEmptyWorldDispositions({
     candidateRow: row,
     actorId: 'actor',
-    selectedAction,
+    selectedAction: action,
     worldCount: 2
   });
+  const nonExcludedAction = {
+    ...selectedAction,
+    skill: { name: 'Not in the Native exclusion receipt' }
+  };
   assert.equal(validate(candidateRow), true,
     'a source/provider-bound fully excluded absent world passes R250 revalidation');
 
@@ -216,7 +221,7 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
       ...originalIncludesDescriptor,
       value() {
         poisonedIntrinsicCalls += 1;
-        throw new Error('R250 receipt validation must not use ambient Array.includes');
+        return true;
       }
     });
     Object.defineProperty(Number, 'isSafeInteger', {
@@ -227,12 +232,15 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
       }
     });
     poisonedPathResult = validate(candidateRow);
+    var poisonedMismatchResult = validate(candidateRow, nonExcludedAction);
   } finally {
     Object.defineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
     Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
   }
   assert.equal(poisonedPathResult, true,
     'the captured R250 validation primitives still accept a valid source/provider-bound receipt');
+  assert.equal(poisonedMismatchResult, false,
+    'a poisoned includes=true must not admit a skill absent from the Native exclusion receipt');
   assert.equal(poisonedIntrinsicCalls, 0,
     'the R250 absent-world guard never dispatches through caller-poisoned Array/Number predicates');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
