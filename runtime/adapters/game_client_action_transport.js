@@ -2359,12 +2359,18 @@ async function runGameClientEngineTurn({
           const selectedConditionalAvailability = recommendation.conditionalAvailability || null;
           const isConditionalWorldSubsetRecommendation = Boolean(
             selectedConditionalAvailability
-            && ['conditional_live_candidate_world_subset', 'conditional_candidate_with_unmodeled_mechanics']
-              .includes(recommendation.status)
+            && (recommendation.status === 'conditional_live_candidate_world_subset'
+              || recommendation.status === 'conditional_candidate_with_unmodeled_mechanics')
           );
-          const sameIndexes = (left, right) => Array.isArray(left) && Array.isArray(right)
-            && left.length === right.length
-            && left.every((value, index) => value === right[index]);
+          const sameIndexes = (left, right) => {
+            if (!ACTION_TRANSPORT_ARRAY_IS_ARRAY(left)
+                || !ACTION_TRANSPORT_ARRAY_IS_ARRAY(right)
+                || left.length !== right.length) return false;
+            for (let index = 0; index < left.length; index += 1) {
+              if (left[index] !== right[index]) return false;
+            }
+            return true;
+          };
           const conditionalScore = recommendation.conditionalMinimumScore
             ?? recommendation.conditionalModeledScore;
           const actionSkillName = worldAction
@@ -2399,7 +2405,7 @@ async function runGameClientEngineTurn({
               candidateRow.availability.presentWorldIndexes)
             && sameIndexes(selectedConditionalAvailability.absentWorldIndexes,
               candidateRow.availability.absentWorldIndexes)
-            && Number.isFinite(conditionalScore);
+            && ACTION_TRANSPORT_NUMBER_IS_FINITE(conditionalScore);
           const universalCandidateValid = candidateRow?.status === 'ranked'
             && candidateRow.contractStable === true
             && candidateRow.availability?.presentWorldCount === rankedAnalysis.worldCount;
