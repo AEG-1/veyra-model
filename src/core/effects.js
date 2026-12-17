@@ -2929,6 +2929,44 @@ function validateWitchHuntMarkState(target) {
   return { marks: counter.value, descriptor: counter.descriptor };
 }
 
+const WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS = Object.freeze([
+  'id', 'side', 'maxHP', 'shield',
+  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+  'radiantGuardSacredOathBundle',
+  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns',
+  'miracleThreadUsed',
+  'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
+]);
+const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = new Set([
+  'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
+]);
+
+function snapshotWitchHuntDamagePreconditions(target) {
+  return WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS.map(field => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, field);
+    } catch (_reflectionError) {
+      witchHuntFieldError(field, 'reflection_failure');
+    }
+    if (!descriptor && !WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS.has(field)) {
+      witchHuntFieldError(field, 'missing_own_data');
+    }
+    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      witchHuntFieldError(field, 'accessor');
+    }
+    return {
+      target,
+      field,
+      beforeDescriptor: descriptor ? { ...descriptor } : null,
+      expectedValue: descriptor ? descriptor.value : null,
+      preconditionOnly: true
+    };
+  });
+}
+
 function preflightWitchHuntDamage(target, damage, targetId) {
   const aliveState = readWitchHuntOwnData(target, 'alive', { writable: true });
   const hpState = readWitchHuntOwnData(target, 'hp', { writable: true });
@@ -2991,7 +3029,8 @@ function preflightWitchHuntDamage(target, damage, targetId) {
   // Their destinations were checked above before any counter is advanced.
   return {
     damage, targetId, hpBefore: hp, aliveBefore: alive,
-    hpDescriptor: hpState.descriptor, aliveDescriptor: aliveState.descriptor
+    hpDescriptor: hpState.descriptor, aliveDescriptor: aliveState.descriptor,
+    preconditionWrites: snapshotWitchHuntDamagePreconditions(target)
   };
 }
 
@@ -3011,6 +3050,9 @@ function inspectWitchHuntExpectedWrite(write) {
     after = Object.getOwnPropertyDescriptor(write.target, write.field);
   } catch (_reflectionError) {
     return { field: write.field, reason: 'reflection_failure' };
+  }
+  if (write.beforeDescriptor === null) {
+    return after == null ? null : { field: write.field, reason: 'write_failure' };
   }
   if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
       || !Object.is(after.value, write.expectedValue)
@@ -3047,7 +3089,9 @@ function restoreWitchHuntWriteSet(writes) {
 
     let restored = false;
     try {
-      restored = Reflect.defineProperty(write.target, write.field, write.beforeDescriptor);
+      restored = write.beforeDescriptor === null
+        ? Reflect.deleteProperty(write.target, write.field)
+        : Reflect.defineProperty(write.target, write.field, write.beforeDescriptor);
     } catch (_rollbackError) {
       restored = false;
     }
@@ -3156,6 +3200,7 @@ function witchHuntOwnerTurn(owner, enemies) {
       hpBefore: damagePreflight?.hpBefore ?? null,
       hpDescriptor: damagePreflight?.hpDescriptor ?? null,
       aliveDescriptor: damagePreflight?.aliveDescriptor ?? null,
+      preconditionWrites: damagePreflight?.preconditionWrites ?? [],
       hpAfter,
       aliveAfter: triggered ? hpAfter > 0 : null
     };
@@ -3165,7 +3210,7 @@ function witchHuntOwnerTurn(owner, enemies) {
   // transition. Capture the original descriptors for every field that may
   // change, then verify the complete intended state after all Proxy traps run.
   const transactionWrites = plans.flatMap(plan => {
-    const writes = [];
+    const writes = [...plan.preconditionWrites];
     if (plan.triggered) {
       writes.push({
         target: plan.target, field: 'hp',
@@ -3240,6 +3285,18 @@ function witchHuntOwnerTurn(owner, enemies) {
     }
     marks.push({ targetId: plan.id, marksBefore: plan.marksBefore,
       marks: plan.triggered ? 0 : plan.marksBefore + 1, triggered: plan.triggered });
+
+    // Revalidate all threshold targets' damage preconditions after each
+    // recipient's Proxy traps. A prior target must not silently turn a later
+    // unshielded target into an unsupported shielded target after preflight.
+    const preconditionFailure = findWitchHuntWriteFailure(
+      plans.flatMap(candidate => candidate.preconditionWrites)
+    );
+    if (preconditionFailure) {
+      failWitchHuntTransition(
+        transactionWrites, preconditionFailure.field, preconditionFailure.reason
+      );
+    }
   }
 
   const finalFailure = findWitchHuntWriteFailure(transactionWrites);

@@ -246,6 +246,42 @@ function makeTarget(id, overrides = {}) {
   assert.equal(second.hp, 1000);
 }
 
+// A prior recipient's Proxy must not be able to change a later threshold
+// target's preflight-only shield state after all targets were validated.
+// The complete owner-turn batch restores that shield descriptor before failing.
+{
+  const owner = makeOwner('witch-preflight-shield-cross-recipient-owner');
+  const firstRaw = makeTarget('witch-preflight-shield-first', { witchMarks: 8 });
+  const later = makeTarget('witch-preflight-shield-later', { witchMarks: 9 });
+  const beforeFirstMarks = Object.getOwnPropertyDescriptor(firstRaw, 'witchMarks');
+  const beforeFirstHP = Object.getOwnPropertyDescriptor(firstRaw, 'hp');
+  const beforeLaterShield = Object.getOwnPropertyDescriptor(later, 'shield');
+  const beforeLaterMarks = Object.getOwnPropertyDescriptor(later, 'witchMarks');
+  const beforeLaterHP = Object.getOwnPropertyDescriptor(later, 'hp');
+  const beforeLaterAlive = Object.getOwnPropertyDescriptor(later, 'alive');
+  const first = new Proxy(firstRaw, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 9) {
+        Object.defineProperty(later, 'shield', {
+          ...beforeLaterShield, value: 400
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, later]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'shield' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'witchMarks'), beforeFirstMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'hp'), beforeFirstHP);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'shield'), beforeLaterShield,
+    'a preflight-only shield mutation must be restored as part of the whole recipient transaction');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'witchMarks'), beforeLaterMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'hp'), beforeLaterHP);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'alive'), beforeLaterAlive);
+}
+
 // Duplicate references and distinct records with one native target ID are
 // rejected during preflight. They must not create duplicate plans from the
 // same original counter snapshot or apply the execution twice.
