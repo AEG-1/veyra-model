@@ -2104,9 +2104,13 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
     throw new TypeError(label + ' has an unsupported schema or malformed source descriptor');
   }
   const raw = rawDescriptor.value;
-  const sourcePresent = new Set(sourceFields.value);
+  const sourcePresent = new Set();
+  for (let sourceIndex = 0; sourceIndex < sourceFields.value.length; sourceIndex += 1) {
+    sourcePresent.add(sourceFields.value[sourceIndex]);
+  }
   const fields = {};
-  for (const spec of SKILL_DESCRIPTOR_FIELD_SPECS) {
+  for (let specIndex = 0; specIndex < SKILL_DESCRIPTOR_FIELD_SPECS.length; specIndex += 1) {
+    const spec = SKILL_DESCRIPTOR_FIELD_SPECS[specIndex];
     const sourceField = spec.sourceFields.find(field => sourcePresent.has(field));
     const sourcePath = sourceField ? 'me.skills[' + index + '].' + sourceField : null;
     if (!sourceField) {
@@ -2215,10 +2219,20 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
     };
   }
 
-  const knownSourceFields = new Set(SKILL_DESCRIPTOR_SOURCE_FIELDS);
-  const unmodeledSourceFields = [...sourcePresent]
-    .filter(field => !knownSourceFields.has(field))
-    .sort();
+  const knownSourceFields = new Set();
+  for (let sourceIndex = 0; sourceIndex < SKILL_DESCRIPTOR_SOURCE_FIELDS.length; sourceIndex += 1) {
+    knownSourceFields.add(SKILL_DESCRIPTOR_SOURCE_FIELDS[sourceIndex]);
+  }
+  const seenUnmodeledSourceFields = new Set();
+  const unmodeledSourceFields = [];
+  for (let sourceIndex = 0; sourceIndex < sourceFields.value.length; sourceIndex += 1) {
+    const field = sourceFields.value[sourceIndex];
+    if (!knownSourceFields.has(field) && !seenUnmodeledSourceFields.has(field)) {
+      seenUnmodeledSourceFields.add(field);
+      unmodeledSourceFields.push(field);
+    }
+  }
+  unmodeledSourceFields.sort();
   return {
     schema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
     descriptorSchema: descriptorSchema.value,
