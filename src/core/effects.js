@@ -3230,7 +3230,8 @@ function witchHuntOwnerTurn(owner, enemies) {
   });
 
   const events = [], marks = [];
-  for (const plan of plans) {
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
     if (plan.triggered) {
       let damageEvent;
       try {
@@ -3295,6 +3296,22 @@ function witchHuntOwnerTurn(owner, enemies) {
     if (preconditionFailure) {
       failWitchHuntTransition(
         transactionWrites, preconditionFailure.field, preconditionFailure.reason
+      );
+    }
+
+    // A plan's original mark counter remains a precondition until that plan
+    // is reached. An earlier recipient's Proxy must not change a later
+    // target from (or to) a threshold count after planning, otherwise the
+    // stale `triggered` decision could apply or skip the 30% execution.
+    const futureMarkFailure = plans.slice(planIndex + 1).map(candidate => ({
+      target: candidate.target,
+      field: 'witchMarks',
+      beforeDescriptor: candidate.markDescriptor,
+      expectedValue: candidate.marksBefore
+    })).map(inspectWitchHuntExpectedWrite).find(Boolean);
+    if (futureMarkFailure) {
+      failWitchHuntTransition(
+        transactionWrites, futureMarkFailure.field, futureMarkFailure.reason
       );
     }
   }

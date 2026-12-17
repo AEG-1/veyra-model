@@ -282,6 +282,41 @@ function makeTarget(id, overrides = {}) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'alive'), beforeLaterAlive);
 }
 
+// An earlier recipient's Proxy must not change a later target's captured
+// mark counter after planning. A stale ninth-mark trigger must never apply
+// execution damage to a target whose counter was changed to eight.
+{
+  const owner = makeOwner('witch-preflight-mark-cross-recipient-owner');
+  const firstRaw = makeTarget('witch-preflight-mark-first', { witchMarks: 8 });
+  const later = makeTarget('witch-preflight-mark-later', { witchMarks: 9 });
+  const beforeFirstMarks = Object.getOwnPropertyDescriptor(firstRaw, 'witchMarks');
+  const beforeFirstHP = Object.getOwnPropertyDescriptor(firstRaw, 'hp');
+  const beforeLaterMarks = Object.getOwnPropertyDescriptor(later, 'witchMarks');
+  const beforeLaterHP = Object.getOwnPropertyDescriptor(later, 'hp');
+  const beforeLaterAlive = Object.getOwnPropertyDescriptor(later, 'alive');
+  const first = new Proxy(firstRaw, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 9) {
+        Object.defineProperty(later, 'witchMarks', {
+          ...beforeLaterMarks, value: 8
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, later]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'witchMarks'), beforeFirstMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'hp'), beforeFirstHP);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'witchMarks'), beforeLaterMarks,
+    'a later threshold target mark precondition must be restored before damage');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'hp'), beforeLaterHP);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(later, 'alive'), beforeLaterAlive);
+  assert.equal(later.hp, 1000, 'stale tenth-mark planning must not apply execution damage');
+}
+
 // Duplicate references and distinct records with one native target ID are
 // rejected during preflight. They must not create duplicate plans from the
 // same original counter snapshot or apply the execution twice.
