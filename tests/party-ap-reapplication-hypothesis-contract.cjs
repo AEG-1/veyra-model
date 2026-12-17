@@ -140,6 +140,7 @@ assert.throws(
 
 const missingActiveApplier = makeBaseline();
 missingActiveApplier[0].partyArmorPenApplierId = null;
+missingActiveApplier[0].sourceFieldStates.partyArmorPenApplierId = 'null';
 assert.throws(
   () => buildPartyApHypotheses(missingActiveApplier),
   /Active Party AP recipient requires a positive buff\/owner-turn clock and a known same-side applier/
@@ -152,15 +153,33 @@ assert.throws(
 );
 const orphanedInactiveApplier = makeBaseline();
 orphanedInactiveApplier[2].partyArmorPenApplierId = 'ally-1';
+orphanedInactiveApplier[2].sourceFieldStates.partyArmorPenApplierId = 'nonempty_string';
 assert.throws(
   () => buildPartyApHypotheses(orphanedInactiveApplier),
   /Inactive Party AP recipient must have an empty applier ledger/
 );
 const inconsistentExpiryClock = makeBaseline();
 inconsistentExpiryClock[0].partyArmorPenTurns = 0;
+inconsistentExpiryClock[0].sourceFieldStates.partyArmorPenTurns = 'number_zero';
 assert.throws(
   () => buildPartyApHypotheses(inconsistentExpiryClock),
   /Active Party AP recipient requires a positive buff\/owner-turn clock and a known same-side applier/
+);
+
+const missingPartyApSidecar = makeBaseline();
+delete missingPartyApSidecar[0].sourceFieldStates.partyArmorPenBuff;
+assert.throws(
+  () => buildPartyApHypotheses(missingPartyApSidecar),
+  /Party AP partyArmorPenBuff requires a source-bound own-data value and classification/,
+  'default Engine values cannot stand in for missing Party AP source evidence'
+);
+
+const mismatchedPartyApSidecar = makeBaseline();
+mismatchedPartyApSidecar[0].sourceFieldStates.partyArmorPenTurns = 'number_zero';
+assert.throws(
+  () => buildPartyApHypotheses(mismatchedPartyApSidecar),
+  /Party AP partyArmorPenTurns source classification conflicts/,
+  'the Party AP source sidecar must agree with every projected tuple value'
 );
 
 const accessorBaseline = makeBaseline();
