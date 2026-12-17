@@ -3471,18 +3471,7 @@ function createNativeLegalActionProvider({
         const extra = {};
         for (const key of Object.keys(envelope)) {
           if (reserved.has(key)) continue;
-          let descriptor;
-          try {
-            descriptor = Object.getOwnPropertyDescriptor(envelope, key);
-          } catch (_reflectionError) {
-            fail('STRATEGY_ACTION_ENVELOPE_INVALID',
-              'action envelope field ' + key + ' descriptor could not be inspected');
-          }
-          if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-            fail('STRATEGY_ACTION_ENVELOPE_INVALID',
-              'action envelope field ' + key + ' must be an own data property');
-          }
-          extra[key] = structuredClone(descriptor.value);
+          extra[key] = structuredClone(envelope[key]);
         }
         extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
