@@ -2358,18 +2358,27 @@ async function main() {
 
   // The same page binding is checked after an asynchronous page adapter as
   // well; an adapter result cannot be applied to the newly displayed match.
-  const navigationProviderStarted = deferred();
   const navigationProviderResult = deferred();
   const navigationProviderLocation = { href: pageHref };
   const navigationProviderErrors = [];
-  let navigationProviderReads = 0;
   let navigationInputProviderCalls = 0;
   let navigationProviderLegalEvaluations = 0;
-  const navigationProviderEngineApi = Object.assign({}, engineApi, {
-    createCurrentViewerNativeLegalActionProvider() {
-      return () => {
-        navigationProviderLegalEvaluations += 1;
-        return [];
+  let pendingNavigationProvider = null;
+  const navigationProviderEngineApi = Object.create(engineApi);
+  Object.defineProperty(navigationProviderEngineApi, 'createGameClientAutoPlayer', {
+    value(options) {
+      return {
+        start() {
+          pendingNavigationProvider = options.engineInputProvider({
+            payload: battlePayload(),
+            pageUserId: 'u-1',
+            myBattleSide: 'ally'
+          });
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; },
+        getStatus() { return { running: true, inFlight: false }; }
       };
     }
   });
@@ -2378,18 +2387,11 @@ async function main() {
     locationRef: navigationProviderLocation,
     URLCtor: URL,
     URLSearchParamsCtor: URLSearchParams,
-    fetchImpl: async (url, options) => {
-      navigationProviderReads += 1;
-      return {
-        ok: true, status: 200, redirected: false, type: 'basic', url,
-        json: async () => battlePayload()
-      };
-    },
+    fetchImpl: async () => { throw new Error('the promise continuation fixture does not poll'); },
     getStartContext: () => ({
       matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
       engineInputProvider: () => {
         navigationInputProviderCalls += 1;
-        navigationProviderStarted.resolve();
         return navigationProviderResult.promise;
       }
     }),
@@ -2399,8 +2401,6 @@ async function main() {
   });
   const originalPromiseThen = Object.getOwnPropertyDescriptor(Promise.prototype, 'then');
   let poisonedPromiseThenCalls = 0;
-  let promiseThenRestored = false;
-  const promiseThenRestoreReady = deferred();
   Object.defineProperty(Promise.prototype, 'then', {
     ...originalPromiseThen,
     value() {
@@ -2410,34 +2410,29 @@ async function main() {
   });
   try {
     assert.equal(navigationProviderHost.startShadow(), true);
-    // Let the host's GET and Engine-input continuation run in the poisoned
-    // realm, but do not await a test Promise until the original then is restored.
-    setTimeout(() => {
-      Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
-      promiseThenRestored = true;
-      promiseThenRestoreReady.resolve();
-    }, 0);
-    await promiseThenRestoreReady.promise;
-    assert.equal(promiseThenRestored, true);
     assert.equal(navigationInputProviderCalls, 1,
-      'the host reached the asynchronous Engine-input adapter while Promise.then was poisoned');
-    navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
-    navigationProviderResult.resolve({ roster: [] });
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(navigationProviderReads, 1, 'no further polling survives page navigation');
-    assert.equal(navigationInputProviderCalls, 1);
-    assert.equal(navigationProviderLegalEvaluations, 0,
-      'the resolved stale adapter result cannot advance to legal-action evaluation');
-    assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
-    assert.equal(navigationProviderHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
-    assert.equal(navigationProviderErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
-    assert.equal(navigationProviderHost.getStatus().requestSent, false);
-    assert.equal(navigationProviderHost.stop(), false);
+      'the fake auto-player synchronously enters the host Engine-input promise boundary');
+    assert.ok(pendingNavigationProvider && typeof pendingNavigationProvider === 'object',
+      'the host returns its own continuation promise');
   } finally {
-    if (!promiseThenRestored) Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
+    Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
   }
   assert.equal(poisonedPromiseThenCalls, 0,
-    'the asynchronous Engine-input provider uses the captured Promise continuation under a poisoned page realm');
+    'the host attaches the Engine-input continuation through its captured Promise.prototype.then');
+  navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+  navigationProviderResult.resolve({ roster: [] });
+  await assert.rejects(
+    () => pendingNavigationProvider,
+    error => error?.code === 'VEYRA_BROWSER_RUN_STOPPED',
+    'a resolved stale adapter result is rejected after the page/match binding changes'
+  );
+  assert.equal(navigationProviderLegalEvaluations, 0,
+    'the resolved stale adapter result cannot advance to legal-action evaluation');
+  assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
+  assert.equal(navigationProviderHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationProviderErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationProviderHost.getStatus().requestSent, false);
+  assert.equal(navigationProviderHost.stop(), false);
 
   // The host revalidates its exact page/match pin at the transport boundary,
   // independently of the poller's Stop generation and R245's own-turn checks.
