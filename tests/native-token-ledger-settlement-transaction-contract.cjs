@@ -1023,4 +1023,56 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the captured WeakSet constructor must preserve the unchanged token/resource roster boundary');
 }
 
+// A nested action Proxy can replace the ambient WeakSet constructor after the
+// recursive snapshot context is allocated but before the Native non-attack
+// transition creates its eligible source-row set. Both the Native and Engine
+// modules must use their module-load constructor captures across this boundary.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let poisonInstalled = false;
+  let resolverCalls = 0;
+  const originalWeakSet = global.WeakSet;
+  supplied.modifiers = new Proxy({ damage: { amount: 2 } }, {
+    ownKeys(target) {
+      global.WeakSet = function PoisonedNestedWeakSetConstructor() {
+        throw new Error('poisoned nested ambient WeakSet constructor');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const resolver = ({ state, action: detachedAction }) => {
+    resolverCalls += 1;
+    assert.deepEqual(detachedAction.modifiers, { damage: { amount: 2 } });
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let result;
+  let failure = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(759), eventKey: 'native-token-nested-weakset-constructor'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    global.WeakSet = originalWeakSet;
+  }
+  assert.equal(poisonInstalled, true,
+    'the nested modifiers Proxy must replace the ambient constructor during recursive snapshotting');
+  assert.equal(failure, null,
+    'captured WeakSet constructors must survive snapshot and post-resolver source-row setup');
+  assert.equal(resolverCalls, 1,
+    'valid detached modifier data should reach its resolver exactly once');
+  assert.deepEqual(result.afterState[0].tokens, 9,
+    'valid token settlement should remain intact after constructor poisoning');
+  assert.equal(result.afterState[0].resource, 0);
+  assert.equal(result.afterState[1].hp, 1000);
+  assert.equal(roster[0].tokens, before[0].tokens,
+    'the detached source roster must remain unchanged by successful transition evaluation');
+  assert.deepEqual(roster, before);
+}
+
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
