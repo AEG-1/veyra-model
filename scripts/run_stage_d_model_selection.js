@@ -42,6 +42,7 @@ const SELF_PLAY_MAX_PLIES = 160;
 const MIN_DECISIVE_ROLLOUTS = 20;
 const MIN_DECISIVE_CLUSTERS = 5;
 const MIN_V4_TRAINING_SOURCE_CLUSTERS = 12;
+const R557_V4_SELECTION_AUTHORIZATION_BY_PLAN = new WeakMap();
 
 function fail(message, code) {
   const error = new Error(message);
@@ -1639,10 +1640,12 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
   const preselectionGate = IS_R557_V4
     ? buildR557V4PreselectionGate(training, lock, shortlist, runtime)
     : null;
+  const selectionAuthorization = IS_R557_V4
+    ? runtime.RootSource.authorizeR557V4ModelSelection(
+      training, lock, preselectionGate, shortlist, trainingReceiptPath)
+    : null;
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
-      runtime.RootSource.authorizeR557V4ModelSelection(
-        training, lock, preselectionGate, shortlist, trainingReceiptPath))
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
@@ -1727,9 +1730,21 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
     },
     candidateGroups: shortlist.candidateGroups.map(group => group.descriptor)
   };
-  return Object.freeze(Object.assign({}, planCore, {
+  const frozenPlan = Object.freeze(Object.assign({}, planCore, {
     planSha256: runtime.Learning.digest(planCore)
   }));
+  if (IS_R557_V4) {
+    R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.set(frozenPlan, selectionAuthorization);
+  }
+  return frozenPlan;
+}
+function getR557V4SelectionTrainingAuthorization(plan) {
+  const authorization = plan && R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan);
+  if (!authorization) {
+    fail('selection plan has no verified protected-main training authorization',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
+  return authorization;
 }
 function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
   if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read') {
@@ -2093,10 +2108,12 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
   const trainingClusters = new Set(
     training.source.rootClusterManifest.splitManifest.trainingClusters
   );
+  const selectionAuthorization = IS_R557_V4
+    ? runtime.RootSource.authorizeR557V4ModelSelection(
+      training, lock, frozenPlan.preselectionGate, shortlist, trainingReceiptPath)
+    : null;
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION,
-      runtime.RootSource.authorizeR557V4ModelSelection(
-        training, lock, frozenPlan.preselectionGate, shortlist, trainingReceiptPath))
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (selectionSeeds.length !== 12
@@ -2433,6 +2450,7 @@ module.exports = Object.freeze({
   validateModelPolicyKey,
   buildCandidateShortlist,
   buildSelectionPlan,
+  getR557V4SelectionTrainingAuthorization,
   validateSelectionPlan,
   validateCurrentMainSourceAgainstTrainingLock,
   reserveSelectionAttempt,
