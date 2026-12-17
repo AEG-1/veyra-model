@@ -555,7 +555,7 @@ function runHorizonBoundaryProbe() {
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 1,
+    horizonPlies: 2,
     maxCandidates: 32,
     maxCells: 1,
     maxTotalBranches: 800,
@@ -587,7 +587,7 @@ function runHorizonBoundaryProbe() {
 
   const metrics = {
     label: 'one-ply-incomplete-boundary',
-    configuredHorizonPlies: 1,
+    configuredHorizonPlies: 2,
     omittedCellCount: 1,
     errorCode: result.diagnostics.cells[0].errorCode,
     expectedReceiptCount: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
