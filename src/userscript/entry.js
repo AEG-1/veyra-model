@@ -563,7 +563,10 @@
             const href = locationRef && locationRef.href;
             if (typeof href === 'string') after = href;
           } catch (_) { /* a later host poll still enforces the pinned URL */ }
-          if (before !== null && after !== null && before !== after) {
+          // If either URL read is unavailable, the host cannot prove the
+          // pinned match context is unchanged. Fail closed after a successful
+          // History operation rather than leave the old session running.
+          if (before === null || after === null || before !== after) {
             try { routeNavigationListener(); } catch (_) { /* never change History API results */ }
           }
           return result;
