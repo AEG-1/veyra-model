@@ -920,6 +920,85 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     } : {})
   };
 }
+function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
+  const incomplete = reasonCode => ({ status: 'incomplete_native_empty_set', reasonCode });
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
+      || String(metadata.actorId ?? '') !== String(actorId)
+      || metadata.providerCallbackBindingEchoRequired !== true) {
+    return incomplete('native_decision_metadata_missing');
+  }
+  const inventory = metadata.runtimeInventory;
+  const decisionBinding = metadata.decisionBinding;
+  const skillNames = inventory?.skillNames;
+  const decisionKey = decisionBinding?.decisionKey;
+  const decisionStateSha256 = decisionBinding?.decisionStateSha256;
+  const providerId = decisionBinding?.providerId;
+  const providerConfigSha256 = decisionBinding?.providerConfigSha256;
+  if (!inventory || inventory.mode !== 'decision_bound_runtime_inventory'
+      || inventory.evidence?.complete !== true
+      || String(inventory.evidence.actorId ?? '') !== String(actorId)
+      || !Array.isArray(skillNames) || skillNames.length === 0
+      || skillNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(skillNames).size !== skillNames.length
+      || !Array.isArray(inventory.unrecognizedSkillNames) || inventory.unrecognizedSkillNames.length !== 0
+      || !Array.isArray(inventory.unrecognizedSkillDispositions) || inventory.unrecognizedSkillDispositions.length !== 0
+      || typeof decisionKey !== 'string' || !decisionKey.trim()
+      || metadata.decisionKey !== decisionKey
+      || inventory.evidence.decisionKey !== decisionKey
+      || !/^[a-f0-9]{64}$/i.test(decisionStateSha256 || '')
+      || !Number.isSafeInteger(decisionBinding.invocation) || decisionBinding.invocation < 1
+      || typeof providerId !== 'string' || !providerId.trim()
+      || !/^[a-f0-9]{64}$/i.test(providerConfigSha256 || '')) {
+    return incomplete('native_inventory_or_decision_binding_invalid');
+  }
+  const callbackBindingIsCurrent = (binding, kind) => Boolean(binding
+    && typeof binding === 'object' && !Array.isArray(binding)
+    && binding.callbackKind === kind
+    && binding.decisionKey === decisionKey
+    && binding.decisionStateSha256 === decisionStateSha256
+    && binding.invocation === decisionBinding.invocation
+    && binding.providerId === providerId
+    && binding.providerConfigSha256 === providerConfigSha256
+    && Number.isSafeInteger(binding.callbackInvocation) && binding.callbackInvocation > 0
+    && /^[a-f0-9]{64}$/i.test(binding.requestSha256 || ''));
+  const report = metadata.skillDispositionReport;
+  if (!Array.isArray(report)) return incomplete('native_skill_disposition_report_missing');
+  const excludedSkillDispositions = [];
+  for (const skillName of skillNames) {
+    const rows = report.filter(row => String(row?.skillName ?? '') === skillName);
+    if (rows.length !== 1) return incomplete('native_skill_disposition_inventory_mismatch');
+    const row = rows[0];
+    const callbacks = row.providerCallbackBindings;
+    if (row.status !== 'excluded'
+        || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
+        || typeof row.reason !== 'string' || !row.reason.trim()
+        || row.evidence == null
+        || (row.legalActionCount != null && row.legalActionCount !== 0)
+        || (Array.isArray(row.unresolvedGates) && row.unresolvedGates.length !== 0)
+        || (Array.isArray(row.unresolvedInputs) && row.unresolvedInputs.length !== 0)
+        || row.outcomeStatus === 'unresolved'
+        || !callbacks || typeof callbacks !== 'object' || Array.isArray(callbacks)
+        || !(callbacks.availability === null || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
+        || !(callbacks.target === null || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
+        || !Array.isArray(callbacks.actionEnvelopes) || callbacks.actionEnvelopes.length !== 0) {
+      return incomplete('native_skill_disposition_not_explicitly_excluded');
+    }
+    excludedSkillDispositions.push({ skillName, reasonCode: row.reasonCode });
+  }
+  return {
+    status: 'explicit_complete_native_empty_set',
+    actorId: String(actorId),
+    decisionKey,
+    decisionStateSha256,
+    providerId,
+    providerConfigSha256,
+    runtimeSkillCount: skillNames.length,
+    excludedSkillNames: skillNames.slice(),
+    excludedSkillDispositions,
+    unresolvedSkillCount: 0
+  };
+}
+
 function scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet,
   actorId,
@@ -1093,10 +1172,18 @@ function scoreLiveCandidatesAcrossHypotheses({
 
     const worldSetKey = [...executionKeys].sort().join('\n');
     worldCandidateMetadata.push(worldMetadata);
+    const nativeEmptySetDisposition = worldActions.length === 0
+      ? summarizeExplicitNativeEmptyCandidateSet(worldMetadata, actorId)
+      : null;
+    if (worldActions.length === 0
+        && nativeEmptySetDisposition?.status !== 'explicit_complete_native_empty_set') {
+      candidateSetsComplete = false;
+    }
     const worldCandidateSet = {
       worldIndex,
       scenarioId: String(scenario.scenarioId),
       complete: worldSetComplete,
+      nativeEmptySetDisposition,
       reasonCode: typeof providerResult.reasonCode === 'string' ? providerResult.reasonCode : null,
       candidateCount: worldActions.length,
       scoreableCandidateCount: 0,
@@ -1219,7 +1306,9 @@ function scoreLiveCandidatesAcrossHypotheses({
     // every world where it is absent has no competing action at all. We do not
     // compare scores across disjoint availability subsets or invent a prior.
     const absentWorldsHaveNoAlternatives = absentWorldIndexes.every(index =>
-      worldCandidateSets[index].candidateCount === 0);
+      worldCandidateSets[index].candidateCount === 0
+      && worldCandidateSets[index].nativeEmptySetDisposition?.status
+        === 'explicit_complete_native_empty_set');
     const conditionalRankingEligible = presentWorldCount > 0
       && presentWorldCount < worldCount
       && scoredEveryAvailableWorld
@@ -1239,6 +1328,8 @@ function scoreLiveCandidatesAcrossHypotheses({
         status: unresolved ? 'outcome_unresolved' : present ? 'available' : 'not_available',
         reasonCode: unresolved?.reasonCode || (!present ? world.reasonCode : null),
         unresolvedInputs: unresolved?.unresolvedInputs || [],
+        nativeEmptySetDisposition: world.nativeEmptySetDisposition
+          ? clone(world.nativeEmptySetDisposition) : null,
         hypothesisTrace: clone(hypothesisTrace),
         candidateDisposition: candidateDispositionForWorld(
           action, worldCandidateMetadata[world.worldIndex], present, unresolved,
