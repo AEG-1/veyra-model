@@ -7,6 +7,9 @@ const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
+const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
+  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
 
 function makeRoster({ tokensMax = 40 } = {}) {
   return [
@@ -326,6 +329,125 @@ function noMutationResolver({ state }) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), beforeMax);
   assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokens'), beforeTokens);
   assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), beforeMax);
+}
+
+// The direct Native bridge must not invoke a top-level tokenTransition
+// accessor while detaching the action record.
+{
+  const roster = makeRoster();
+  let getterCalls = 0;
+  const invalidAction = action();
+  Object.defineProperty(invalidAction, 'tokenTransition', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return action().tokenTransition;
+    }
+  });
+  assert.throws(() => transitionWith(noMutationResolver)(roster, invalidAction, {
+    rng: new RandomStream(743), eventKey: 'native-token-action-transition-accessor'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'tokenTransition'
+    && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor for the top-level tokenTransition must be rejected without invocation');
+  assert.equal(roster[0].tokens, 10);
+}
+
+// Each nested token field is read from its own data descriptor. A getter for
+// any required phase/cost/gain field must be rejected before resolver calls.
+{
+  for (const field of ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive']) {
+    let getterCalls = 0;
+    let resolverCalls = 0;
+    const ledger = action().tokenTransition;
+    const original = Object.getOwnPropertyDescriptor(ledger, field);
+    Object.defineProperty(ledger, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return original.value;
+      }
+    });
+    const invalidAction = action();
+    invalidAction.tokenTransition = ledger;
+    const roster = makeRoster();
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, invalidAction, {
+      rng: new RandomStream(744), eventKey: 'native-token-nested-transition-accessor-' + field
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === 'tokenTransition.' + field
+      && error.reason === 'accessor',
+    field + ': token ledger accessors must be rejected before settlement');
+    assert.equal(getterCalls, 0, field + ': the supplied getter must never execute');
+    assert.equal(resolverCalls, 0, field + ': the resolver must not run on an invalid ledger');
+    assert.equal(roster[0].tokens, 10);
+  }
+}
+
+// Direct callers may supply Proxies whose [[Get]] traps deliberately disagree
+// with their own data descriptors. The bridge must snapshot the descriptors
+// and must not invoke either the action or nested ledger [[Get]] traps.
+{
+  let actionGetCalls = 0;
+  let transitionGetCalls = 0;
+  const roster = makeRoster();
+  const rawAction = action();
+  const transitionProxy = new Proxy(rawAction.tokenTransition, {
+    get(target, key, receiver) {
+      if (NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST.includes(key)) {
+        transitionGetCalls += 1;
+        throw new Error('tokenTransition [[Get]] must not be used: ' + String(key));
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  rawAction.tokenTransition = transitionProxy;
+  const actionProxy = new Proxy(rawAction, {
+    get(target, key, receiver) {
+      actionGetCalls += 1;
+      throw new Error('action [[Get]] must not be used: ' + String(key));
+    }
+  });
+  const result = transitionWith(noMutationResolver)(roster, actionProxy, {
+    rng: new RandomStream(745), eventKey: 'native-token-action-own-data-proxy'
+  });
+  assert.equal(actionGetCalls, 0,
+    'the direct bridge must snapshot the top-level action without invoking [[Get]]');
+  assert.equal(transitionGetCalls, 0,
+    'the nested token ledger must use only its own data descriptors');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+}
+
+// A prototype-supplied token ledger is not a substitute for the required
+// explicit own tokenTransition contract.
+{
+  let getterCalls = 0;
+  const inheritedLedger = action().tokenTransition;
+  const invalidAction = action();
+  delete invalidAction.tokenTransition;
+  const prototype = Object.create(Object.getPrototypeOf(invalidAction));
+  Object.defineProperty(prototype, 'tokenTransition', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return inheritedLedger;
+    }
+  });
+  Object.setPrototypeOf(invalidAction, prototype);
+  const roster = makeRoster();
+  assert.throws(() => transitionWith(noMutationResolver)(roster, invalidAction, {
+    rng: new RandomStream(746), eventKey: 'native-token-inherited-transition'
+  }), error => error?.code === 'STRATEGY_TOKEN_TRANSITION_MISSING');
+  assert.equal(getterCalls, 0,
+    'a prototype token ledger must remain unavailable and its accessor must not execute');
+  assert.equal(roster[0].tokens, 10);
 }
 
 console.log('Native token ledger settlement own-data transaction contract passed.');
