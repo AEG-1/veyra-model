@@ -602,6 +602,265 @@ async function main() {
     'Stop prevents stale polling from rescheduling itself');
 }
 
+
+// The coordinator is loaded in the page realm. It must still admit and stop
+// its adapter when the page iterator is already poisoned at module import,
+// and when an adapter descriptor trap replaces the globals used by the
+// controller's own admission/result/cancellation paths.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeReflectApply = Reflect.apply;
+  const setPrototype = Set.prototype;
+  const saved = {
+    arrayIterator: nativeGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    objectGetOwn: nativeGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    objectHasOwn: nativeGetOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    objectValues: nativeGetOwnPropertyDescriptor(Object, 'values'),
+    objectFreeze: nativeGetOwnPropertyDescriptor(Object, 'freeze'),
+    arrayIsArray: nativeGetOwnPropertyDescriptor(Array, 'isArray'),
+    numberSafeInteger: nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    regexpTest: nativeGetOwnPropertyDescriptor(RegExp.prototype, 'test'),
+    globalSet: nativeGetOwnPropertyDescriptor(globalThis, 'Set'),
+    setHas: nativeGetOwnPropertyDescriptor(setPrototype, 'has'),
+    setAdd: nativeGetOwnPropertyDescriptor(setPrototype, 'add'),
+    setIterator: nativeGetOwnPropertyDescriptor(setPrototype, Symbol.iterator)
+  };
+  const poisonCalls = {
+    arrayIterator: 0,
+    objectGetOwn: 0,
+    objectHasOwn: 0,
+    objectValues: 0,
+    objectFreeze: 0,
+    arrayIsArray: 0,
+    numberSafeInteger: 0,
+    regexpTest: 0,
+    setConstructor: 0,
+    setHas: 0,
+    setAdd: 0,
+    setIterator: 0
+  };
+  let imported = null;
+  let importFailure = null;
+  let controller = null;
+  let pendingBeforeStop = null;
+  let afterStop = null;
+  let afterReconcile = null;
+  let startResult = false;
+  let stopResult = false;
+  let restartResult = false;
+  let readCalls = 0;
+  let startCalls = 0;
+  let reconcileCalls = 0;
+  const timers = [];
+  let poisonInstalled = false;
+
+  function restore(target, key, descriptor) {
+    nativeDefineProperty(target, key, descriptor);
+  }
+
+  function poisonAfterAdapterTrap() {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    restore(Object, 'getOwnPropertyDescriptor', {
+      ...saved.objectGetOwn,
+      value() { poisonCalls.objectGetOwn += 1; return undefined; }
+    });
+    restore(Object.prototype, 'hasOwnProperty', {
+      ...saved.objectHasOwn,
+      value() { poisonCalls.objectHasOwn += 1; return false; }
+    });
+    restore(Object, 'values', {
+      ...saved.objectValues,
+      value() { poisonCalls.objectValues += 1; return []; }
+    });
+    restore(Object, 'freeze', {
+      ...saved.objectFreeze,
+      value(value) { poisonCalls.objectFreeze += 1; return value; }
+    });
+    restore(Array, 'isArray', {
+      ...saved.arrayIsArray,
+      value() { poisonCalls.arrayIsArray += 1; return true; }
+    });
+    restore(Number, 'isSafeInteger', {
+      ...saved.numberSafeInteger,
+      value() { poisonCalls.numberSafeInteger += 1; return false; }
+    });
+    restore(RegExp.prototype, 'test', {
+      ...saved.regexpTest,
+      value() { poisonCalls.regexpTest += 1; return false; }
+    });
+    restore(globalThis, 'Set', {
+      ...saved.globalSet,
+      value() {
+        poisonCalls.setConstructor += 1;
+        throw new Error('page Set constructor must not be used');
+      }
+    });
+    restore(setPrototype, 'has', {
+      ...saved.setHas,
+      value() { poisonCalls.setHas += 1; return false; }
+    });
+    restore(setPrototype, 'add', {
+      ...saved.setAdd,
+      value() { poisonCalls.setAdd += 1; return undefined; }
+    });
+    restore(setPrototype, Symbol.iterator, {
+      ...saved.setIterator,
+      value() { poisonCalls.setIterator += 1; throw new Error('page Set iterator must not be used'); }
+    });
+  }
+
+  try {
+    // Import itself is part of the same-realm boundary: an Array-backed Set
+    // initializer would consume this poisoned iterator.
+    restore(Array.prototype, Symbol.iterator, {
+      ...saved.arrayIterator,
+      value() {
+        poisonCalls.arrayIterator += 1;
+        throw new Error('page Array iterator must not be used');
+      }
+    });
+    try {
+      imported = await import('../ui/src/unattended_matchmaking_controller.mjs?poisoned-page-iterator');
+    } catch (error) {
+      importFailure = error;
+    }
+
+    if (imported) {
+      const adapterTarget = {
+        readStatus() {
+          readCalls += 1;
+          return { status: 'matched', matchId: 'match-7' };
+        },
+        joinQueue() {
+          throw new Error('not expected');
+        },
+        startMatch() {
+          startCalls += 1;
+          // Leave the state-changing request unresolved so Stop has to walk
+          // and cancel the active timeout registry without losing its ID.
+          return new Promise(() => {});
+        },
+        reconcile() {
+          reconcileCalls += 1;
+          return { status: 'in_match' };
+        }
+      };
+      const adapter = new Proxy(adapterTarget, {
+        getOwnPropertyDescriptor(target, key) {
+          poisonAfterAdapterTrap();
+          return nativeGetOwnPropertyDescriptor(target, key);
+        }
+      });
+
+      controller = imported.createUnattendedMatchmakingController({
+        adapter,
+        AbortControllerImpl: AbortController,
+        reflectApplyImpl: nativeReflectApply,
+        createRequestId: () => 'poisoned-page-start-request',
+        pollIntervalMs: 2000,
+        requestTimeoutMs: 15000,
+        setTimeoutImpl(callback, delay) {
+          const handle = { callback, delay, cancelled: false, fired: false };
+          timers[timers.length] = handle;
+          return handle;
+        },
+        clearTimeoutImpl(handle) { handle.cancelled = true; }
+      });
+      startResult = controller.start();
+
+      if (startResult && timers.length > 0) {
+        timers[0].fired = true;
+        timers[0].callback();
+        for (let index = 0; index < 24; index += 1) await Promise.resolve();
+        pendingBeforeStop = controller.getStatus();
+        stopResult = controller.stop();
+        for (let index = 0; index < 24; index += 1) await Promise.resolve();
+        afterStop = controller.getStatus();
+
+        restartResult = controller.start();
+        if (restartResult) {
+          let nextTimer = null;
+          for (let index = 0; index < timers.length; index += 1) {
+            if (!timers[index].cancelled && !timers[index].fired) {
+              nextTimer = timers[index];
+              break;
+            }
+          }
+          if (nextTimer) {
+            nextTimer.fired = true;
+            nextTimer.callback();
+            for (let index = 0; index < 24; index += 1) await Promise.resolve();
+            afterReconcile = controller.getStatus();
+          }
+        }
+        controller.stop();
+      }
+    }
+  } catch (error) {
+    importFailure = importFailure || error;
+  } finally {
+    // Restore exact original descriptors before invoking Node assertions.
+    restore(setPrototype, Symbol.iterator, saved.setIterator);
+    restore(setPrototype, 'add', saved.setAdd);
+    restore(setPrototype, 'has', saved.setHas);
+    restore(globalThis, 'Set', saved.globalSet);
+    restore(RegExp.prototype, 'test', saved.regexpTest);
+    restore(Number, 'isSafeInteger', saved.numberSafeInteger);
+    restore(Array, 'isArray', saved.arrayIsArray);
+    restore(Object, 'freeze', saved.objectFreeze);
+    restore(Object, 'values', saved.objectValues);
+    restore(Object.prototype, 'hasOwnProperty', saved.objectHasOwn);
+    restore(Object, 'getOwnPropertyDescriptor', saved.objectGetOwn);
+    restore(Array.prototype, Symbol.iterator, saved.arrayIterator);
+  }
+
+  assert.equal(importFailure, null,
+    'the controller module must import when the page Array iterator is already poisoned');
+  assert.ok(imported, 'a fresh page-realm controller module must be available');
+  assert.equal(startResult, true,
+    'captured admission primitives must accept the exact four-method adapter');
+  assert.equal(readCalls, 1);
+  assert.equal(startCalls, 1);
+  assert.equal(pendingBeforeStop?.pendingOperation, 'start',
+    'the exact start request must be pending before Stop');
+  assert.equal(pendingBeforeStop?.status, 'starting_match');
+  assert.equal(stopResult, true);
+  assert.equal(afterStop?.status, 'stopped_pending_reconciliation');
+  assert.equal(afterStop?.pendingOperation, 'start',
+    'Stop retains a possibly-sent start identity for later reconciliation');
+  assert.equal(restartResult, true);
+  assert.equal(reconcileCalls, 1);
+  assert.equal(afterReconcile?.status, 'in_match',
+    'restart reconciles the retained request before any new state-changing call');
+  assert.equal(afterReconcile?.pendingOperation, null);
+  assert.equal(poisonCalls.arrayIterator, 0);
+  assert.equal(poisonCalls.objectGetOwn, 0);
+  assert.equal(poisonCalls.objectHasOwn, 0);
+  assert.equal(poisonCalls.objectValues, 0);
+  assert.equal(poisonCalls.objectFreeze, 0);
+  assert.equal(poisonCalls.arrayIsArray, 0);
+  assert.equal(poisonCalls.numberSafeInteger, 0);
+  assert.equal(poisonCalls.regexpTest, 0);
+  assert.equal(poisonCalls.setConstructor, 0);
+  assert.equal(poisonCalls.setHas, 0);
+  assert.equal(poisonCalls.setAdd, 0);
+  assert.equal(poisonCalls.setIterator, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), saved.arrayIterator);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), saved.objectGetOwn);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), saved.objectHasOwn);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'values'), saved.objectValues);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), saved.objectFreeze);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), saved.arrayIsArray);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), saved.numberSafeInteger);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(RegExp.prototype, 'test'), saved.regexpTest);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Set'), saved.globalSet);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'has'), saved.setHas);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'add'), saved.setAdd);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, Symbol.iterator), saved.setIterator);
+}
+
 console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
 
 
