@@ -3210,19 +3210,26 @@ function runOpponentPolicyEnsemble({
     resumeCursor, scheduleSha256, schedulePairs, normalizedWorlds, normalizedPolicies
   );
   const pendingSet = new Set(cursorState.pendingCellKeys);
+  // Give unvisited world/policy cells first claim on each page. A persistently
+  // failing retry must not monopolize a small maxCells page and starve cells
+  // that have never been attempted. The branch-budget preflight guarantees
+  // that the first fresh cell can fit before retries consume the page budget.
+  const newCellCapacity = Math.min(maxCells, schedulePairs.length - cursorState.nextIndex);
+  const nextIndex = cursorState.nextIndex + newCellCapacity;
+  const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
+  const retryCapacity = maxCells - newPairs.length;
   const retryPairs = schedulePairs.filter(pair =>
     pendingSet.has(schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
-  ).slice(0, maxCells);
+  ).slice(0, retryCapacity);
   const selectedRetryKeys = new Set(retryPairs.map(pair =>
     schedulePairKey(pair, normalizedWorlds, normalizedPolicies)
   ));
   const remainingPendingKeys = cursorState.pendingCellKeys.filter(key =>
     !selectedRetryKeys.has(key)
   );
-  const newCellCapacity = maxCells - retryPairs.length;
-  const nextIndex = Math.min(schedulePairs.length, cursorState.nextIndex + newCellCapacity);
-  const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
-  const selectedPairs = retryPairs.concat(newPairs);
+  // Execute fresh cells before retries so aggregate branch capacity cannot
+  // be consumed entirely by a repeatedly failing pending cell.
+  const selectedPairs = newPairs.concat(retryPairs);
   // maxTotalBranches is an aggregate page budget. Each world/policy cell
   // is indivisible, but candidate counts may differ by mechanics world.
   // Stable greedy packing keeps affordable cells moving and defers only the
