@@ -59,7 +59,7 @@ export function mountVeyraStatusPanel({
   accountInput.addEventListener('input', render);
   sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
-  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change stops Shadow polling only; page navigation or global Stop also cancels unattended matchmaking. Select Start shadow again when you return. Unattended matchmaking stays unavailable without a supported target-page adapter.';
+  readOnlyNote.textContent = 'Shadow mode is read-only for gameplay actions. A tab visibility change stops Shadow polling only; page navigation or global Stop also cancels unattended matchmaking. Select Start shadow again when you return. Unattended matchmaking stays unavailable without a supported target-page adapter. Remove from this page tears down this page instance; remove the userscript in its manager to uninstall it permanently.';
   const decisionPreview = doc.createElement('section');
   decisionPreview.setAttribute('aria-label', 'Latest decision preview');
   const decisionPreviewTitle = doc.createElement('strong');
@@ -632,6 +632,20 @@ export function mountVeyraStatusPanel({
     buttons[key] = button;
     controls.appendChild(button);
   }
+  const removeFromPageButton = doc.createElement('button');
+  removeFromPageButton.type = 'button';
+  removeFromPageButton.textContent = 'Remove from this page';
+  removeFromPageButton.setAttribute('aria-label',
+    'Stop and remove VEYRA from this page without uninstalling the userscript manager entry');
+  removeFromPageButton.addEventListener('click', () => {
+    if (destroyed || typeof client.removeFromPage !== 'function') return;
+    try { client.removeFromPage(); } catch (_) {
+      // Keep teardown failures private; the userscript manager remains the
+      // authoritative way to disable or permanently uninstall the artifact.
+    }
+  });
+  buttons.removeFromPage = removeFromPageButton;
+  controls.appendChild(removeFromPageButton);
   const style = doc.createElement('style');
   style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}section[aria-label="Latest decision preview"]{margin-top:8px;background:#f7f8fa}section[aria-label="Latest decision preview"] pre{margin:6px 4px}label{display:block;margin:6px 4px}input,select{display:block;box-sizing:border-box;max-width:100%;padding:6px;margin-top:3px}p{margin:6px 4px;color:#444}button{margin:4px;padding:6px 10px}';
   shadow.append(style, title, pinControls, status, controls);
@@ -645,6 +659,7 @@ export function mountVeyraStatusPanel({
     accountInput.disabled = true;
     sideSelect.disabled = true;
     buttons.stop.disabled = typeof client.stop !== 'function';
+    buttons.removeFromPage.disabled = typeof client.removeFromPage !== 'function';
     status.textContent = JSON.stringify({
       status: 'panel_status_unavailable',
       diagnosticCode: 'VEYRA_PANEL_STATUS_UNAVAILABLE',
@@ -687,6 +702,7 @@ export function mountVeyraStatusPanel({
     buttons.matchmakingStop.disabled = !matchmaking.enabled
       || typeof client.stopUnattendedMatchmaking !== 'function';
     buttons.stop.disabled = typeof client.stop !== 'function';
+    buttons.removeFromPage.disabled = typeof client.removeFromPage !== 'function';
     status.textContent = JSON.stringify({
       status: current.status || 'unknown',
       mode: current.mode || (shadowAvailable ? 'shadow_available' : 'production'),

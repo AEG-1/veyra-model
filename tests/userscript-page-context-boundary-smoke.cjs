@@ -105,6 +105,11 @@ function exerciseInvalidStart({ label, href, code }) {
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(body.children.length, 1, label + ': the userscript mounted one panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(body.children.length, 1,
+    label + ': reinjection in the same page realm does not mount a duplicate panel');
+  assert.strictEqual(context.__VEYRA_SHADOW_CONTROLLER_R508__, installed,
+    label + ': the active installation marker remains authoritative until teardown');
   assert.ok(installed, label + ': the real userscript bootstrap installed its controller');
   assert.equal(installed.getStatus().shadowAvailable, true);
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
@@ -118,7 +123,11 @@ function exerciseInvalidStart({ label, href, code }) {
   const sideSelect = pinControls.children[1].children[0];
   const controls = panelHost.children[4];
   const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
+  const removeFromPage = controls.children.find(button => button.textContent === 'Remove from this page');
   assert.ok(startShadow, label + ': explicit Start shadow control is present');
+  assert.ok(removeFromPage, label + ': page-scoped teardown is visible in the installed panel');
+  assert.equal(removeFromPage.disabled, false,
+    label + ': page-scoped teardown remains available when Start validation fails');
 
   accountInput.value = 'synthetic-account-123';
   sideSelect.value = 'ally';
@@ -141,8 +150,24 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(JSON.stringify(status).includes('synthetic-account-123'), false,
     label + ': the account pin is not copied into diagnostics');
 
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0, label + ': the failed-start controller can be torn down');
+  removeFromPage.click();
+  assert.equal(body.children.length, 0,
+    label + ': page removal stops and detaches the installed controller and panel');
+  assert.equal(installed.destroy(), false,
+    label + ': global teardown remains idempotent after page removal');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    label + ': page removal releases the versioned duplicate-install marker');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    label + ': page removal releases the stable duplicate-install marker');
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
+  assert.notStrictEqual(reinstalled, installed,
+    label + ': reinstall creates a new controller instance');
+  assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
+  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
+  assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
 }
 
 const invalidContexts = [

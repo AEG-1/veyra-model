@@ -25,6 +25,7 @@ let statusReads = 0;
 let scheduledRefresh = null;
 let scheduledDelay = null;
 let clearIntervalCalls = 0;
+let removeFromPageCalls = 0;
 const refreshHandle = { id: 1 };
 const setIntervalImpl = (callback, delay) => {
   scheduledRefresh = callback;
@@ -42,7 +43,8 @@ const client = {
   start:()=>calls.start++,
   startShadow:context=>{ calls.startShadow++; lastStartContext = context; status = { ...status, shadowRunning:true }; return true; },
   stop:()=>calls.stop++,
-  tickNow:()=>calls.tickNow++
+  tickNow:()=>calls.tickNow++,
+  removeFromPage:()=>{ removeFromPageCalls++; return true; }
 };
 const panel = context.mountVeyraStatusPanel({
   root, client, documentRef:doc, setIntervalImpl, clearIntervalImpl
@@ -72,6 +74,8 @@ assert.equal(buttons['Run one decision'].disabled,true);
 assert.equal(buttons['Start shadow'].disabled,true,
   'shadow Start requires both explicit identity pins');
 assert.equal(buttons.Stop.disabled,false);
+assert.equal(buttons['Remove from this page'].disabled,false,
+  'the installed controller exposes a separate page-scoped teardown');
 buttons.Start.click();
 buttons['Run one decision'].click();
 assert.deepEqual(calls,{start:0,startShadow:0,stop:0,tickNow:0},
@@ -675,6 +679,9 @@ assert.equal(buttons.Start.disabled,false);
 assert.equal(buttons['Run one decision'].disabled,false);
 buttons.Start.click(); buttons['Run one decision'].click();
 assert.deepEqual(calls,{start:1,startShadow:1,stop:1,tickNow:1});
+buttons['Remove from this page'].click();
+assert.equal(removeFromPageCalls,1,
+  'the page-removal control delegates to the installed controller teardown');
 assert.equal(panel.destroy(), true);
 assert.equal(clearIntervalCalls, 1, 'destroy cancels the status refresh timer');
 const readsAtDestroy = statusReads;

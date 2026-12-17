@@ -373,6 +373,7 @@
   let host;
   let panel;
   let destroyed = false;
+  let removeInstalledController = () => false;
   let pageHideListener = null;
   let pageHideRemoveEventListener = null;
   let routeNavigationListener = null;
@@ -406,7 +407,8 @@
       startUnattendedMatchmaking: () => host.startUnattendedMatchmaking(),
       stopUnattendedMatchmaking: () => host.stopUnattendedMatchmaking(),
       stop: () => host.stop(),
-      tickNow: () => host.tickNow()
+      tickNow: () => host.tickNow(),
+      removeFromPage: () => removeInstalledController()
     });
     panel = panelApi.mountVeyraStatusPanel({
       root: mountRoot,
@@ -564,17 +566,18 @@
       return host.stopUnattendedMatchmaking() === true;
     },
     destroy() {
-      if (destroyed) return false;
-      destroyed = true;
-      cleanupMountedResources();
-      removeInstallMarkers(installed);
-      return true;
+      return removeInstalledController();
     }
   });
-  if (!registerInstallMarkers(installed)) {
+  removeInstalledController = () => {
+    if (destroyed) return false;
     destroyed = true;
     cleanupMountedResources();
     removeInstallMarkers(installed);
+    return true;
+  };
+  if (!registerInstallMarkers(installed)) {
+    removeInstalledController();
     try { showBootstrapFailure('VEYRA_BOOTSTRAP_INSTALL_REGISTRATION_FAILED'); } catch (_) {}
     return;
   }
