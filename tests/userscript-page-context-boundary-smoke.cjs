@@ -855,12 +855,28 @@ function exerciseHistoryApiMutationsStopControllers() {
   // page change.
   const pageReplacement = function pageReplacement() { return 'page-owned'; };
   HistoryCtor.prototype.pushState = pageReplacement;
-  assert.equal(installed.destroy(), true);
+
+  // A page may mutate shared intrinsics after userscript installation. History
+  // teardown and install-marker removal must use the captured descriptor APIs,
+  // not the mutable Object.prototype.hasOwnProperty helper.
+  vm.runInContext(`
+    Object.prototype.hasOwnProperty = function () {
+      throw new Error('page replaced hasOwnProperty after install');
+    };
+  `, context);
+
+  assert.equal(installed.destroy(), true,
+    'teardown completes after page code poisons hasOwnProperty');
   assert.strictEqual(HistoryCtor.prototype.pushState, pageReplacement,
     'teardown does not overwrite a page-owned replacement');
   assert.strictEqual(HistoryCtor.prototype.replaceState, originalReplaceState,
     'teardown restores the History method that the userscript still owns');
-  assert.equal(panelDestroyCalls, 1);
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'teardown removes the versioned install marker through captured descriptor APIs');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    'teardown removes the stable install marker through captured descriptor APIs');
+  assert.equal(panelDestroyCalls, 1,
+    'panel cleanup still completes after page code changes the shared intrinsic');
   assert.equal(stopCalls, 4,
     'explicit teardown still performs its full final Stop after History API observation');
 }
