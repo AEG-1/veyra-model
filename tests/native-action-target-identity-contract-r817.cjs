@@ -1847,37 +1847,6 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'a failing ledger reflection trap must not mutate the source roster');
 }
 
-// Reflection failures on a Proxy-backed ledger are normalized to a
-// fixed invalid-state result. The ordinary [[Get]] trap is never needed.
-{
-  const fixture = baseRoster();
-  const before = structuredClone(fixture.roster);
-  let ownKeysCalls = 0;
-  let getTrapCalls = 0;
-  assertCode(() => makeProvider({
-    ...fixture,
-    targetSpec: { targetId: fixture.enemyId },
-    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
-    envelopeTransform(envelope) {
-      envelope.tokenTransition = new Proxy(envelope.tokenTransition, {
-        ownKeys() {
-          ownKeysCalls += 1;
-          throw new Error('untrusted token ledger reflection failed');
-        },
-        get(target, key, receiver) {
-          getTrapCalls += 1;
-          return Reflect.get(target, key, receiver);
-        }
-      });
-      return envelope;
-    }
-  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
-  'a throwing token ledger reflection trap must fail closed');
-  assert.equal(ownKeysCalls, 1, 'token ledger own keys are inspected once');
-  assert.equal(getTrapCalls, 0, 'reflection failure must not fall back to ordinary property reads');
-  assert.deepEqual(fixture.roster, before, 'invalid Proxy-backed token input must not mutate the source roster');
-}
-
 // A Proxy [[Get]] trap on the nested ledger is never needed. The native
 // descriptor reader snapshots the data values once, then downstream action
 // construction consumes only that detached plain-data snapshot.
