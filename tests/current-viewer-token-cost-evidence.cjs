@@ -156,13 +156,16 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
 // false/zero values remain source observations, not inferred lifecycle rules.
 {
   const envelopeProvider = CurrentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider();
-  const decisionBinding = {
-    decisionKey: 'token-lifecycle-descriptor-contract',
-    decisionStateSha256: 'a'.repeat(64),
-    invocation: 1,
-    providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
-    providerConfigSha256: 'b'.repeat(64)
-  };
+  function makeDecisionBinding(providerId) {
+    return {
+      decisionKey: 'token-lifecycle-descriptor-contract',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId,
+      providerConfigSha256: 'b'.repeat(64)
+    };
+  }
+  const decisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
   const callbackBinding = {
     ...decisionBinding,
     callbackKind: 'actionEnvelopeProvider',
@@ -170,14 +173,16 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     requestSha256: 'c'.repeat(64)
   };
 
-  function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null) {
+  function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null,
+    { providerId = 'veyra-r244-current-viewer-me-skills-v1', includeDescriptor = true } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
     if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
-    const currentViewerSkillDescriptor = {
+    const currentViewerSkillDescriptor = includeDescriptor ? {
       descriptor: {
         descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0)
       }
-    };
+    } : null;
+    const decisionBinding = makeDecisionBinding(providerId);
     const actor = {
       id: 'token-lifecycle-actor',
       side: 'ally',
@@ -226,7 +231,14 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
 
   const cleanRevive = resolveEnvelope('Revive', 'Cleric');
   assert.equal(cleanRevive.tokenTransition.gain, 0,
-    'the canonical no-token-gain rule remains usable when no live lifecycle field is present');
+    'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+
+  const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
+    providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
+    includeDescriptor: false
+  });
+  assert.equal(offlineReviveWithoutDescriptor.tokenTransition.gain, 0,
+    'offline simulator decisions retain their distinct no-descriptor path');
 
   const lifecycleFields = [
     ['free_token_proc', false],
@@ -241,6 +253,17 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     ['Revive', 'Cleric', 'ReviveTokenGainRule'],
     ['Sanctified Breach', 'Cleric', 'SanctifiedBreachTokenGainRule']
   ];
+  for (const [skillName, actorClass, expectedInput] of actionKinds) {
+    const envelope = resolveEnvelope(skillName, actorClass, null, null, { includeDescriptor: false });
+    assert.equal(envelope.status, 'unresolved',
+      skillName + ': a live current-viewer decision without the same-response skill descriptor must not emit an envelope');
+    assert.equal(envelope.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(envelope.unresolvedInputs.includes(expectedInput),
+      skillName + ': missing live descriptor must be retained as unresolved token lifecycle input');
+    assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
+      skillName + ': no zero-gain tokenTransition may be emitted without a bound live descriptor');
+  }
+
   for (const [field, value] of lifecycleFields) {
     for (const [skillName, actorClass, expectedInput] of actionKinds) {
       const envelope = resolveEnvelope(skillName, actorClass, field, value);
