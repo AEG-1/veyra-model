@@ -1413,19 +1413,27 @@ function verifyR557V4Receipt(receipt, schema, label, code) {
   }
   return receipt;
 }
-function authorizeR557V4Calibration(selectionReceipt, selectionReceiptPath, trainingAuthorization) {
-  const trainingProof = trainingAuthorization && V4_MODEL_SELECTION_AUTHORIZATIONS.get(trainingAuthorization);
-  if (!trainingProof || trainingProof.schema !== R557_V4_MODEL_SELECTION_AUTH_SCHEMA) {
-    fail('R557.4 calibration authorization requires the verified protected-main training capability',
-      'R557_CALIBRATION_AUTHORIZATION_TRAINING_REQUIRED');
-  }
+function authorizeR557V4Calibration(
+  training, lock, trainingReceiptPath, selectionReceipt, selectionReceiptPath
+) {
+  const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
+  validateR557V4TrainingLock(lock, trainingInventory);
+  const trainingSource = validateR557V4TrainingReceiptIdentity(training, lock);
+  const trainingReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
+    trainingReceiptPath, training,
+    '.github/workflows/plan07-stage-d-training.yml', training.sourceCommit,
+    'R557.4 training receipt'
+  );
   validateR557V4SelectionReceipt(selectionReceipt);
-  if (selectionReceipt.trainingReceiptSha256 !== trainingProof.trainingReceiptSha256
-      || selectionReceipt.trainingLockSha256 !== trainingProof.trainingLockSha256
-      || selectionReceipt.trainingLockIdentitySha256 !== trainingProof.trainingLockIdentitySha256
+  if (selectionReceipt.trainingReceiptSha256 !== training.receiptSha256
+      || selectionReceipt.trainingSourceCommit !== training.sourceCommit
+      || selectionReceipt.trainingLockSha256 !== lock.lockSha256
+      || selectionReceipt.trainingLockIdentitySha256 !== lock.identitySha256
+      || selectionReceipt.rootClusterManifest?.source?.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || selectionReceipt.rootClusterManifest?.source?.seedManifestSha256 !== lock.r557.seedManifestSha256
       || typeof selectionReceipt.selectionWorkflowCommit !== 'string'
       || !/^[a-f0-9]{40}$/i.test(selectionReceipt.selectionWorkflowCommit)) {
-    fail('R557.4 selection receipt is not bound to the attested training lock and workflow commit',
+    fail('R557.4 selection receipt is not bound to the exact attested training receipt and lock',
       'R557_CALIBRATION_AUTHORIZATION_SELECTION_BINDING_MISMATCH');
   }
   const selectionReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
@@ -1436,10 +1444,12 @@ function authorizeR557V4Calibration(selectionReceipt, selectionReceiptPath, trai
   const authorization = Object.freeze({});
   V4_CALIBRATION_AUTHORIZATIONS.set(authorization, Object.freeze({
     schema: 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1',
-    trainingReceiptSha256: trainingProof.trainingReceiptSha256,
-    trainingReceiptAttestationSha256: trainingProof.trainingReceiptAttestationSha256,
-    trainingLockSha256: trainingProof.trainingLockSha256,
-    trainingLockIdentitySha256: trainingProof.trainingLockIdentitySha256,
+    trainingReceiptSha256: training.receiptSha256,
+    trainingReceiptAttestationSha256,
+    trainingSourceCommit: training.sourceCommit,
+    trainingLockSha256: lock.lockSha256,
+    trainingLockIdentitySha256: lock.identitySha256,
+    trainingRootClusterManifestSha256: trainingSource.rootClusterManifest.sha256,
     selectionReceiptSha256: selectionReceipt.receiptSha256,
     selectionReceiptAttestationSha256,
     selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit
@@ -2322,7 +2332,7 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
-  authorizeR557V4Calibration,getCalibrationSeedInventory,getFinalTestSeedInventory,
+  authorizeR557V4Calibration,validateR557V4SelectionReceipt,getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
