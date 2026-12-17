@@ -1029,15 +1029,6 @@ const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'sourceFieldStates'
 ]);
 
-// Token and Advanced Resource values are consumed after the caller roster is
-// detached. Keep every source alias own-data and enumerable before structuredClone
-// can read it; inherited aliases and accessors must not disappear into defaults.
-const NATIVE_COMBATANT_LEDGER_FIELDS = Object.freeze([
-  'tokens', 'tokensMax',
-  'resource', 'advancedResource', 'advanced_resource',
-  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
-]);
-
 function nativeMechanicStateFailure(field, reason) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
   error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
@@ -1114,14 +1105,6 @@ function validateNativeLedgerState(roster) {
   }
 }
 
-function nativeLedgerStateFailure(field, reason) {
-  const error = new TypeError('Native combatants require own-data token/resource ledger fields');
-  error.code = 'STRATEGY_NATIVE_LEDGER_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  throw error;
-}
-
 function validateNativeMechanicState(roster) {
   const uncertainty = [];
   for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
@@ -1181,29 +1164,6 @@ function validateNativeMechanicState(roster) {
       }
       descriptors[field] = descriptor;
     }
-    // Capture the ledger descriptors in the same bounded ownKeys envelope.
-    // The property values are consumed later by token/resource validators, but
-    // must be checked before structuredClone traverses the caller's roster.
-    for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_LEDGER_FIELDS.length; fieldIndex += 1) {
-      const field = NATIVE_COMBATANT_LEDGER_FIELDS[fieldIndex];
-      let fieldIsOwn = false;
-      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
-        if (ownKeys[keyIndex] === field) {
-          fieldIsOwn = true;
-          break;
-        }
-      }
-      if (!fieldIsOwn) continue;
-      let descriptor;
-      try {
-        descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-      } catch (_reflectionError) {
-        nativeLedgerStateFailure(field, 'reflection_failure');
-      }
-      if (!descriptor) nativeLedgerStateFailure(field, 'descriptor_missing');
-      descriptors[field] = descriptor;
-    }
-
     const values = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     const knownness = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
     const missing = new Set();
@@ -1235,30 +1195,6 @@ function validateNativeMechanicState(roster) {
       }
       return false;
     };
-
-    // Do not let structuredClone evaluate an accessor or erase an inherited
-    // token/resource alias before the downstream descriptor-aware ledger
-    // readers run. Keep the actual source values untouched: null/undefined,
-    // zero and disagreeing aliases are still handled by their existing readers.
-    for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_LEDGER_FIELDS.length; fieldIndex += 1) {
-      const field = NATIVE_COMBATANT_LEDGER_FIELDS[fieldIndex];
-      const descriptor = descriptors[field];
-      if (!descriptor) {
-        if (hasInheritedField(field)) nativeLedgerStateFailure(field, 'inherited');
-        continue;
-      }
-      if (!nativeSnapshotHasOwn(descriptor, 'value')) {
-        nativeLedgerStateFailure(field, 'accessor');
-      }
-      if (!descriptor.enumerable) nativeLedgerStateFailure(field, 'non_enumerable');
-      const value = descriptor.value;
-      // These aliases are scalar ledger inputs. Reject nested graphs before
-      // structuredClone can walk arbitrary caller getters beneath a value.
-      if (value !== null && (typeof value === 'object'
-          || typeof value === 'function' || typeof value === 'symbol')) {
-        nativeLedgerStateFailure(field, 'non_scalar_value');
-      }
-    }
 
     const validateMechanicField = (field, valueType, descriptor) => {
       if (!descriptor) {

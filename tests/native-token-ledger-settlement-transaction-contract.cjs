@@ -1648,6 +1648,71 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }
 }
 
+// A later combatant Proxy must not be able to rewrite an earlier row after
+// its own-data preflight. The first-pass roster validator observes the later
+// ownKeys trap; the ledger gate then rejects the newly installed accessor before
+// a resolver or roster detachment can execute it.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const actor = roster[0];
+  const originalTarget = roster[1];
+  const originalTokens = Object.getOwnPropertyDescriptor(actor, 'tokens');
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let laterOwnKeysCalls = 0;
+  const laterTarget = new Proxy(originalTarget, {
+    ownKeys(target) {
+      laterOwnKeysCalls += 1;
+      if (laterOwnKeysCalls === 1) {
+        Object.defineProperty(actor, 'tokens', {
+          enumerable: true,
+          configurable: true,
+          get() {
+            getterCalls += 1;
+            return originalTokens.value;
+          }
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  roster[1] = laterTarget;
+  let failure = null;
+  try {
+    transitionWith(({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    })(roster, action(), {
+      rng: new RandomStream(863),
+      eventKey: 'native-ledger-cross-row-ownkeys-mutation'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    roster[1] = originalTarget;
+    Object.defineProperty(actor, 'tokens', originalTokens);
+  }
+  assert.ok(laterOwnKeysCalls > 0,
+    'the later combatant Proxy must execute its ownKeys trap during preflight');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_LEDGER_STATE_INVALID',
+    'the ledger boundary must reject the cross-row accessor mutation');
+  assert.equal(failure?.field, 'tokens');
+  assert.equal(failure?.reason, 'accessor');
+  assert.equal(getterCalls, 0,
+    'neither preflight nor recursive roster detachment may invoke the installed accessor');
+  assert.equal(resolverCalls, 0,
+    'cross-row ledger tampering must fail before Native resolver execution');
+  assert.deepEqual(roster, before,
+    'cross-row ledger tampering must leave actor, target, token and resource state unchanged');
+}
+
+// Positive control: the proxy-free roster continues through the same bridge.
+{
+  const { result } = execute(noMutationResolver);
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+}
+
 // Preserve Advanced Resource's existing source semantics across the new
 // boundary: absent aliases default only in the reader, explicit null stays
 // unknown, zero remains a valid value, and conflicting aliases are not chosen.
