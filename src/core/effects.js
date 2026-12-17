@@ -5273,6 +5273,13 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+  if (appliedById != null
+      && !((typeof appliedById === 'string' && appliedById.trim() !== '')
+        || (typeof appliedById === 'number' && Number.isFinite(appliedById))
+        || typeof appliedById === 'bigint')) {
+    throw partyArmorPenStateError('unknown', 'appliedById', 'invalid_value');
+  }
+  const appliedByIdString = appliedById == null ? null : String(appliedById);
 
   const fields = {
     armorPenBuff: 0,
@@ -5316,17 +5323,45 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     for (const [field, fallback] of Object.entries(fields)) {
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
-    // Preserve the existing fail-closed stacking decision, but read only the
-    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
-    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
-        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
+    // Validate every snapshotted ledger value as a primitive before arithmetic.
+    // Own data descriptors alone do not make an object/string a safe number:
+    // Number(value) can execute caller-controlled coercion hooks or collapse
+    // malformed values into the inactive zero default.
+    const existingTurns = prepared.partyArmorPenTurns.value;
+    if (typeof existingTurns !== 'number'
+        || !Number.isSafeInteger(existingTurns) || existingTurns < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenTurns', 'invalid_value');
+    }
+    const existingPartyBuff = prepared.partyArmorPenBuff.value;
+    if (typeof existingPartyBuff !== 'number'
+        || !Number.isFinite(existingPartyBuff) || existingPartyBuff < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenBuff', 'invalid_value');
+    }
+    const existingApplierId = prepared.partyArmorPenApplierId.value;
+    if (existingApplierId !== null
+        && !((typeof existingApplierId === 'string' && existingApplierId.trim() !== '')
+          || (typeof existingApplierId === 'number' && Number.isFinite(existingApplierId))
+          || typeof existingApplierId === 'bigint')) {
+      throw partyArmorPenStateError(id, 'partyArmorPenApplierId', 'invalid_value');
+    }
+    if (typeof prepared.partyArmorPenSkipNextOwnerEnd.value !== 'boolean') {
+      throw partyArmorPenStateError(id, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+    }
+    const existingArmorPenBuff = prepared.armorPenBuff.value;
+    if (typeof existingArmorPenBuff !== 'number' || !Number.isFinite(existingArmorPenBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'invalid_value');
+    }
+
+    // Preserve the existing fail-closed stacking decision using validated
+    // primitive values only; no JavaScript coercion occurs in this path.
+    if (existingTurns > 0 || existingPartyBuff > 0
         || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
-    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
+    const nextArmorPenBuff = existingArmorPenBuff + buffRate;
     if (!Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
@@ -5338,8 +5373,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
         armorPenBuff: nextArmorPenBuff,
         partyArmorPenBuff: buffRate,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+        partyArmorPenApplierId: appliedByIdString,
+        partyArmorPenSkipNextOwnerEnd: appliedByIdString !== null && id === appliedByIdString
       }
     });
   }
