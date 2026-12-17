@@ -647,4 +647,17 @@ assert.match(executeJob.slice(executeIndex),
   /run_stage_d_model_selection_r557_v4\.js[\s\S]*--execute/,
   'the only production selection-root command must occur after reservation');
 
+// Check the actual trusted-job CLI arguments, not only step-name ordering.
+// A duplicated reserve/execute command could otherwise attempt a second
+// global reservation or consume the selection partition more than once.
+const trustedCommandLines = executeJob.split(/\\r?\\n/).map(line =>
+  line.trim().replace(/\\\\\\s*$/, '').trim()
+);
+assert.equal(trustedCommandLines.filter(line => line === '--reserve').length, 1,
+  'the trusted job must issue exactly one model-selection reservation command');
+assert.equal(trustedCommandLines.filter(line => line === '--execute').length, 1,
+  'the trusted job must execute the one-shot selection partition exactly once');
+assert.ok(trustedCommandLines.indexOf('--reserve') < trustedCommandLines.indexOf('--execute'),
+  'the unique one-shot reservation argument must precede the unique execute argument');
+
 process.stdout.write('R557 v4 model-selection prerequisite contract passed\n');
