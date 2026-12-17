@@ -30,6 +30,7 @@ const BOOLEAN_FIELDS = Object.freeze([
 ]);
 const INTEGER_FIELDS = Object.freeze(['chaosMarks', 'reviveShieldTurns', 'tauntTurnsRemaining']);
 const NUMERIC_FIELDS = Object.freeze(['reviveShieldAmount']);
+const TAUNT_TURNS_REMAINING_MAX = 2;
 
 const KNOWN_UNIT_FIELDS = Object.create(null);
 const REQUIRED_UNIT_FIELDS = ['side', 'ref', 'hp', 'maxHP', 'alive'];
@@ -115,8 +116,11 @@ function validateOptionalValue(field, value, label) {
     return;
   }
   if (INTEGER_FIELDS.indexOf(field) !== -1) {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      fail(label, 'must be an explicit nonnegative safe integer');
+    if (!Number.isSafeInteger(value) || value < 0
+        || (field === 'tauntTurnsRemaining' && value > TAUNT_TURNS_REMAINING_MAX)) {
+      fail(label, field === 'tauntTurnsRemaining'
+        ? 'must be an explicit safe integer between zero and ' + TAUNT_TURNS_REMAINING_MAX
+        : 'must be an explicit nonnegative safe integer');
     }
     return;
   }
@@ -319,7 +323,7 @@ const normalization = {
   chaosMarks: 'mean of known per-unit nonnegative integer Chaos Marks',
   reviveShieldAmount: 'sum of known Revive shield amounts divided by corresponding maxHP sum',
   reviveShieldTurns: 'mean of known per-unit nonnegative integer Revive shield clocks',
-  tauntTurnsRemaining: 'mean of known per-unit nonnegative integer Taunt owner-turn clocks',
+  tauntTurnsRemaining: 'mean of known per-unit integer Taunt owner-turn clocks in the validated 0..2 range',
   booleanMechanics: 'true fraction among observed Boolean values, paired with an explicit known fraction'
 };
 const PUBLIC_STATE_WIN_FEATURE_CONFIG = deepFreeze({
