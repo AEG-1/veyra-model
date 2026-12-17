@@ -1808,6 +1808,55 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'successful transition must not mutate the caller-owned roster');
 }
 
+// An unequal nested state must remain a rejection through the Native bridge
+// itself while the later-row ownKeys trap keeps Array iteration poisoned.
+{
+  const roster = makeRoster();
+  roster[0].deepEqualityMismatchProbe = {
+    nested: { value: 1 },
+    rows: [{ key: 'alpha' }, { key: 'beta' }]
+  };
+  const before = structuredClone(roster);
+  const originalTarget = roster[1];
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let ownKeysCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  roster[1] = new Proxy(originalTarget, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned Array iterator during unequal Native deep comparison');
+      };
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    transitionWith(({ state }) => {
+      resolverCalls += 1;
+      state[0].deepEqualityMismatchProbe.nested.value = 2;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    })(roster, action(), {
+      rng: new RandomStream(865),
+      eventKey: 'native-unequal-nested-ownkeys-iterator-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+    roster[1] = originalTarget;
+  }
+  assert.ok(ownKeysCalls > 0,
+    'the later combatant ownKeys trap must poison iteration before resolver validation');
+  assert.equal(resolverCalls, 1,
+    'the non-attack resolver must run once before rejecting the nested mutation');
+  assert.equal(failure?.code, 'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
+    'the Native mutation boundary must reject unequal nested data while iteration is poisoned');
+  assert.equal(failure?.field, 'deepEqualityMismatchProbe');
+  assert.deepEqual(roster, before,
+    'rejected nested state must leave caller token/resource/HP state unchanged');
+}
+
 // Positive control: the proxy-free roster continues through the same bridge.
 {
   const { result } = execute(noMutationResolver);
