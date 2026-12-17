@@ -8,6 +8,7 @@ const NativeTransition = require('../src/core/native_transition.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { readAdvancedResource } = require('../src/core/advanced_resource.js');
+const { isDeepStrictEqual } = require('../src/core/deep_equal.js');
 const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
@@ -1739,6 +1740,30 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       rng: new RandomStream(864),
       eventKey: 'native-valid-roster-ownkeys-iterator-poison'
     });
+
+    // Native has already exercised deep equality through validateResolverMutation
+    // while the hostile page iterator is still installed. Cover unordered
+    // collection and cycle semantics directly under the same condition.
+    assert.equal(isDeepStrictEqual(
+      { nested: [1, { value: 'same' }] },
+      { nested: [1, { value: 'same' }] }
+    ), true, 'deep equality must compare matching JSON-like records without Array iteration');
+    assert.equal(isDeepStrictEqual(
+      { nested: [1, { value: 'left' }] },
+      { nested: [1, { value: 'right' }] }
+    ), false, 'deep equality must still detect unequal nested values');
+    const leftMap = new Map();
+    const rightMap = new Map();
+    leftMap.set(leftMap, { value: 1 });
+    rightMap.set(rightMap, { value: 1 });
+    assert.equal(isDeepStrictEqual(leftMap, rightMap), true,
+      'unordered Map comparison must preserve self-cycle equality without Array iteration');
+    const leftSet = new Set();
+    const rightSet = new Set();
+    leftSet.add(leftSet);
+    rightSet.add(rightSet);
+    assert.equal(isDeepStrictEqual(leftSet, rightSet), true,
+      'unordered Set comparison must preserve self-cycle equality without Array iteration');
   } catch (error) {
     failure = error;
   } finally {
