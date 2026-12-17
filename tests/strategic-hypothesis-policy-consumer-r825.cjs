@@ -639,23 +639,29 @@ function materialScore(units, weights = {}) {
 // its own bounded descriptor snapshot; no caller [[Get]] is allowed at either
 // level.
 {
-  const sourceStateReads = [];
-  let nestedGetCalls = 0;
-  const sourceFieldStates = new Proxy({
+  function makeSourceStates(values = {
     advanced_resource: 'number_positive',
     advanced_resource_max: 'number_positive'
-  }, {
-    get(_target, field) {
-      nestedGetCalls += 1;
-      throw new Error('nested sourceFieldStates [[Get]] must not execute: ' + String(field));
-    },
-    getOwnPropertyDescriptor(target, field) {
-      sourceStateReads.push(String(field));
-      return Reflect.getOwnPropertyDescriptor(target, field);
-    }
-  });
+  }, counters = null) {
+    return new Proxy(values, {
+      get(_target, field) {
+        if (counters) counters.get += 1;
+        throw new Error('nested sourceFieldStates [[Get]] must not execute: ' + String(field));
+      },
+      getOwnPropertyDescriptor(target, field) {
+        if (counters) counters.descriptors.push(String(field));
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      }
+    });
+  }
 
-  function makeAttackActor({ includeFormulaInputs = true, nestedStates = sourceFieldStates } = {}) {
+  function makeAttackActor({
+    includeFormulaInputs = true,
+    nestedStates = {
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    }
+  } = {}) {
     const unit = SourceEffects.makeCombatant({
       id: 'material-fallback-attacker',
       side: 'ally',
@@ -665,7 +671,7 @@ function materialScore(units, weights = {}) {
       shield: 0,
       resource: 100,
       resourceMax: 100,
-      advancedResourceName: 'Runic Energy',
+      advancedResourceName: includeFormulaInputs ? 'Runic Energy' : null,
       attackCore: 600,
       attackEquipment: 100,
       critChance: 0,
@@ -732,8 +738,14 @@ function materialScore(units, weights = {}) {
     'the baseline consumes the full Runic Energy meter and emits its Runic Momentum rider');
 
   const descriptorReads = [];
+  const sourceStateCounters = { descriptors: [], get: 0 };
+  const sourceStatesRevocable = Proxy.revocable(makeSourceStates({
+    advanced_resource: 'number_positive',
+    advanced_resource_max: 'number_positive'
+  }, sourceStateCounters), {});
+  const source = makeAttackActor({ nestedStates: sourceStatesRevocable.proxy });
   let topLevelGetCalls = 0;
-  const source = makeAttackActor();
+  let nestedStatesRevoked = false;
   const hostile = new Proxy(source, {
     ownKeys() {
       throw new Error('synthetic combatant ownKeys failure');
@@ -744,7 +756,15 @@ function materialScore(units, weights = {}) {
     },
     getOwnPropertyDescriptor(target, field) {
       descriptorReads.push(String(field));
-      return Reflect.getOwnPropertyDescriptor(target, field);
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+      // The allowlist order reads sourceFieldStates before outgoingMultiplier.
+      // Revoking the caller object at the next field proves the nested record
+      // was detached inside the StrategicPolicy boundary, not later in Engine.
+      if (field === 'outgoingMultiplier') {
+        sourceStatesRevocable.revoke();
+        nestedStatesRevoked = true;
+      }
+      return descriptor;
     }
   });
   const fallback = forecast(hostile);
@@ -758,12 +778,14 @@ function materialScore(units, weights = {}) {
     'bounded fallback preserves the complete attack/rider/resource result');
   assert.equal(topLevelGetCalls, 0,
     'the outer combatant Proxy is consumed exclusively through descriptors');
-  assert.equal(nestedGetCalls, 0,
+  assert.equal(sourceStateCounters.get, 0,
     'nested sourceFieldStates is detached without invoking its [[Get]] trap');
+  assert.equal(nestedStatesRevoked, true,
+    'the caller nested sourceFieldStates Proxy is revoked before Engine resolution');
+  assert.ok(sourceStateCounters.descriptors.includes('advanced_resource'));
+  assert.ok(sourceStateCounters.descriptors.includes('advanced_resource_max'),
+    'both Engine-consumed nested source-state fields are copied before revocation');
   for (const field of [
-    'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
-    'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait'
-  ]) {
     assert.ok(descriptorReads.includes(field),
       'bounded fallback must inspect Engine-consumed field ' + field);
   }
