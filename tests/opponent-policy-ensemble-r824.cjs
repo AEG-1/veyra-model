@@ -2272,6 +2272,7 @@ DIGEST('3'),
 'candidate:1')];
 let invocation = 0;
 let omitFixtureCell = true;
+let continuationReceiptTestMode = null;
 const realHashJson = runner.hashJson;
 const traceDigestHashCounts = new WeakMap();
 const observedTraceDigestInputs = [];
@@ -2391,6 +2392,13 @@ runner.runCounterfactualActionComparison = args => {
         }
       ]
     };
+    if (continuationReceiptTestMode === 'no_later_same_actor_decision') {
+      trace.events = trace.events.filter(event =>
+        event.eventId !== 'continuation:' + action.actionId);
+    } else if (continuationReceiptTestMode === 'no_intervening_response') {
+      trace.events = trace.events.filter(event =>
+        event.eventId !== 'response:' + selectedOpponentAction.actionId);
+    }
     return trace;
   });
   for (const trace of traces) {
@@ -2838,6 +2846,72 @@ try {
     unavailableRun.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
     'reason-code totals must reconcile to unavailable receipt coverage'
   );
+  // Keep both producer-owned terminal-branch dispositions covered even when
+  // the R377 scenario fixture legitimately yields 12/12 authentic receipts.
+  // These modes alter only the synthetic trace presented to the maintained
+  // receipt producer; they do not fabricate receipt rows or reason strings.
+  function assertProducerUnavailableReason(mode, expectedReason) {
+    continuationReceiptTestMode = mode;
+    omitFixtureCell = false;
+    let unavailableResult;
+    try {
+      unavailableResult = Ensemble.runOpponentPolicyEnsemble({
+        worlds,
+        opponentPolicies: policies,
+        legalActionsProvider: testLegalActionsProvider,
+        verifiedRootLegalActions: rootActions,
+        verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+        legalActionProviderIdentity,
+        beliefProviderIdentity,
+        decisionPointIdentity,
+        continuationPolicy: 'material_baseline',
+        horizonPlies: 8,
+        maxCandidates: 2,
+        maxCells: 4
+      });
+    } finally {
+      continuationReceiptTestMode = null;
+      omitFixtureCell = true;
+    }
+
+    const rows = unavailableResult.evaluation.worldCells.flatMap(cell =>
+      cell.candidateOutcomes);
+    assert.equal(unavailableResult.evaluation.worldCells.length, 4,
+      'both worlds and both policies must complete for an unavailable-reason probe');
+    assert.equal(rows.length, 8);
+    assert.ok(rows.every(row => row.complete === true && row.terminal === true));
+    assert.ok(rows.every(row => row.continuationReceipt === null
+      && row.continuationReceiptStatus === 'unavailable'
+      && row.continuationReceiptUnavailableReason === expectedReason),
+    'the maintained R824 receipt producer must emit the exact unavailable reason for every candidate');
+    assert.deepEqual(unavailableResult.evaluation.continuationReceiptCoverage, {
+      expectedReceiptCount: 8,
+      scheduledReceiptCount: 8,
+      completedCellReceiptCount: 8,
+      issuedReceiptCount: 0,
+      unavailableReceiptCount: 8,
+      omittedCellReceiptCount: 0,
+      notScheduledReceiptCount: 0,
+      missingReceiptKeys: unavailableResult.evaluation.continuationReceiptCoverage.missingReceiptKeys,
+      complete: false
+    });
+    assert.equal(unavailableResult.evaluation.continuationReceiptCoverage.missingReceiptKeys.length, 8);
+    assert.deepEqual(
+      unavailableResult.diagnostics.performance.workload.continuationReceiptUnavailableReasonCounts,
+      { [expectedReason]: 8 },
+      'workload reason totals must reconcile to the eight producer-unavailable outcomes'
+    );
+  }
+
+  assertProducerUnavailableReason(
+    'no_later_same_actor_decision',
+    'NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON'
+  );
+  assertProducerUnavailableReason(
+    'no_intervening_response',
+    'NO_OPPONENT_OR_TEAMMATE_RESPONSE_BEFORE_CONTINUATION'
+  );
+
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[1].candidateHandle,
