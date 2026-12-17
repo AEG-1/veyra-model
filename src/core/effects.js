@@ -22,6 +22,8 @@ const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const EFFECTS_TYPE_ERROR_CONSTRUCTOR = TypeError;
+const EFFECTS_STRING_CONSTRUCTOR = String;
+const EFFECTS_STRING_TRIM = String.prototype.trim;
 const EFFECTS_NUMBER_IS_INTEGER = Number.isInteger;
 const EFFECTS_NUMBER_IS_FINITE = Number.isFinite;
 const EFFECTS_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
@@ -953,7 +955,7 @@ function validateAegisProtectionState(recipient) {
 
   const seen = new EFFECTS_SET_CONSTRUCTOR();
   for (let index = 0; index < ledger.length; index += 1) {
-    const slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, String(index));
+    const slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, EFFECTS_STRING_CONSTRUCTOR(index));
     if (!slotDescriptor || !effectsHasOwnProperty(slotDescriptor, 'value')) {
       throw aegisProtectionStateError(recipient, index,
         'aegisProtections[' + index + '] must be an own data element');
@@ -966,7 +968,8 @@ function validateAegisProtectionState(recipient) {
     const protectorValue = readOwnAegisLinkField(link, 'protectorId', index);
     const actionsRemaining = readOwnAegisLinkField(link, 'actionsRemaining', index);
     const sacredOathExtended = readOwnAegisLinkField(link, 'sacredOathExtended', index);
-    if (!((typeof protectorValue === 'string' && protectorValue.trim() !== '')
+    if (!((typeof protectorValue === 'string'
+          && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, protectorValue, []).length > 0)
         || (typeof protectorValue === 'number' && EFFECTS_NUMBER_IS_FINITE(protectorValue))
         || typeof protectorValue === 'bigint')) {
       throw aegisProtectionStateError(recipient, index,
@@ -988,7 +991,7 @@ function validateAegisProtectionState(recipient) {
       throw aegisProtectionStateError(recipient, index,
         'aegisProtections[' + index + '].source must not be inherited');
     }
-    const protectorId = String(protectorValue);
+    const protectorId = EFFECTS_STRING_CONSTRUCTOR(protectorValue);
     if (effectsSetHas(seen, protectorId)) {
       const error = new Error('duplicate Aegis link from protector ' + protectorId);
       error.code = 'STRATEGY_AEGIS_STATE_DUPLICATE_LINK';
