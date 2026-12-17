@@ -2481,6 +2481,19 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
   const originalInteger = Object.getOwnPropertyDescriptor(Number, 'isInteger');
   const poisonedCalls = { includes: 0, every: 0, isInteger: 0 };
+      const malformedShieldActor = effects.makeCombatant({
+        id: 'native-integer-poison-probe', side: 'ally', class: 'Cleric',
+        hp: 1000, maxHP: 1000, tokens: 10, tokensMax: 40,
+        resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
+      });
+      malformedShieldActor.chaosMarks = 0;
+      for (const field of [
+        'attackCore', 'attackEquipment', 'petAttackContribution',
+        'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+      ]) malformedShieldActor[field] = 0;
+      malformedShieldActor.reviveShieldAmount = 0;
+      malformedShieldActor.reviveShieldTurns = 1.5;
+  
   const trap = new Proxy({}, {
     ownKeys() {
       Object.defineProperty(Array.prototype, 'includes', {
@@ -2516,18 +2529,6 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     } catch (error) {
       runtimeError = error;
     }
-    const malformedShieldActor = effects.makeCombatant({
-      id: 'native-integer-poison-probe', side: 'ally', class: 'Cleric',
-      hp: 1000, maxHP: 1000, tokens: 10, tokensMax: 40,
-      resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
-    });
-    malformedShieldActor.chaosMarks = 0;
-    for (const field of [
-      'attackCore', 'attackEquipment', 'petAttackContribution',
-      'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
-    ]) malformedShieldActor[field] = 0;
-    malformedShieldActor.reviveShieldAmount = 0;
-    malformedShieldActor.reviveShieldTurns = 1.5;
     try {
       NativeTransition.validateNativeCombatant(
         malformedShieldActor, 'integer-poison-probe', { role: 'attacker' }
