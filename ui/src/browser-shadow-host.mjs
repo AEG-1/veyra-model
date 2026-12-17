@@ -1462,11 +1462,16 @@ export function createVeyraBrowserShadowHost({
             // agent local until the one terminal summary has been published.
             const stoppedAgent = invalidateShadowSession();
             try {
-              reportResult({
-                status: 'not_ready',
-                reasons: ['match_ended'],
-                turnNo: lastStateReadTurnNo
-              });
+              try {
+                reportResult({
+                  status: 'not_ready',
+                  reasons: ['match_ended'],
+                  turnNo: lastStateReadTurnNo
+                });
+              } catch (error) {
+                reportError(error, 'terminal_summary');
+                throw error;
+              }
             } finally {
               stopShadowAgent(stoppedAgent.stoppedAgent);
             }
